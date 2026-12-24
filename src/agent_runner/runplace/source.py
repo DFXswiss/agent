@@ -26,7 +26,8 @@ follows the answer. One path for every placement, also one on this device itself
    result the hub answers `result_expired` (older than it keeps it open) ends the run `result_lost`; every other wait
    follows the hub's states (its lease ends a silent target's attempt `lost`). The run's result files (ADR-2488)
    follow the result on the same stream; they never decide the run's state: a device that cannot write them drops them,
-   and a result whose files did not arrive before the hub closed it is taken without them (`_Follow.held`).
+   and a result whose files did not arrive before the hub closed it, the run was stopped or an ask was refused is
+   taken without them (`_Follow.held`).
 
 The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
 reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
@@ -140,7 +141,9 @@ class Source:
         `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed. `record` stores a target's
         result durably on this device; only after it returned does the target learn that its copy may go (`T`), so a
         restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
-        a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded."""
+        a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded. A run whose result
+        only waited for its files (`_Follow.held`) ends with that result instead of any such end and of an
+        `OperationFailed`; a cancel of the daemon and every other error go on to the caller."""
         ticket = secrets.token_hex(8)
         body = {
             "session_id": order.session_id,
@@ -152,14 +155,23 @@ class Source:
         }
         follow = _Follow()
         try:
-            return await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
-        except BaseException:
+            ended = await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
+        except BaseException as error:
             # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
             # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
             if follow.attempt is not None and not follow.attempt.get("duplicate"):
                 await asyncio.shield(asyncio.ensure_future(self._cancel(follow.attempt, "operation_ended")))
                 await asyncio.shield(asyncio.ensure_future(self._close(body)))
-            raise
+            if follow.held is None or not isinstance(error, OperationFailed):
+                raise
+            ended = follow.held
+        if follow.held is None:
+            return ended
+        # the command had ended and only its files were on their way: its result stands, however the wait for them ended
+        self.log(f"runner.runplace files_lost run_id={run_id}")
+        if record is not None:
+            await record(follow.held)
+        return follow.held
 
     async def _placed_run(
         self,
@@ -250,7 +262,9 @@ class Source:
         if state == "ended":
             result = await self._result(order, placement, target, record, follow=follow)
             if result is None and answer.get("reason") == RESULT_EXPIRED:
-                return await self._expired(placement, follow, record)
+                if follow.held is None:
+                    self.log(f"runner.runplace result_lost placement_id={placement}")
+                return _ended("error", "result_lost")
             return result
         if state == "lost":
             self.log(f"runner.runplace lost placement_id={placement} device_id={target}")
@@ -259,19 +273,6 @@ class Source:
             return _ended("cancelled", "cancelled")
         await self.sleep(self.follow_poll if state == "running" else self.poll)
         return None
-
-    async def _expired(
-        self, placement: str, follow: _Follow, record: Callable[[Mapping[str, Any]], Awaitable[None]] | None
-    ) -> dict[str, Any]:
-        """The end of a run whose result the hub no longer keeps open: the result that only waits for its files
-        (`_Follow.held`), else `result_lost`."""
-        if follow.held is None:
-            self.log(f"runner.runplace result_lost placement_id={placement}")
-            return _ended("error", "result_lost")
-        self.log(f"runner.runplace files_lost placement_id={placement}")
-        if record is not None:
-            await record(follow.held)
-        return follow.held
 
     async def _ask(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415
@@ -424,6 +425,7 @@ class Source:
                 if transfer is not None and order.files is not None and order.files_to is not None:
                     follow.held = dict(result)
                     await self._files(socket, transfer, fields, order)
+                follow.held = None  # this delivery ends the run, also one without the files an earlier one had named
                 if record is not None:
                     await record(result)
                 recorded = result
@@ -442,8 +444,8 @@ class Source:
 
         One that does not open, is not whole or cannot be written here (a full disk) is dropped and the result still
         counts (the caller finds no archive and says so); its parts are read to the end, so the target gets its `T`.
-        `StreamBroken` begins the phase again. An archive larger than what the run may hand over is not read at all: the
-        target's word never fills this disk."""
+        `StreamBroken` begins the phase again, without the parts that came before it. An archive larger than what the
+        run may hand over is not read at all: the target's word never fills this disk."""
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None
@@ -471,6 +473,10 @@ class Source:
                         await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
                     except (CryptoError, OSError) as error:
                         refused = error
+        except stream.StreamBroken:
+            with contextlib.suppress(OSError):  # a later delivery may bring no archive: no part of this one stays
+                await bulkio.run(out.unlink)
+            raise
         finally:
             if sink is not None:
                 try:
@@ -495,7 +501,7 @@ class _Follow:
     attempt: Mapping[str, Any] | None = None
     """The newest attempt the hub answered while the run goes on (`run` ends it on any failure)."""
     held: dict[str, Any] | None = None
-    """The checked result whose files are still on their way (ADR-2488)."""
+    """The checked result whose files are still on their way (ADR-2488); `run` ends with it when they never come."""
 
 
 def _measure(path: Path) -> tuple[int, str]:

@@ -528,6 +528,29 @@ def test_a_stream_that_breaks_during_the_files_is_asked_again(tmp_path: Path) ->
     assert logs == [f"runner.runplace result_broken placement_id={PLACEMENT} cause=record_invalid"]
 
 
+@pytest.mark.parametrize("second", ["without-files", "too-large"])
+def test_a_second_delivery_without_the_files_ends_the_run_once_and_leaves_no_part(tmp_path: Path, second: str) -> None:
+    """A target that names files, breaks off and then delivers a result without them: the run is recorded once, with
+    the delivery that got its `T`, and no part of the broken archive stays (red before: recorded twice)."""
+    transfer, sealed, _key = transfer_of(b"archive")
+    archive = {"bytes": 64 * 1024**3, "parts": 64 * 1024**3 // seal.PART_BYTES, "sha256": b64u_encode(bytes(32))}
+    later = {} if second == "without-files" else {"files_transfer": {**transfer, "archive": archive}}
+    made, _logs = make(Hub([placed("ended")]))
+    first = {"state": "passed", "files_transfer": transfer}
+    broken = End([result_record(made, first), stream.part_record(0, sealed), stream.STORED])
+    last = End([result_record(made, {"state": "failed", **later})])
+    made.connect = streams(broken, last)
+    seen: list[dict[str, Any]] = []
+
+    async def record(found: Mapping[str, Any]) -> None:
+        seen.append(dict(found))
+
+    out = tmp_path / "files.tar"
+    ended = go(made, Path("unused"), order=dataclasses.replace(ORDER, files=ASKED, files_to=out), record=record)
+    assert (ended, seen) == ({"state": "failed"}, [{"state": "failed"}])
+    assert (last.sent, out.exists()) == ([stream.TAKEN], False)
+
+
 class Full:
     """A file on a disk that is full at its `write` or only at its `close`."""
 
@@ -578,7 +601,64 @@ def test_a_result_whose_files_never_arrive_is_taken_once_the_hub_closes_it(tmp_p
     ended = go(made, Path("unused"), order=wanted, record=record if recorded else None)
     assert ended == {"state": "failed", "exit_code": 1}
     assert seen == ([ended] if recorded else [])
-    assert logs[-1] == f"runner.runplace files_lost placement_id={PLACEMENT}"
+    assert logs[-1] == "runner.runplace files_lost run_id=run-1"
+    assert not any("result_lost" in line for line in logs)
+
+
+@pytest.mark.parametrize(
+    ("answer", "stop"),
+    [
+        (placed("ended"), "session_ended"),
+        (placed("lost"), None),
+        (placed("cancelled"), None),
+        (placed("ended", duplicate=True), None),
+        ({"state": "impossible", "reason": "wait"}, None),
+        (HubRefusal(403, "no"), None),
+    ],
+    ids=["stopped", "lost", "cancelled", "duplicate", "impossible", "refused"],
+)
+def test_a_result_that_waits_for_its_files_stands_however_the_wait_ends(
+    tmp_path: Path, answer: Any, stop: str | None
+) -> None:
+    transfer, _sealed, _key = transfer_of(b"archive")
+    made, logs = make(Hub([placed("ended"), answer]))
+    given = {"state": "passed", "exit_code": 0, "files_transfer": transfer}
+    made.connect = streams(End([result_record(made, given)]))
+    seen: list[dict[str, Any]] = []
+
+    async def record(found: Mapping[str, Any]) -> None:
+        seen.append(dict(found))
+
+    calls = iter([None, stop])
+    wanted = dataclasses.replace(ORDER, files=ASKED, files_to=tmp_path / "files.tar")
+    ended = go(made, Path("unused"), order=wanted, record=record, stopped=lambda: next(calls))
+    assert ended == {"state": "passed", "exit_code": 0}
+    assert seen == [ended]
+    assert logs[-1] == "runner.runplace files_lost run_id=run-1"
+
+
+def test_a_target_no_longer_verified_costs_the_files_and_not_the_checked_result(tmp_path: Path) -> None:
+    transfer, _sealed, _key = transfer_of(b"archive")
+    made, _logs = make(Hub([placed("ended")]))
+    made.connect = streams(End([result_record(made, {"state": "passed", "files_transfer": transfer})]))
+    keys = iter([TARGET_KEYS, None])
+    made.peer_keys = lambda _device, _org: next(keys)
+    wanted = dataclasses.replace(ORDER, files=ASKED, files_to=tmp_path / "files.tar")
+    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+
+
+def test_an_error_of_the_store_is_never_answered_with_the_result(tmp_path: Path) -> None:
+    transfer, sealed, _key = transfer_of(b"archive")
+    made, _logs = make(Hub([placed("ended")]))
+    given = {"state": "passed", "files_transfer": transfer}
+    made.connect = streams(End([result_record(made, given), stream.part_record(0, sealed), stream.DONE]))
+
+    async def record(_found: Mapping[str, Any]) -> None:
+        raise OperationFailed("upstream_error", message="the store is away")
+
+    wanted = dataclasses.replace(ORDER, files=ASKED, files_to=tmp_path / "files.tar")
+    with pytest.raises(OperationFailed):
+        go(made, Path("unused"), order=wanted, record=record)
 
 
 def test_an_archive_beyond_what_the_run_may_hand_over_is_never_read(tmp_path: Path) -> None:

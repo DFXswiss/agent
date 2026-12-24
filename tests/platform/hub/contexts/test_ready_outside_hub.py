@@ -182,7 +182,8 @@ def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops:
         ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
         ({**CLEAN, "checks": "pending"}, "checks_not_green"),
         ({**CLEAN, "checks": "failure"}, "checks_not_green"),
-        ({**CLEAN, "checks": "none"}, "checks_not_green"),
+        ({**CLEAN, "checks": "none"}, "no_checks"),
+        ({**CLEAN, "checks": "unknown"}, "checks_not_green"),
         ({**CLEAN, "mergeable": "unknown"}, "mergeability_unknown"),
         ({**CLEAN, "mergeable": "conflict"}, "conflict"),
     ],
@@ -367,6 +368,22 @@ class Installation:
 
     def lists(self, _org: Any, _repo: str | None) -> bool:
         return self.listed
+
+
+class Elsewhere(Installation):
+    """An installation that reaches no repository."""
+
+    def reaches(self, repo: str) -> bool:
+        return False
+
+
+def test_the_writer_drops_a_ready_outside_the_installations_reach(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted(ops)
+    elsewhere = Elsewhere(ops.desk.org)
+    monkeypatch.setattr(github_access, "process_scope", lambda: elsewhere)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
 
 
 class Reader:

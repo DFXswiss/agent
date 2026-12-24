@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner loses the result of a placed test.run that names files when the run is stopped or an ask is refused while the files are still on their way"}

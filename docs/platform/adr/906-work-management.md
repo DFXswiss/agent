@@ -3615,8 +3615,8 @@ of work management").
 - *What WM-15 still holds* (from the same package row, WM-15b and WM-15c, behind the switch):
   the editor of a rule's trigger, condition (as a query of section 6, edited with the query field of WM-11) and actions,
   with the people, statuses, topics and fields they name; the runs of the rules and the offer to start an agent on the
-  task page, with "Start an agent" and "Dismiss"; and the sentences and the preference entries of the notification kinds
-  `task.agent_offer` and `automation.notice` in the registry of WM-17.
+  task page, with "Start an agent" and "Dismiss".
+  The sentences and the preference entries of the notification kinds `task.agent_offer` and `automation.notice` are not among them: WM-14 entered them into the registry of WM-17 (`web/src/core/notifications/work-kinds.ts:173`, `:182`), as WM-15b found.
   Until then the agent tool changes what a rule does (`automation save`) and answers an offer (`task offer-answer`).
   The rest is split in two: WM-15b, the runs and the offer on the task page, and WM-15c, the rule editor.
   The coordinator's decisions for them under the owner's standing rules (2026-12-23):
@@ -3763,6 +3763,42 @@ of work management").
   The routes it calls were measured through the served hub at 5,000 and 100,000 tasks (hub-call inventory `M-PR2241`).
 - *Design acceptance.* [design-acceptance/WM-15a](../design-acceptance/WM-15a/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-15a".
+- *Exceptions to the invariants:* none.
+
+**Built by WM-15b: the rules on the task page** (pull request #2577; the specification is 06-web.md §12.1i).
+
+- *What it is.*
+  The second part of WM-15 (section 8): the section "Automation" of the task page's detail column with the newest offer of a rule to start an agent, "Start an agent" and "Dismiss", and the newest five runs of the rules on the task; the full list of a task's runs `/o/:org/t/:task/rule-runs`, a route of the feature; and the rule named in the tab "History" as the one who made a change.
+  The parts are `web/src/ui/screens/task/work/AutomationField.tsx`, `RuleRunsScreen.tsx` and `web/src/core/work/task-automation.ts`.
+  No hub route, table, migration, event kind, command or statement is added or changed here; the browser newly calls the routes of WM-14 `GET /v1/tasks/{task}/rule-runs`, `GET /v1/tasks/{task}/offers` and `POST /v1/tasks/{task}/offers/{offer}/answer` (agent-parity.md, row `automation-task`).
+  The agent tool keeps the list of a task's earlier, answered offers (`task offers`): the page shows the newest offer alone (point 1).
+- *Settled here because the design left it open.*
+  1. **The newest offer alone.**
+     An open offer is always the newest (a rule makes an offer only while none is open on the task), so the section reads one offer (`limit=1`) and shows an answered or lapsed one as one line; the earlier offers stay the agent tool's.
+  2. **"Taken" only after an agent was started** (the coordinator's decision 3 above).
+     "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a failed start leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
+     Where the hub does not offer `start_agent` (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
+  3. **"Dismiss" asks nothing first.**
+     It changes nothing on the task, only the state of the offer, so it is no destructive action of C13 and gets no confirmation.
+  4. **The person the offer was made to answers it**: an offer made to nobody is answered by whoever may write the task, and every other reader reads it; the hub judges each answer again and a refusal is said in words with a read of the section.
+  5. **No number on the way to all runs** (invariant 7).
+     The hub names no total of a task's runs, so "Show all runs on this task" carries none and is offered when the hub names a further page.
+  6. **The rule of a change in the history.**
+     A rule's change is the hub's own audit row with the rule and its run in its detail (WM-14); while the switch is on, the history names that rule by its sealed name, "A rule" where it cannot be read, and "The platform" as before while it is off.
+  7. **The names of the rules are read to the start** once a rule is shown (`readRuleNames`), as the rule pages of WM-15a read them, only by a member of the organization (invariant 16); a failed read is said once and the rules read "Rule without a name".
+  8. **The version follow-up of #2277 is not part of this package.**
+     The open to-do of #2277 names the writes of a topic's list of types (`web/src/core/work/topic-settings.ts`), which are WM-19b's page, and the whole writes of a rule, which the switch and the editor of WM-15c take up (the coordinator's decision 1 above); this package writes no rule, no topic setting and no versioned object, only the answer of an offer, which the hub takes once.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the section is not shown, the full list's address is the not-found page, nothing is read and the history reads as before; only the people of the task's workgroup read the section (invariant 16).
+  No shared component changes: `parsePage` of `web/src/core/work/automation.ts` is exported for the task's pages, unchanged.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the section shows five runs at most and the full list uses the sub-page shell, is entered into the one-place check and measured by the volume gate (`e2e/volume/automation.spec.ts`; the volume data put 250 of the rule's 500 runs and an open offer on the big task).
+- *ADR-1191.*
+  The three routes it calls hold under the measurement of WM-14 (hub-call inventory `M-PR1837`: the runs of a task, the offers and the answer at 500,000 runs and 20,000 offers, at the default page), and the names read to the start under `M-PR2241`.
+  The pages of 5 and 1 the section asks for and the pages of 200 of the full list were not measured themselves in this package: not measured.
+  The page `index.html` of the new route is `not measured` like the other routes of the web client after the snapshot (hub-call inventory C4).
+- *Design acceptance.* [design-acceptance/WM-15b](../design-acceptance/WM-15b/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-15b".
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -4462,6 +4498,28 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/board/routes.tsx:15`, `web/src/ui/screens/board/topic-views.ts:7`), the lazy text area `board` (`web/src/core/i18n/lazy/board.ts`, `web/src/core/i18n/lazy/board.en.json:2`, `web/src/core/i18n/lazy/board.de.json:2`) and `view.board` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:4`)
 - Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
 - Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
+
+**Reused and added by WM-15b** (pull request #2577; places as on its branch).
+
+- Reused: `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:142`, the entry `automation` added after the dates), `DetailItem`, `useSaid`, `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:26`, `:17`)
+  - For: the section in the detail column as the watchers and the time stand there, its announcements and the task's words in the full list's heading
+- Reused: `TaskOfPage`, `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:66`, `:24`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`), `useFocusAfter` (`web/src/ui/a11y/focusAfter.ts:9`), `RefusalBox`, `PendingMark` (`web/src/ui/work/DragDrop.tsx:823`, `:738`)
+  - For: the full list with its search and "Load more", a failed read said with "Try again", the times, a refusal in words, the mark of an answer on its way and the focus kept off the body
+- Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:454`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
+  - For: "Start an agent" as the task page's "Start agent" starts one, with the same prompt preset, offered only where the hub offers `start_agent`
+- Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:581`, `:550`, `:289`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: a rule by its sealed name and a run's outcome in the words of the rule pages, the person of an offer by name, the new route behind the feature switch `work_management` as a lazy chunk
+- Changed: `parsePage` (`web/src/core/work/automation.ts:306`), now exported, unchanged otherwise
+  - For: the pages of a task's runs and offers checked as the pages of a rule's runs are
+- Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:23`, `:24`, `:27`, `:30`, `:33`, `:36`, `:61`, `:80`, `:85`)
+- Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:94`, `:108`, `:116`, `:132`, `:134`, `:144`, `:151`)
+  - For: the runs and the newest offer of a task read and checked against their contracts, an answer counted only as the hub confirms it, a refusal in words, who answers an offer, and the rule of a change of the history
+- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:57`, `:63`, `:70`, `:74`, `:81`, `:123`, `:143`, `:265`)
+- Added: `RuleRunsScreen` (`web/src/ui/screens/task/work/RuleRunsScreen.tsx:136`) and its route (`web/src/ui/screens/task/routes.tsx:26`)
+- Changed: `HistoryEntry` with `rule` (`web/src/core/tasks/history.ts:123`), set from the audit row (`:165`), and the history's actor (`web/src/ui/task-tabs/history/HistoryTab.tsx:84`, `:185`)
+  - For: the rule named as the one who made a change while the switch is on, the platform as before while it is off
+- Added: the texts of the task's automation, from `task.label` to `task.names.failed` (`web/src/core/i18n/lazy/automation.en.json:188`, `web/src/core/i18n/lazy/automation.de.json:188`), and `history.rule`, `history.rule.unnamed` of the area ticketing (`web/src/core/i18n/lazy/ticketing.en.json:33`, `web/src/core/i18n/lazy/ticketing.de.json:33`)
+- Added: the list ID `task.rule-runs` (`web/src/core/lists/ids.ts:74`) and the view `/o/:org/t/:task/rule-runs` (`web/src/core/monitoring/views.ts:139`)
 
 ## 14. Open decisions of the owner
 

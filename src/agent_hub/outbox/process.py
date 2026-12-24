@@ -38,8 +38,9 @@
    them in one append, in the order of the items) - all in the same transaction.
 
 `acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
-send after the commit (`Outcome.flush`) and the writes the items left for after it (`Outcome.follow`: a transaction
-of its own each, because this one may hold the lock of the audit chain from rule 2 on). Rule 2 takes that lock only
+send after the commit (`Outcome.flush`) and the work the items left for after it (`Outcome.follow`: writes, and
+the reads of the `session` frames of `usage` items, on a connection of their own each, because this one may hold the
+lock of the audit chain from rule 2 on). Rule 2 takes that lock only
 for an event that gets its own `event.append` row (not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`),
 so a handler that locks rows which a holder of the audit lock may wait for takes the audit lock itself first
 (`agent_hub.outbox.handlers_operation`). Server-side failures (`5xx`
@@ -153,7 +154,8 @@ class Outcome:
     notices: list[Any] = field(default_factory=list)
     """The notification rows of the stored items, published by the route after the commit (`publish_rows`)."""
     later: list[Callable[[Any], None]] = field(default_factory=list)
-    """What the stored items left for after the commit, each in a transaction of its own (`ItemContext.later`)."""
+    """What the stored items left for after the commit, each call on a connection of its own (`ItemContext.later`):
+    writes, and reads kept out of the push's locks."""
 
     def answer(self) -> dict[str, Any]:
         """The response body of `POST /v1/device/outbox`."""
@@ -171,8 +173,8 @@ class Outcome:
 
     def follow(self, context: Any) -> None:
         """Run what the stored items left for after the commit (`later`), in their order, each with the hub context
-        of the route: the push is committed and holds no lock any more, so each call writes in a transaction of its
-        own. A call that fails is logged and neither stops the others nor turns the committed push into an error."""
+        of the route: the push is committed and holds no lock any more, so each call writes or reads on a connection of
+        its own. A call that fails is logged and neither stops the others nor turns the committed push into an error."""
         calls, self.later = self.later, []
         for call in calls:
             try:

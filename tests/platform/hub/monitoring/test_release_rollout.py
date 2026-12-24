@@ -2,9 +2,10 @@
 addendum 12; `agent_hub.release.rollout`, `agent_hub.release.cli`).
 
 A release request closes a device and opens only what is closed for itself; a person's close wins, before and during the
-rollout; a newer request takes over the pause of an older one, never the other way round; every repeat writes nothing;
-the audit names the platform and the request, never a person; what a change overwrites is kept (rule E-66); `runs`
-proves only the commit of a runner that is connected now; an organization's device and the central executor's host are
+rollout; a newer request takes over the pause of an older one, never the other way round, and none where the hub cannot
+prove the order; every repeat writes nothing; the audit names the platform and the request, never a person, and the
+request a person replaced; what a change overwrites is kept (rule E-66); `runs` proves only the commit of a runner that
+is connected now and names the time it connected; an organization's device and the central executor's host are
 no devices of a rollout."""
 
 from __future__ import annotations
@@ -20,9 +21,11 @@ import pytest
 
 from agent_hub import cli as hub_cli
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device import runner_version
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.release import cli, rollout
 from agent_hub.scheduler import load
+from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close, open_again
@@ -39,6 +42,10 @@ FOREIGN = "The device belongs to an organization, so no rollout of the platform 
 TAKEN = "The device was closed by an older release request and is closed for this release now.\n"
 OTHERS = "The device stays closed because another release request closed it.\n"
 OPENED = "The device is open for new sessions again.\n"
+UNPROVEN = (
+    "Another release request closed the device and the hub cannot prove which of the two is newer, so it stays closed"
+    " for that one.\n"
+)
 
 
 def _set_env(monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]) -> None:
@@ -92,6 +99,17 @@ def issued(desk: Desk, request: str, *, minutes: int) -> None:
     )
 
 
+def connected_at(desk: Desk, device: str) -> str:
+    """When the device's newest connection began, as the hub stores it."""
+    return format_time(desk.rows("SELECT connected_at FROM hub.device_presence WHERE device_id = %s", device)[0][0])
+
+
+def in_order(desk: Desk) -> None:
+    """The hub holds both release requests, `OTHER_REQUEST` the newer one."""
+    issued(desk, REQUEST, minutes=-10)
+    issued(desk, OTHER_REQUEST, minutes=-5)
+
+
 def test_a_release_closes_a_device_and_opens_it_again(watch: Watch, operator: Operator) -> None:
     device = watch.desk.scene.device.id
     at = format_time(watch.now())
@@ -133,8 +151,10 @@ def test_a_person_takes_over_the_pause_of_a_release(watch: Watch, operator: Oper
     taken = close(person, device, "Broken fan")
     pause = {"at": at, "by": person.id, "reason": "Broken fan"}
     assert taken == {"device_id": device, "changed": True, "pause": pause}
-    assert audit_rows(watch.desk, "device.pause")[1:] == [("user", UUID(person.id), device, {})]
+    # the audit names the release request the person replaced: the history of the row alone knew it before
+    assert audit_rows(watch.desk, "device.pause")[1:] == [("user", UUID(person.id), device, {"replaced": REQUEST})]
     assert close(person, device)["changed"] is False
+    assert len(audit_rows(watch.desk, "device.pause")) == 2
     assert operator("reopen", device, COMMIT, REQUEST)[0] == 0
     assert shown(watch, device)["pause"] == pause
 
@@ -150,6 +170,7 @@ def test_a_person_opens_a_device_a_release_closed(watch: Watch, operator: Operat
 def test_a_newer_request_takes_the_pause_over(watch: Watch, operator: Operator, older_first: bool) -> None:
     """Whichever of the two reopens first: the older one never opens the device again, the newer one does."""
     device = watch.desk.scene.device.id
+    in_order(watch.desk)
     at = format_time(watch.now())
     operator("pause", device, COMMIT, REQUEST)
     watch.hub.clock.advance(seconds=5)
@@ -169,10 +190,9 @@ def test_a_newer_request_takes_the_pause_over(watch: Watch, operator: Operator, 
 
 
 def test_an_older_request_never_takes_the_pause_back(watch: Watch, operator: Operator) -> None:
-    """Where the hub holds both requests, the time their texts were issued decides, not the order of the calls."""
+    """The time their texts were issued decides, not the order of the calls."""
     device = watch.desk.scene.device.id
-    issued(watch.desk, REQUEST, minutes=-10)
-    issued(watch.desk, OTHER_REQUEST, minutes=-5)
+    in_order(watch.desk)
     operator("pause", device, COMMIT, REQUEST)
     assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST) == (0, TAKEN)
     newer = "The device was closed by a newer release request before and stays so after this release.\n"
@@ -181,6 +201,27 @@ def test_an_older_request_never_takes_the_pause_back(watch: Watch, operator: Ope
     assert shown(watch, device)["pause"]["release"] == OTHER_REQUEST
     assert len(audit_rows(watch.desk, "device.pause")) == 2
     assert operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST) == (0, OPENED)
+
+
+@pytest.mark.parametrize(
+    "held", [{}, {REQUEST: -10}, {OTHER_REQUEST: -5}, {REQUEST: -5, OTHER_REQUEST: -5}], ids=["none", "a", "b", "same"]
+)
+def test_an_order_the_hub_cannot_prove_is_refused(watch: Watch, operator: Operator, held: dict[str, int]) -> None:
+    """Without both requests at the hub, or with one time for both, no request takes the pause of another: the device
+    stays closed for the first one, whose late repeat and reopening go on as before, and nothing is written."""
+    device = watch.desk.scene.device.id
+    for request, minutes in held.items():
+        issued(watch.desk, request, minutes=minutes)
+    operator("pause", device, COMMIT, REQUEST)
+    pause = shown(watch, device)["pause"]
+    assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST) == (cli.EXIT_NOT_DONE, UNPROVEN)
+    assert operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST) == (0, OTHERS)
+    assert operator("pause", device, COMMIT, REQUEST) == (0, "The device is closed for this release already.\n")
+    assert shown(watch, device)["pause"] == pause
+    assert len(audit_rows(watch.desk, "device.pause")) == 1
+    assert operator("reopen", device, COMMIT, REQUEST) == (0, OPENED)
+    assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST)[0] == 0
+    assert shown(watch, device)["pause"]["release"] == OTHER_REQUEST
 
 
 def test_no_request_takes_over_the_pause_of_a_person(watch: Watch, operator: Operator) -> None:
@@ -199,6 +240,7 @@ def test_the_history_keeps_every_request_a_change_overwrites(watch: Watch, opera
     device of the platform and for an organization's (each has its own trigger)."""
     desk = watch.desk
     device, own = desk.scene.device.id, watch.own.id
+    in_order(desk)
     operator("pause", device, COMMIT, REQUEST)
     operator("pause", device, OTHER_COMMIT, OTHER_REQUEST)
     operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST)
@@ -251,11 +293,12 @@ def test_only_a_known_runner_device_is_closed(watch: Watch, operator: Operator) 
 def test_runs_proves_the_release_of_a_connected_runner(watch: Watch, operator: Operator) -> None:
     desk = watch.desk
     device = desk.scene.device
-    assert operator("runs", device.id, COMMIT) == (1, "The runner of the device names no release commit.\n")
+    since = f" Connected since {connected_at(desk, device.id)}.\n"
+    assert operator("runs", device.id, COMMIT) == (1, "The runner of the device names no release commit." + since)
     desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", OTHER_COMMIT, device.id)
-    assert operator("runs", device.id, COMMIT) == (1, "The device runs the release fedcba987654.\n")
+    assert operator("runs", device.id, COMMIT) == (1, "The device runs the release fedcba987654." + since)
     desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", COMMIT, device.id)
-    done = (0, "The device is connected and runs this release.\n")
+    done = (0, "The device is connected and runs this release." + since)
     assert operator("runs", device.id, COMMIT) == done
     operator("pause", device.id, COMMIT, REQUEST)
     assert operator("runs", device.id, COMMIT) == done  # a closed device proves its release as well
@@ -267,6 +310,33 @@ def test_runs_proves_the_release_of_a_connected_runner(watch: Watch, operator: O
     assert operator("runs", device.id, COMMIT) == away
     never = watch.world.device("platform").id
     assert operator("runs", never, COMMIT) == away
+
+
+def test_runs_tells_a_connection_after_a_restart_from_the_one_before(watch: Watch, operator: Operator) -> None:
+    """A restart on the release that ran before: the runner that vanished without closing its connection still counts
+    within the online window, with the time of its old connection; the new connection names its own."""
+    desk = watch.desk
+    device = desk.scene.device.id
+    runner = runner_version.Reported(None, COMMIT)
+
+    def connect() -> str:
+        with watch.hub.pool.connection() as connection:
+            assert presence.connect(connection, UUID(device), "test", watch.now(), 30, runner=runner) is not None
+        return format_time(watch.now())
+
+    def listed() -> dict[str, Any]:
+        found = {item["device_id"]: item for item in json.loads(operator("devices")[1])["devices"]}
+        return dict(found[device])
+
+    line = "The device is connected and runs this release. Connected since {}.\n"
+    before = connect()
+    watch.hub.clock.advance(seconds=10)
+    assert operator("runs", device, COMMIT) == (0, line.format(before))
+    assert (listed()["online"], listed()["connected_at"]) == (True, before)
+    after = connect()
+    assert after > before
+    assert operator("runs", device, COMMIT) == (0, line.format(after))
+    assert listed()["connected_at"] == after
 
 
 def test_devices_and_the_overview_show_the_release_of_each_device(watch: Watch, operator: Operator) -> None:
@@ -282,9 +352,13 @@ def test_devices_and_the_overview_show_the_release_of_each_device(watch: Watch, 
         "kind": overview["kind"],
         "state": "active",
         "online": True,
+        "connected_at": connected_at(watch.desk, device),
         "runner_commit": COMMIT,
         "pause": overview["pause"],
     }
+    never = watch.world.device("platform").id
+    again = {item["device_id"]: item for item in json.loads(operator("devices")[1])["devices"]}
+    assert (again[never]["online"], again[never]["connected_at"]) == (False, None)
     assert overview["runner_commit"] == COMMIT
     other = watch.desk.scene.other_device.id
     assert (listed[other]["runner_commit"], listed[other]["pause"]) == (None, None)
