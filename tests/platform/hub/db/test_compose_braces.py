@@ -84,6 +84,8 @@ OTHER_BRACES = {
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
     "20261223224127_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    # the quantifiers of the owner, the state and the commit of a pull request's review in the mirror (ADR-2032 S3b)
+    "20261223234000_github_mirror_reviews": "'^[A-Z_]{1,32}$'",
     # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
     # (ML-06, first part), keeping the launcher's routes
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
@@ -107,6 +109,12 @@ OTHER_BRACES = {
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
     # the quantifiers of the release request a device is closed for and of its runner's release commit (#2498)
     "20261224111851_device_release_pause": "'^[0-9a-f]{40}$'",
+    # routes named in comments: the write of a topic's list of types (ADR-906 section 2) and the move of a KAS login to
+    # its organization (ADR-418)
+    "20261223132236_topic_type_list_version": "`PUT /v1/orgs/{org}/topics/{topic}/types`",
+    "20261224120548_org_kas": "`POST /v1/orgs/{org}/kas/move`",
+    # the list of a person's open deploy requests named in a comment (ADR-849 section 7, #2212)
+    "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

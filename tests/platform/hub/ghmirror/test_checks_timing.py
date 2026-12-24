@@ -63,7 +63,8 @@ S4_TABLES = ("hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run", "hub.gh
 
 def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     repo = f"((h - 1) %% {REPOS} + 1)"
-    # every head's rows of the owner, and the same IDs and commits of another owner around the middle head (S3b)
+    # every head's rows of the owner, and the same IDs and commits of another owner around the middle head (S3b); the
+    # bounds of the heads are cast, since `generate_series` of two parameters alone is not unique for the server
     near = (OTHER_FIRST, OTHER_LAST)
     for login, (low, high) in ((OWNER, (1, HEADS)), (OTHER, near)):
         owner.execute(
@@ -71,21 +72,21 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
             " conclusion, fact_digest, seq, as_of, written_at, source, owner)"
             f" SELECT n, {repo}, {SHA}, 'check-' || (n %% %s), h, 15368, 'github-actions', 'completed',"
             " CASE WHEN n %% 13 = 0 THEN 'failure' ELSE 'success' END, sha256(n::text::bytea), 1, %s, %s,"
-            " 'delivery', %s FROM generate_series(%s, %s) h,"
+            " 'delivery', %s FROM generate_series(%s::int, %s::int) h,"
             " LATERAL (SELECT h * 100 + k AS n FROM generate_series(1, %s) k) r",
             (RUNS_PER_HEAD, NOW, NOW, login, low, high, RUNS_PER_HEAD),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
             f" source, owner) SELECT h * 10 + k, {repo}, {SHA}, 'context-' || k, 'success', 'hub[bot]', 1, %s, %s,"
-            " 'delivery', %s FROM generate_series(%s, %s) h, generate_series(1, %s) k",
+            " 'delivery', %s FROM generate_series(%s::int, %s::int) h, generate_series(1, %s) k",
             (NOW, NOW, login, low, high, STATUSES_PER_HEAD),
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
             " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner)"
             f" SELECT h, {repo}, {SHA}, 1, '.github/workflows/ci.yml', h, 'completed', 'success', '{{}}',"
-            " sha256(h::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(%s, %s) h",
+            " sha256(h::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(%s::int, %s::int) h",
             (NOW, NOW, login, low, high),
         )
     # every third reason another owner's, so the owner's reads pass over them in the same index entries
