@@ -674,6 +674,30 @@ def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
     assert ("ci", "none", "failure", "delivery", 2) in changes(writer)
 
 
+def test_a_check_that_changes_a_derived_column_moves_changed_at_but_not_the_read_marks(writer: Connection) -> None:
+    """A check write that changes `counted` (the counting base moved since the row was written) moves `changed_at`
+    to its time, while `read_at`, `written_by` and `delivery_seq` stay: the derived columns are not quiet. The check
+    row itself changes no status, so its trigger moves nothing."""
+    listed(writer)
+    opened(writer)
+    run = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), run, "completed", 1100), 2)
+    # a stale rollup (a quiet column) and develop no longer listed: the counting base is now the default branch
+    writer.execute("UPDATE hub.core_pull SET ci = 'none' WHERE number = 12")
+    writer.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE name = 'develop'", (FIXED_NOW,))
+    writer.execute("UPDATE hub.core_repo SET default_branch = 'main'")
+    assert row(writer, columns="counted, changed_at") == {"counted": True, "changed_at": FIXED_NOW}
+    hand(writer, "check_run", gh.check_run(double(), run, "completed", 1200), 3, at=600)
+    assert row(writer, columns="ci, counted, read_at, written_by, delivery_seq, changed_at") == {
+        "ci": "failure",
+        "counted": False,
+        "read_at": FIXED_NOW,
+        "written_by": "delivery",
+        "delivery_seq": 1,
+        "changed_at": FIXED_NOW + timedelta(seconds=600),
+    }
+
+
 def test_a_deleted_branch_a_tag_and_another_branch(writer: Connection) -> None:
     repo = listed(writer)
     opened(writer)

@@ -123,6 +123,10 @@ PULL_COLUMNS = (
     "review2_head_sha",
     "class",
     "merge_ready",
+    "counted",
+    "release",
+    "review1_on_head",
+    "review2_on_head",
 )
 WRITTEN = (
     "title",
@@ -151,8 +155,9 @@ WRITTEN = (
 QUIET = frozenset({"ci", "ci_counts", "class", "merge_ready"})
 """The written columns whose change alone moves no `changed_at` (the trigger function `hub.core_pull_changed()` of
 migration `20261222190503_core_pull_responsible_task`)."""
-MOVES = tuple(name for name in WRITTEN if name in PULL_COLUMNS and name not in QUIET)
-"""The written columns of `_pulls` whose change moves `changed_at` (`store_pull` without `read`)."""
+MOVES = tuple(name for name in WRITTEN if name not in QUIET)
+"""The written columns whose change moves `changed_at` (`store_pull` without `read`), the derived ones included:
+`_pulls` reads every one of them (`PULL_COLUMNS`)."""
 CHANGED = (
     "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
     " AND (changed_at IS NULL OR changed_at < %s)"
