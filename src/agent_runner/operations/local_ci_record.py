@@ -131,8 +131,8 @@ def _timeout_ms(timeout_s: float) -> int | None:
 
 def _jobs(report: Any) -> list[dict[str, Any]] | None:
     """The report's jobs as the registration names them, each with the digest of the definition the run executed
-    (`agent_cli.local_ci_gate.job_digest` of its ID, name, command and time limit, the one canonical form the judging
-    side compares with the trusted policy); None when one is out of the hub's bounds."""
+    (`agent_cli.local_ci_gate.job_digest` of its ID, name, command and exact time limit in seconds, the one canonical
+    form the judging side compares with the trusted policy); None when one is out of the hub's bounds."""
     from agent_cli import local_ci_gate  # noqa: PLC0415 - only a report loads the guard's code
 
     jobs: list[dict[str, Any]] = []

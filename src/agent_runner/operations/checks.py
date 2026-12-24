@@ -326,8 +326,10 @@ _VISUAL_PATH_MAX = 1024
 def _visual_file(item: object) -> bool:
     """One changed baseline: its status a str of `VISUAL_STATUSES` (its type first: a list or an object is no member
     and never raises), the path, the previous path of a rename and the blob SHA."""
-    status = item.get("status") if isinstance(item, dict) else None
-    if not isinstance(item, dict) or not isinstance(status, str) or status not in VISUAL_STATUSES:
+    if not isinstance(item, dict):
+        return False
+    status = item.get("status")
+    if not isinstance(status, str) or status not in VISUAL_STATUSES:
         return False
     keys = {"status", "path", "sha"} | ({"previous"} if status == "renamed" else set())
     return (
