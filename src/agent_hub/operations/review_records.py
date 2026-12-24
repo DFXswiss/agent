@@ -50,6 +50,30 @@ out after the commit when the review columns changed. The reader then parses no 
 (`agent_hub.pulls.store.write_pull`). Off, the record writes no row of `hub.core_review` and no review column, which the
 review comment alone keeps writing.
 
+**The visual review as a record** (docs/platform/pull-request-records.md, "The visual review as a record"). A
+`review.verdict` with the parameter `visual` (the visual review of screenshot baselines of ADR-1525, given by the
+reviewing session) has its runner name `visual_record` (`VisualFacts`, only toward a hub of `limits.api` 13 or later):
+repository, number, head, the reviewed head (`base_sha`), `approved` or `rejected`, its defects, the number of changed
+baselines and their digest; the paths stay sealed. The kind has its own switch `pull_records_visual_review`: the record
+is taken only while it and `pull_records` are on (`visual_taken`), and it decides while `records_decide` and the kind's
+switch are on (`visual_decides`; both `agent_hub.records.kinds`); otherwise the field is ignored as while `pull_records`
+is off. `decide_visual` checks it as a review record, in this order: `not_core`, `visual_facts` (`store.check_visual`:
+the reviewed head is another full SHA, an approval names no defect and a rejection at least one, the limits of
+`agent_hub.records.lists`), `not_kept`, `stale_head`, `not_reviewer`. There is no `review_recorded`: any number of
+visual records stand at a head, and the newest of a reviewed head decides (ADR-1525, a later rejection withdraws an
+earlier approval); the operation's dedupe keeps one per session and head. An accepted one is stored by
+`store.insert_record` (the one insert path of every kind, without a duplicate rule for this kind) and answers
+`{accepted: true}`; while it decides (`visual_decides`) it answers `{accepted: true, decides: true}` (`DECIDES`): the
+record alone counts, and the session posts no visual review comment.
+
+A `github.comment` whose text is a visual review comment (`agent_cli.a38_visual`'s markers) has its runner name
+`visual_comment` (`VisualComment`: repository and number, only toward a hub of `limits.api` 13 or later) beside the
+sealed text; while the visual record decides (`visual_decides`, `decide_comment`), on a listed coordinated core
+repository it is `rejected` with `CODE` and the reason `visual_recorded` (`review_record: {refused}` of the answer), so
+no visual review comment is posted where the record decides. Otherwise, or for any other repository, it is decided as
+without the field and answers none. Every answer of H3f is the field `review_record`, whichever form the registration
+named.
+
 Outside the core repositories (switch `pull_records_all_repositories`, acting only with `pull_records`,
 `agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
 `hub.pull_record_pull` the registrations of `github.create_pull_request`, `github.push` and `github.rebase` wrote, in
@@ -69,13 +93,23 @@ The decision keeps what H3f decided (`outcome`): `accepted` for a stored record,
 nothing). A repetition answers exactly that (`field`), read with the audit row the repetition reads anyway: an earlier
 check that refused with the same code named no reason of H3f and its repetition names none either, and a registration
 accepted while the switch was off stored no record and answers without the field.
+
+**One path for every kind.** Every record a registration names is decided, refused, kept and answered here, whichever
+check decided it: H3f (this module's review and visual review records and the release record of
+`agent_hub.operations.release_records`), H3g (`agent_hub.operations.local_ci_records`) and H3h
+(`agent_hub.operations.notice_records`). A `Decision` names its field (`field`: the key of the registration, of its
+answer and of the detail of its audit row, `ANSWERS`), the outcome an accepted one keeps (`accepted_as`) and whether its
+reason refuses the registration (`refuses`, else every reason but `ACCEPTING` does); `misplaced` checks every field of
+`RECORD_TYPES` against its types, `refusal`, `outcome`, `field` and `record` serve every kind, and a repetition answers
+the one field its audit row keeps (`replayed`). Whether a kind is on is `agent_hub.records.kinds`.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
@@ -85,29 +119,39 @@ from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
-from agent_hub.records import lists, outside, store
+from agent_hub.records import hub_records, kinds, lists, outside, store
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 TYPE = "review.verdict"
+COMMENT_TYPE = "github.comment"
+"""The type of a comment whose registration may name a record of its own kind (H3g, H3f of a release record) or a
+visual review comment the record replaces while it alone counts (`VisualComment`)."""
+VISUAL_KIND = "visual_review"
 FIELD = "review_record"
 CODE = "params_invalid"
 ACCEPTED = "accepted"
 """`outcome` of a registration that stored its record."""
+DECIDES = "decides"
+"""`outcome` of a registration that stored a visual review record while `records_decide` is on: the record alone
+counts, and no visual review comment is posted."""
 REASONS = (
     "not_core",
     "review_facts",
     "findings_limit",
     "harm_missing",
     "finding",
+    "visual_facts",
     "not_kept",
     "stale_head",
     "not_reviewer",
     "review_recorded",
     "open_todos_limit",
+    "visual_recorded",
 )
 """Every reason H3f names (module docstring), in the order they are checked; `open_todos_limit` only once the to-dos of
-`task_todos` are opened from findings."""
+`task_todos` are opened from findings; `visual_facts` only of a visual review record, `visual_recorded` only of a
+visual review comment."""
 ACCEPTING = ("not_core", "not_kept")
 """The reasons that store no record and refuse nothing: the verdict is accepted (module docstring)."""
 REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
@@ -191,17 +235,114 @@ class RecordFacts(Strict):
         )
 
 
+NOTICE_TYPES = frozenset({"github.update_issue", "github.update_pull_request"})
+"""The types whose registration may name a session's notice record (check H3h, `agent_hub.operations.notice_records`),
+which shares this module's decision, refusal, outcome and answer."""
+NOTICE_FIELD = "notice_record"
+LOCAL_CI_FIELD = "local_ci_record"
+"""The field of a local CI record (H3g, `agent_hub.operations.local_ci_records`)."""
+LOCAL_CI_ALONE = "recorded"
+"""`outcome` of a local CI record stored while the record alone counts: the comment is not posted."""
+RELEASE_FIELD = "release_record"
+"""The field of a release record (H3f, `agent_hub.operations.release_records`)."""
+RELEASE_ALONE = "alone"
+"""`outcome` of a release record stored while the record alone counts: the comment is not posted."""
+VISUAL_FIELD = "visual_record"
+VISUAL_COMMENT_FIELD = "visual_comment"
+"""The fields of a visual review record and of a visual review comment (H3f); both are answered and kept under
+`review_record` (`FIELD`), as #2353 defined."""
+RECORD_TYPES: Mapping[str, frozenset[str]] = {
+    FIELD: frozenset({TYPE}),
+    LOCAL_CI_FIELD: frozenset({COMMENT_TYPE}),
+    NOTICE_FIELD: NOTICE_TYPES,
+    RELEASE_FIELD: frozenset({COMMENT_TYPE}),
+    VISUAL_FIELD: frozenset({TYPE}),
+    VISUAL_COMMENT_FIELD: frozenset({COMMENT_TYPE}),
+}
+"""The fields of a registration that name a record, each with the types that take it (`misplaced`); a registration
+names at most one of them."""
+ANSWERS: Mapping[str, Mapping[str, Mapping[str, Any]]] = {
+    FIELD: {ACCEPTED: {"accepted": True}, DECIDES: {"accepted": True, "decides": True}},
+    LOCAL_CI_FIELD: {ACCEPTED: {"accepted": True}, LOCAL_CI_ALONE: {"accepted": True, "post": False}},
+    NOTICE_FIELD: {ACCEPTED: {"accepted": True}},
+    RELEASE_FIELD: {ACCEPTED: {"accepted": True, "post": True}, RELEASE_ALONE: {"accepted": True, "post": False}},
+}
+"""The answer of each field per outcome of a stored record (`field`); every other outcome is a reason, answered
+`{"refused": <reason>}`. The order is the one of the audit details a repetition reads (`replayed`)."""
+
+
+_REPO_NAME = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")]
+_NUMBER = Annotated[int, Field(ge=1, le=2**31 - 1)]
+_SHA = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+MAX_GIVEN_COUNT = 1000
+"""The most defects or baselines a visual review record may name: more than the limits of `agent_hub.records.lists`,
+so the hub refuses a larger count with its reason (`visual_facts`) instead of a malformed registration."""
+
+
+class VisualFacts(Strict):
+    """`visual_record` of a registration of `review.verdict`: the clear facts of a visual review record (module
+    docstring, "The visual review as a record")."""
+
+    repo: _REPO_NAME
+    number: _NUMBER
+    head_sha: _SHA
+    base_sha: _SHA
+    result: Literal["approved", "rejected"]
+    defects: Annotated[int, Field(ge=0, le=MAX_GIVEN_COUNT)]
+    files: Annotated[int, Field(ge=0, le=MAX_GIVEN_COUNT)]
+    digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+    def visual(self) -> store.Visual:
+        return store.Visual(self.base_sha, self.result, self.defects, self.files, self.digest)
+
+
+class VisualComment(Strict):
+    """`visual_comment` of a registration of `github.comment` whose text is a visual review comment (module
+    docstring): the pull request it is posted on."""
+
+    repo: _REPO_NAME
+    number: _NUMBER
+
+
 @dataclass(frozen=True)
 class Decision:
-    """The hub's decision on one review record: the reason of a refusal, or the record an accepted one stores."""
+    """The hub's decision on the one record of a registration (module docstring, "One path for every kind"): the reason
+    of a refusal, or what an accepted one stores - a record of `store` (`record`) or a session's notice record
+    (`notice`) - with the field it decides (`field`), the outcome an accepted one keeps (`accepted_as`) and whether its
+    reason refuses the registration (`refuses`; None: every reason but `ACCEPTING`)."""
 
     reason: str | None = None
     record: store.NewRecord | None = None
+    field: str = FIELD
+    accepted_as: str = ACCEPTED
+    refuses: bool | None = None
+    notice: hub_records.SessionNotice | None = None
+
+
+def misplaced(operation_type: str, local_check: str, named: Mapping[str, object | None]) -> str | None:
+    """The pointer of a field of `RECORD_TYPES` the registration names out of place (`RegistrationRequest.check_form`):
+    with a local check that did not pass, for a type that does not take it, or beside another one; None when every
+    named field fits."""
+    given = [name for name, facts in named.items() if facts is not None]
+    for name in given:
+        if local_check != "passed" or operation_type not in RECORD_TYPES[name]:
+            return f"/{name}"
+    return f"/{given[1]}" if len(given) > 1 else None
 
 
 def taken(switches: Switches) -> bool:
     """The hub decides review records (`pull_records` on)."""
     return switches.enabled(PULL_RECORDS)
+
+
+def visual_taken(switches: Switches) -> bool:
+    """The hub stores visual review records (`pull_records` and `pull_records_visual_review` on, `kinds.stored`)."""
+    return kinds.stored(switches, VISUAL_KIND)
+
+
+def visual_decides(switches: Switches) -> bool:
+    """The visual review record alone counts (`records_decide` and `pull_records_visual_review` on, `kinds.ends`)."""
+    return kinds.ends(switches, VISUAL_KIND)
 
 
 def decide(
@@ -226,6 +367,88 @@ def decide(
             return _decide_outside(connection, facts, org=org, wg=wg, task=task, session=session, now=now)
         return Decision(reason="not_core")
     return _decide(connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now)
+
+
+def decide_visual(
+    connection: Connection,
+    operation_type: str,
+    facts: VisualFacts | None,
+    *,
+    switches: Switches,
+    org: UUID,
+    wg: UUID,
+    task: UUID,
+    session: UUID,
+    now: datetime,
+) -> Decision | None:
+    """The decision of H3f on a visual review record (module docstring, "The visual review as a record"), None for
+    every other type, for a registration without `visual_record` and unless `visual_taken`."""
+    if operation_type != TYPE or facts is None or not visual_taken(switches):
+        return None
+    decides = visual_decides(switches)
+    return _decide_visual(connection, facts, org=org, wg=wg, task=task, session=session, now=now, decides=decides)
+
+
+def decide_comment(
+    connection: Connection, operation_type: str, facts: VisualComment | None, *, switches: Switches, org: UUID
+) -> Decision | None:
+    """The decision of H3f on a visual review comment (module docstring), None for every other type, for a
+    registration without `visual_comment` and while the visual record does not decide (`visual_decides`)."""
+    if operation_type != COMMENT_TYPE or facts is None:
+        return None
+    return _comment(connection, facts, decides=visual_decides(switches), org=org)
+
+
+def _comment(connection: Connection, facts: VisualComment, *, decides: bool, org: UUID) -> Decision | None:
+    """A visual review comment is refused (`visual_recorded`) on a listed coordinated core repository while the visual
+    record decides (`decides`, module docstring); one statement by key (`REPO`), none while it does not."""
+    if not decides:
+        return None
+    if connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone() is None:
+        return None
+    return Decision(reason="visual_recorded")
+
+
+def _decide_visual(
+    connection: Connection,
+    facts: VisualFacts,
+    *,
+    org: UUID,
+    wg: UUID,
+    task: UUID,
+    session: UUID,
+    now: datetime,
+    decides: bool,
+) -> Decision:
+    """H3f of a visual review record (module docstring, "The visual review as a record")."""
+    repo = connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone()
+    if repo is None:
+        return Decision(reason="not_core")
+    new = store.NewRecord(
+        org=org,
+        wg=wg,
+        repo=repo[0],
+        number=facts.number,
+        kind=VISUAL_KIND,
+        head=facts.head_sha,
+        session=session,
+        task=task,
+        at=now,
+        visual=facts.visual(),
+    )
+    try:
+        store.check(new)  # the complete record, its visual facts with it (`store._check`, `check_visual`)
+    except HubError as error:
+        return Decision(reason=str((error.detail or {}).get("reason", "visual_facts")))
+    params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
+    pull = connection.execute(PULL_HELD, params).fetchone()
+    if pull is None:
+        return Decision(reason="not_kept")
+    if pull[0] != facts.head_sha:
+        return Decision(reason="stale_head")
+    if not pull[1]:
+        return Decision(reason="not_reviewer")
+    return Decision(record=new, accepted_as=DECIDES if decides else ACCEPTED)
 
 
 def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
@@ -301,33 +524,42 @@ def _decide_outside(  # noqa: PLR0911 - one check, its answers in their order
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:
-    """The refusal of H3f as `(state, code)`, None when it passes or its reason refuses nothing (`ACCEPTING`)."""
-    if decision is None or decision.reason is None or decision.reason in ACCEPTING:
+    """The refusal of the record's check as `(state, code)`, None when it passes or its reason refuses nothing
+    (`Decision.refuses`, else `ACCEPTING`)."""
+    if decision is None or decision.reason is None:
         return None
-    return "rejected", CODE
+    refuses = decision.reason not in ACCEPTING if decision.refuses is None else decision.refuses
+    return ("rejected", CODE) if refuses else None
 
 
 def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | None:
-    """What H3f decided for the registration's decision `state` (module docstring): its reason when H3f itself refused
-    (`refused`), `ACCEPTED` for an accepted registration that stores its record, the reason of an accepted one that
-    stores none (`ACCEPTING`); None when H3f decided nothing or another check decided."""
+    """What the record's check decided for the registration's decision `state` (module docstring): its reason when it
+    itself refused (`refused`), the decision's `accepted_as` for an accepted registration that stores its record, the
+    reason of an accepted one that stores none (`ACCEPTING`); None when it decided nothing or another check decided."""
     if decision is None:
         return None
     if refused:
         return decision.reason
     if state != "accepted":
         return None
-    return ACCEPTED if decision.record is not None else decision.reason
+    stores = decision.record is not None or decision.notice is not None
+    return decision.accepted_as if stores else decision.reason
 
 
-def field(found: str | None) -> dict[str, Any]:
-    """The answer's field of an `outcome`, of the registration and of its repetition alike: `{"review_record":
-    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None."""
+def field(found: str | None, name: str = FIELD) -> dict[str, Any]:
+    """The answer's field `name` of an `outcome`, of the registration and of its repetition alike: the answer of a
+    stored record (`ANSWERS`, for example `{"review_record": {"accepted": true}}`), `{name: {"refused": <reason>}}`,
+    empty for None."""
     if found is None:
         return {}
-    if found == ACCEPTED:
-        return {FIELD: {"accepted": True}}
-    return {FIELD: {"refused": found}}
+    answer = ANSWERS.get(name, {}).get(found)
+    return {name: dict(answer) if answer is not None else {"refused": found}}
+
+
+def replayed(kept: Mapping[str, str | None]) -> dict[str, Any]:
+    """The answer's field of a repetition: the one field of `ANSWERS` its audit row keeps (`kept`, by field), empty
+    when it keeps none."""
+    return next((field(found, name) for name, found in kept.items() if found is not None), {})
 
 
 def record(
@@ -336,12 +568,20 @@ def record(
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
     record, its findings and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
     the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed;
-    nothing compares it with a review comment."""
-    if decision is None or decision.record is None:
+    nothing compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
+    and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
+    if decision is None:
+        return
+    if decision.notice is not None:
+        decision.notice.store(connection)
+        return
+    if decision.record is None:
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only
     stored = store.insert_record(connection, decision.record)
+    if decision.record.kind != "review":
+        return
     found = stored.record
     if found.outside:
         # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record only: no

@@ -5,20 +5,25 @@ production's (where the list is new and holds nothing yet).
 
 The calls: `GET /v1/tasks/{task}/todos` (first page and a later page), `GET
 /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` (first page and the page after it), a person's `POST
-/v1/tasks/{task}/todos`, `.../{todo}/done` and `.../{todo}/drop` (with the member check and, for done, the pull request
-and head of the hub's facts, `todos.done_pull`), and `POST /v1/device/operations` with `task.todo_list`,
+/v1/tasks/{task}/todos`, `.../{todo}/done`, `.../{todo}/drop` and `.../{todo}/reopen` (#2411; of a done and of a
+dropped to-do) (with the member check and, for done, the pull request and head of the hub's facts, `todos.done_pull`),
+and `POST /v1/device/operations` with `task.todo_list`,
 `task.todo_add`, `task.todo_done`, the refusal of `task.complete` while the task has open to-dos, and the repetitions of
 a `task.todo_done` and a `task.todo_list` (`operations.replayed`). And the hub's booking the open to-dos hold
 (`agent_hub.tasks.completion`): `POST /v1/device/pr-outcomes` with a merged pull request of the measured task, whose
 open to-dos keep it open (`complete_all` -> `_TODOS_OPEN`, `waiting` `todos_open`), and `POST /v1/device/outbox` with
 the end of a turn of a session that reported the task done (`refresh_task` -> `agent_done` -> `_TODOS_OPEN`), each
 round; then the candidates of the job `contexts.pulls_done` (`pulls_ended`, `_ENDED_TODOS`), timed in the test's own
-call, since the job is no request.
+call, since the job is no request. The measured task is linked to its pull request (`_ours`), so with the switch on
+each person's write - add, done, drop and reopen - ends its store's transaction with the queue of the release count
+(`agent_hub.records.contained.TASK`, #2406), a statement of the route held to the bound like every other.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in
 `hub.task_todo_item`), the measured task with `OWN` to-dos of which `OWN_OPEN` are open, and `RECORDS` review records
-on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left).
+on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left). The
+measured task's last `RECORDS` to-dos are done review to-dos, one of each record, so the measured later page of its list
+reads the run of 40 records with its rows (#2413, `review_runs`).
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
 the hub app, every single one held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
 own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures go to
@@ -80,11 +85,12 @@ PULL_LIST = "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos"
 ADD = "POST /v1/tasks/{task}/todos"
 DONE = "POST /v1/tasks/{task}/todos/{todo}/done"
 DROP = "POST /v1/tasks/{task}/todos/{todo}/drop"
+REOPEN = "POST /v1/tasks/{task}/todos/{todo}/reopen"
 REGISTER = "POST /v1/device/operations"
 OUTCOMES = "POST /v1/device/pr-outcomes"
 OUTBOX = "POST /v1/device/outbox"
 ENDED = "job contexts.pulls_done (pulls_ended)"
-OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER, OUTCOMES, OUTBOX})
+OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REOPEN, REGISTER, OUTCOMES, OUTBOX})
 """The owners of the statements held to the bound: the routes of the measured requests."""
 DONE_BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
 """The pull request and head a measured to-do is done by: the measured task's own, at the head the hub keeps."""
@@ -113,8 +119,18 @@ _OWN = (
     " CASE WHEN p <= %(open)s THEN 'open' ELSE 'done' END, %(t0)s,"
     " CASE WHEN p > %(open)s THEN %(repo)s::uuid END, CASE WHEN p > %(open)s THEN %(number)s END,"
     " CASE WHEN p > %(open)s THEN %(head)s END, CASE WHEN p > %(open)s THEN %(owner)s::uuid END"
-    " FROM generate_series(1, %(own)s) p"
+    " FROM generate_series(1, %(own)s - %(records)s) p"
 )
+_OWN_REVIEW = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
+    " number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha, done_session_id)"
+    f" SELECT {V7}, r.org_id, r.wg_id, %(task)s, %(own)s - %(records)s + r.k, 'review', r.id, 1, r.repo_id, r.number,"
+    " r.session_id, r.at, 'done', r.at, r.repo_id, r.number, r.head_sha, r.session_id"
+    " FROM (SELECT id, org_id, wg_id, repo_id, number, session_id, head_sha, at, row_number() OVER (ORDER BY id) AS k"
+    " FROM hub.pull_record WHERE repo_id = %(repo)s) r"
+)
+"""The measured task's last `RECORDS` to-dos: one done review to-do of each review record (#2413), so the measured
+later page reads the run of 40 records with its rows."""
 _RECORDS = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     f" passes, models, blockers, todos, hints) SELECT {V7}, %(org)s, %(wg)s, %(repo)s, %(number)s, 'review',"
@@ -159,6 +175,7 @@ def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
         connection.execute("UPDATE hub.task SET open_todos = %(open)s WHERE id = %(task)s", values)
         connection.execute(_RECORDS, values)
         connection.execute(_REVIEW_TODOS, values)
+        connection.execute(_OWN_REVIEW, values)
     with ops.hub.pool.connection() as connection:
         connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record")
         counted = connection.execute("SELECT count(*) FROM hub.task_todo_item").fetchone()
@@ -224,17 +241,26 @@ def _warm_up(writer: SignedClient, todos: str, pull: str) -> str:
 
 def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, before: str) -> None:
     """One run of a person's calls: both measured pages of the task's list and of the pull request's, an add with its
-    done and an add with its drop."""
-    assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
-    assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
+    done, reopen (of a done to-do) and drop, and an add with its drop, reopen (of a dropped to-do) and done - so the
+    task's count of open to-dos is the same after each run."""
+    first = clock(TASK_LIST, lambda: writer.get(todos))
+    assert (first["open_todos"], first["review_runs"]) == (OWN_OPEN, {})
+    later = clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))
+    # the page's last 40 to-dos came from 40 review records: the run of each, read with the page (#2413)
+    assert len(later["todos"]) == 50
+    assert sorted(later["review_runs"].values()) == [1] * RECORDS
     assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
     assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
     added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
     path = f"{todos}/{added}"
     assert clock(DONE, lambda: writer.post(f"{path}/done", json=DONE_BODY))["todo"]["state"] == "done"
+    assert clock(f"{REOPEN} done", lambda: writer.post(f"{path}/reopen", json={}))["todo"]["state"] == "open"
+    assert clock(DROP, lambda: writer.post(f"{path}/drop", json={}))["todo"]["state"] == "dropped"
     dropped = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
-    drop = f"{todos}/{dropped}/drop"
-    assert clock(DROP, lambda: writer.post(drop, json={}))["todo"]["state"] == "dropped"
+    other = f"{todos}/{dropped}"
+    assert clock(DROP, lambda: writer.post(f"{other}/drop", json={}))["todo"]["state"] == "dropped"
+    assert clock(f"{REOPEN} dropped", lambda: writer.post(f"{other}/reopen", json={}))["todo"]["state"] == "open"
+    assert clock(DONE, lambda: writer.post(f"{other}/done", json=DONE_BODY))["todo"]["state"] == "done"
 
 
 def _session_calls(ops: Ops, clock: Clock, session: str) -> None:

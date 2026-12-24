@@ -1,0 +1,65 @@
+"""U-HUB-records without PostgreSQL (docs/platform/pull-request-records.md, migration `20261223134000_pull_records`):
+the modules of the hub that name the tables and columns of the records, each with the switch it reads them under, so
+that with the switches off nothing but the storage reads or writes them. It reads only the source; the light check
+`platform-pr-check` runs it (`tests/platform/light-consistency.json`)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import agent_hub
+
+NAMES = re.compile(
+    r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
+    r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
+)
+"""A statement on a table of the records, or a column of their counts."""
+
+
+def test_nothing_but_the_storage_names_the_new_tables() -> None:
+    """With the switches off nothing reads or writes the records: no module of the hub but the storage and the parts
+    of the switches names the new tables or columns, so every existing path behaves as before.
+
+    - The parts of `task_todos` name `open_todos` as a field of their answers (`records/operations.py`,
+      `records/routes.py`, `records/todos.py`), and the booking reads the kept count only while the switch is on
+      (`tasks/completion.py`, `bind`; `tests/platform/hub/operations/test_task_todos.py`).
+    - The merge assessment of the executor reads `core_pull.open_blockers` only while the switch `finding_classes` is
+      on (ADR-2294, `mergepolicy/assess.py`, `mergepolicy/engine.py`; `tests/platform/hub/mergepolicy/test_engine.py`);
+      the stored decision takes it through `engine.HEAD_BLOCKERS` and names neither table nor column itself.
+    - The count of the open to-dos a release contains is kept by `records/contained.py`, only while `task_todos` is on
+      (`tests/platform/hub/records/test_contained.py`).
+    - The records of a pull request outside the core are written by `records/outside.py`, only while
+      `pull_records_all_repositories` is on.
+    - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
+      their kind are on (`tests/platform/hub/records/test_hub_records.py`).
+    - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
+      read of the reviews (`pulls/device_reviews.py`) and the reader's columns (`recorded_runs`, `pulls/records.py`),
+      and by the review columns of the decisions (`automerge/review_columns.py`), each only while its switch of the
+      review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`).
+    - The local CI records are read by the registration's duplicate check (`operations/local_ci_records.py`) and the
+      device read (`records/device_local_ci.py`), each only while `pull_records` and `pull_records_local_ci` are on
+      (`tests/platform/hub/operations/test_local_ci_records.py`,
+      `tests/platform/hub/contexts/test_core_local_ci_read.py`)."""
+    root = Path(agent_hub.__file__).parent
+    found = sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if NAMES.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
+    )
+    assert found == [
+        "automerge/review_columns.py",
+        "mergepolicy/assess.py",
+        "mergepolicy/engine.py",
+        "operations/local_ci_records.py",
+        "pulls/store.py",
+        "records/contained.py",
+        "records/device_local_ci.py",
+        "records/hub_records.py",
+        "records/operations.py",
+        "records/outside.py",
+        "records/routes.py",
+        "records/store.py",
+        "records/todos.py",
+        "tasks/completion.py",
+    ]

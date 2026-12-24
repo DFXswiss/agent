@@ -2179,6 +2179,14 @@ What it settled beyond the decision above:
   workgroup is read only).
   A support release gives a rule nothing (invariant 16).
   At most 200 rules of an organization are not archived and 2000 stored.
+  The list `GET /v1/orgs/{org}/rules` names on every page the figures of its scope - the rules switched on, switched
+  off and archived of the organization, or of a topic with the organization's, and `live`, those of the scope not
+  archived, the total of its list of live rules (a reader never adds the two figures up) - and `full`, whether a new
+  rule is refused for those bounds (counted over the whole organization), with `full_reason`, which bound it is
+  (`live`: 200 not archived, archiving one frees a place; `stored`: 2000 in all, which archiving cannot free, also when
+  both are reached), in the same statement as its rows; a page shows them as given and counts nothing of its own
+  (invariant 7).
+  The refusal of a new rule names the same bound with its limit and usage (`detail.quota`), decided by the same rule.
 - **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
   chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
   its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
@@ -4003,7 +4011,7 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the read of the rules with their names to the start at every visit, kept while a re-read runs; the line that says what an action did; the reader without the organization's scope; a refused and a locked name in words
 - Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
   - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
-- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:504`, `:490`), `useOrgView`, `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView`, `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`), `personName` (`web/src/ui/names/names.tsx:16`)
 - Added: `readWorkNames`, `readResolutionNames` (`web/src/core/work/names.ts:132`, `:200`), beside `loadWorkNames` and `loadResolutionNames`, which pull once per sign-in
   - For: the names a rule names read again at every visit and after every write, as the topics' pages read theirs (06-web.md section 12.2a)
 - Reused: `workgroupLabel` (`web/src/ui/screens/tasks/FirstTask.tsx:21`), `readableWorkgroups` (`web/src/core/tasks/overview.ts:32`), `selectTitle` (`web/src/core/tasks/directory.ts:255`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`)

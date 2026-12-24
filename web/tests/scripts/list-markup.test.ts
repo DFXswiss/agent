@@ -81,6 +81,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/composer/OrderTodos.tsx': {
+    count: 1,
+    reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
+  },
   'src/ui/vm-queue/VmQueue.tsx': {
     count: 2,
     reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
