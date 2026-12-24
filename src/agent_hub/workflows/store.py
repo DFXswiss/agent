@@ -866,28 +866,6 @@ def live_statuses(connection: Connection, workflow: UUID | None) -> dict[UUID, t
     }
 
 
-REF_KEY = "topic_workflow_pkey"
-"""The key of `hub.topic_workflow` by `topic_id` alone, which the first stage of a topic's identity keeps for the
-previous release's upsert `ON CONFLICT (topic_id)` (ADR-906 section 1, "A topic's identity"; migration
-`20261223193552_topic_per_org`): a ref has one row of the table until the later stage drops it."""
-
-
-def _ref_held(connection: Connection, org: UUID, topic: UUID) -> bool:
-    """Whether another organization's topic with the same ref holds the ref's one row of `hub.topic_workflow`
-    (`REF_KEY`)."""
-    found = connection.execute(
-        "SELECT 1 FROM hub.topic_workflow WHERE topic_id = %s AND org_id <> %s", (topic, org)
-    ).fetchone()
-    return found is not None
-
-
-def _in_use() -> HubError:
-    """The one refusal of the first stage of a topic's identity (`REF_KEY`): `409 conflict`, `in_use` - it tells the
-    caller that another organization's topic with the same ref holds the ref's row, the one exception to \"the hub does
-    not refuse a ref because another organization uses it\" that ADR-906 section 1 records until the later stage."""
-    return HubError("conflict", detail={"reason": "in_use"})
-
-
 def _take_back(connection: Connection, org: UUID, topic: UUID, workflow: UUID, waiting: Sequence[UUID]) -> list[UUID]:
     """The statuses of the topic's move (`waiting`) that belong to `workflow`, which the topic goes back to: they are
     live for the topic again and leave its move, with a cursor on one of them. `409 conflict` `moving` while a task of
@@ -927,8 +905,6 @@ def put_topic_workflow(
     if before == workflow:
         unchanged()
         return {"topic": _topic_json(topic, workflow)}
-    if _ref_held(connection, org, topic):
-        raise _in_use()
     old_rows = [] if before is None else _statuses(connection, before)
     old = {status: category for status, category, _default, _archived in old_rows}
     new = live_statuses(connection, workflow)
@@ -967,26 +943,22 @@ def put_topic_workflow(
         mapped = None if before_move is None else targets.get(before_move)
         if status in moved_by or mapped is not None:
             stored_map[status] = mapped
-    try:
-        connection.execute(
-            "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, mapping, updated_by, updated_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, topic_id) DO UPDATE"
-            " SET workflow_id = EXCLUDED.workflow_id, mapping = EXCLUDED.mapping, updated_by = EXCLUDED.updated_by,"
-            " updated_at = EXCLUDED.updated_at",
-            (
-                topic,
-                org,
-                workflow,
-                Jsonb({str(source): None if target is None else str(target) for source, target in stored_map.items()}),
-                user,
-                now,
-            ),
-        )
-    except psycopg.errors.UniqueViolation as error:
-        if error.diag.constraint_name != REF_KEY:
-            raise
-        # another organization's first row of the ref committed between the check and the insert
-        raise _in_use() from None
+    # the row of the topic of this organization: another organization's topic with the same ref has its own row
+    # (`(org_id, topic_id)`, ADR-906 section 1, "A topic's identity"), which this neither reads nor refuses on
+    connection.execute(
+        "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, mapping, updated_by, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, topic_id) DO UPDATE"
+        " SET workflow_id = EXCLUDED.workflow_id, mapping = EXCLUDED.mapping, updated_by = EXCLUDED.updated_by,"
+        " updated_at = EXCLUDED.updated_at",
+        (
+            topic,
+            org,
+            workflow,
+            Jsonb({str(source): None if target is None else str(target) for source, target in stored_map.items()}),
+            user,
+            now,
+        ),
+    )
     # the boards of the topic show the statuses of the new workflow from now on (ADR-906 section 3, WM-05)
     boards.workflow_changed(connection, org, topic, workflow, stored_map, user=user, now=now)
     # the job moves the tasks by the stored mapping (`agent_hub.workflows.moves`); the request moves none

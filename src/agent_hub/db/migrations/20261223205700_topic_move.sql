@@ -50,11 +50,8 @@
 -- finishes every move without a manual step.
 --
 -- A move is keyed by the organization and the topic (`20261223193552_topic_per_org`: a topic ref is unique only within
--- its organization), and its foreign key names the topic's row of `hub.topic_workflow` by both, through that table's
--- unique index `topic_workflow_org_topic`. In the first stage of that change a topic ref has a row of
--- `hub.topic_workflow` in one organization only (another organization's change of it is refused `409 in_use`), so
--- until its second stage only the organization that holds the ref's row has moves of it; the keys already hold for
--- the second.
+-- its organization), and its foreign key names the topic's row of `hub.topic_workflow` by both, that table's primary
+-- key: two organizations whose topics have the same ref each have their own row and their own move.
 
 CREATE TABLE hub.topic_move (
   topic_id     uuid        NOT NULL,

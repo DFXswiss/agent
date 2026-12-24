@@ -982,11 +982,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
-        "topic_org_handover": (
-            "3c",
-            "the one row of the job workflows.topic_repair: the transactions it waits for and when it repaired; what it"
-            " repaired is kept by the history of the repaired tables (20261223193552_topic_per_org)",
-        ),
         "task_count_by": (
             "3c",
             "the kept counts per dimension, value and key, raised and lowered only by the job tasks.counts; every "

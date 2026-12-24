@@ -1,6 +1,5 @@
 """Jobs of the workflows area (ADR-027 section 4; ADR-906 section 1, work package WM-02): `workflows.moves` moves the
-tasks a change of configuration left to it; `workflows.topic_repair` repairs, once, what the previous hub code wrote
-across organizations after the repair of migration `20261223193552_topic_per_org` (`agent_hub.workflows.topic_repair`).
+tasks a change of configuration left to it.
 
 A status that goes hands its tasks over (the container rule of ADR-906 section 12, invariant 1). The request that
 archives a status, or gives a topic another workflow, records the move of the tasks concerned in its own transaction
@@ -14,10 +13,6 @@ by design (ADR-906 sections 8 and 9): an administrative repoint, not a status ch
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.workflows import moves, topic_repair
+from agent_hub.workflows import moves
 
-JOBS = (
-    Job("workflows.moves", moves.INTERVAL_SECONDS, moves.run),
-    # the repair after the handover of migration `20261223193552_topic_per_org` (`agent_hub.workflows.topic_repair`)
-    Job("workflows.topic_repair", topic_repair.INTERVAL_SECONDS, topic_repair.run),
-)
+JOBS = (Job("workflows.moves", moves.INTERVAL_SECONDS, moves.run),)

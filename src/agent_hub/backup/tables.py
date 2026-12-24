@@ -907,10 +907,6 @@ EXCLUDED: Mapping[str, str] = {
         "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
         " which the job enters at its first pass: a restored hub's job starts it again"
     ),
-    "topic_org_handover": (
-        "the one row of the job workflows.topic_repair (ADR-906 section 1, migration 20261223193552_topic_per_org),"
-        " which the migration enters: a restored hub's job waits and repairs once again"
-    ),
     "task_count_by": (
         "the kept counts per workgroup, dimension (person, topic, owner, pair, responsible person), value and key,"
         " derived from hub.task and hub.task_attention (ADR-108 section 1b part 2, migration"
