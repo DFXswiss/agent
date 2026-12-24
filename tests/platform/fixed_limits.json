@@ -950,6 +950,7 @@
   },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
+   "SWEEP_LIMIT": "page",
    "limit": "page"
   },
   "src/agent_hub/stream/bus.py": {
