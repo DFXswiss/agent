@@ -12,8 +12,8 @@ online beside a device serving the admin organizations, the hub's measure of eve
   `retry.start` with `later`), marks the rest, and the worker creates those (`model_retry.continue_later`) and places
   every attempt; `PUT /v1/device/credentials/{owner}/{kind}` runs the same function and is not driven here;
 - `POST /v1/device/pr-watch` starts at most `watch.STARTS_PER_REPORT` new main sessions per report for the conflict
-  notices of tasks whose newest main session ended (`contexts.watch._wake`, `_start`), each created waiting and placed by
-  the worker; the notices of the others are kept and answered `waits`.
+  notices of tasks whose newest main session ended (`contexts.watch._wake`, `_start`), each created waiting and placed
+  by the worker; the notices of the others are kept and answered `waits`.
 
 Each route is driven with `REALISTIC` session per request (`TRIES` requests) and with a heavy number (`HEAVY_TRIES`
 requests): `PLACEMENT_HEAVY` waiting sessions of one workgroup, `CREDENTIAL_HEAVY` failed tasks of one owner, and the
@@ -243,12 +243,12 @@ def _report(
 
 def _measured(
     trio: Trio,
+    *,
     judged: list[tuple[list[str], bool]],
     statements: timing.Timings,
     series: dict[int, list[list[Any]]],
     run: Callable[[list[list[Any]]], list[tuple[float, float]]],
     route: str,
-    *,
     on: bool,
     placed: Callable[[int], int] = lambda per_request: per_request,
 ) -> None:
@@ -308,6 +308,7 @@ def waiting_sessions(keys: Keys, trio: Trio) -> tuple[Trio, list[tuple[str, str]
 @SWITCHES
 def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization_to_the_worker_is_measured(
     keys: Keys,
+    *,
     waiting_sessions: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
@@ -353,11 +354,11 @@ def test_a_placement_choice_leaving_waiting_sessions_of_the_private_organization
 
     _measured(
         trio,
-        judged,
-        statements,
-        {REALISTIC: realistic, PLACEMENT_HEAVY: heavy},
-        lambda groups: _series(keys, groups, caplog, before=release, call=put, after=placed),
-        "PUT /v1/tasks/{task}/placement",
+        judged=judged,
+        statements=statements,
+        series={REALISTIC: realistic, PLACEMENT_HEAVY: heavy},
+        run=lambda groups: _series(keys, groups, caplog, before=release, call=put, after=placed),
+        route="PUT /v1/tasks/{task}/placement",
         on=on,
     )
 
@@ -410,14 +411,15 @@ def _model_record(keys: Keys, record: str, version: int) -> dict[str, Any]:
 @SWITCHES
 def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_the_worker_is_measured(
     keys: Keys,
+    *,
     failed_tasks: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
     statements: timing.Timings,
     switches: Switches | None,
 ) -> None:
-    """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates the attempt of at most
-    `model_retry.IN_REQUEST` of the owner's tasks that failed for want of model access, each waiting
+    """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates the attempt of at
+    most `model_retry.IN_REQUEST` of the owner's tasks that failed for want of model access, each waiting
     (`model_retry.after_credential`, `retry.start` with `later`), and marks the rest; right after the answer the worker
     creates the others (`model_retry.continue_later`) and places every attempt, each judged by the one rule while the
     switch is on. Before each request its group's tasks become `failed`: `REALISTIC` in `TRIES` requests and
@@ -472,11 +474,11 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
 
     _measured(
         trio,
-        judged,
-        statements,
-        {REALISTIC: realistic, CREDENTIAL_HEAVY: heavy},
-        lambda groups: _series(keys, groups, caplog, before=failed, call=put, after=continued),
-        "PUT /v1/me/credentials/{kind}",
+        judged=judged,
+        statements=statements,
+        series={REALISTIC: realistic, CREDENTIAL_HEAVY: heavy},
+        run=lambda groups: _series(keys, groups, caplog, before=failed, call=put, after=continued),
+        route="PUT /v1/me/credentials/{kind}",
         on=on,
     )
 
@@ -544,6 +546,7 @@ def _starts(per_request: int) -> int:
 @SWITCHES
 def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_worker_is_measured(
     keys: Keys,
+    *,
     ended_links: tuple[Trio, list[tuple[str, str]]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
@@ -601,11 +604,11 @@ def test_a_conflict_report_leaving_starts_of_the_private_organization_to_the_wor
 
     _measured(
         trio,
-        judged,
-        statements,
-        {REALISTIC: realistic, WATCH_HEAVY: heavy},
-        lambda groups: _series(keys, groups, caplog, before=ticked, call=report, after=started),
-        "POST /v1/device/pr-watch",
+        judged=judged,
+        statements=statements,
+        series={REALISTIC: realistic, WATCH_HEAVY: heavy},
+        run=lambda groups: _series(keys, groups, caplog, before=ticked, call=report, after=started),
+        route="POST /v1/device/pr-watch",
         on=on,
         placed=_starts,
     )
