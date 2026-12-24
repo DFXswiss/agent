@@ -70,6 +70,14 @@ _RECORD_OF_HEAD = (
     " AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
 )
 """The start of the test whether a review record of exactly the head of `p` carries a run (module docstring)."""
+RECORDED = (
+    "(SELECT true FROM hub.pull_record x WHERE x.repo_id = p.repo_id AND x.number = p.number"
+    " AND x.head_sha = p.head_sha AND x.kind = 'review' LIMIT 1) IS NOT NULL"
+)
+"""A review record of exactly the head of `p` exists (docs/platform/pull-request-records.md; at most two rows of the
+unique index `pull_record_review`), a scalar probe of that head: an `EXISTS` beside the other conditions of an `OR`
+became a hashed subplan that read every review record of the hub (ADR-1191). The due facts builds take it only while
+the switch is on (`agent_hub.automerge.hubfacts._RECORDED`, DFXswiss/agent#2501)."""
 _ON_HEAD1 = "(p.review1_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 1 AND v.result = p.review1_result))"
 _ON_HEAD2 = "(p.review2_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 2 AND v.result = p.review2_result))"
 _CARRIED = (
