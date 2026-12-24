@@ -22,7 +22,7 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
-from agent_runner.model import access, gateways, operator, orders, provision
+from agent_runner.model import access, gateways, hosted, operator, ordered, orders, provision
 from agent_runner.model.operator import USABLE, Entry, Pool, Use
 from agent_runner.quota import operator as quota_operator
 from agent_runner.sessions import records
@@ -916,6 +916,111 @@ def test_a_held_shared_entry_is_kept_while_the_desired_state_carries_no_list(
         line = "pool_unknown_kept" if daemon == "fresh" else "shared_list_absent"
         assert f"{line} session_id={SID}" in context.log.getvalue()
         assert (operator.pool_for(context) is None) == (daemon == "fresh")
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("listed", ["absent", "complete"])
+@pytest.mark.parametrize("path", ["bound", "origin", "waiting"])
+def test_an_unknown_holder_on_a_running_daemon_is_kept_while_the_desired_state_carries_no_list(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str, listed: str
+) -> None:
+    """Review 2 of #2371 at aadebc80, finding 1, over the real store and the real `refresh_shared`: a running daemon
+    whose pool read the shared entry `A` keeps that pool, and the holder of a subagent's gateway is no longer known (a
+    change whose delivery was not confirmed). The session is still bound to `A` (`bound`), only its origin on the pool
+    is kept (`origin`), or its order waits without an access (`waiting`). While the desired state carries no list of
+    shared subscriptions (`absent`) the evidence is missing: the gateway keeps what it holds (`KEEP`,
+    `pool_unknown_kept`), as a fresh daemon does, and nothing is withdrawn. A complete list that still names `A`
+    (`complete`) withdraws the unknown holder (`HOLDER_UNKNOWN`). Red before: the running daemon withdrew it on all
+    three paths."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}]
+        given = {**WAITS, "wait": {"until": time_text(time.time() + 3600), "dfx_choice": False}}
+        entry = {"session_id": SID, "access": given} if path == "waiting" else {"session_id": SID}
+        senv = renewing(monkeypatch, context, rows, entry)
+        session = await holding(env, "entry:" + name, depth=1)
+        pool = await operator.refreshed(context)  # a running daemon: its pool read the list and `A`
+        assert pool is not None
+        assert (name in pool.shared, pool.released) == (True, {name: frozenset({ORG})})
+        await operator.bind(context, pool, SID, name)
+        if path == "origin":
+            await operator.unbind(context, SID)
+        await access.keep_held(SimpleNamespace(context=context), SID, None)
+        if listed == "absent":
+            senv.desired = {"subscriptions": {"api": 6}, "sessions": [entry]}
+        found: Any
+        if path == "waiting":
+            found = await gateways._without_access(cast(Any, senv), session, orders.parse(given))
+        else:
+            found = await gateways._subscription_target(cast(Any, senv), session, None)
+        log = context.log.getvalue()
+        assert operator.pool_for(context) is pool
+        if listed == "absent":
+            assert found == gateways.KEEP
+            assert f"pool_unknown_kept session_id={SID}" in log
+            assert "holder_unknown" not in log
+            return
+        assert found == gateways.HOLDER_UNKNOWN
+        assert "pool_unknown_kept" not in log
+
+    run(store_dsn, body)
+
+
+def test_a_token_that_lapses_while_the_refresh_reads_another_record_is_never_handed_out(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2371 at aadebc80, finding 3, through the real records, the real `refresh_shared` and the real
+    store: the shared entry `A` is accepted with a valid token, and the same refresh then reads the record `B`, during
+    which the pool's wall clock passes `A`'s expiry (within `operator.EXPIRY_MARGIN_S`). Neither consumer hands out
+    `A`'s token after that refresh: the renewal of the session bound to `A` keeps what its gateway holds
+    (`bound_target`: `KEEP`, nothing built) and the runner's check of an order for `A` refuses it (`ordered.entry`:
+    `token_expired`). The verified sealed use of `A` stays for the release decision (`Pool.uses`, not ended). Red
+    before: both read the token from `Pool.shared` without asking its expiry again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        now = [time.time()]
+        login = {"kind": "oauth_login", "refresh_token": "refresh-token-never-for-a-guest-0123456789"}
+        sealed = subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]})
+        record = hub.add({**sealed, **login, "expires_at": time_text(now[0] + 3600)}, owner=ALICE)
+        other = hub.add(subscription_body(token=token(8), use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        rows = [{"subscription_id": found, "owner_id": ALICE, "orgs": [ORG]} for found in (record, other)]
+        senv = renewing(monkeypatch, context, rows, {"session_id": SID})
+        session = await holding(env, "entry:" + name, depth=1)
+        pool = operator.ensure(context)
+        assert pool is not None
+        pool.wall = lambda: now[0]
+        await operator.bind(context, pool, SID, name)
+        pool.bindings[TASK] = "sub-" + other  # another live session runs on `B`: the refresh reads it after `A`
+        real, started = operator._shared_entry, now[0]
+
+        async def lapsing(*args: Any) -> bool:
+            found = await real(*args)
+            if args[2] == other:
+                now[0] = started + 3600 - operator.EXPIRY_MARGIN_S / 2  # `A` lapses while `B` is read
+            return found
+
+        monkeypatch.setattr(operator, "_shared_entry", lapsing)
+        assert await gateways.bound_target(cast(Any, senv), cast(Any, session), name) == gateways.KEEP
+        assert (name in pool.shared, pool.current(name), pool.ended(name, ORG)) == (True, None, False)
+        assert pool.uses[name].orgs == frozenset({ORG})
+        assert f"operator_entry_kept session_id={SID} file={name}" in context.log.getvalue()
+
+        async def of_desired(_env: Any, _desired: Any) -> frozenset[str]:
+            return await hosted.of_session(context, session)
+
+        monkeypatch.setattr(hosted, "of_desired", of_desired)
+        now[0] = started  # the next refresh accepts `A` again before `B` is read
+        desired: Any = SimpleNamespace(session_id=SID, parent_session_id=None, depth=1, org_id=ORG, owner_id=ALICE)
+        with pytest.raises(ordered.Refused) as refused:
+            await ordered.entry(senv, desired, orders.Order(3, "subscription", orders.SHARED, record))
+        assert refused.value.reason == orders.TOKEN_EXPIRED
+        assert (name in pool.uses, pool.ended(name, ORG)) == (True, False)
 
     run(store_dsn, body)
 

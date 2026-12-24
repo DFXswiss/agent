@@ -347,10 +347,21 @@ class Pool:
         entry = self.entries().get(name)
         return IGNORED if entry is None or entry.token is None else USABLE
 
+    def lapses(self, name: str) -> bool:
+        """The token of the shared entry `name` cannot be good any more: its `expires_at` passed, with
+        `EXPIRY_MARGIN_S` (HOT-26). Asked when a token is read into the pool (`_stale`, `_expired`) and again when it is
+        handed out (`current`), so a token accepted early in a refresh that expires while the refresh waits for other
+        records is never handed out (Review 2 of #2371 at aadebc80, finding 3)."""
+        expiry = self.expires.get(name)
+        return expiry is not None and self.wall() >= expiry - EXPIRY_MARGIN_S
+
     def current(self, name: str) -> tuple[str, Identity] | None:
-        """The current token of an entry this device reads one from, else None."""
+        """The current token of an entry this device reads one from, else None: also None for a shared entry whose
+        token lapsed since it entered the pool (`lapses`). The one read of a token every consumer takes
+        (`gateways.bound_target`, `ordered.entry`); the verified sealed use of the record stays for the release
+        decision (`uses`, `ended`)."""
         entry = self.entries().get(name)
-        if entry is None or entry.token is None:
+        if entry is None or entry.token is None or self.lapses(name):
             return None
         assert entry.identity is not None  # a token was read from an opened file or record
         return entry.token, entry.identity
@@ -591,6 +602,13 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
     return None if service is None else service.env.desired
 
 
+def list_absent(context: Any) -> bool:
+    """The desired state carries no list of shared subscriptions (absent, not empty; `listed_shared` None): the hub
+    told nothing about which entry is released, so the evidence to withdraw a holder that is not known is missing
+    (`gateways._list_missing`). The same desired state `refresh_shared` reads (`Pool.released` None after it)."""
+    return listed_shared(_desired(context)) is None
+
+
 def ensure(context: Any, *, held: bool = False) -> Pool | None:
     """The pool of the daemon; one without the directory is made once the desired state lists a shared
     subscription (module docstring), or - `held`: a session of this device holds or is bound to a shared entry by
@@ -625,8 +643,7 @@ def _use(owner: str, version: int, value: object) -> Use | None:
 def _stale(pool: Pool, name: str) -> bool:
     """The entry's token cannot be good any more: its expiry passed (with `EXPIRY_MARGIN_S`). A renewal at the hub
     then has a newer record (HOT-26)."""
-    expiry = pool.expires.get(name)
-    return expiry is not None and pool.wall() >= expiry - EXPIRY_MARGIN_S
+    return pool.lapses(name)
 
 
 async def _fetch(context: Any, pool: Pool, record_id: str, *, stale: bool) -> subscriptions.Subscription | None:
@@ -710,10 +727,10 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
 def _expired(pool: Pool, name: str) -> bool:
     """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry), but the record was
     verified, so its sealed use stays (`Pool.lapsed`)."""
-    expiry = pool.expires.get(name)
-    if expiry is None or pool.wall() < expiry - EXPIRY_MARGIN_S:
+    if not pool.lapses(name):
         return False
     pool.lapsed.add(name)
+    expiry = pool.expires[name]
     pool.note(f"expired:{name}", expiry, f"shared_unusable id={name[len(SHARED_PREFIX) :]} reason=expired")
     return True
 

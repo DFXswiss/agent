@@ -163,7 +163,8 @@ authorized: a reprovisioning that cannot deliver now (`KEEP`, `reprovision`: the
 later delivery may guess what it held - the session is paused for its order, a resume provisions under the start
 protocol, or fails `model_access_unavailable`), and the `target` of a session of the organization's pool without an
 order whose holder is not known (`_unknown_bound`, `_waiting`): the guest may still hold an entry an earlier binding
-named, which no check reaches (Review 2 of #2349, finding 3)."""
+named, which no check reaches (Review 2 of #2349, finding 3). Never while the desired state carries no list of shared
+subscriptions (`_list_missing`): the evidence is missing, and the gateway keeps what it holds."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED, HOLDER_UNKNOWN})
 """The targets that take the access away at once without a deleted record."""
 PROGRAM_SQL = "SELECT agent_program FROM runner.session WHERE id = %s"
@@ -279,6 +280,8 @@ async def _subscription_target(
         name = await operator.bound(env.context, session.id)
         if name is not None:
             return await _unknown_bound(env, session, name)
+        if _list_missing(env, session):
+            return KEEP
         # unbound before a delivery that never completed: the guest may still hold the entry its binding named
         _line(env, f"pool_holder_unknown session_id={session.id}")
         return HOLDER_UNKNOWN
@@ -312,12 +315,28 @@ async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> s
     (`HOLDER_UNKNOWN`). The guest may still hold the entry an earlier binding named - a change from it to `name` whose
     delivery was not confirmed before the daemon stopped -, which no row names and no check reaches, so the runner
     cannot establish that what the guest holds is still authorized (Review 2 of #2349, finding 3); nothing is
-    delivered on a guess either (the binding proves no completed change). An order of the hub provisions it anew."""
+    delivered on a guess either (the binding proves no completed change). An order of the hub provisions it anew.
+    While the desired state carries no list of shared subscriptions the evidence for that withdrawal is missing: the
+    gateway keeps what it holds (`KEEP`, `_list_missing`); the rules of the bound token file still apply."""
     found = await bound_target(env, session, name)
     if found is None or found == ENDED:
         return found
+    if _list_missing(env, session):
+        return KEEP
     _line(env, f"bound_holder_unknown session_id={session.id}")
     return HOLDER_UNKNOWN
+
+
+def _list_missing(env: SessionEnv, session: LocalSession) -> bool:
+    """The desired state carries no list of shared subscriptions (absent, not empty; `operator.list_absent`) while the
+    gateway of `session` may hold an entry of the pool whose holder is not known: no end of a release is known and no
+    order names another access, so the holder is neither replaced by the owner's record nor withdrawn - the gateway
+    keeps what it holds, as on a device where no pool can be made (`pool_unknown_kept`, owner rule on #2371; Review 2
+    of #2371 at aadebc80, finding 1). A complete list, also an empty one, still withdraws an unknown holder."""
+    if not operator.list_absent(env.context):
+        return False
+    _line(env, f"pool_unknown_kept session_id={session.id}")
+    return True
 
 
 @dataclass(frozen=True)
@@ -504,7 +523,8 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
     one it holds (`holding`: its confirmed stamp, else the holder its row keeps), never the binding, which an order
     may have replaced before a delivery that did not complete (Review 2 of #2349, finding 3) - gets the test of an
     ended release (`ENDED`); a holder that is not known on a device with a pool is withdrawn (`HOLDER_UNKNOWN`), since
-    the guest may hold an entry no check reaches; else the gateway keeps what it holds (`KEEP`). A restarted daemon
+    the guest may hold an entry no check reaches, unless the desired state carries no list of shared subscriptions
+    (`_list_missing`); else the gateway keeps what it holds (`KEEP`). A restarted daemon
     without a pool makes one when the session holds or may hold an entry of the pool (`_pool_evidence`); where none
     can be made (no list of shared subscriptions, no device identity) the gateway keeps what it holds."""
     if env.context is None:
@@ -514,6 +534,8 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
     if operator.ensure(env.context, held=await _pool_evidence(env, session, held)) is None:
         return KEEP
     if installed == access.UNKNOWN_HOLDER:
+        if _list_missing(env, session):
+            return KEEP
         _line(env, f"bound_holder_unknown session_id={session.id} seq={order.seq}")
         return HOLDER_UNKNOWN
     if installed is not None and await _release_ended(env, session, installed):
@@ -562,12 +584,17 @@ async def taken(
     (`_ordered_entry`), and the usage of its requests, the continuation sentence and its next pause name the access
     by that label and key (`model.served`, `model.fallback`) -, and for a gateway that took an access of another
     kind in place (a subagent, `_other_kind`) the access kind as well. So the next renewal and the observations of
-    its requests speak of the access it runs on now. A session whose gateway holds what it held, and one without an
-    order - it keeps what it holds, renewed by the rules of its kind -, is returned as it is."""
-    if provisions(env.context).stamps.get(session.id) != stamp or before == stamp:
-        return session
+    its requests speak of the access it runs on now. A session without an order - it keeps what it holds, renewed by
+    the rules of its kind -, and one whose gateway held this order's access already and whose row followed this order
+    (its `seq` is kept, `note_order`), is returned as it is. A confirmed stamp that matches the order is no such proof:
+    a renewal without an order may have installed it while the row kept the former kind (a subagent's switch in place
+    whose `taken` never ran), so the row and the order's `seq` are reconciled without a duplicate delivery (Review 2 of
+    #2371 at aadebc80, finding 2)."""
     wanted, order = read
-    if order is None:
+    if provisions(env.context).stamps.get(session.id) != stamp or order is None:
+        return session
+    followed = orders.memory(env.context).held.get(session.id) == order.seq
+    if before == stamp and followed and stamp.access == session.model_access:
         return session
     # with an order only the ordered access is provisioned (`ordered_target`): `stamp` is the target of this order
     assert order.kind == stamp.access

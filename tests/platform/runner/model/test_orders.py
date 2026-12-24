@@ -2310,6 +2310,41 @@ def test_an_order_for_the_stored_kind_after_a_switch_renewed_by_the_held_kind_de
     case(store_dsn, tmp_path, body)
 
 
+@pytest.mark.parametrize("move", ["own>key", "key>own"])
+def test_an_order_for_the_held_kind_after_a_switch_renewed_without_an_order_reconciles_the_row_once(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str
+) -> None:
+    """Review 2 of #2371 at aadebc80, finding 2, the continuation of the matrix over the real store: a subagent's
+    switch in place between its owner's own subscription and API key (`own>key`, and the reverse `key>own`) whose
+    delivery the guest took before `taken` ran is renewed without an order as the kind its gateway holds, while
+    `model_access` still names the former kind. A later order for that held kind at the same version resolves the
+    installed stamp: nothing is delivered again, and the row follows the order once - the access kind, the label and
+    the key (`access.stored_access`) - and the order's `seq` is kept for the observations (`note_order`); the next
+    renewal under the same order changes nothing. Red before: `taken` returned early on the matching stamp, `note_order`
+    skipped the `seq` for the stored kind, and every renewal repeated the same switch."""
+
+    async def body(found: FKit) -> None:
+        parent, child = await switched(found, monkeypatch, move, "after")
+        delivered = await unordered_after_restart(found, parent, child)
+        await renew(found, child)
+        held = SWITCHES[move][3]
+        assert (await found.stored(child)).model_access != held  # `taken` never ran
+        found.set_desired(obeying(listed(2, order(3, held), depth=1, parent_session_id=parent)))
+        for _renewal in range(2):
+            await renew(found, child)
+            put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
+            assert put == [SECRETS[f"owner:{held}"]]  # the renewal without an order only: no duplicate delivery
+            stored = await found.stored(child)
+            assert stored.model_access == held
+            key = None if held == "api_key" else limits.own_key(desired().owner_id)
+            assert await access.stored_access(found.kit.session_env, stored) == (held, key)
+            assert orders.memory(found.context).held[child] == 3
+        assert found.log().count(f"order_in_place session_id={child} seq=3") == 1
+        assert child not in access.provisions(found.context).withdrawn
+
+    case(store_dsn, tmp_path, body)
+
+
 @pytest.mark.parametrize("former", ["entry", "own"])
 def test_an_api_key_taken_in_place_before_the_stored_kind_followed_is_renewed_as_the_api_key_after_a_restart(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str
