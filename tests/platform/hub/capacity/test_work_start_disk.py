@@ -150,8 +150,9 @@ def test_a_start_short_of_disk_moves_to_a_device_with_disk(scene: Moves) -> None
 
 
 MARKS = 12
-"""Open release marks booking the target of a move: each books its task's need (a work VM of 4 GiB), together more
-than the target's free RAM (`ROOM`: 40,000 MiB)."""
+"""Open release marks booking the target of a move: each books the need stored at its request (`release_need_mib`,
+`MARK_MIB`), together more than the target's free RAM (`ROOM`: 40,000 MiB)."""
+MARK_MIB = 4096
 
 
 def test_a_target_booked_by_many_moves_is_weighed_in_one_batch(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,11 +165,14 @@ def test_a_target_booked_by_many_moves_is_weighed_in_one_batch(scene: Moves, mon
     _, session = scene.task(state="working")
     scene.desk.execute(
         "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_closed_at = NULL,"
-        " release_cut = false WHERE id = ANY(%s::uuid[])",
+        " release_cut = false, release_need_mib = %s WHERE id = ANY(%s::uuid[])",
         scene.room.id,
         scene.now() - timedelta(hours=1),
+        MARK_MIB,
         booking,
     )
+    with scene.desk.hub.pool.connection() as connection:  # the scene books the target beyond its free RAM
+        assert room.booked_many(connection, [scene.room.id], scene.now())[scene.room.id] >= MARKS * MARK_MIB
     scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
     scene.desk.online(scene.room, ROOMY, load=(55, 30))
     batches: list[list[str]] = []
