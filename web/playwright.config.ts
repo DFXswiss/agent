@@ -122,6 +122,7 @@ const SUITE: Project[] = [
     testMatch: VOLUME_SPECS,
     // live load and scaling run on the desktop only (`PHONE_EXEMPT` of e2e/volume/completeness.ts, ADR-086 §4)
     testIgnore: '**/volume/live.spec.ts',
+    grepInvert: / scale:/,
     workers: 1,
     timeout: 600_000,
     expect: { timeout: 120_000 },
