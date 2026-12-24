@@ -125,6 +125,19 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
 5. The limits and the budget sums stay as decision 6 names them.
+6. The cause of the red hook is repaired where it lies, in the setup of the UI tests, and no hook or test limit changes.
+   `web/src/ui/router.tsx` imports every `routes.tsx`, and each registers its lazy screens, 125 in all.
+   `web/tests/ui/setup.ts` loaded every registered screen before the tests of every UI test file, so a file that imports the router loaded the whole client in its own worker before its first test, also when it renders no route.
+   Measured on one idle core (test run `tr-4e827057fbb1`): that hook took 2479 ms in the first of the two files of the light check and 336 to 603 ms once the transforms were cached.
+   Beside the platform tests and the launcher check on the runner it ran over its 10 s.
+   A test file that renders no lazy screen now says so with `withoutLazyScreens()` of `web/tests/ui/lazy-screens.ts`, and the setup loads none for it.
+   Both UI test files of the light check (`tests/ui/open-pulls.test.tsx`, `tests/ui/release-keys.test.tsx`) do; every other file keeps the default.
+   No check is lost: a lazy screen such a file renders after all shows the frame `screen.loading`, so a test that expects the screen fails.
+7. The platform consistency tests of the push run are sped up where a measurement names the work, with every assertion kept.
+   Measured on one idle core (the same test run): the whole list is 180 s of processor time, and `test_hygiene.py::test_new_paths_are_clean` is 30.11 s of it, the longest test by a factor of five.
+   That scan now runs a pattern only on a text that holds a literal part of it, computes one name digest per candidate of a text instead of two per token, and remembers up to 400 000 candidates it showed to be no name.
+   It takes 15.8 s instead of 27.9 s, and its findings equal those of the scan without these steps on each of the 27 419 scanned files; `reference_findings` keeps that scan in the test, which compares the two.
+   `test_prerequisites.py` parses the hub and the runner once for its three tests instead of three times (3 to 4 s each).
 
 ### Consequences
 
@@ -133,6 +146,11 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - A feature run that changes nothing the launcher check reads spends a fetch and a comparison on it instead of the check.
 - A feature run that does change it runs the web part, the launcher check and the release build part one after the other beside the platform tests; whether that fits the 7 minutes of the job on GitHub's runner is not measured.
 - The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
+- The push run on `develop` (run 51547106779, head `f73f4c87`) was cancelled at its 5 minutes with the platform tests at 87 %, after the launcher step.
+  Counted from that: the tests had 183 to 202 s for 87 %, which is 210 to 232 s for all of them in proportion, and 240 to 262 s for the job without the launcher step.
+  That fits the 300 s of `develop` and `main` with 38 to 60 s to spare, and it does not fit the 240 s of `staging` on a runner that slow.
+  The speed-up of decision 7 saves about 12 s in the hygiene scan and two parses of `test_prerequisites.py` of the 180 s of processor time of the list on one core; what it saves on GitHub's runner with four workers is not measured.
+  So the limit of `staging` is not shown to hold on a slow runner, and no limit is changed for it.
 - `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires its part.
   The first derives the compared paths from the check script, the Makefile and the launcher's Go files and runs the part in a real clone for every case: a change of each path, no such change, a fetch or a comparison that fails, the merge queue, and a dispatch on `develop`, `staging` and `main`.
   `tests/platform/test_develop_merge_gate.py` pins that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` pins the step of `e2e static`, and `tests/platform/test_ci_budget.py` pins the unchanged sums.
@@ -185,3 +203,38 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 - The same for a dispatch on `develop` and `main`: the parts left out would be required at no head of these branches, so the condition does not hold.
 - A higher `extended` limit: the owner kept the limits.
+
+## Amendment of 2026-12-24: the platform consistency tests of the push run do less work
+
+### Context
+
+- After the launcher check left the push run, the job `check` took 225 s on `develop` (run 51555578349, limit 300 s) and 231 s on `staging` (run 51555144266, limit 240 s), of which the tests took 178 and 176 s.
+- A push run has no step it does not need: it sets up no Node, runs no `npm ci` and copies no tree; what it runs beside the tests is the checkout, the JSON and Markdown checks, the Python setup with its package cache and the install.
+- The tests run in four processes on the four processors of the runner (`-n 4 --dist=loadfile`), the longest files first.
+  A test takes about 2.7 times as long there as alone on one idle processor (76.23 s against 30.95 s for the hygiene scan), so the run is bound by the work, not by its distribution.
+- Measured on one idle processor (test runs `tr-308d2ca8a1f7` and `tr-8e6e9ccf8f42`): the list takes 233 s, 192 s of it in the tests and their fixtures and the rest in collecting and reporting 18 821 tests, 13 190 of them in `guest/test_schema.py`.
+
+### Decision
+
+1. The work of the longest tests is reduced where a measurement names it, with every assertion kept and no test removed, skipped or split.
+2. The hygiene scan and `test_prerequisites.py` are decisions 6 and 7 of the first amendment above.
+3. `test_agent_person_parity.py` parses and walks a module once for its two rules instead of twice.
+4. `test_guide_source.py` walks the tree once for its two scans instead of twice and splits only a text that holds the name of a former copy into lines; a test shows that every pattern of a former path ends with that name.
+5. `hub/outbox/test_cut_transition_schema.py` no longer discovers the handler chains before and after each of its 690 tests: they compare a body model with a contract schema and read no chain.
+6. `test_fixed_limits.py` and `migrations/test_positions.py` stay as they are: four fifths of their time is parsing the modules of the hub, the runner and the guest once, and no shortcut around a parse is exact.
+7. The table `tests/platform/shard_seconds` gets the measured proportions of the files of the light list, so the four processes start the files that are longest now first.
+   The table held `launcher/test_script_scenarios.py`, now the longest file of the list, at 1 s, so it started among the last.
+   The sum of the seconds of these files in the table stays about what it was (295 s before, 300 s now), so the plan of the heavy suites keeps its weights.
+8. No limit, no job, no trigger, no worker count and no budget sum changes, and the workflow file is unchanged.
+
+### Consequences
+
+- The push run does less work in its tests; by how much on GitHub's runner is read from the first push runs after the merge.
+- The goal of 180 s for the job is not reached by these steps alone.
+- What is left is spread over many tests: on one idle processor no single test but the hygiene scan takes more than 7 s.
+
+### Alternatives
+
+- Fewer, larger tests in `guest/test_schema.py`, whose 13 190 tests cost more in collecting and reporting than in checking: not done, because it changes the number of tests, which the owner's order excludes.
+- Another worker count or distribution mode: not done, because its effect cannot be measured outside GitHub's runner.
+- A package cache of the whole environment instead of the install: not done without the step times of a push run, which are not measured.

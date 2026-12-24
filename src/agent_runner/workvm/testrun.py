@@ -82,6 +82,16 @@ host's mirror), the VM is deleted at once, and the result names `lifetime` (`lim
 `cleanup` `deleted` or `pending`); a deletion that did not go through is logged `runner.alert run_vm_cleanup_pending`
 and repeated by the sweep. Without the field nothing of this applies.
 
+**Result files** (ADR-2488, `resultfiles`): a run names files and folders of `/workspace` (`files`) and earlier runs of
+its task (`files_from`), while the hub names the limits (`Deps.run_files`; none: `params_invalid`, unreadable:
+`workvm_unavailable`, both before any VM is used). The files of the earlier runs are put into the exported workspace
+(`_with_earlier`), so they are part of the duplicate key and reach a VM on every device alike. After the command - also
+a red one, one the time limit or the lifetime ended - `conclude` takes the named files out of the VM before it goes
+(`_gather`, within the lifetime's finalization, after the tail) and writes the run's archive; a cancelled run gives
+none. The device of the session keeps the archive (`_hand_over`) before the run ends, and the result names `files`
+(sizes, SHA-256, what is missing, why nothing was kept, until when) and `files_from` (which earlier runs were there). A
+run whose VM's helper cannot pack files ends `error` (`start_failed`) unstarted, the sentence as its tail.
+
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
 (`jobmemory.remember`); a run whose VM gives no timeline ends as before.
@@ -104,12 +114,19 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio, sealfile, vm_size
+from agent_runner.errors import RunnerError
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import RUN_LIFETIME, current_guest, without_lifetime
+from agent_runner.subagents.guest_features import (
+    RUN_FILES,
+    RUN_LIFETIME,
+    current_guest,
+    without_files,
+    without_lifetime,
+)
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, resultfiles, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
@@ -136,8 +153,9 @@ MIRROR_BYTES = 1024 * 1024
 """Output bytes one poll brings to the host mirror at most."""
 SPOOL_KEEP = 256 * 1024 * 1024
 FINAL_STATES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
-RESULT_OUTPUT = frozenset({"tail"})
-"""The key of a run's result that carries its output (the last lines it printed): never stored in `runner.test_run`
+RESULT_OUTPUT = frozenset({"tail", "files", "files_from"})
+"""The keys of a run's result that carry its output (the last lines it printed, the names and hashes of its result
+files): never stored in `runner.test_run`
 (`TestRuns._end`); `summary` holds counts only and `log` the size of the output and where it is kept."""
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
@@ -347,6 +365,9 @@ class TestRuns:
     """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`);
     None: not asked (the placed path wherever `placed` builds a side)."""
 
+    files: resultfiles.Kept | None = None
+    """The result files this device keeps (ADR-2488); None: no run takes any."""
+
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
@@ -364,6 +385,7 @@ class TestRuns:
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
+        ask, policy = self._asked(params)
         source = self._source(ctx)
         if source is not None:
             # a placed run: the credit and a size some class offers; the target's class decides at the hub, never
@@ -376,6 +398,7 @@ class TestRuns:
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             await self.export(ctx.env, session, exported)
+            given = await self._with_earlier(session, params.get("files_from"), exported)
             manifest = (await bulkio.run(sync.read_export, exported)).manifest
             # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
             digest = hashlib.sha256(
@@ -393,6 +416,7 @@ class TestRuns:
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
                 json.dumps(params.get("vault", []), sort_keys=True),
+                *(() if ask is None and not given else (json.dumps([ask and ask.wire(), given], sort_keys=True),)),
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
@@ -409,7 +433,8 @@ class TestRuns:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
             return await asyncio.shield(joined.result)
         try:
-            result = await self._run(ctx, active, exported, digest, choice, source=source)
+            files = Files(ask, policy, exported.parent, given)
+            result = await self._run(ctx, active, exported, digest, choice, source=source, files=files)
         except BaseException as error:
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -418,6 +443,55 @@ class TestRuns:
             self.active.pop(active.run_id, None)
         active.result.set_result(result)
         return result
+
+    def _asked(self, params: Mapping[str, Any]) -> tuple[resultfiles.Ask | None, resultfiles.Policy | None]:
+        """The result files the run names with the hub's limits (ADR-2488), checked before any VM is used;
+        `(None, None)` for a run that names neither `files` nor `files_from`."""
+        if not params.get("files") and not params.get("files_from"):
+            return None, None
+        try:
+            policy = None if self.files is None else self.files.policy()
+        except resultfiles.PolicyMissing as missing:  # never limits of the device's own (rule E-76)
+            self.store.log(
+                f"runner.testrun decision_missing field={resultfiles.FIELD} cause={json.dumps(str(missing))}"
+            )
+            message = resultfiles.MISSING
+            raise OperationFailed("workvm_unavailable", message=message, cause="decision_missing") from None
+        if policy is None:
+            raise OperationFailed("params_invalid", message=resultfiles.NOT_OFFERED)
+        try:
+            paths = resultfiles.clean(params.get("files") or [])
+        except ValueError as wrong:
+            message = f"files: {json.dumps(str(wrong))} is no path inside /workspace (relative, without .. and .git)."
+            raise OperationFailed("params_invalid", message=message) from None
+        return (resultfiles.Ask(paths, policy.max_files, policy.max_bytes) if paths else None), policy
+
+    async def _with_earlier(
+        self, session: LocalSession, runs: Sequence[str] | None, exported: Path
+    ) -> list[dict[str, Any]] | None:
+        """Put the files of the earlier `runs` of the session's task into the exported workspace
+        (`resultfiles.merge`); the result's `files_from`, None for a run that names none."""
+        if not runs:
+            return None
+        assert self.files is not None  # `_asked`
+        found = [
+            (run_id, await self.files.take(session.task_id, run_id, exported.with_name(f"{run_id}.tar")))
+            for run_id in runs
+        ]
+        merged = exported.with_name("merged.tar")
+        try:
+            given = await bulkio.run(resultfiles.merge, exported, found, merged)
+        except RunnerError as error:
+            if error.code != sync.TOO_LARGE:
+                raise
+            size = sync.MAX_BYTES // 1024**2
+            message = f"The workspace with the files of files_from is larger than {size} MiB; nothing ran."
+            raise OperationFailed("limit_exceeded", message=message) from None
+        await bulkio.run(os.replace, merged, exported)
+        for _run_id, archive in found:
+            if archive is not None:
+                await bulkio.run(os.unlink, archive)
+        return given
 
     def _source(self, ctx: OperationContext) -> Any:
         """The session's side of a placed run, None for the built path: where this runner does not take part (`placed`
@@ -473,7 +547,15 @@ class TestRuns:
         return choice
 
     async def _run(
-        self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice, *, source: Any
+        self,
+        ctx: OperationContext,
+        active: Active,
+        exported: Path,
+        digest: str,
+        choice: Choice,
+        *,
+        source: Any,
+        files: Files,
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         cpus = choice.cpus
@@ -482,7 +564,7 @@ class TestRuns:
             await self._vault_precheck(ctx, vault)
         if source is not None:  # rule E-92, ADR-1776: the hub places the run's VM by itself, also on this device
             # the VM's lifetime (ADR-1849) is the target's, which holds the VM (`agent_runner.runplace.target`)
-            return await self._run_placed(ctx, active, digest, choice, source=source, exported=exported)
+            return await self._run_placed(ctx, active, digest, choice, source=source, exported=exported, files=files)
         try:  # read once per run: a later switch never moves its deadline (ADR-1849)
             policy = self.workvms.run_lifetime()
         except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
@@ -508,6 +590,7 @@ class TestRuns:
             started_at=self.store.now(),
             ready_ms=ready_ms,
             resources=choice.body(),
+            files=files,
         )
         outcome = Outcome(spool=Spool(exported.parent / "output", self.spool_keep))
 
@@ -542,18 +625,32 @@ class TestRuns:
 
     async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
         """The result as the session's guest knows it: a guest before `RUN_LIFETIME` gets no `lifetime` and the reason
-        null for `lifetime` (its contracts know neither, ADR-1849); the row and the event keep both. The same older form
+        null for `lifetime` (its contracts know neither, ADR-1849), one before `RUN_FILES` no `files` and `files_from`
+        (ADR-2488); the row and the event keep the lifetime. The same older form
         (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader. A
         placed run's result comes from its target, whose lifetime it names (`_run_placed`)."""
-        if "lifetime" not in result and result.get("reason") != lifetime.REASON:
-            return result
+        known: dict[str, Any] = result
+        if ("files" in result or "files_from" in result) and not await current_guest(
+            self.workvms.deps.db, session.vm_id, RUN_FILES
+        ):
+            known = without_files({"result": result})["result"]
+        if "lifetime" not in known and known.get("reason") != lifetime.REASON:
+            return known
         if await current_guest(self.workvms.deps.db, session.vm_id, RUN_LIFETIME):
-            return result
-        older: dict[str, Any] = without_lifetime({"result": result})["result"]
+            return known
+        older: dict[str, Any] = without_lifetime({"result": known})["result"]
         return older
 
     async def _run_placed(
-        self, ctx: OperationContext, active: Active, digest: str, choice: Choice, *, source: Any, exported: Path
+        self,
+        ctx: OperationContext,
+        active: Active,
+        digest: str,
+        choice: Choice,
+        *,
+        source: Any,
+        exported: Path,
+        files: Files,
     ) -> dict[str, Any]:
         """A run whose VM the hub places (`agent_runner.runplace.source`): the row and the events stay on the session's
         device as for a run on it, the VM and the job are the target's; the result is the target's, sealed to this
@@ -573,6 +670,7 @@ class TestRuns:
             started_at=self.store.now(),
             ready_ms=0,
             resources=choice.body(),
+            files=files,
         )
         await self._insert(run, None, digest)
         await self._event(run, "running")
@@ -589,6 +687,8 @@ class TestRuns:
             vault=list(params.get("vault") or []),
             org_id=session.org_id,
             declared=_declared(choice),
+            files=None if files.ask is None else files.ask.wire(),
+            files_to=files.archive,
         )
         recorded: list[str] = []
 
@@ -605,6 +705,7 @@ class TestRuns:
             """The target's result, recorded durably on this device before the target may drop its copy (`T`)."""
             run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
             run.result["reason"] = _result_reason(run.result.get("reason"))
+            await self._hand_over(run)  # before `T`: the target drops its copy of the files as well
             await self._end(run, str(run.result["state"]))
             recorded.append(str(run.result["state"]))
 
@@ -665,6 +766,17 @@ class TestRuns:
             outcome.note = str(refused.message)
             return None
 
+    async def _packs_files(self, shell: jobs.Shell, run: Run, outcome: Outcome) -> bool:
+        """Whether the helper of the run's VM can pack result files (ADR-2488); else the run ends unstarted, before the
+        command spends its time for files nobody could take."""
+        found = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        if found is not None and found >= jobs.COLLECT_HELPER:
+            return True
+        self.store.log(f"runner.testrun files_old_helper run_id={run.run_id}")
+        outcome.end("error", reason="start_failed")
+        outcome.note = resultfiles.OLD_HELPER
+        return False
+
     async def _execute_job(
         self,
         vm: WorkVm,
@@ -683,6 +795,8 @@ class TestRuns:
             outcome.end("error", reason="transfer_failed")
             return
         shell = self.workvms.deps.shell_for(vm)
+        if run.files.ask is not None and not await self._packs_files(shell, run, outcome):
+            return
         placed: list[vault_vm.Placed] = []
         if vault is not None and vault.entries:  # opened now, in the VM's turn (ADR-904 stage S1c)
             opened = await self._open_vault(shell, session, run, outcome, vault)
@@ -893,12 +1007,73 @@ class TestRuns:
     ) -> None:
         """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
         run.result = await self.conclude(vm, run, outcome, life)
+        await self._hand_over(run)
         state = str(run.result["state"])
         await self._end(run, state)
         self.store.log(
             f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
             f" output_bytes={outcome.output_bytes}"
         )
+
+    async def _hand_over(self, run: Run) -> None:
+        """Keep the run's archive on this device and name its files and the earlier runs' in the result (ADR-2488)."""
+        files = run.files
+        if files.given is not None:
+            run.result["files_from"] = files.given
+        if files.ask is None:
+            return
+        assert self.files is not None  # `_asked`
+        assert files.policy is not None
+        run.result["files"] = await self.files.keep(
+            files.archive,
+            files.ask,
+            files.policy,
+            task_id=run.identity.task_id,
+            run_id=run.run_id,
+            state=str(run.result["state"]),
+            exit_code=run.result.get("exit_code"),
+        )
+
+    async def _gather(self, vm: WorkVm, run: Run, outcome: Outcome, until: float | None) -> str | None:
+        """Take the named files out of the VM before it goes (`resultfiles.collect`), with a lifetime at most `until`;
+        None, or why there are none. A failure never keeps the VM or changes the run's outcome."""
+        assert run.files.ask is not None
+        # without a lifetime a VM that did not answer is not waited for (HOT-45); with one the window bounds the wait
+        silent = outcome.unanswered and until is None
+        if outcome.job_id is None or outcome.state == "cancelled" or outcome.silent or silent:
+            return resultfiles.NOT_COLLECTED
+        work = resultfiles.collect(self.workvms.deps.shell_for(vm), run.files.ask, run.files.packed)
+        try:
+            if until is None:
+                return await work
+            done, reason = await lifetime.bounded(work, until, self.clock, self.tick)
+        except Exception as error:
+            self.store.log(f"runner.testrun files_failed run_id={run.run_id} error={type(error).__name__}")
+            return resultfiles.NOT_COLLECTED
+        return reason if done else resultfiles.NOT_COLLECTED
+
+    async def _archive(self, run: Run, outcome: Outcome, reason: str | None) -> None:
+        """Write the run's archive (`resultfiles.build`); one that cannot be written is absent, and `_hand_over` - or
+        the session's device of a placed run - says so."""
+        assert run.files.ask is not None
+        try:
+            await bulkio.run(
+                resultfiles.build,
+                run.files.archive,
+                run.files.ask,
+                state=str(outcome.state),
+                exit_code=outcome.exit_code,
+                packed=run.files.packed,
+                reason=reason,
+            )
+        except Exception as error:
+            self.store.log(f"runner.testrun files_failed run_id={run.run_id} error={type(error).__name__}")
+            with contextlib.suppress(OSError):
+                os.unlink(run.files.archive)
+
+    async def files_pass(self) -> int:
+        """Remove the result files whose time passed (`resultfiles.Kept.sweep`; the daemon task `workvm`)."""
+        return 0 if self.files is None else await self.files.sweep()
 
     async def conclude(
         self, vm: WorkVm, run: Run, outcome: Outcome, life: lifetime.Lifetime | None = None
@@ -914,6 +1089,8 @@ class TestRuns:
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
         ended = self.store.now()  # the job's end, before the tail is read
+        until: float | None = None
+        none_taken: str | None = None
         try:
             if outcome.job_id is not None and life is None:
                 tail, log = await self._collect(vm, run, outcome, ended)
@@ -925,8 +1102,12 @@ class TestRuns:
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else self._mirrored(outcome)
+            if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
+                none_taken = await self._gather(vm, run, outcome, until)
         finally:
             deleted = await self.workvms.delete(vm, reason=reason or "run_ended")
+        if run.files.ask is not None:
+            await self._archive(run, outcome, none_taken)
         # with a lifetime only (ADR-1849): the deletion confirmed from the VM's row, never reported as done before it is
         confirmed = life is None or deleted or await self.workvms.gone(vm.id)
         if not confirmed:  # the sweep repeats it
@@ -1181,6 +1362,27 @@ class TestRuns:
             self.store.log(f"runner.testrun event_failed run_id={run.run_id} error={type(error).__name__}")
 
 
+@dataclass(frozen=True)
+class Files:
+    """The result files of a run (ADR-2488): what it hands over and under which limits, where its archive is written
+    (`scratch`, the run's sealed scratch directory) and what it got of earlier runs (the result's `files_from`)."""
+
+    ask: resultfiles.Ask | None = None
+    policy: resultfiles.Policy | None = None
+    scratch: Path = Path()
+    given: list[dict[str, Any]] | None = None
+
+    @property
+    def packed(self) -> Path:
+        """The VM's pack, untrusted."""
+        return self.scratch / "files.pack"
+
+    @property
+    def archive(self) -> Path:
+        """The run's checked archive (`resultfiles.build`)."""
+        return self.scratch / "files.tar"
+
+
 @dataclass
 class Run:
     run_id: str
@@ -1198,6 +1400,7 @@ class Run:
     result: dict[str, Any] = field(default_factory=dict)
     resources: dict[str, Any] | None = None
     """The declared need, the cores and the reason (`resources.Choice.body`, ADR-390)."""
+    files: Files = field(default_factory=Files)
 
 
 @dataclass(frozen=True)

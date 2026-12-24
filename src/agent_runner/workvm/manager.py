@@ -203,6 +203,7 @@ from agent_runner.workvm import (
     lifetime,
     records,
     resources,
+    resultfiles,
     sshagent,
     sync,
     work_cap,
@@ -845,6 +846,10 @@ class Deps:
     run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
     """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
     and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
+    run_files: Callable[[], resultfiles.Policy | None] = field(default_factory=lambda: _no_run_files)
+    """The hub's limits of the result files of a test run (`resultfiles.of` of the desired state, ADR-2488); None: the
+    hub names none and a run that names files is refused; `resultfiles.PolicyMissing` for a value in another
+    form."""
     monotonic: Callable[[], float] = time.monotonic
     """The host's monotonic clock of the allocation of a VM (`allocated_at`, ADR-1849)."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
@@ -881,6 +886,10 @@ def _no_test_rule() -> tests_rule.Rule | None:
 
 
 def _no_run_lifetime() -> lifetime.Policy | None:
+    return None
+
+
+def _no_run_files() -> resultfiles.Policy | None:
     return None
 
 

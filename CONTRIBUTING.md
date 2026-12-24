@@ -665,6 +665,15 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 - Suite: `platform-web-e2e`
   - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
+- Suite: `platform-hub-volume`
+  - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
+  - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
+
+[`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites.
+It says which rows of `docs/platform/test-results.csv` belong to which suite, how the tests are found in the source, and which tests no suite can run, each with its reason.
+`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
+`python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
+It starts no test, and no workflow requires it yet.
 
 ### Default CI budget
 

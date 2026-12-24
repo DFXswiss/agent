@@ -184,6 +184,50 @@
           ],
           "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
         },
+        "test_run_files": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "max_files": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000,
+                  "description": "the most files one run hands over"
+                },
+                "max_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 536870912,
+                  "description": "their most bytes"
+                },
+                "task_bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1099511627776,
+                  "description": "the most bytes the runs of one task keep on a device"
+                },
+                "keep_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2592000,
+                  "description": "how long the files of a run are kept from its end"
+                }
+              },
+              "required": [
+                "max_files",
+                "max_bytes",
+                "task_bytes",
+                "keep_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-2488 (the switch test_run_files): the limits of the result files a test.run hands over (files) and how long the device of its session keeps them for a later run of the task (files_from); null while the switch is off and absent from an older hub, and then a run that names either is refused (params_invalid); a value the runner cannot read refuses such a run visibly (decision_missing test_run_files), never limits of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"

@@ -9,16 +9,23 @@ another window than the daemon's own (`B` seen last) and the newest word in its 
 the newest at each hold is not recorded. Red on the old state: the answer carried the floors of the newest word's
 window, whatever window the daemon goes by. The daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the
 runner runs, so the hub's rule and the daemon's cannot drift apart unseen.
+
+The two windows overlap and count the same calls (observed, not documented by GitHub); the one that binds is the one
+with the most used. GitHub's answers name either window in turn, so the daemon's word is noted by the client itself
+(`heard`): a word of another live window replaces the daemon's only when it shows more used. Red on the state before
+that rule: every answer replaced the word, so the daemon's report named whichever window answered last.
 """
 
 from __future__ import annotations
 
 import math
 
+import httpx
 import pytest
 
 from agent_hub.github_budgets import view
 from agent_runner.github import budgets, quota
+from agent_runner.github.client import GitHubClient, RateGate
 
 DFX = 7850
 IDENTITY, RESOURCE = "installation:189561978", "core"
@@ -60,10 +67,28 @@ def daemon(own: view.Word, found: view.View) -> quota.Budget:
     return keep(quota.Budget(limit=own.limit, remaining=own.remaining, reset=own.reset, seen=own.seen), found)
 
 
+async def _never(_seconds: float) -> None:
+    raise AssertionError("noting an answer never waits")
+
+
 def heard(budget: quota.Budget, remaining: int, reset: float, at: float) -> view.Word:
-    """GitHub's next answer to the daemon of device `a`, noted on its budget as the client notes it
-    (`agent_runner.github.client.GitHubClient._note_limit`); the word its next report names."""
-    budget.limit, budget.remaining, budget.reset, budget.seen = DFX, remaining, reset, at
+    """GitHub's next answer to the daemon of device `a`, noted on its budget by the client itself
+    (`agent_runner.github.client.GitHubClient._note_limit`); the word GitHub gave (which the budget keeps only by the
+    client's rule of two windows)."""
+    client = GitHubClient(
+        api_url="https://api.example",
+        web_url="https://example",
+        token=None,
+        wall=lambda: at,
+        sleep=_never,
+        gate=RateGate(budgets={RESOURCE: budget}),
+    )
+    headers = {
+        "x-ratelimit-limit": str(DFX),
+        "x-ratelimit-remaining": str(remaining),
+        "x-ratelimit-reset": str(int(reset)),
+    }
+    client._note_limit(httpx.Headers(headers), RESOURCE)
     return word("a", remaining, reset, at)
 
 
@@ -235,18 +260,20 @@ def test_a_later_word_of_a_higher_limit_meets_the_following_floors_scaled_to_its
 
 def test_reads_counted_in_another_window_are_not_taken_from_the_answered_view() -> None:
     """Review 2 of #2416 at 77dcb471, finding 2: answered for the window to 01:20:04 with 3 601 left, the daemon
-    counts two reads whose answers name 3 601 and 3 600 left in the window to 01:58:07. Red on the state before: both
-    were taken from the answered view (3 599), which then won with its read floor of about 1 470."""
+    counts two reads whose answers name 3 600 and 3 599 left in the window to 01:58:07, each more used than its word.
+    Red on the state before: both were taken from the answered view, which then won with its read floor of about
+    1 470. (A word of the other window that shows no more used than the daemon's is not kept at all, and its read
+    counts in the window the daemon goes by: `test_an_answer_of_the_less_used_window_keeps_the_binding_word`.)"""
     own = word("a", 3601, A_RESET, NOW - 10)
     budget = daemon(own, merged([own, B], own))
-    counted(budget, 3601, B_RESET, NOW + 1)
-    counted(budget, 3600, B_RESET, NOW + 2)
+    counted(budget, 3600, B_RESET, NOW + 1)  # more used than the daemon's word: the word of that window
+    counted(budget, 3599, B_RESET, NOW + 2)
     assert budget.shared is not None
     assert budget.shared.spent == 0
     found = budget.basis(NOW + 3)
     assert found is not None
-    assert (found.remaining, found.reset) == (3600, B_RESET)
-    assert found.floors["read"] >= reserve(B_RESET) > 3600
+    assert (found.remaining, found.reset) == (3599, B_RESET)
+    assert found.floors["read"] >= reserve(B_RESET) > 3599
     assert budget.hold("read", "s", NOW + 3) is not None
     assert budget.hold("write", "s", NOW + 3) is None  # a write never waits
     counted(budget, 3590, A_RESET, NOW + 4)  # back in the answered window: taken from its view
@@ -317,3 +344,43 @@ def test_the_daemon_s_word_counts_in_its_window_while_the_device_s_row_holds_its
     assert (found.reset, found.remaining) == (A_RESET, 1400)
     assert daemon(own, found).hold("read", None, NOW) is not None  # below that window's write reserve
     assert merged([row, other], None).remaining == 3691  # every other reader: as before
+
+
+def reported(budget: quota.Budget) -> view.Word:
+    """The word the daemon's next report names for device `a` (`agent_runner.github.budgets.collect`)."""
+    assert budget.remaining is not None
+    assert budget.reset is not None
+    assert budget.seen is not None
+    return word("a", budget.remaining, budget.reset, budget.seen)
+
+
+def test_an_answer_of_the_less_used_window_keeps_the_binding_word() -> None:
+    """Two windows answer in turn (production, 2026-12-24, 09 to 10 UTC: 53 reads held on 6 of 12 devices with the
+    daemon's word in the window to 09:58 and the hub's view of the window to 10:20). The daemon keeps the word of the
+    binding window, so its report names that window and the hub answers that window's own floors; a read answered by
+    the other window counts in it as well (both count the same calls). A word of its own window replaces it as before,
+    and so does one of the other window that shows more used, or any once its window ended. Red on the state before:
+    the answer of the less used window replaced the word, and the next report named that window."""
+    budget = daemon(A, merged([A, B], A))  # answered for the window to 01:20:04, the one with the most used
+    heard(budget, 7500, B_RESET, NOW + 1)  # an answer of the later window, less used
+    assert (budget.remaining, budget.reset, budget.seen) == (3691, A_RESET, A.seen)
+    answered = merged([A, B], reported(budget))
+    assert answered.reset == A_RESET  # the next answer: the view and the floors of the binding window
+    keep(budget, answered, NOW + 5)
+    found = budget.basis(NOW + 6)
+    assert found is not None
+    assert (found.remaining, found.reset, found.floors["read"]) == (3691, A_RESET, reserve(A_RESET))
+    assert budget.hold("read", None, NOW + 6) is None
+    assert budget.hold("write", None, NOW + 6) is None  # a write never waits
+    counted(budget, 7499, B_RESET, NOW + 7)  # a read the later window answered counts in the binding one
+    assert budget.spent == {A_RESET: {"s": 1}}
+    assert budget.shared is not None
+    assert budget.shared.spent == 1
+    heard(budget, 3600, A_RESET, NOW + 8)  # its own window: as before
+    assert (budget.remaining, budget.reset) == (3600, A_RESET)
+    heard(budget, 3500, B_RESET, NOW + 9)  # the other window shows more used: it binds now
+    assert (budget.remaining, budget.reset) == (3500, B_RESET)
+    heard(budget, 7800, B_RESET + view.HOUR_S, NOW + 10)  # a third window, less used, while that one is live
+    assert (budget.remaining, budget.reset) == (3500, B_RESET)
+    heard(budget, 7800, B_RESET + view.HOUR_S, B_RESET + 1)  # after its end: any word, as before
+    assert (budget.remaining, budget.reset) == (7800, B_RESET + view.HOUR_S)

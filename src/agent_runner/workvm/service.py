@@ -81,7 +81,7 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.lima import LimaError, blocking
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, test_rule, volume, work_cap
+from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -150,6 +150,13 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         placed=_placed_source,
         served=_placed_served,
         cancel_placement=_placement_cancel(context),
+        files=resultfiles.Kept(
+            directory=resultfiles.directory(context.config.tmp_dir),
+            db=deps.db,
+            now=deps.now,
+            log=deps.log,
+            policy=deps.run_files,
+        ),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -1414,6 +1421,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
+        run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

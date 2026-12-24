@@ -21,6 +21,7 @@ from agent_runner.registry import ReconcileStep
 from agent_runner.sessions.service import service_for
 from agent_runner.taskwipe import guest, hubstate
 from agent_runner.taskwipe.wipe import Wiper, stats
+from agent_runner.workvm import resultfiles
 from agent_runner.workvm.reconcile import closed_tasks
 
 ATTRIBUTE = "task_wiper"
@@ -55,7 +56,12 @@ def wiper_for(run: Run) -> Wiper:
     built = Wiper(
         pool=context.pool,
         enqueue=run.sync.enqueue,
-        roots=(context.config.tmp_dir, context.config.contexts_dir),
+        # with the result files of the task's test runs (ADR-2488), named by the task
+        roots=(
+            context.config.tmp_dir,
+            context.config.contexts_dir,
+            resultfiles.directory(context.config.tmp_dir),
+        ),
         archives=archives.root(context),
         blobs=Path(context.config.contexts_dir) / "blobs",  # `ContextEnv.blobs`
         purge=purge,

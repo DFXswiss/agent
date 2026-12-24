@@ -50,7 +50,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # VM packages (owner rules of 2026-12-14): the only size input is `cpus`, a size of the catalogue
     "workvm.request": (set(), {"cpus", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
-    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault"}),
+    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault", "files", "files_from"}),
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
