@@ -325,7 +325,7 @@ def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int 
     assert len(_jobs(ops)) == 1  # and no hand-back: the pull request is driven
     assert (_leading(ops, driving, repo), _leading(ops, idle, repo)) == (True, False)
     # no job of the hub continues the other task, so its early turn end is answered as without the mode
-    condition = f"SELECT {store.normal_turns('tm.task_id', 'tm.driver_state')} FROM hub.task_mode tm WHERE task_id = %s"
+    condition = f"SELECT {store.normal_turns('tm.task_id')} FROM hub.task_mode tm WHERE task_id = %s"
     assert ops.desk.rows(condition, idle) == [(True,)]
     assert ops.desk.rows(condition, driving) == [(False,)]
     # the driving task leaves the mode: the other one takes over
