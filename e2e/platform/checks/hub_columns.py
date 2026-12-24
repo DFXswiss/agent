@@ -129,8 +129,9 @@ browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids person_id:uuid@ids
-  state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code base_read_at:time head_sha:code
-  stopped_at:time created_at:time updated_at:time
+  state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
+  seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
+  updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code

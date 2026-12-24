@@ -5,7 +5,7 @@ Volume: `CANARIES` ended canaries of other release requests and `OPERATIONS` ope
 scene's canary. Calls (each `CALLS` times after `WARM`): `POST /v1/tasks` with `release_request` (a new task each time;
 the canary before it is taken away outside the timer), the hold of one placement (`load.held`), the command
 (`canary.run`, the binding, rolled back each time) and one pass of the job over the canary at work after its push
-(`canary.settle`, with an answer of GitHub from memory)."""
+(`canary.read_heads` with an answer of GitHub from memory, then `canary.settle`)."""
 
 from __future__ import annotations
 

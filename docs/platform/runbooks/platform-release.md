@@ -372,7 +372,9 @@ A device closed for new sessions keeps what runs on it (no drain, §2.2).
 
 Call it after `runs` answered 0 for the device and before the first `reopen` of the rollout: a `reopen` that is done ends a canary that has not started.
 A canary that ended or failed is not started again; a new one needs a new release request.
-Once it is bound to the device ("The canary may start on the device now.") it ends within one hour while the hub serves; before that exit 75 means that the hub has not read the canary branch from GitHub yet, so the rollout sets its own limit for the wait.
+Once it is bound to the device ("The canary may start on the device now.") it ends within one hour while the hub serves.
+Before that exit 75 means that the hub has no read of the canary branch from the last 180 seconds, so the rollout sets its own limit for the wait; the command itself never reads GitHub.
+The command reads the release gate's trusted configuration (`AGENT_HUB_RELEASE_TRUST_DIR`) for the number of approvals in its audit row; when it cannot, it says so on stderr and counts none, and its answer and exit code stay the same.
 
 After a rollout that ended early, open its devices with `reopen` and the same request, or as a platform operator with `agent-platform device resume` ([device-certification.md §5](device-certification.md#5-closing-a-device-for-new-sessions)).
 Before you roll the hub back to a release from before the migration `20261224111851_device_release_pause`, open every device a release holds closed (`devices` shows `pause.release`).

@@ -16,13 +16,15 @@
 - **Measured** (ADR-1914 section 2a): every answer of the reader goes into the hub's meter
   (`agent_hub.github_budgets.hub_meter`, lane `read`), and an answer of GitHub's rate limit is a held read, a recorded
   defect, not only a `read_error` that later shows as `facts_missing`.
-- **The canary branch** (`Reader.read_head`): the same reader reads the head of `CANARY_BRANCH`, its parents and whether
-  GitHub reports its signature as valid, only while a canary waits (`agent_hub.release.canary`, section 13).
+- **The canary branch** (`Reader.read_head`): the same reader reads the head of `CANARY_BRANCH`, its parents and
+  GitHub's state of its signature, in the background of every pass while a canary waits;
+  `agent_hub.release.canary.read_heads` keeps them (section 13).
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -89,6 +91,7 @@ HEAD_QUERY = (
     " ref(qualifiedName: $branch) { target { oid ... on Commit { signature { isValid state }"
     " parents(first: 3) { nodes { oid } } } } } } }"
 )
+SIGNATURE = re.compile(r"[A-Z_]{1,40}")
 
 
 @dataclass(frozen=True)
@@ -107,8 +110,9 @@ class Head:
     """GitHub's answer for the head of the canary branch (`read_head`)."""
 
     sha: str
-    verified: bool
-    """GitHub reports the commit's signature as valid."""
+    signature: str
+    """GitHub's state of the commit's signature (`GitSignatureState`): `VALID` only while GitHub also calls it valid,
+    `UNSIGNED` without one."""
     parents: tuple[str, ...]
 
 
@@ -214,12 +218,18 @@ def parse_head(body: Any) -> Head | None:
     nodes = _node(target, "parents", "nodes")
     if not isinstance(nodes, list):
         raise FactError("invalid_answer")
-    signature = _node(target, "signature")
-    return Head(
-        _sha(_node(target, "oid")),
-        _node(signature, "isValid") is True and _node(signature, "state") == "VALID",
-        tuple(_sha(_node(item, "oid")) for item in nodes),
-    )
+    parents = tuple(_sha(_node(item, "oid")) for item in nodes)
+    return Head(_sha(_node(target, "oid")), _signature(_node(target, "signature")), parents)
+
+
+def _signature(value: Any) -> str:
+    """GitHub's state of a signature (`Head.signature`)."""
+    if value is None:
+        return "UNSIGNED"
+    state = _node(value, "state")
+    if not isinstance(state, str) or SIGNATURE.fullmatch(state) is None:
+        raise FactError("invalid_answer")
+    return "INVALID" if state == "VALID" and _node(value, "isValid") is not True else state
 
 
 class Reader:

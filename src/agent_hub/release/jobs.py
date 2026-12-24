@@ -5,11 +5,13 @@
   `stale.sweep_pull` in its transaction, then `stale.sweep` (section 6: every open request whose observed facts moved
   since its creation, whose pull request closed or that expired becomes `void`). While the feature `merge_requests` is
   off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
-  are gone); the sweep runs anyway, so the reader's recorded changes void a request also then. Then `canary.settle`
-  (section 11) goes over the waiting canaries, also while its switch is off, which ends them.
+  are gone); the sweep runs anyway, so the reader's recorded changes void a request also then. Then, for the waiting
+  canaries (section 13), `canary.read_heads` keeps the head of the canary branch (with a provider) and `canary.settle`
+  judges each from the database alone, also while its switch is off, which ends those that have not started.
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
-  (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files. A failed read leaves no
-  trust in memory (fail-closed) and is logged with its code only.
+  (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
+  command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
+  (fail-closed) and is logged with its code only.
 """
 
 from __future__ import annotations
@@ -43,7 +45,9 @@ def collect(context: Any) -> int:
     if voided:
         LOG.info("release.facts voided=%d", len(voided))
     # after the sweep, so a request voided in this pass ends its canary in the same pass; also while a switch is off
-    canary.settle(context.pool, context.clock, tokens, on=context.config.features.enabled(RELEASE_CANARY))
+    if tokens is not None:
+        canary.read_heads(context.pool, context.clock, tokens)
+    canary.settle(context.pool, context.clock, on=context.config.features.enabled(RELEASE_CANARY))
     return read
 
 

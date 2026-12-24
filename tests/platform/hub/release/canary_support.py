@@ -106,10 +106,12 @@ class Release:
         self.desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", commit, self.device.id)
 
     def settle(self, answer: Any = None, *, status: int = 200, on: bool = True) -> int:
-        """One pass of the job over the canaries with GitHub's `answer` (the branch before the canary by default)."""
+        """One pass of the job over the canaries: GitHub's `answer` (the branch before the canary by default) is kept,
+        then each canary is judged from the database."""
         tokens = Tokens(str(self.desk.org))
         body = head(BEFORE, "6" * 40) if answer is None else answer
-        return canary.settle(self.hub.pool, self.hub.clock, tokens, on=on, reader=reader(tokens, body, status))
+        canary.read_heads(self.hub.pool, self.hub.clock, tokens, reader=reader(tokens, body, status))
+        return canary.settle(self.hub.pool, self.hub.clock, on=on)
 
     def bind(self) -> rollout.Outcome:
         """`agent-hub release canary` on the device and the release commit."""
@@ -143,7 +145,8 @@ class Release:
         return self
 
     def did(self, *types: str, state: str = "succeeded") -> None:
-        """Operations of the canary's session on its device, finished now."""
+        """Operations of the canary's session on its device, finished a second later than all before."""
+        self.hub.clock.advance(1)
         now = self.hub.clock()
         for name in types:
             self.desk.execute(

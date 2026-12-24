@@ -49,7 +49,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.release import canary, rollout
+from agent_hub.release import canary, rollout, trust
 from agent_hub.release.text import SHA
 
 EXIT_NOT_DONE = 1
@@ -105,7 +105,20 @@ def _runs(connection: Any, args: argparse.Namespace, now: datetime, config: HubC
     return rollout.runs(connection, args.device, args.commit, now, config.device_online_seconds)
 
 
+def _trusted(config: HubConfig, now: datetime) -> None:
+    """Load the release trust (`trust.reload`) into this process, which runs no job `release.trust`: the audit row of
+    the binding counts the approvals that count now, and without the allowlist none does."""
+    if trust.current() is not None:
+        return
+    refused = trust.reload(
+        config.release_trust_dir, str(config.public.rp_id), owner=config.release_trust_owner, now=now
+    )
+    if refused is not None:
+        print(f"agent-hub: no trusted release configuration ({refused}): no approval counts", file=sys.stderr)
+
+
 def _canary(connection: Any, args: argparse.Namespace, now: datetime, config: HubConfig) -> rollout.Outcome:
+    _trusted(config, now)
     online, switches = config.device_online_seconds, config.features
     return canary.run(connection, args.device, args.commit, args.request, now=now, online=online, switches=switches)
 

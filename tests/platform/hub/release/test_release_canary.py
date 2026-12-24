@@ -11,6 +11,8 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -19,10 +21,11 @@ import pytest
 
 from agent_hub import cli as hub_cli
 from agent_hub.billing import credit
+from agent_hub.deploy import sshsig
 from agent_hub.features import FEATURES, LOCAL, RELEASE_CANARY, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
-from agent_hub.release import approvals, canary, cli, facts, gate, rollout
+from agent_hub.release import approvals, canary, cli, facts, gate, jobs, rollout, trust
 from agent_hub.scheduler import load
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -237,14 +240,51 @@ def test_the_command_binds_only_the_merged_commit_on_the_device_this_request_clo
     release.close(commit="d" * 40)
     assert shell(*call) == (1, "The runner of the device does not run this release.\n")
     release.close()
-    assert shell(*call) == (RUNNING, "The hub has not read the canary branch yet.\n")
+    unread = (RUNNING, "The hub has no current read of the canary branch yet.\n")
+    assert shell(*call) == unread
     assert _events(release) == [("canary_created", None)]  # a refused call changes nothing
+    release.settle()
+    release.hub.clock.advance(facts.MAX_AGE.total_seconds() + 1)
+    assert shell(*call) == unread  # an old head is no base, and the command never reads GitHub itself
     release.settle()
     assert shell(*call) == (RUNNING, "The canary may start on the device now.\n")
     assert shell(*call) == (RUNNING, "The canary has not finished yet.\n")  # the same canary, bound once
     elsewhere = (1, "The canary of this release request runs on another device or commit.\n")
     assert shell("canary", release.desk.scene.other_device.id, COMMIT, release.request) == elsewhere
     assert _events(release) == [("canary_created", None), ("canary_bound", None)]
+
+
+def test_the_command_counts_the_approvals_with_no_trust_in_memory(
+    checkpoints: Checkpoints, shell: Shell, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command runs in a process of its own, where no job loaded the release trust: it reads the configuration of
+    the hub's host itself, so the audit row of the binding names the approval that counts."""
+    release = Release.approved(checkpoints).create()
+    release.merge()
+    release.close()
+    call = ("canary", release.device.id, COMMIT, release.request)
+    held = trust.current()
+    assert held is not None
+    [(point,)] = release.desk.rows("SELECT public_key FROM hub.approval_passkey")
+    key = sshsig.sk_key_line(bytes(point), release.hub.config.public.rp_id)
+    trust.install(None)
+    assert shell(*call)[0] == RUNNING
+    assert trust.problem() == "not_configured"
+    release.settle()
+    texts = {
+        trust.ALLOWED_SIGNERS: f'ops namespaces="dfx-deploy-prd" {key}\n',
+        trust.DEVICE_KEY: sshsig.ed25519_key_line(held.device_key) + "\n",
+        trust.TARGET: f"{held.target}\n",
+    }
+    tmp_path.chmod(0o755)
+    for name, text in texts.items():
+        (tmp_path / name).write_text(text, encoding="ascii")
+        (tmp_path / name).chmod(0o644)
+    monkeypatch.setenv("AGENT_HUB_RELEASE_TRUST_DIR", str(tmp_path))
+    monkeypatch.setenv("AGENT_HUB_RELEASE_TRUST_FIXTURE", "1")
+    assert shell(*call) == (RUNNING, "The canary may start on the device now.\n")
+    [bound] = [row[3] for row in audit_rows(release.desk, approvals.AUDIT) if row[3]["event"] == "canary_bound"]
+    assert bound["count"] == 1
 
 
 def test_a_device_a_person_or_another_request_closed_takes_no_canary(checkpoints: Checkpoints) -> None:
@@ -389,9 +429,56 @@ def test_a_failed_read_leaves_the_canary_for_the_next_pass(checkpoints: Checkpoi
     release.did("github.commit", "github.push")
     release.settle({"message": "x"}, status=502)
     assert release.stored() == ("waiting", None)
+    # the row names the failed read and keeps the head of the last good one, which is from before the push
+    kept = "SELECT seen_sha, read_error, read_at < error_at FROM hub.release_canary"
+    assert release.desk.rows(kept) == [(BEFORE, "http_502", True)]
     release.hub.clock.advance(canary.RUN_MAX.total_seconds())
     release.settle({"message": "x"}, status=502)
     assert release.stored() == ("failed", "unread")
+
+
+def test_a_signature_github_has_not_checked_yet_waits_for_the_next_read(checkpoints: Checkpoints) -> None:
+    release = Release.approved(checkpoints).running()
+    release.did("github.commit", "github.push")
+    pending = head(MADE)
+    pending["data"]["repository"]["ref"]["target"]["signature"] = {"isValid": False, "state": "GPGVERIFY_UNAVAILABLE"}
+    release.settle(pending)
+    assert release.stored() == ("waiting", None)
+    release.settle(head(MADE))
+    assert release.stored() == ("passed", None)
+    row = "SELECT seen_sha, seen_parents, seen_signature, read_error FROM hub.release_canary"
+    assert release.desk.rows(row) == [(MADE, [BEFORE], "VALID", None)]
+
+
+def test_the_job_keeps_the_head_of_the_branch_in_the_database(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`release.facts` is the one reader (rule E-93): without a usable provider the row holds no head and the canary
+    waits; with one the head is kept before the canary is judged. An unchanged head keeps no old row."""
+    release = Release.approved(checkpoints).create()
+    hub, provider = release.hub, list[Any]([None])
+    made = facts.Reader
+    github = httpx.MockTransport(lambda _request: httpx.Response(200, json=head(BEFORE)))
+    monkeypatch.setattr(facts, "Reader", lambda tokens: made(tokens, transport=github))
+    monkeypatch.setattr(jobs, "tokens_of", lambda _context: provider[0])
+    context = SimpleNamespace(config=hub.config, pool=hub.pool, clock=hub.clock)
+    row = "SELECT seen_sha, read_at FROM hub.release_canary"
+    resting = Tokens(str(release.desk.org))
+    monkeypatch.setattr(resting, "ready", lambda: False)
+    for unusable in (None, resting):
+        provider[0] = unusable
+        jobs.collect(context)
+        assert release.desk.rows(row) == [(None, None)]
+    provider[0] = Tokens(str(release.desk.org))
+    jobs.collect(context)
+    assert release.desk.rows(row) == [(BEFORE, hub.clock())]
+    history = "SELECT count(*) FROM hub.row_history WHERE table_name = 'release_canary'"
+    before = release.desk.rows(history)
+    hub.clock.advance(1)
+    jobs.collect(context)
+    assert release.desk.rows(row) == [(BEFORE, hub.clock())]
+    assert release.desk.rows(history) == before
+    assert release.stored() == ("waiting", None)
 
 
 def test_a_moved_canary_fails(checkpoints: Checkpoints) -> None:
@@ -476,6 +563,22 @@ def test_a_bound_canary_its_device_never_took_ends(checkpoints: Checkpoints) -> 
     assert release.stored() == ("ended", "not_placed")
 
 
+def test_a_device_named_late_has_its_full_hour(checkpoints: Checkpoints) -> None:
+    """The 24 hours are the wait for the rollout to name a device; once named, only the hour of the binding counts."""
+    release = Release.approved(checkpoints).create()
+    release.merge()
+    release.hub.clock.advance(canary.WAIT_MAX.total_seconds() - 60)
+    release.desk.online(release.device)
+    release.settle()
+    release.close()
+    assert release.bind().running
+    release.hub.clock.advance(canary.RUN_MAX.total_seconds() - 1)  # past 24 hours since the creation
+    release.settle()
+    assert release.stored() == ("waiting", None)
+    release.desk.online(release.device)
+    assert release.place() == release.device.id
+
+
 def test_the_end_without_a_placement_lifts_the_restriction_to_the_device(
     checkpoints: Checkpoints, shell: Shell
 ) -> None:
@@ -520,7 +623,10 @@ FOUND = canary.Canary(
     commit=COMMIT,
     bound_at=NOW,
     base=BEFORE,
-    base_read_at=NOW,
+    seen=BEFORE,
+    parents=[],
+    signature="VALID",
+    read_at=NOW - timedelta(seconds=1),
     stopped_at=None,
     created_at=NOW,
     request="a" * 64,
@@ -531,7 +637,9 @@ FOUND = canary.Canary(
 )
 WORKS = canary.Ran(HERE, "working", NOW, None, None, 0, False)
 PUSHED = dataclasses.replace(WORKS, committed=NOW, pushed=NOW)
-GOOD = facts.Head(MADE, True, (BEFORE,))
+GOOD = facts.Head(MADE, "VALID", (BEFORE,))
+OLD = facts.Head(BEFORE, "VALID", ())
+PENDING = dataclasses.replace(GOOD, signature="OCSP_PENDING")
 
 
 @pytest.mark.parametrize(
@@ -539,9 +647,13 @@ GOOD = facts.Head(MADE, True, (BEFORE,))
     [
         (WORKS, None, timedelta(0), None),
         (PUSHED, GOOD, timedelta(0), ("passed", None)),
-        (PUSHED, None, timedelta(0), None),
-        (PUSHED, facts.Head(BEFORE, True, ()), canary.IDLE_GRACE, ("failed", "no_new_head")),
-        (PUSHED, dataclasses.replace(GOOD, verified=False), timedelta(0), ("failed", "unverified")),
+        (PUSHED, None, canary.IDLE_GRACE, None),
+        (PUSHED, None, canary.RUN_MAX, ("failed", "unread")),
+        (PUSHED, OLD, timedelta(0), None),
+        (PUSHED, OLD, canary.IDLE_GRACE, ("failed", "no_new_head")),
+        (PUSHED, dataclasses.replace(GOOD, signature="UNSIGNED"), timedelta(0), ("failed", "unverified")),
+        (PUSHED, PENDING, timedelta(0), None),
+        (PUSHED, PENDING, canary.IDLE_GRACE, ("failed", "unverified")),
         (PUSHED, dataclasses.replace(GOOD, parents=(COMMIT,)), timedelta(0), ("failed", "wrong_parent")),
         (dataclasses.replace(PUSHED, device=THERE), GOOD, timedelta(0), ("failed", "moved")),
         (dataclasses.replace(WORKS, followed=True), None, timedelta(0), ("failed", "moved")),
@@ -556,15 +668,36 @@ GOOD = facts.Head(MADE, True, (BEFORE,))
 def test_the_judgement_of_a_canary_that_had_a_device(
     ran: canary.Ran, seen: facts.Head | None, after: timedelta, end: tuple[str, str | None] | None
 ) -> None:
-    assert canary.judge(FOUND, ran, seen, NOW + after) == end
+    """`seen`: the head kept by a read at the moment of the judgement; None: only the one from before the push."""
+    found = FOUND
+    if seen is not None:
+        found = dataclasses.replace(
+            FOUND, seen=seen.sha, parents=list(seen.parents), signature=seen.signature, read_at=NOW + after
+        )
+    assert canary.judge(found, ran, NOW + after) == end
+
+
+def test_a_push_that_left_no_branch_is_no_new_head() -> None:
+    found = dataclasses.replace(FOUND, seen=None, parents=None, signature=None, read_at=NOW + canary.IDLE_GRACE)
+    assert canary.judge(found, PUSHED, NOW + canary.IDLE_GRACE) == ("failed", "no_new_head")
+
+
+def _signed(signature: Any) -> dict[str, Any]:
+    """GitHub's answer for the canary's commit with this `signature`."""
+    found = head(MADE)
+    found["data"]["repository"]["ref"]["target"]["signature"] = signature
+    return found
 
 
 def test_the_head_of_the_canary_branch_is_read_strictly() -> None:
     assert facts.parse_head(head(MADE)) == GOOD
     assert facts.parse_head(head(None)) is None
-    unsigned = head(MADE)
-    unsigned["data"]["repository"]["ref"]["target"]["signature"] = None
-    assert facts.parse_head(unsigned) == dataclasses.replace(GOOD, verified=False)
+    for signature, state in (
+        (None, "UNSIGNED"),
+        ({"isValid": False, "state": "OCSP_PENDING"}, "OCSP_PENDING"),
+        ({"isValid": False, "state": "VALID"}, "INVALID"),  # GitHub contradicts itself: not valid
+    ):
+        assert facts.parse_head(_signed(signature)) == dataclasses.replace(GOOD, signature=state)
     malformed = head(MADE)
     del malformed["data"]["repository"]["ref"]["target"]["parents"]
     for body, code in (
@@ -573,6 +706,8 @@ def test_the_head_of_the_canary_branch_is_read_strictly() -> None:
         ({"data": {"repository": {}}}, "invalid_answer"),
         (malformed, "invalid_answer"),
         (head("short"), "invalid_answer"),
+        (_signed({"isValid": True}), "invalid_answer"),
+        (_signed({"isValid": True, "state": "valid"}), "invalid_answer"),
     ):
         with pytest.raises(facts.FactError, match=code):
             facts.parse_head(body)

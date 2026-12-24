@@ -2,10 +2,10 @@
 approving person proves on one named runner device, closed for the release, that a task still makes a signed commit
 there.
 
-**Created with the approval.** The release page creates the task with `POST /v1/tasks` and `release_request`, right
-after the person's approval (`require`, `attach`): only a person whose stored approval of this open or ordered request
-counts now, one canary per request. The hub never reads its instruction. It waits without a device; the hold of
-`agent_hub.scheduler.canary` keeps it off every device.
+**Created after the approval.** `POST /v1/tasks` with `release_request` creates the task (`require`, `attach`): only a
+person whose stored approval of this open or ordered request counts now, one canary per request. The release page does
+not send it yet and does not show a missing model access (`access`) yet. The hub never reads the task's instruction. It
+waits without a device; the hold of `agent_hub.scheduler.canary` keeps it off every device.
 
 **Bound by the rollout.** `agent-hub release canary <device> <commit> <request>` (`run`) names the device and the
 release commit, once the request's merge made exactly this commit and exactly this request closed the device, one of
@@ -13,16 +13,21 @@ the platform's own (`rollout.FOREIGN`). A newer request that took the pause over
 The scheduler then places the task there, with the session, the commit path and the model access of every task. A
 repeated call answers the same canary; another device or commit is refused.
 
-**The result** comes from the hub's own records and one background read of GitHub (`settle`, the job `release.facts`):
-the task's session succeeded with `github.commit` and `github.push` on exactly the bound device, and afterwards the head
-of `BRANCH` is a new commit on top of the head read before, whose signature GitHub reports as valid. The hub does not
-see which commit an operation made (its result is sealed), so the new head of the fixed branch after the push stands for
-it.
+**The head of the branch** (`read_heads`, the job `release.facts`): every pass reads the head of `BRANCH`, its parents
+and GitHub's state of its signature for the organizations with a waiting canary, whatever the canary does, and keeps
+them on its row with the time the read began, or the code of a failed read. Nothing else asks GitHub: the binding and
+the result use the kept head alone, and a missing or old one holds them until the next read (rule E-93).
+
+**The result** (`settle`, the same job, from the database alone): the task's session succeeded with `github.commit` and
+`github.push` on exactly the bound device, and the head read after that is a new commit on top of the head kept at the
+binding, whose signature GitHub reports as valid. The hub does not see which commit an operation made (its result is
+sealed), so the new head of the fixed branch after the push stands for it.
 
 **The end without a run.** A canary that never had a device ends, and its task is closed, when the request is void, its
 merge was refused, the switch is off, the rollout opened a device of the request again (`stop`, called by `release
-reopen`), its session or task was ended, or nothing placed it in time (`WAIT_MAX`, after the binding `RUN_MAX`). The
-same transaction ends the hold, so the task is tied to a device at most until then (rule E-78).
+reopen`), its session or task was ended, no rollout named a device within `WAIT_MAX`, or the named device took no
+session within `RUN_MAX` of the binding. The same transaction ends the hold, so the task is tied to a device at most
+until then (rule E-78).
 
 Every change writes one `pr.release_approval` audit row (`canary_*`) without the instruction, a text or a key.
 """
@@ -53,13 +58,17 @@ from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
 BRANCH = facts.CANARY_BRANCH
+VALID = "VALID"
+UNCHECKED = frozenset({"GPGVERIFY_ERROR", "GPGVERIFY_UNAVAILABLE", "OCSP_ERROR", "OCSP_PENDING"})
+"""GitHub's states of a signature it could not check yet (`facts.Head.signature`)."""
 WAIT_MAX = timedelta(hours=24)
-"""How long a canary waits for its rollout: as long as a release text may be valid at most (ADR-1821 section 3)."""
+"""How long a canary waits for its rollout to name a device: as long as a release text may be valid at most (ADR-1821
+section 3)."""
 RUN_MAX = timedelta(hours=1)
 """How long a bound canary may take from the binding to its verified commit."""
 IDLE_GRACE = timedelta(minutes=5)
-"""How long the session may rest without an open operation, and GitHub may show the old head after the push, before the
-canary counts as failed."""
+"""How long the session may rest without an open operation, and after the push GitHub may show the old head or a
+signature it has not checked, before the canary counts as failed."""
 PER_PASS = 20
 """The most canaries one pass looks at (one per release in practice)."""
 OWN_KEY = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
@@ -75,12 +84,20 @@ _OF_REQUEST = (
 )
 _ROW = (
     "SELECT c.task_id, c.release_id, c.org_id, c.wg_id, c.state, c.reason, c.device_id, c.commit_sha, c.bound_at,"
-    " c.base_sha, c.base_read_at, c.stopped_at, c.created_at, r.request_id, r.number, r.state, m.state, m.merge_sha"
+    " c.base_sha, c.seen_sha, c.seen_parents, c.seen_signature, c.read_at, c.stopped_at, c.created_at, r.request_id,"
+    " r.number, r.state, m.state, m.merge_sha"
     " FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
     " LEFT JOIN hub.merge_request m ON m.id = r.merge_request_id WHERE c.task_id = %s FOR UPDATE OF c"
 )
-_WAITING = (
-    "SELECT task_id, org_id FROM hub.release_canary WHERE state = 'waiting' ORDER BY created_at, task_id LIMIT %s"
+_WAITING = "SELECT task_id FROM hub.release_canary WHERE state = 'waiting' ORDER BY created_at, task_id LIMIT %s"
+_ORGS = "SELECT DISTINCT org_id FROM hub.release_canary WHERE state = 'waiting' ORDER BY org_id LIMIT %s"
+_KEEP = (
+    "UPDATE hub.release_canary SET seen_sha = %(sha)s, seen_parents = %(parents)s, seen_signature = %(signature)s,"
+    " read_at = %(now)s, read_error = NULL, error_at = NULL WHERE org_id = %(org)s AND state = 'waiting'"
+)
+_FAILED = (
+    "UPDATE hub.release_canary SET read_error = %(code)s, error_at = %(now)s"
+    " WHERE org_id = %(org)s AND state = 'waiting'"
 )
 _SESSION = (
     "SELECT s.id, s.device_id, s.state, coalesce((SELECT max(t.received_at) FROM hub.session_transition t"
@@ -135,7 +152,13 @@ class Canary:
     commit: str | None
     bound_at: datetime | None
     base: str | None
-    base_read_at: datetime | None
+    """The head of the canary branch at the binding; None for no such branch."""
+    seen: str | None
+    parents: list[str] | None
+    signature: str | None
+    """The head of the canary branch the job read last (`read_heads`), None for no such branch."""
+    read_at: datetime | None
+    """When that read began; None before the first one."""
     stopped_at: datetime | None
     created_at: datetime
     request: str
@@ -253,12 +276,13 @@ def _refusal(
     if row is None:
         return rollout.UNKNOWN
     serving = {item.device_id for item in load.candidates(connection, found.wg, now, online)}
+    unread = found.read_at is None or found.read_at < now - facts.MAX_AGE
     checks = (
         (rollout.FOREIGN, row[2] != rollout.PLATFORM),
         (Outcome(False, "This release request did not close the device."), row[0] != found.request),
         (Outcome(False, "The runner of the device does not run this release."), row[1] != commit),
         (Outcome(False, "The device does not serve the workgroup of the canary task."), str(device) not in serving),
-        (Outcome(False, "The hub has not read the canary branch yet.", running=True), found.base_read_at is None),
+        (Outcome(False, "The hub has no current read of the canary branch yet.", running=True), unread),
     )
     return next((answer for answer, holds in checks if holds), None)
 
@@ -295,15 +319,50 @@ def run(
     if refused is not None:
         return refused
     connection.execute(
-        "UPDATE hub.release_canary SET device_id = %s, commit_sha = %s, bound_at = %s, updated_at = %s"
-        " WHERE task_id = %s",
+        "UPDATE hub.release_canary SET device_id = %s, commit_sha = %s, bound_at = %s, base_sha = seen_sha,"
+        " updated_at = %s WHERE task_id = %s",
         (device, commit, now, now, found.task),
     )
     _audit(connection, cast(Canary, _locked(connection, found.task)), "canary_bound", now)
     return Outcome(False, "The canary may start on the device now.", running=True)
 
 
-# ------------------------------------------------------------------------------------------- the job's pass (`settle`)
+# ----------------------------------------------------------------------------- the job's pass (`read_heads`, `settle`)
+
+
+def read_heads(
+    pool: Any, clock: Callable[[], datetime], tokens: TokenSource, *, reader: facts.Reader | None = None
+) -> int:
+    """Read the head of the canary branch once for each organization with a waiting canary and keep it on their rows
+    (module docstring), or the code of a failed read, which leaves the last head to age out; the number of heads read.
+    GitHub is read outside every transaction (E-88)."""
+    if not tokens.ready():
+        return 0
+    with pool.connection() as connection:
+        orgs = [org for (org,) in connection.execute(_ORGS, (PER_PASS,)).fetchall()]
+    if not orgs:
+        return 0
+    found = facts.Reader(tokens) if reader is None else reader
+    read = 0
+    try:
+        for org in orgs:
+            began = clock()  # before the read, so a head read after a push is never one from before it
+            try:
+                head = found.read_head(str(org))
+            except facts.FactError as error:
+                with transaction(pool) as connection:
+                    connection.execute(_FAILED, {"org": org, "code": error.code, "now": clock()})
+                LOG.warning("release.canary read failed org=%s code=%s", org, error.code)
+                continue
+            sha, parents, signature = (None, None, None) if head is None else (head.sha, head.parents, head.signature)
+            kept = {"sha": sha, "parents": None if parents is None else list(parents), "signature": signature}
+            with transaction(pool) as connection:
+                connection.execute(_KEEP, {**kept, "org": org, "now": began})
+            read += 1
+    finally:
+        if reader is None:
+            found.close()
+    return read
 
 
 @dataclass(frozen=True)
@@ -348,25 +407,39 @@ def _unplaced(found: Canary, newest: str | None, now: datetime, on: bool) -> str
         ("merge_refused", found.merge_state in ("refused", "failed", "cancelled")),
         ("task_ended", newest in (None, "stopping", "stopped", "failed")),
         ("not_placed", late),
-        ("expired", now >= found.created_at + WAIT_MAX),
+        ("expired", found.bound_at is None and now >= found.created_at + WAIT_MAX),  # a named device has its `RUN_MAX`
     )
     return next((reason for reason, holds in checks if holds), None)
 
 
-def judge(found: Canary, ran: Ran, head: facts.Head | None, now: datetime) -> tuple[str, str | None] | None:
-    """The end of a canary that had a device: `("passed", None)`, `("failed", <reason>)`, or None while it runs. `head`
-    is the head of the canary branch read after the push was recorded; None when it was not read or there is none."""
+End = tuple[str, str | None]
+"""How a canary ends: `("passed", None)` or `("failed", <reason>)`."""
+
+
+def _made(found: Canary, pushed: datetime, late: bool) -> End | None:
+    """What the kept head of the canary branch says of the commit pushed at `pushed`; None while it says nothing yet: it
+    was read before the push, or it still shows the old head or a signature GitHub has not checked (`IDLE_GRACE`)."""
+    if found.read_at is None or found.read_at < pushed:
+        return ("failed", "unread") if late else None
+    waited = late or found.read_at >= pushed + IDLE_GRACE
+    fresh = found.seen is not None and found.seen != found.base
+    if not waited and (not fresh or found.signature in UNCHECKED):
+        return None
+    checks = (
+        ("no_new_head", not fresh),
+        ("unverified", found.signature != VALID),
+        ("wrong_parent", found.base is not None and found.base not in (found.parents or ())),
+    )
+    return next((("failed", reason) for reason, holds in checks if holds), ("passed", None))
+
+
+def judge(found: Canary, ran: Ran, now: datetime) -> End | None:
+    """The end of a canary that had a device, from its row and its session's records alone; None while it runs."""
     if ran.device != found.device:
         return "failed", "moved"
     late = _late(found, now)
     if ran.committed is not None and ran.pushed is not None:
-        if head is not None and head.sha != found.base:
-            if not head.verified:
-                return "failed", "unverified"
-            if found.base is not None and found.base not in head.parents:
-                return "failed", "wrong_parent"
-            return "passed", None
-        return ("failed", "no_new_head") if late or now >= ran.pushed + IDLE_GRACE else None
+        return _made(found, ran.pushed, late)
     rests = ran.state in ("idle", "suspended") and not ran.open and now >= ran.at + IDLE_GRACE
     checks = (
         ("moved", ran.followed),
@@ -403,8 +476,8 @@ def _end(connection: Connection, found: Canary, reason: str, now: datetime, effe
     _finish(connection, found, "ended", reason, now)
 
 
-def _one(pool: Any, task: UUID, clock: Callable[[], datetime], on: bool, read: Callable[[], facts.Head | None]) -> None:
-    """One waiting canary in its own transactions; GitHub is read between them, never inside one (E-88)."""
+def _one(pool: Any, task: UUID, now: datetime, on: bool) -> None:
+    """One waiting canary in its own transaction."""
     effects = Effects()
     with transaction(pool) as connection:
         lock_task(connection, task)  # the task row before the canary's, as every writer of the tasks area
@@ -412,76 +485,23 @@ def _one(pool: Any, task: UUID, clock: Callable[[], datetime], on: bool, read: C
         if found is None or found.state != "waiting":
             return
         ran, newest = _ran(connection, task)
-        reason = _unplaced(found, newest, clock(), on) if ran is None else None
-        if reason is not None:
-            _end(connection, found, reason, clock(), effects)
+        if ran is None:
+            reason = _unplaced(found, newest, now, on)
+            if reason is not None:
+                _end(connection, found, reason, now, effects)
+        else:
+            ended = judge(found, ran, now)
+            if ended is not None:
+                state, reason = ended
+                _finish(connection, found, state, reason, now, head=found.seen if state == "passed" else None)
     effects.flush()
-    if reason is not None or (ran is None and found.device is not None):
-        return
-    if ran is None:
-        base = read()
-        with transaction(pool) as connection:
-            _keep_base(connection, task, None if base is None else base.sha, clock())
-        return
-    head, unread = None, False
-    if ran.pushed is not None:
-        try:
-            head = read()
-        except facts.FactError:
-            if not _late(found, clock()):
-                raise  # the next pass reads again
-            unread = True
-    with transaction(pool) as connection:
-        locked = _locked(connection, task)
-        if locked is None or locked.state != "waiting":
-            return
-        ended = ("failed", "unread") if unread else judge(locked, ran, head, clock())
-        if ended is not None:
-            sha = head.sha if ended[0] == "passed" and head is not None else None
-            _finish(connection, locked, ended[0], ended[1], clock(), head=sha)
 
 
-def _keep_base(connection: Connection, task: UUID, sha: str | None, now: datetime) -> None:
-    """Keep the head of the canary branch before the canary runs; written only while it is not bound and when it is the
-    first read or another head, so an unchanged branch writes nothing."""
-    connection.execute(
-        "UPDATE hub.release_canary SET base_sha = %(sha)s, base_read_at = %(now)s, updated_at = %(now)s"
-        " WHERE task_id = %(task)s AND state = 'waiting' AND device_id IS NULL"
-        " AND (base_read_at IS NULL OR base_sha IS DISTINCT FROM %(sha)s)",
-        {"sha": sha, "now": now, "task": task},
-    )
-
-
-def settle(
-    pool: Any,
-    clock: Callable[[], datetime],
-    tokens: TokenSource | None,
-    *,
-    on: bool,
-    reader: facts.Reader | None = None,
-) -> int:
-    """One pass of the job over the waiting canaries (module docstring); how many it looked at. Without a token provider
-    nothing is read, so none is bound and none passes, but each still ends. A failed read leaves its canary for the next
-    pass."""
+def settle(pool: Any, clock: Callable[[], datetime], *, on: bool) -> int:
+    """One pass of the job over the waiting canaries, from the database alone (module docstring); how many it looked at.
+    Without a kept head none is bound and none passes, but each still ends."""
     with pool.connection() as connection:
         waiting = connection.execute(_WAITING, (PER_PASS,)).fetchall()
-    if not waiting:
-        return 0
-    usable = tokens is not None and tokens.ready()
-    found = facts.Reader(cast(TokenSource, tokens)) if reader is None and usable else reader
-    try:
-        for task, org in waiting:
-
-            def read(org: UUID = org) -> facts.Head | None:
-                if found is None:
-                    raise facts.FactError("token_missing")
-                return found.read_head(str(org))
-
-            try:
-                _one(pool, task, clock, on, read)
-            except facts.FactError as error:
-                LOG.warning("release.canary read failed task=%s code=%s", task, error.code)
-    finally:
-        if reader is None and found is not None:
-            found.close()
+    for (task,) in waiting:
+        _one(pool, task, clock(), on)
     return len(waiting)
