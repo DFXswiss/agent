@@ -227,6 +227,9 @@ def test_facts_that_do_not_read_keep_what_was_read(
         env = contexts(r, hub, tmp_path)
         assert await outcomes.round(env) == 1
         github.double.world.repos.clear()  # GitHub answers nothing now
+        # the merged head and base are kept in memory only (`Kept.merged`): after a restart the next read reads the
+        # pull request again, and that read fails
+        obligations.kept(env).merged.clear()
         lines: list[str] = []
         monkeypatch.setattr(env, "line", lines.append)
         assert await outcomes.round(env) == 1  # the obligation waits for its reviews: read again, which fails
