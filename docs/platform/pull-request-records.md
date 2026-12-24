@@ -561,8 +561,17 @@ The details this concept left open, decided in its sense when the list was built
 - Open to-dos never hold a release (decided by the owner on 2026-12-23).
 - A release into production is the decision of an admin, taken on the admin's own responsibility.
   The rules of the platform do not bind an admin in it; the page of a release pull request shows the count of open to-dos of the tasks it contains, as information.
-- That count is a kept column of the release pull request's row.
+- That count is a kept column of the release pull request's row (`hub.core_pull.contained_open_todos`).
   A job changes it, queued in the transaction that changes the count of open to-dos of a contained task or the contents of the release.
+- An open release pull request contains the merged pull requests of its repository whose stage for the release's base is `outstanding` and that are on the release's head: merged into the head, or with their stage for the head `reached`.
+  The stages are the rows the job `glance.stages` keeps in `hub.core_pull_stage`.
+  So the release from `develop` into `staging` contains what was merged into `develop` and is not in `staging` yet, and the release from `staging` into `main` contains what reached `staging` or was merged into it and is not in `main` yet.
+  The tasks it contains are the tasks linked to those pull requests (`hub.core_pull_task`), each once, and its count is the sum of their open to-dos, 0 without one.
+- The queue is `hub.release_todos_due`, one row per repository, written while the switch `task_todos` is on and as the last write of the transaction that changes what a count depends on.
+  Those are a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
+  The job `records.contained` counts every open release pull request of a queued repository in one statement, the oldest request first, and marks the row counted only when no newer request came during its count.
+  A release pull request that is no longer open keeps its last count; the count holds nothing, and nothing reads it for a merge or a release.
+  While the switch is off, nothing writes or reads the queue and no statement of any path changes.
 - A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
 
 ### After the merge
@@ -634,7 +643,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 - Every read is a read by key or one bounded range of an index named above.
   No read counts, sorts without an index or joins more than the rows of one page.
-- Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues.
+- Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
