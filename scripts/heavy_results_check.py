@@ -9,7 +9,8 @@ It passes only when every heavy test of the source has a row with the result `pa
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
 definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
 `skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
-it. Of the row of a test under `outside`, which no workflow runs, only a failure counts.
+it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
+failed, when its result has another form or when the source does not hold its test any more.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -21,8 +22,12 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
     python3 scripts/last_test_results.py --prune <list>
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
-since the rows of its tests would be dropped. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition,
-the result file or a test file cannot be opened or has another form, or the list was not written.
+since the rows of its tests would be dropped. The two files of an earlier run are deleted first in every case, when they
+are regular files or links to such. An option is refused and its file stays as it is when it names a file the check
+reads or any other file that exists in the repository, and so are both when they name the same file; the file of an
+option that is not refused is deleted all the same. Exit code: 0 passed, 1 not passed, 2 not judged, because the
+definition, the result file or a test file cannot be opened or has another form, an option was refused or one of the two
+files was not written.
 """
 
 from __future__ import annotations
@@ -31,9 +36,10 @@ import argparse
 import csv
 import importlib.util
 import json
+import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -45,10 +51,11 @@ MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 NAMED = 20
 """How many tests of a reason the reports name."""
-TIME = "%Y-%m-%dT%H:%M:%SZ"
-TIME_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 
-RUN = "run its suite on develop and enter the reports with `scripts/last_test_results.py`"
+RUN = (
+    "run its suite on develop, for a row `job::` by the workflow `heavy-results`, "
+    "and enter the reports with `scripts/last_test_results.py`"
+)
 PRUNE = "write the tests with `--list <file>`, then run `scripts/last_test_results.py --prune <file>`"
 REASONS = {
     "failed": ("failed", f"fix it, then {RUN}"),
@@ -80,6 +87,7 @@ def beside(name: str) -> ModuleType:
 
 results = beside("last_test_results")
 heavy = results.heavy_tests
+TIME: str = results.TIME
 
 
 class Verdict(NamedTuple):
@@ -122,16 +130,17 @@ def reason_of_skip(run: Any) -> str | None:
     return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
 
 
-def reason_of_leftover(suite: str | None, run: Any) -> str | None:
-    """Why a row without a test of the source does not pass, None when it may stay."""
-    if suite == heavy.OUTSIDE:
-        return "failed" if run.result == "fail" else None
+def reason_of_leftover(suite: str | None, run: Any, stands: bool) -> str | None:
+    """Why a row without a test of a suite does not pass, None when it may stay. `stands`: its test is one under
+    `outside` the source still holds."""
+    if stands:
+        return {"fail": "failed", "pass": None, "": None}.get(run.result, "unreadable")
     return {None: "unclaimed", heavy.LIGHT: None}.get(suite, "no_test")
 
 
 def time_of(text: str) -> datetime | None:
     try:
-        return datetime.strptime(text, TIME).replace(tzinfo=UTC) if TIME_FORM.fullmatch(text) else None
+        return datetime.strptime(text, TIME).replace(tzinfo=UTC) if results.TIME_FORM.fullmatch(text) else None
     except ValueError:
         return None
 
@@ -156,6 +165,13 @@ def rows_by_test(rows: Sequence[str], inventory: Any) -> tuple[dict[str, list[st
         if not fitting:
             left.append(row)
     return owned, left
+
+
+def standing_outside(left: Sequence[str], definition: Any, inventory: Any) -> set[str]:
+    """The rows under `outside` whose test the source still holds."""
+    rows = [row for row in left if definition.suite_of(row) == heavy.OUTSIDE]
+    standing: set[str] = heavy.standing(inventory.root, definition, rows)
+    return standing
 
 
 def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetime) -> Verdict:
@@ -188,8 +204,9 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
                     to_run.add(suite)
                 elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
+    standing = standing_outside(left, definition, inventory)
     for row in left:
-        if reason := reason_of_leftover(definition.suite_of(row), rows[row]):
+        if reason := reason_of_leftover(definition.suite_of(row), rows[row], row in standing):
             problems[reason].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
@@ -254,9 +271,9 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
             if suite.name in verdict.to_run:
                 with_it = f", also part of `{suite.called_by}`" if suite.called_by else ""
                 lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
-    lines += ["", f"## {len(verdict.skipped)} listed skips, not judged", ""]
+    lines += ["", f"## {len(verdict.skipped)} listed skips, no result expected", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
-    lines += ["", "## Tests no workflow runs, not judged", ""]
+    lines += ["", "## Tests no heavy suite runs, no pass needed", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
     return "\n".join(lines) + "\n"
 
@@ -286,12 +303,13 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
     """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; so does a light row and one of a test no workflow runs, because the source of the
-    light Go tests and of the tests under `outside` is not read."""
+    computed title stay as they are; so does a light row, because the source of the light Go tests is not read, and one
+    under `outside` whose test still exists."""
     owned, left = rows_by_test(list(rows), inventory)
     names = {test.name for test in inventory.tests if test.pattern is None}
     names.update(row for own in owned.values() for row in own)
-    names.update(row for row in left if definition.suite_of(row) in (heavy.LIGHT, heavy.OUTSIDE))
+    names.update(row for row in left if definition.suite_of(row) == heavy.LIGHT)
+    names |= standing_outside(left, definition, inventory)
     return dict.fromkeys(names, results.NEVER)
 
 
@@ -300,30 +318,99 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
+    held = root / results.RESULTS.relative_to(results.ROOT)
+    targets = {option: target for option, target in (("--json", args.json), ("--list", args.list)) if target}
+    refused = refusals(targets, root, held)
     try:
+        clear(target for option, target in targets.items() if option not in refused)
+        if refused:
+            raise results.ReportError(next(iter(refused.values())))
         definition = heavy.load(root)
-        text = (root / results.RESULTS.relative_to(results.ROOT)).read_text(encoding="utf-8")
+        # the bytes: reading as text would turn other line ends into the ones of the script
+        text = held.read_bytes().decode("utf-8")
         rows = results.table(text)
         if results.text_of(rows) != text:
-            raise results.ReportError("not as `scripts/last_test_results.py` writes it (a row twice or out of order)")
+            why = "a row twice, the order or the line ends"
+            raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
-    except (OSError, ValueError, TypeError, csv.Error) as error:
-        line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
-        print(line)
+        verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
+        if args.list and not inventory.unreadable:
+            args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
         if args.json:
-            write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
-        return 2
-    verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
+            write(args.json, document(verdict))
+    except (OSError, ValueError, TypeError, csv.Error) as error:
+        return not_judged(str(error), None if "--json" in refused else args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
-    if args.json:
-        write(args.json, document(verdict))
     if args.list and inventory.unreadable:
-        args.list.unlink(missing_ok=True)  # one of an earlier run would drop rows as well
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
         return 2
-    if args.list:
-        args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
     return 0 if verdict.passed else 1
+
+
+def refusals(targets: Mapping[str, Path], root: Path, held: Path) -> dict[str, str]:
+    """Why an option is refused, by its name. `targets` are the files the options name, `held` is the result file."""
+    if len({os.path.realpath(target) for target in targets.values()}) < len(targets):
+        return dict.fromkeys(targets, f"--json and --list name the same file: {targets['--json']}")
+    read = {os.path.realpath(path) for path in files_read(root)} if targets else set()
+    top = os.path.realpath(root)
+    found: dict[str, str] = {}
+    for option, target in targets.items():
+        # a link counts as itself and as the file it leads to
+        places = {os.path.realpath(target), os.path.join(os.path.realpath(target.parent), target.name)}
+        what = ""
+        if os.path.realpath(held) in places:
+            what = "the result file itself"
+        elif places & read:
+            what = "a file the check reads"
+        elif any(Path(place).is_relative_to(top) and os.path.lexists(place) for place in places if not isdir(place)):
+            what = "a file of the repository"
+        if what:
+            found[option] = f"--json and --list never write {what}: {target}"
+    return found
+
+
+def isdir(place: str) -> bool:
+    """A directory, no link to one: writing to it fails anyway, and the message of the system says so."""
+    return os.path.isdir(place) and not os.path.islink(place)
+
+
+def files_read(root: Path) -> list[Path]:
+    """The definition and, when it can be read, its light list and every test file."""
+    found = [root / heavy.DEFINITION]
+    try:
+        definition = heavy.load(root)
+        return [*found, root / definition.light_list, *(path for _kind, path in heavy.sources(root, definition))]
+    except (OSError, ValueError, TypeError):
+        return found  # `main` says why
+
+
+def clear(targets: Iterable[Path]) -> None:
+    """Deletes the files of an earlier run: its verdict must not stay, and its list would drop rows. Anything but a
+    regular file or a link to one stays, and so does an open file of a process, such as `/dev/stdout`."""
+    refused: OSError | None = None
+    for target in targets:
+        try:
+            opened = os.path.realpath(target.parent).startswith("/proc/") or (
+                target.is_symlink() and os.readlink(target).startswith("/proc/")
+            )
+            if target.is_file() and not opened:
+                target.unlink()
+        except OSError as error:
+            refused = error
+    if refused:
+        raise refused
+
+
+def not_judged(why: str, target: Path | None) -> int:
+    """The exit code for no verdict, after saying why, also in the file `target` for programs."""
+    line = f"Not judged: {why}".replace("\n", " ")[:MESSAGE]
+    print(line)
+    if target:
+        try:
+            write(target, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
+        except OSError as error:
+            print(f"{target} not written: {error}", file=sys.stderr)
+    return 2
 
 
 def write(path: Path, data: Mapping[str, Any]) -> None:
