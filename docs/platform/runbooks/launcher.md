@@ -78,11 +78,11 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 ## 3. Checks
 
-- Light check of every pull request: `make launcher-check`.
-  The job `check` of `platform-pr-check.yml` runs it in the merge queue and on a feature pull request that changes what it reads (`launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or the workflow file), never on a push.
-  A feature pull request that changes none of them gets the line "no launcher check needed" in the group of the part instead.
-  On the release head the job `e2e static` of `platform-web.yml` runs it (ADR-1998 as amended 2026-12-24).
-  After the check, the part runs the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
+- The check of the launcher: `make launcher-check`.
+  No automatic job runs it (ADR-1998, amendment on runners of their own): not the light check of a pull request, not the merge queue, not a push, so a broken launcher is no longer seen on a pull request.
+  The job `e2e static` of `platform-web.yml`, a heavy suite a person starts (`gh workflow run platform-web.yml --ref <branch>`, or a run of all heavy suites), runs it.
+  After the check, that job runs the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
+  The row of the run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result; whoever changes the launcher can run `make launcher-check` in a clone before the merge.
   It runs `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
