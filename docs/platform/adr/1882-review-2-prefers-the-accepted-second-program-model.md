@@ -508,9 +508,9 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The primary record, its stamp and the holder in the session's row (`owner:<organization>:<record>`) are read and written exactly as before, and its row is not moved.
    So a running session keeps its holder, nothing is withdrawn and nobody logs in again; a rollback finds the same row as well.
 4. **The pending renewals** (runner migration `20261224160514_program_renewal`).
-   `runner.program_renewal` holds one row per record ID, so two renewals of one organization never overwrite each other, and each rotated refresh token keeps its only copy until the hub confirmed it.
-   The migration copies every pending row of the kind under the record ID of its sealed header, so nothing in flight is lost.
-   The rows before stay for a rollback; each goes together with the renewal it was copied from.
+   `runner.program_renewal` holds one row per further record, by its ID, so two renewals of one organization never overwrite each other, and each rotated refresh token keeps its only copy until the hub confirmed it.
+   The pending renewal of a primary record, an organization's or a person's, stays in `runner.credential_renewal`, the table the release before reads.
+   So a rollback of the runner keeps a pending renewal of the primary record: the older runner finds it and writes it to the hub, and a renewal the older one leaves pending is found by the newer one.
 5. **The renewal.**
    The elected device renews every record of the organization, the primary one as before and each further one by its ID, with the steps of the first program: store first, a write pinned to the replaced refresh token, a newer login wins.
    It reads the organization's list again on the change notice and at the interval of the first program's list, and seals a record again after a rotation of the organization's key.
@@ -617,7 +617,8 @@ The session that runs this task took these decisions under the owner's order; th
   Judging it alike alone changes what an organization with one record gets on every device; the runner's part reports the need of that record too, and the hub's judgement of it stays a change of its own ("Not built").
 - **The primary record stays in its cache of before.**
   Moving it into the table by ID would need a copy, and a rollback would then find no record or an old one; the older endpoint addresses it by owner and kind anyway.
-- **A person's pending renewals move to the table by record ID too**, so one table and one code path serve every pending renewal of the kind.
+- **The pending renewal of a primary record stays in its table of before.**
+  A copy in the new table would not do: the older runner would not find what the newer one stored, or the newer one not what the older one left, and either would send a refresh token the provider has replaced, which loses the login.
 - **A pending renewal of a further record waits during a rollback** in the table by record ID, which the release before does not read, and is written once the newer runner is back.
 - **The needed login of a record of the second program is always the admin's** (`blocker` `manual`): its login is a device code, which the platform cannot enter by itself.
 - **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.

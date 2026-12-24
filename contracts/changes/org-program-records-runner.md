@@ -24,3 +24,9 @@ Additive; no schema changes with this entry.
 - The runner lists (`GET /v1/device/subscriptions?owner_id=&kind=openai_subscription`), renews (`PUT /v1/device/subscriptions/{id}`) and reports records of the second program by ID only towards a hub whose device state carries `subscriptions.api` 9 or higher.
 - The hub announces 9 since this change, only while the feature `multi_agent` is on (else 6): its routes by record ID came with [org-program-subscriptions-manage.md](org-program-subscriptions-manage.md).
   Towards an older hub the runner renews the primary record as before.
+- With this level the elected device also reports the need of an organization's primary record by its ID, whatever the switch `org_program_subscriptions` says; the hub stores it and tells the organization's admins once (`subscription.attention`).
+
+## A rollback of the runner
+
+- A pending renewal of a primary record (stored at the device, not yet confirmed by the hub) is kept where the release before keeps it, so an older runner writes it and nobody logs in again.
+- A pending renewal of a further record waits in its own table until the newer runner is back.

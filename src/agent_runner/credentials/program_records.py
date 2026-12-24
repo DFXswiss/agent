@@ -10,7 +10,8 @@ subscriptions. No record takes the place of another, and a caller that names a r
   when it is that record (fetched when none is cached); else the record is read by its ID once, unless this device
   already knows it as another owner's. At most three reads of the hub, none repeated. Anything else is
   `CredentialUnavailable`: `missing` when the organization holds no primary record and the hub does not know the ID,
-  else the reason why it does not open. Never another record.
+  else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
+  refused `unreadable` and the hub decides again. Never another record.
 - `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
 - `sync(context, owner, desired)`: the organization's further records follow the hub's list (`subscriptions.sync_owner`)
   on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
@@ -32,7 +33,7 @@ from agent_runner.credentials.subscriptions import PROGRAM_KIND as KIND
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
-from agent_runner.sync.http import HubRefusal
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 API = 9
 """`subscriptions.api` from which the hub lists an organization's records of the second program by ID, answers and takes
@@ -117,16 +118,13 @@ async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
     async with session(context.pool) as conn:
         if await _known_elsewhere(conn, org, kind, record_id):
             raise failed
-    try:
-        found = await subscriptions.fetch(context, record_id, kind)
-        if found is None or found.owner != org:
-            raise failed
-        if not found.primary:
-            return await _further(context, found)
-        # the primary one after all: the cached one is another record or an older state of it
-        await cache.fetch(context, org, kind)
-    except (RecordRefused, HubRefusal):
-        raise CredentialUnavailable("invalid") from None
+    found = await subscriptions.fetch(context, record_id, kind)
+    if found is None or found.owner != org:
+        raise failed
+    if not found.primary:
+        return await _further(context, found)
+    # the primary one after all: the cached one is another record or an older state of it
+    await cache.fetch(context, org, kind)
     primary = await _primary(context, org, kind, record_id)
     if primary is None:
         raise CredentialUnavailable("invalid")
@@ -137,7 +135,10 @@ async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
 async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIterator[Opened]:
     """`(header, body)` of exactly the organization's record `record_id` for the duration of the block (module
     docstring)."""
-    header, body = await _open(context, org, kind, record_id)
+    try:
+        header, body = await _open(context, org, kind, record_id)
+    except (RecordRefused, HubRefusal, HubTransportError):  # a read of the hub that gave no record
+        raise CredentialUnavailable("invalid") from None
     try:
         yield header, body
     finally:

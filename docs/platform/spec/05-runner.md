@@ -3754,7 +3754,7 @@ Otherwise the runner provisions the direct form:
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
-  The provider rotates the refresh token, so the sealed next version is kept in `runner.program_renewal`, one row per record, before it
+  The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
   is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token, else a newer login won and the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
@@ -3762,7 +3762,7 @@ Otherwise the runner provisions the direct form:
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
-  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
+  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
   The hub orders a further record only to a device that announced `model.program_records`, which this runner does.
 
 ### 10.3 Session environment (allow-list; nothing inherited)

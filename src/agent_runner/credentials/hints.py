@@ -1,8 +1,9 @@
 """WebSocket hint `credentials {owner_id}` (03-api.md section 6.2, 05-runner.md section 2.6): re-read the owner's
 records (the legacy kinds of a user and every cached GitHub identity record of the owner, `identities.refresh`; KOR-47;
 every cached subscription record of the owner, `subscriptions.sync_owner`, KOR-69; an organization's further
-subscriptions of the second agent program, `program_records.sync`). The hint carries no content and
-is never trusted: an owner ID that is not a canonical UUID is logged and
+subscriptions of the second agent program, `program_records.sync`). The notice lists those only while the session
+service exists and has a desired state, which names the hub's level; otherwise only the reconcile step `credentials`
+does. The hint carries no content and is never trusted: an owner ID that is not a canonical UUID is logged and
 dropped, and every record read is verified (`cache.fetch`)."""
 
 from __future__ import annotations

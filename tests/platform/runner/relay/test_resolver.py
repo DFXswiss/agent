@@ -18,6 +18,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.model import operator, orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, resolver
+from agent_runner.sync.http import HubTransportError
 
 from ..credentials.subscription_kit import without_program_records
 
@@ -287,6 +288,7 @@ def test_the_organizations_subscription_of_the_second_program(context: Any, monk
         ("01a269d0-0000-7000-8000-00000000000c", login),  # another record of the organization
         cache.CredentialUnavailable("key_missing"),  # the executor does not hold the organization's key
         cache.CredentialUnavailable("missing"),
+        HubTransportError("hub_unreachable"),  # the record is not cached and the hub cannot be reached
         (RECORD, {"kind": "oauth_login"}),  # a login without a token
         (RECORD, without_account),  # a login without its account cannot be sent
     ):

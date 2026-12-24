@@ -16,8 +16,8 @@ rotate a token while the write path does not exist.**
 For each such owner, the steps of `quota.renewal`, applied to the owner record `PUT /v1/device/credentials/{owner}/
 openai_subscription`:
 
-1. **Pending first.** A renewal this device stored but the hub has not confirmed (`runner.program_renewal`, one row
-   per record ID) is written (step 4) before anything else; the token endpoint is not called for the record meanwhile.
+1. **Pending first.** A renewal this device stored but the hub has not confirmed (the row of step 3) is
+   written (step 4) before anything else; the token endpoint is not called for the record meanwhile.
 2. **Fresh record.** The record is fetched anew (`cache.fetch`). A record that is no renewable login
    (`renewal.renewable`: `kind: "oauth_login"`, `token`, `refresh_token`, `expires_at`; `login.program_login`) or
    whose access token is not due (`renewal.RENEW_BEFORE_S` before `expires_at`, at once with `force`) is left alone.
@@ -28,8 +28,11 @@ openai_subscription`:
    `codex-rs/login/src/auth/manager.rs` line 1794), `renewal.TIMEOUT_S`. Neither request nor answer is logged. A `200`
    with an access token gives the next body (new `token`, the new `refresh_token` or the old one, `expires_at` from the
    token's `exp`, else the program's own renewal age, `program_login.PROGRAM_REFRESH_AGE`; every other field stays).
-   It is sealed as the next record version and kept in `runner.program_renewal` together with the sealed record it
-   replaces - before anything else happens: the provider has rotated the refresh token, and the row is its only copy.
+   It is sealed as the next record version and kept together with the sealed record it replaces - before anything else
+   happens: the provider has rotated the refresh token, and the row is its only copy. The row of a primary record
+   stands where the release before keeps it (`runner.credential_renewal`, one per owner and kind), so a rollback of the
+   runner finds and writes it, and this release finds what the older one left; the row of a further record, which only
+   this release knows, stands in `runner.program_renewal` under its record ID.
 4. **Write.** `cache.put_renewal` (`{record, expected_version, renewal: true}` without a request, the first program's
    renewal write). As in `quota.renewal.flush`, every attempt opens the row's record and seals it again under the
    newest `CK` epoch this device holds (`_resealed`), so a key rotation since the renewal does not strand it; an
@@ -110,9 +113,25 @@ class Slot:
 
 
 @dataclass(frozen=True)
+class Step:
+    """A step over all records of an organization: the walk of the further ones (`further`) or the report of the needs
+    (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
+
+    owner: str
+    name: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.owner}/{self.name}"
+
+    def __str__(self) -> str:
+        return f"owner={self.owner} step={self.name}"
+
+
+@dataclass(frozen=True)
 class Pending:
-    """A renewal not yet confirmed by the hub (a row of `runner.program_renewal`): the sealed record it replaces
-    (version `base_version`) and the sealed next version."""
+    """A renewal not yet confirmed by the hub (a row of `_keep`): the sealed record it replaces (version
+    `base_version`) and the sealed next version."""
 
     slot: Slot
     base_version: int
@@ -136,63 +155,56 @@ def accepted(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(version, int) and not isinstance(version, bool) and version >= RENEWAL_API
 
 
-PENDING = "SELECT id::text, owner_id::text, is_primary, base_version, base_record, record FROM runner.program_renewal"
-
-
-def _row(row: tuple[Any, ...]) -> Pending:
-    return Pending(Slot(row[1], None if row[2] else row[0]), int(row[3]), row[4], row[5])
-
-
 async def pending(context: Any, owner: str) -> Pending | None:
-    """The pending renewal of the owner's primary record, the oldest first."""
+    """The pending renewal of the owner's primary record."""
     async with store_session(context.pool) as conn:
         cur = await conn.execute(
-            f"{PENDING} WHERE owner_id = %s AND is_primary ORDER BY created_at, id LIMIT 1", (owner,)
+            "SELECT base_version, base_record, record FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s",
+            (owner, KIND),
         )
         row = await cur.fetchone()
-    return None if row is None else _row(row)
+    return None if row is None else Pending(Slot(owner), int(row[0]), row[1], row[2])
 
 
 async def pending_further(context: Any) -> list[Pending]:
     """The pending renewals of further records of every organization, the oldest first."""
     async with store_session(context.pool) as conn:
-        cur = await conn.execute(f"{PENDING} WHERE NOT is_primary ORDER BY created_at, id")
-        return [_row(row) for row in await cur.fetchall()]
-
-
-async def _keep(context: Any, item: Pending, replaced: str | None = None) -> None:
-    """Store the row of the record; `replaced`: the record whose row it takes over, in the same transaction."""
-    async with store_session(context.pool) as conn, conn.transaction():
-        if replaced is not None and replaced != item.id:
-            await conn.execute("DELETE FROM runner.program_renewal WHERE id = %s", (replaced,))
-        await conn.execute(
-            "INSERT INTO runner.program_renewal (id, owner_id, is_primary, base_version, base_record, record)"
-            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id,"
-            " is_primary = EXCLUDED.is_primary, base_version = EXCLUDED.base_version,"
-            " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
-            (
-                item.id,
-                item.slot.owner,
-                item.slot.record is None,
-                item.base_version,
-                Jsonb(dict(item.base_record)),
-                Jsonb(dict(item.record)),
-            ),
+        cur = await conn.execute(
+            "SELECT id::text, owner_id::text, base_version, base_record, record FROM runner.program_renewal"
+            " ORDER BY created_at, id"
         )
+        return [Pending(Slot(row[1], row[0]), int(row[2]), row[3], row[4]) for row in await cur.fetchall()]
 
 
-async def _drop(context: Any, item: Pending, reason: str) -> None:
-    """Drop the row, and the row of the table before it was copied from (the runner migration
-    `20261224160514_program_renewal`)."""
-    async with store_session(context.pool) as conn, conn.transaction():
-        await conn.execute("DELETE FROM runner.program_renewal WHERE id = %s", (item.id,))
+async def _keep(context: Any, item: Pending) -> None:
+    """Store the row of the record, in the table of its slot (module docstring, step 3)."""
+    values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
+    async with store_session(context.pool) as conn:
         if item.slot.record is None:
             await conn.execute(
-                "DELETE FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s"
-                " AND record->'header'->>'id' = %s",
-                (item.slot.owner, KIND, item.id),
+                "INSERT INTO runner.credential_renewal (owner_id, kind, base_version, base_record, record)"
+                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (owner_id, kind) DO UPDATE SET base_version ="
+                " EXCLUDED.base_version, base_record = EXCLUDED.base_record, record = EXCLUDED.record",
+                (item.slot.owner, KIND, *values),
             )
-    _line(context, f"program_pending_dropped {item.slot} reason={reason}")
+        else:
+            await conn.execute(
+                "INSERT INTO runner.program_renewal (id, owner_id, base_version, base_record, record)"
+                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id,"
+                " base_version = EXCLUDED.base_version, base_record = EXCLUDED.base_record, record = EXCLUDED.record",
+                (item.slot.record, item.slot.owner, *values),
+            )
+
+
+async def _drop(context: Any, slot: Slot, reason: str) -> None:
+    async with store_session(context.pool) as conn:
+        if slot.record is None:
+            await conn.execute(
+                "DELETE FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s", (slot.owner, KIND)
+            )
+        else:
+            await conn.execute("DELETE FROM runner.program_renewal WHERE id = %s", (slot.record,))
+    _line(context, f"program_pending_dropped {slot} reason={reason}")
 
 
 def _answer(response: httpx.Response) -> dict[str, Any]:
@@ -234,8 +246,8 @@ class ProgramRenewer:
     context: Any
     client: ClientFactory = default_client
     retry_at: dict[str, float] = field(default_factory=dict)
-    """`Slot.key` (the owner of a primary record, the ID of a further one) -> when a failed renewal may be tried
-    again."""
+    """`Slot.key` (the owner of a primary record, the ID of a further one) or `Step.key` -> when what failed may be
+    tried again."""
     listed: dict[str, float] = field(default_factory=dict)
     """Organization -> the time of its last list."""
     reseal_after: dict[str, float] = field(default_factory=dict)
@@ -244,6 +256,8 @@ class ProgramRenewer:
     """Record ID of an organization -> (version, what its renewal and the judgement of its need read)."""
     primary: dict[str, str] = field(default_factory=dict)
     """Owner -> the ID of its primary record as last read."""
+    further: dict[str, list[str]] = field(default_factory=dict)
+    """Organization -> the IDs of its further records as last read."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
 
@@ -259,16 +273,18 @@ class ProgramRenewer:
         for owner in named:
             await self._guarded(Slot(owner), now, self.renew(owner, now))
             if by_id and await program_records.is_org(self.context, owner):
-                further: list[str] = []
-                await self._guarded(Slot(owner), now, self._further(owner, now, further))
-                primary = self.primary.get(owner)
+                walk, report = Step(owner, "further"), Step(owner, "need")
+                if not self._waits(walk, now):
+                    await self._guarded(walk, now, self._further(owner, now))
+                primary, further = self.primary.get(owner), self.further.get(owner, [])
                 records = further if primary is None else [primary, *further]
-                await self._guarded(Slot(owner), now, self._report(owner, records, now))
+                if not self._waits(report, now):
+                    await self._guarded(report, now, self._report(owner, records, now))
                 seen.update(records)
         self._forget(set(named), seen)
 
-    async def _guarded(self, slot: Slot, now: float, step: Awaitable[Any]) -> None:
-        """One record or owner never stops the others."""
+    async def _guarded(self, slot: Slot | Step, now: float, step: Awaitable[Any]) -> None:
+        """One record, step or owner never stops the others."""
         try:
             await step
         except Exception as exc:
@@ -277,7 +293,8 @@ class ProgramRenewer:
 
     def _forget(self, named: set[str], seen: set[str]) -> None:
         """Drop what is kept for owners this device no longer renews for and for records that are gone."""
-        for per_owner in (self.listed, self.primary):
+        per_owners: tuple[dict[str, Any], ...] = (self.listed, self.primary, self.further)
+        for per_owner in per_owners:
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]
         kept: tuple[dict[str, Any], ...] = (self.reseal_after, self.facts, self.sent)
@@ -295,22 +312,21 @@ class ProgramRenewer:
             return await self._flush(waiting, now)
         return await self._renew(slot, now, force=force)
 
-    def _waits(self, slot: Slot, now: float) -> bool:
+    def _waits(self, slot: Slot | Step, now: float) -> bool:
         return now < self.retry_at.get(slot.key, float("-inf"))
 
     async def _flush_due(self, item: Pending, now: float) -> None:
         if not self._waits(item.slot, now):
             await self._flush(item, now)
 
-    async def _further(self, owner: str, now: float, found: list[str]) -> None:
-        """The further records of an organization (module docstring): list, seal again, renew when due. Their IDs are
-        added to `found` before anything of them is tried."""
+    async def _further(self, owner: str, now: float) -> None:
+        """The further records of an organization (module docstring): list, seal again, renew when due."""
         if now - self.listed.get(owner, float("-inf")) >= POLL_S:
             self.listed[owner] = now
             await subscriptions.sync_owner(self.context, owner, KIND)
         async with store_session(self.context.pool) as conn:
             items = [item for item in await subscriptions.cached_of(conn, owner, KIND) if not item.primary]
-        found.extend(item.id for item in items)
+        self.further[owner] = [item.id for item in items]
         waiting = {item.id for item in await pending_further(self.context)}
         for item in items:
             slot = Slot(owner, item.id)
@@ -467,14 +483,14 @@ class ProgramRenewer:
                     _line(self.context, f"program_pending_resealed {slot} reason=epoch_stale")
                     continue
                 if stored is not None:
-                    await _drop(self.context, item, "written")
+                    await _drop(self.context, slot, "written")
                     self.retry_at.pop(slot.key, None)
                     _line(self.context, f"program_renewed {slot} version={stored}")
                     return True
                 rebased = await self._rebase(item)
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
                 if slot.record is not None and getattr(exc, "code", None) == "not_found":
-                    await _drop(self.context, item, "gone")
+                    await _drop(self.context, slot, "gone")
                     return False
                 _line(self.context, f"program_pending_kept {slot} error={type(exc).__name__}")
                 self.retry_at[slot.key] = now + renewal.RETRY_S
@@ -492,14 +508,14 @@ class ProgramRenewer:
         slot = item.slot
         current = await self._fetch(slot)
         if current is None:
-            await _drop(self.context, item, "gone")
+            await _drop(self.context, slot, "gone")
             return None
         base = await cache.open_record(self.context, slot.owner, KIND, item.base_record)
         now_body = await cache.open_record(self.context, slot.owner, KIND, current)
         new = await cache.open_record(self.context, slot.owner, KIND, item.record)
         try:
             if now_body.get("refresh_token") != base.get("refresh_token"):
-                await _drop(self.context, item, "newer_login")
+                await _drop(self.context, slot, "newer_login")
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}
             merged.update({name: new[name] for name in TOKEN_FIELDS if name in new})
@@ -507,7 +523,7 @@ class ProgramRenewer:
             sealed = await cache.seal(self.context, slot.owner, KIND, _record_id(current), version=version, body=merged)
             merged.clear()
             rebased = Pending(slot, version, current, sealed)
-            await _keep(self.context, rebased, item.id)
+            await _keep(self.context, rebased)
             return rebased
         finally:
             base.clear()

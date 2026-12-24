@@ -2,8 +2,8 @@
 2026-12-14: renewed exactly like the first program's logins, `quota.renewal` - one renewing party, store first, a write
 pinned to the replaced refresh token, never a rotation without the write path).
 
-Built like `test_renewal.py` of the first program: the runner's store (`runner.program_renewal`, migration
-`20261224160514_program_renewal`: one row per record, ADR-1882 as amended on 2026-12-24), its credential cache,
+Built like `test_renewal.py` of the first program: the runner's store (`runner.credential_renewal` for primary records,
+`runner.program_renewal` for an organization's further ones, ADR-1882 as amended on 2026-12-24), its credential cache,
 keys and seal are real. Replaced is only what lies outside
 the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
 endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
@@ -17,13 +17,11 @@ import asyncio
 import base64
 import json
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
 import pytest
-from psycopg.types.json import Jsonb
 
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import program_records
@@ -31,6 +29,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
 from agent_runner.quota import program_renewal, renewal
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
 
@@ -125,10 +124,25 @@ def hub_body(env: Env) -> dict[str, Any]:
     return device_body(env, env.hub.records[(ALICE, KIND)])
 
 
+ROWS = "base_version, base_record, record, base_record::text || record::text"
+
+
 async def rows(env: Env) -> list[tuple[Any, ...]]:
+    """Every pending renewal: those of the primary records, then those of the further ones by ID."""
+    primary = await env.rows(
+        f"SELECT owner_id::text, record->'header'->>'id', {ROWS} FROM runner.credential_renewal ORDER BY created_at"
+    )
+    return primary + await env.rows(
+        f"SELECT owner_id::text, id::text, {ROWS} FROM runner.program_renewal ORDER BY created_at, id"
+    )
+
+
+async def found_by_the_release_before(env: Env, owner: str) -> list[tuple[Any, ...]]:
+    """What a runner of the release before reads as the owner's pending renewal: its own statement."""
     return await env.rows(
-        "SELECT owner_id::text, id::text, base_version, base_record, record, base_record::text || record::text"
-        " FROM runner.program_renewal ORDER BY created_at, id"
+        "SELECT base_version, base_record, record FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s",
+        owner,
+        KIND,
     )
 
 
@@ -575,7 +589,6 @@ def test_the_renewer_is_one_per_daemon() -> None:
 
 # --- an organization's records by ID (ADR-1882 as amended on 2026-12-24) ---
 
-MIGRATION = Path(__file__).resolve().parents[4] / "src/agent_runner/store/migrations/20261224160514_program_renewal.sql"
 BY_ID = desired(ORG_A, api=program_records.API)
 
 
@@ -709,34 +722,121 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
     run_org(store_dsn, body)
 
 
-def test_the_migration_keeps_a_pending_renewal_under_its_record_id(store_dsn: str) -> None:
-    """A renewal in flight at the upgrade: the row of the table before is copied under the record ID of its sealed
-    header by the SQL of the migration itself, is written to the hub without asking the provider again, and then both
-    rows go. A pending renewal of another kind stays where it is."""
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_a_rollback_and_the_upgrade_keep_a_pending_renewal_of_the_primary_record(store_dsn: str, owner: str) -> None:
+    """A runner of the release before finds the renewal this one stored for a primary record, a person's or an
+    organization's, by its own statement, and so never asks the provider with the replaced refresh token; what stands
+    there after the upgrade - or was left by the older runner after a rollback - is written to the hub without asking
+    the provider again. The pending renewal of a further record stands beside it."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        primary = hub.add(org_login("a"), owner=ORG_A, kind=KIND, primary=True)
-        endpoint.answers.append(tokens())
+        await env.add_ck()
+        primary = hub.add(login(), owner=owner, kind=KIND, primary=True)
+        state = desired(owner, api=program_records.API)
         env.hub.renewers.clear()
-        await renewer(env, endpoint).tick(BY_ID, NOW)
-        [(_owner, record_id, version, base, record, _text)] = await rows(env)
-        assert record_id == primary
-        async with env.pool.connection() as conn:  # the state of the release before
-            await conn.execute("DROP TABLE runner.program_renewal")
-            for kind in (KIND, "claude_subscription"):
-                await conn.execute(
-                    "INSERT INTO runner.credential_renewal (owner_id, kind, base_version, base_record, record)"
-                    " VALUES (%s, %s, %s, %s, %s)",
-                    (ORG_A, kind, version, Jsonb(base), Jsonb(record)),
-                )
-            await conn.execute(MIGRATION.read_text(encoding="utf-8"))
-        assert [row[:5] for row in await rows(env)] == [(ORG_A, primary, version, base, record)]
-        assert await env.rows("SELECT is_primary FROM runner.program_renewal") == [(True,)]
-        env.hub.renewers.add(ORG_A)
-        await renewer(env, endpoint).tick(BY_ID, NOW + renewal.RETRY_S)
-        assert len(endpoint.seen) == 1
+        endpoint.answers.append(tokens())
+        if owner == ORG_A:
+            hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+            endpoint.answers.append(tokens(refresh="new-refresh-b"))
+        asked = len(endpoint.answers)
+        await renewer(env, endpoint).tick(state, NOW)
+        [(version, base, record)] = await found_by_the_release_before(env, owner)
+        assert (version, base) == (1, env.hub.records[(owner, KIND)])
+        assert (record["header"]["id"], record["header"]["version"]) == (primary, 2)
+        opened = credential_format.open_credential(ck(owner), record, env.hub.device_public)
+        assert cast(dict[str, Any], parse_json(opened))["refresh_token"] == NEW_REFRESH
+        assert len(await rows(env)) == asked
+        env.hub.renewers.add(owner)
+        await renewer(env, endpoint).tick(state, NOW + renewal.RETRY_S)  # another start of the daemon
+        assert len(endpoint.seen) == asked
         assert hub.opened(primary)["refresh_token"] == NEW_REFRESH
         assert await rows(env) == []
-        assert await env.rows("SELECT kind FROM runner.credential_renewal") == [("claude_subscription",)]
+
+    run_org(store_dsn, body)
+
+
+def test_a_further_record_is_sealed_again_after_a_rotation_of_the_organizations_key(store_dsn: str) -> None:
+    """The organization's key rotated: a further record that is not due is sealed again under the newest epoch with the
+    same body, and the pending renewal of another one, stored under the old epoch, reaches the hub under the new one."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        resting = org_login("b", NOW + renewal.RENEW_BEFORE_S + 90_000, name="Team b")
+        second = hub.add(resting, owner=ORG_A, kind=KIND)
+        third = hub.add(org_login("c"), owner=ORG_A, kind=KIND)
+        env.hub.renewers.clear()
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)
+        [(_owner, record_id, _version, _base, record, _text)] = await rows(env)
+        assert (record_id, record["header"]["epoch"]) == (third, 1)
+        await env.add_ck(owner=ORG_A, epoch=2)
+        env.hub.ck_epoch = 2
+        env.hub.renewers.add(ORG_A)
+        await found.tick(BY_ID, NOW + POLL_S)
+        headers = {name: hub.served[name].record["header"] for name in (second, third)}
+        assert [(headers[name]["epoch"], headers[name]["version"]) for name in (second, third)] == [(2, 2), (2, 2)]
+        assert hub.opened(second) == resting
+        assert hub.opened(third)["refresh_token"] == NEW_REFRESH
+        assert await rows(env) == []
+        assert len(endpoint.seen) == 1  # the pending one was written, not renewed again
+        assert f"resealed id={second} epoch=2" in env.log()
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("change", ["newer_login", "logout"])
+def test_a_newer_login_or_a_logout_wins_over_a_pending_renewal_of_a_further_record(store_dsn: str, change: str) -> None:
+    """An admin logs one further record in again or out while its renewal is pending: the row goes, nothing overwrites
+    the admin's version, and the organization's other record is renewed as before."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        env.hub.renewers.clear()
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)
+        assert [row[1] for row in await rows(env)] == [second]
+        later = NOW + renewal.RENEW_BEFORE_S + 90_000
+        if change == "newer_login":
+            won = org_login("again", later)
+        else:
+            won = {"account_id": "acct-1", "kind": "oauth_login", "relogin": "logged_out"}
+        hub.add(won, owner=ORG_A, kind=KIND, version=2, record_id=second)
+        third = hub.add(org_login("c"), owner=ORG_A, kind=KIND)
+        env.hub.renewers.add(ORG_A)
+        endpoint.answers.append(tokens(access="access-c2", refresh="refresh-c2"))
+        found.listed.clear()  # the next list of the organization
+        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        assert await rows(env) == []
+        assert f"program_pending_dropped owner={ORG_A} id={second} reason=newer_login" in env.log()
+        header = hub.served[second].record["header"]
+        assert (header["version"], header["author"]) == (2, pid("alice"))
+        assert hub.opened(third)["refresh_token"] == "refresh-c2"
+        assert [json.loads(request.content)["refresh_token"] for request in endpoint.seen] == ["refresh-b", "refresh-c"]
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("step", ["further", "need"])
+def test_a_failing_step_of_an_organization_never_pauses_its_primary_renewal(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        primary = hub.add(org_login("a", NOW + renewal.RENEW_BEFORE_S + 5), owner=ORG_A, kind=KIND, primary=True)
+        calls: list[str] = []
+
+        async def failing(*_args: Any) -> None:
+            calls.append(step)
+            raise RuntimeError("broken")
+
+        found = renewer(env, endpoint)
+        monkeypatch.setattr(found, {"further": "_further", "need": "_report"}[step], failing)
+        await found.tick(BY_ID, NOW)
+        assert f"program_renew_failed owner={ORG_A} step={step} error=RuntimeError" in env.log()
+        assert found.retry_at == {f"{ORG_A}/{step}": NOW + renewal.RETRY_S}
+        endpoint.answers.append(tokens())
+        await found.tick(BY_ID, NOW + 6)  # the primary login is due now
+        assert hub.opened(primary)["refresh_token"] == NEW_REFRESH
+        assert calls == [step]  # the step itself waits for its own retry time
 
     run_org(store_dsn, body)

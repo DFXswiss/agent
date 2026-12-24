@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_runner.credentials import cache, program_records, subscriptions
@@ -17,6 +18,7 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.crypto.ids import uuid7
 from agent_runner.model import access, ordered, orders
+from agent_runner.relay.resolver import ExecutorResolver
 from agent_runner.sessions.records import time_text
 
 from .identity_kit import ORG_A
@@ -131,6 +133,42 @@ def test_a_wrong_record_id_opens_nothing(store_dsn: str, case: str) -> None:
                 await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wrong)
             assert refused.value.reason == (orders.ABSENT if case == "no_primary" else orders.UNREADABLE)
             assert len(gets(env)) - before <= 3
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["primary_lost", "further_lost", "further_refused"])
+def test_a_record_that_cannot_be_read_from_the_hub_is_unreadable(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """An ordered record this device does not cache while the hub does not answer or refuses the read: the order is
+    `unreadable` on the device's direct path and at the central relay, never another error; once the hub answers, it
+    opens."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        primary, second, _third = three(hub)
+        wanted = primary if case == "primary_lost" else second
+        relay = ExecutorResolver(env.context, platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+
+        def lost(_record_id: str) -> tuple[int, dict[str, Any]]:
+            raise httpx.ReadError("connection lost")
+
+        def refused(_record_id: str) -> tuple[int, dict[str, Any]]:
+            return 403, {"error": "forbidden"}
+
+        with monkeypatch.context() as patched:
+            if case != "primary_lost":
+                patched.setattr(hub, "answer", lost if case == "further_lost" else refused)
+            for direct in (True, False):
+                if case == "primary_lost":
+                    env.hub.get_refusals.append((0, {}))  # an answer that does not verify: a transport error
+                if direct:
+                    with pytest.raises(ordered.Refused) as unreadable:
+                        await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wanted)
+                    assert unreadable.value.reason == orders.UNREADABLE
+                else:
+                    assert await relay._organization(ORG_A, wanted) == orders.UNREADABLE
+        assert await token_of(env, wanted) == ("one" if case == "primary_lost" else "two")
 
     run(store_dsn, body)
 
