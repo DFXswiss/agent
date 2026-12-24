@@ -18,9 +18,9 @@ bound are printed (`E-87 known violation ...`), and it decides no verdict. With 
 (ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
 `subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
 every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
-234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a restart were
-still over the bound (the inventory entries hold the figures), so the rows list both calls in those two states:
-`POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
+234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a
+restart were still over the bound (the inventory entries hold the figures), so the rows list both calls in those two
+states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
 `docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
 still judges it).
 
