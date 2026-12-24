@@ -1140,7 +1140,7 @@ def test_a_changed_draft_without_an_instruction_of_a_person_is_left_to_the_hub(o
 def _pending(ops: Ops, session: str, now: datetime) -> bool:
     with transaction(ops.hub.pool) as connection:
         assert store.pending(connection, [], now) == set()
-        return store.pending(connection, [uuid7(), UUID(session)], now) == {UUID(session)}
+        return store.pending(connection, [UUID(str(uuid7())), UUID(session)], now) == {UUID(session)}
 
 
 def test_a_case_is_pending_until_its_end_its_next_turn_or_the_bound(ops: Ops) -> None:

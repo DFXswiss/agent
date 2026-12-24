@@ -321,9 +321,9 @@ _PENDING = (
     " AND f.at > %s AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
     " AND d.event IN ('final', 'ordered') AND d.event = 'final') LIMIT 1) p"
 )
-"""Those of the sessions that have a case of the turn end they rest at (above their newest `working` transition) that may
-still be continued: not decided, or ordered (`pending`). One lookup per session (`LATERAL` kept by its `LIMIT`) by the
-unique indexes `early_stop_event_turn` and `early_stop_event_decided`."""
+"""Those of the sessions that have a case of the turn end they rest at (above their newest `working` transition) which
+may still be continued: not decided, or ordered (`pending`). One lookup per session (`LATERAL` kept by its `LIMIT`) by
+the unique indexes `early_stop_event_turn` and `early_stop_event_decided`."""
 
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
