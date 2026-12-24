@@ -6475,6 +6475,13 @@ comment, after `not_kept` the session rules say what follows; the verdict is dec
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.
 Every other reason is `rejected` with `params_invalid` and answers `review_record:{refused}` (`open_todos_limit` belongs
 to the to-dos from findings, a part of its own); nothing is stored.
+While `pull_records_all_repositories` is on as well, a repository the organization does not list at all is checked
+against the pull request's row of `hub.pull_record_pull`: without a row, and for a session of another task than the
+row's, the verdict is accepted and answers `review_record:{refused:"not_core"}`, storing nothing (the review stays a
+comment); another head than the row's is `stale_head`, and the session rules bound how often it is given again.
+While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
+row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
+task, as for a core repository; a row that names another task when it is held is `503 unavailable` with `Retry-After`.
 H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the

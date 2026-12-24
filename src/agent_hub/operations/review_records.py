@@ -39,8 +39,8 @@ and then finds the first.
 
 **To-dos from findings** (switches `finding_classes` and `task_todos`, ADR-2294 point 6, `agent_hub.records.review`).
 While both are on (`review.classes`), a `task_todo` finding of an accepted review record opens a to-do in the list of
-the task responsible for the pull request (`hub.core_pull.responsible_task`), or opens the done to-do it names
-(`reopens`) again. The decision reads what the storage would check before anything is written, so an accepted
+the task responsible for the pull request (`hub.core_pull.responsible_task`; outside the core repositories the task of
+its row, below), or opens the done to-do it names (`reopens`) again. The decision reads what the storage would check before anything is written, so an accepted
 registration never meets a refusal of the storage. When a finding could open a to-do (`review.opens`), the registration
 reads the responsible task by keys without a lock (`responsible`) and holds its row with the session's task, both in
 one statement in the order of their IDs (`review.held_tasks`, at the place the registration holds the session's task,
@@ -50,8 +50,8 @@ again (`PULL_RESPONSIBLE_HELD`, only then; every other path holds it with `PULL_
 longer the task read and held, the registration is `503 unavailable` with `Retry-After` (`errors.busy`), nothing is
 stored, and the runner sends it again. After `review_recorded` it refuses with
 `finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a
-list that would pass 200 open to-dos (`review.todo_refusal`). A pull request without a responsible task, and one
-outside the core repositories, keeps its `task_todo` findings in the record and opens nothing. With either switch off
+list that would pass 200 open to-dos (`review.todo_refusal`). A pull request without a responsible task keeps its
+`task_todo` findings in the record and opens nothing. With either switch off
 the findings are stored without their `reopens`, nothing is read for them, and the statements are those of before the
 switch. A repetition stores nothing again: the same
 operation ID answers from its audit row, the same verdict under a new ID is the dedupe slot's `duplicate`, and a second
@@ -98,9 +98,14 @@ Outside the core repositories (switch `pull_records_all_repositories`, acting on
 `agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
 `hub.pull_record_pull` the registrations of `github.create_pull_request`, `github.push` and `github.rebase` wrote, in
 the same order of reasons: a repository the organization lists only for the overview keeps its review comments
-(`not_core`, its own workflows read them); the facts (`store.check`); no row (`not_kept`, held `FOR NO KEY UPDATE`
-after the task's row); another head than the row's (`stale_head`); a session whose task is not the row's task
-(`not_reviewer`); a review record of the run at the head (`store.review_recorded_outside`, `review_recorded`). An
+(`not_core`, its own workflows read them); the facts (`store.check`); no row, held `FOR NO KEY UPDATE` after the task
+rows, or a session whose task is not the row's task (`not_core`: accepted without a record, the review stays a comment,
+and only the row's task gives records); another head than the row's (`stale_head`, refused: the hub cannot tell which
+head is newer, and the session rules bound how often it is given again); a review record of the run at the head
+(`store.review_recorded_outside`, `review_recorded`). While findings open to-dos (`review.classes`) a `task_todo`
+finding opens a to-do of the row's task by the path of "To-dos from findings": `responsible` reads the row's task
+(`review.RESPONSIBLE_OUTSIDE`, only after `review.RESPONSIBLE_OF` found none), the registration holds it with the
+session's task, the decision reads its facts before the row and a row that names another task is `errors.busy`. An
 accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same transaction
 (`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
@@ -383,11 +388,15 @@ def responsible(
     """The task responsible for the reviewed pull request, whose row the registration holds together with the
     session's task, both in the order of their IDs (`review.held_tasks`; module docstring, "To-dos from findings"): only
     for a review record H3f takes (`taken`) whose findings open to-dos there (`review.responsible_of`, one statement by
-    keys, no lock); None without a statement otherwise."""
+    keys, no lock; while `pull_records_all_repositories` is on a second one, the task of the row of a pull request
+    outside the core repositories, when the first found none); None without a statement otherwise."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
     given = facts.given_findings()
-    return review.responsible_of(connection, given, switches=switches, org=org, repo=facts.repo, number=facts.number)
+    beyond = outside.on(switches)  # outside the core repositories the task of the pull request's row
+    return review.responsible_of(
+        connection, given, switches=switches, org=org, repo=facts.repo, number=facts.number, beyond=beyond
+    )
 
 
 def decide(
@@ -412,7 +421,9 @@ def decide(
     todos = review.classes(switches)
     if repo is None:
         if outside.on(switches):
-            return _decide_outside(connection, facts, org=org, wg=wg, task=task, session=session, now=now, todos=todos)
+            return _decide_outside(
+                connection, facts, org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=held
+            )
         return Decision(reason="not_core")
     return _decide(
         connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=held
@@ -574,11 +585,14 @@ def _decide_outside(
     session: UUID,
     now: datetime,
     todos: bool,
+    held: UUID | None = None,
 ) -> Decision:
     """H3f for a repository the organization does not coordinate, while `pull_records_all_repositories` is on (module
-    docstring, "Outside the core repositories"). A `task_todo` finding opens no to-do there (no responsible task,
-    `review.NO_TASK`); while findings open to-dos (`todos`) one that names a to-do to open again is refused
-    (`finding`), as the storage refuses it."""
+    docstring, "Outside the core repositories"). While findings open to-dos (`todos`) a `task_todo` finding opens a
+    to-do of the task of the pull request's row, on the path of a core repository (`_decide`): the registration holds
+    that task (`held`, `responsible`), its facts are read before the row is held (`review.todo_facts`), the held row
+    names its task again - another one than the task held is `errors.busy` -, and they are judged after
+    `review_recorded` (`review.todo_refusal`)."""
     if outside.listed(connection, org, facts.repo) is not None:
         return Decision(reason="not_core")  # read only for the overview: its workflows read review comments
     # `store.check` reads no repository: the row is read after the facts, in the order of the reasons; `repo=task` is
@@ -587,18 +601,36 @@ def _decide_outside(
     refused = _facts_refused(facts, placeholder)
     if refused is not None:
         return Decision(reason=refused)
+    found = review.todo_facts(connection, placeholder.findings, org=org, responsible=held) if todos else review.NO_TASK
     pull = outside.held(connection, org, facts.repo, facts.number)
-    if pull is None:
-        return Decision(reason="not_kept")
-    refused = _pull_refused(pull[1], facts.head_sha, reviewer=pull[2] == task)
-    if refused is None and store.review_recorded_outside(connection, pull[0], facts.head_sha, facts.run) is not None:
-        refused = "review_recorded"
+    if todos and review.opens(placeholder.findings) and (None if pull is None else pull[2]) != held:
+        # the row's task changed after it was read without a lock (`responsible`): nothing is written on stale facts,
+        # and the runner sends the registration again (`errors.busy`), as on a core repository
+        raise busy()
+    refused = _outside_refused(connection, pull, facts.head_sha, facts.run, task=task)
     if refused is None:
-        refused = review.todo_refusal(placeholder.findings, review.NO_TASK)
-    if refused is not None:
+        refused = review.todo_refusal(placeholder.findings, found)
+    if refused is not None or pull is None:
         return Decision(reason=refused)
     new = facts.new_record(org=org, wg=wg, repo=pull[0], session=session, task=task, at=now, todos=todos)
-    return Decision(record=replace(new, outside=True))
+    return Decision(record=replace(new, outside=True), todo_task=review.todo_task_of(placeholder.findings, found))
+
+
+def _outside_refused(
+    connection: Connection, pull: tuple[UUID, str, UUID] | None, head: str, run: int, *, task: UUID
+) -> str | None:
+    """The reason the row of a pull request outside the core repositories (`pull`: ID, head, task) takes no review
+    record of `head` and `run` from a session of `task`, in the order of the reasons (module docstring, "Outside the
+    core repositories"): no row, or a session of another task than the row's, is `not_core` - the verdict is accepted
+    without a record and the review stays a comment -, another head than the row's `stale_head`, a review record of the
+    run at the head `review_recorded`; None when the row takes it."""
+    if pull is None or pull[2] != task:
+        return "not_core"
+    if pull[1] != head:
+        return "stale_head"
+    if store.review_recorded_outside(connection, pull[0], head, run) is not None:
+        return "review_recorded"
+    return None
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:

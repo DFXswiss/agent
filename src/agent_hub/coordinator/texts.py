@@ -184,12 +184,25 @@ HAND_BACK_END = (
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
 coordinator")."""
+HAND_BACK_STEP_OUTSIDE = (
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository is"
+    " a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask for it;"
+    " where the organization does not list its repository at all, step 2a holds instead, without a review comment,"
+    " Ready or merge of yours."
+)
+"""Step 2 of a hand-back while the hub keeps pull requests outside the core repositories (`HAND_BACK_OUTSIDE`): it asks
+for no review comment, no Ready and no merge of a pull request outside them."""
 HAND_BACK_OUTSIDE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
-    " workflows run on their own triggers, and a person marks it ready (ask with human.question and the reason"
-    " reserved_approval once both records of the head exist without a merge blocker)."
-    " Where the platform answers review_record not_core, the review stays a comment."
+    " workflows run on their own triggers, a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker) and a person merges it"
+    " (github.merge is refused there, so request none)."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
+    " task of its row -, the review stays a comment."
+    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
+    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
@@ -212,7 +225,7 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (HAND_BACK_STEPS[1], HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    steps = (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
     return "\n".join((head, first, *steps, HAND_BACK_END))
 
 

@@ -5186,7 +5186,7 @@
           "description": "the name of the session's effective rights profile when it gave the verdict, null without (ADR-094 section 5)"
         },
         "review_record": {
-          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization, the review stays a comment; not_kept: the hub keeps no row of the pull request, the session rules say what follows), with the sentence review_record=<reason>: ...; for a verdict that named visual the same, and decides true while the hub's switches records_decide and pull_records_visual_review are on: the visual review record alone counts, so the session posts no visual review comment",
+          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization, or outside the core repositories no row of the pull request or a session of another task than the row's, the review stays a comment; not_kept: the hub keeps no row of the pull request, the session rules say what follows), with the sentence review_record=<reason>: ...; for a verdict that named visual the same, and decides true while the hub's switches records_decide and pull_records_visual_review are on: the visual review record alone counts, so the session posts no visual review comment",
           "oneOf": [
             {
               "type": "object",

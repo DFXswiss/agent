@@ -143,8 +143,8 @@ def field(op_type: str, params: Mapping[str, Any], *, enabled: bool, visual: boo
 
 REFUSED_SENTENCES: Mapping[str, str] = {
     "not_core": (
-        "The verdict is recorded, but the hub keeps no row of the pull requests of this repository, so it stored no"
-        " review record of it; the review stays a comment."
+        "The verdict is recorded, but the hub keeps no row of this pull request for this session's task, so it stored"
+        " no review record of it; the review stays a comment."
     ),
     "review_facts": "The run, the complete passes or the model numbers of the lanes are not within the hub's limits.",
     "findings_limit": "A review record names at most 50 findings.",

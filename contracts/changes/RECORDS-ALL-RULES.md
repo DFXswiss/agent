@@ -22,3 +22,4 @@ No route, event kind, operation or table changes.
 ## The coordinator's hand-back
 
 - While `pull_records` and `pull_records_all_repositories` are on, the text of a job `hand_back` adds the step of the records outside the core repositories (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE`); off, it is the text before, word for word.
+- Changed (#2434): while both are on, step 2 of the hand-back asks for no review comment, Ready or merge of a pull request outside the core repositories (`texts.HAND_BACK_STEP_OUTSIDE`), and the step of the records says that `not_core` (no row, or another task than the row's) keeps the review a comment, that `stale_head` is given once more and at most twice in all, and that the merge is a person's.
