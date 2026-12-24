@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of the to-do list of a task (pull-request-records.md, \"The to-do list of a task\"; 03-api.md section 4.6; contracts/changes/TASK-TODOS.md): the list of a task and a person's add, done and drop with the task's read or write right, the to-dos a pull request left with the membership of the organization. They belong to the feature task_todos.",
+  "description": "Endpoints of the to-do list of a task (pull-request-records.md, \"The to-do list of a task\"; 03-api.md section 4.6; contracts/changes/TASK-TODOS.md): the list of a task and a person's add, done, drop and reopen with the task's read or write right, the to-dos a pull request left with the membership of the organization. They belong to the feature task_todos.",
   "rights": [
     "task:read",
     "task:write",
@@ -44,6 +44,14 @@
     {
       "method": "POST",
       "path": "/v1/tasks/{task}/todos/{todo}/drop",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/reopen",
       "rights": [
         "task:write"
       ],

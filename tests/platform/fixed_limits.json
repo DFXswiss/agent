@@ -5554,6 +5554,9 @@
   "contracts/audit/task.todo_drop.json": {
    "/properties/position/maximum": "integer"
   },
+  "contracts/audit/task.todo_reopen.json": {
+   "/properties/position/maximum": "integer"
+  },
   "contracts/api/org-device-operator-root.response.json": {
    "/properties/value/anyOf/1/maximum": "integer"
   },
@@ -5604,6 +5607,9 @@
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-drop.response.json": {
+   "/properties/open_todos/maximum": "open"
+  },
+  "contracts/api/task-todo-reopen.response.json": {
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-post.response.json": {

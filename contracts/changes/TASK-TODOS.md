@@ -45,3 +45,11 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - A repeated `task.todo_done` with the same field answers what its own operation did: the to-do as it stands now when its work was done, else the refusal the facts give now; one whose work was refused for facts that hold now answers `todo` `{error: params_invalid, reason: first_refused}`: the to-do stays open.
 - A repeated `task.todo_add` whose work was refused answers that refusal as the facts give it now (`todo_exists`, `open_todos_limit`, else `first_refused`), never a to-do of its ID as its success.
 - Existing codes only; no new route, request field, kind or type.
+
+## A person reopens a to-do (PR-2411)
+
+- New endpoint `POST /v1/tasks/{task}/todos/{todo}/reopen` (`task-todo-reopen`, owner `TASK-TODOS`, right `task:write` and the membership of the task's organization, as done and drop): `api/task-todo-reopen.request.json` `{}` → `api/task-todo-reopen.response.json` `{todo, open_todos}`, with `valid` and `invalid` fixtures of both.
+- A done or dropped to-do is open again; an open one is `409 conflict` with `detail.reason` `todo_state`, the task at 200 open to-dos `413 quota_exceeded` `open_todos_limit`, a to-do of another task or none `404 not_found`.
+- New audit action `task.todo_reopen` (`{todo_id, position, state}`, the person as actor; never the text), with fixtures.
+- It belongs to the switch `task_todos`: while it is off the route answers `404 not_found` like an unknown path.
+- An older client never names the route; existing codes only; no new operation type, kind or field of another route.
