@@ -361,6 +361,21 @@ def test_the_pull_request_is_the_tasks_own_by_the_hubs_records(ops: Ops, facts: 
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["ready_target"] == {"accepted": True}
 
 
+def test_a_repository_named_as_github_writes_it_is_found(ops: Ops, facts: Any) -> None:
+    """The runner names the repository as GitHub writes it (`DFXswiss/agent`), the hub keeps it in lower case (the
+    CHECK of `hub.core_repo.full_name`): the Ready of the task's own pull request is accepted, never
+    `not_coordinated`."""
+    task, session = ops.session()
+    link(ops, task, session)
+    repo = seed(ops, task, session)
+    ops.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", repo)
+    named = {**target(), "repo": "DFXswiss/agent"}
+    assert readying.ReadyFacts.model_validate(named).repo == "dfxswiss/agent"
+    answer = ops.register(ops.request(session, TYPE, ready_target=named)).json()
+    assert answer == {"state": "accepted", "ready_target": {"accepted": True}}
+    assert intents(ops) == [("ready", "hub", HEAD, "session")]
+
+
 def test_a_key_rotation_refuses_no_pull_request_linked_before(ops: Ops, facts: Any) -> None:
     """Review 2 of #1939: after a rotation of the workgroup key the runner tags the target under the new epoch, while
     the hub's links of the pull request keep the old one; H3e reads the task's pull request under every epoch (as H3d),
