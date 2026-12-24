@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -18,6 +19,7 @@ from tests.platform.contracts.harness import (
     DRAFT,
     ID_BASE,
     Contracts,
+    StrictValidator,
     fixture_dir,
     is_library,
     keyword_violations,
@@ -164,21 +166,24 @@ def _required(contracts: Contracts, rel: str, instance: dict[str, Any]) -> set[s
 
     The alternative that fits is the one `instance` is valid against: an alternative of another state may require a
     field that is optional in the fitting one, as the result of `github.comment` requires `local_ci_record` only where
-    the record alone counts (contracts/changes/PULL-RECORDS-LOCAL-CI.md)."""
+    the record alone counts (contracts/changes/PULL-RECORDS-LOCAL-CI.md). Each alternative is checked through a `$ref` to
+    its absolute address, so its own references resolve in its document as everywhere else in this suite."""
     schema = SCHEMAS[rel]
-    resolver = contracts.registry.resolver(base_uri=ID_BASE + rel)
+    uri = ID_BASE + rel + "#"
     required: set[str] = set()
     while True:
         required |= set(schema.get("required", []))
-        for alternative in schema.get("oneOf", []):
-            check = contracts.validator(rel).evolve(schema=alternative, _resolver=resolver)
+        for number, alternative in enumerate(schema.get("oneOf", [])):
+            check = StrictValidator({"$ref": f"{uri}/oneOf/{number}"}, registry=contracts.registry)
             if not any(check.iter_errors(instance)):
                 required |= set(alternative.get("required", []))
         if "$ref" not in schema:
             return required
-        resolved = resolver.lookup(schema["$ref"])
+        uri = urljoin(uri, schema["$ref"])
+        uri = uri if "#" in uri else uri + "#"
+        resolved = contracts.registry.resolver().lookup(uri)
         assert isinstance(resolved.contents, dict)
-        schema, resolver = resolved.contents, resolved.resolver
+        schema = resolved.contents
 
 
 @pytest.mark.parametrize(

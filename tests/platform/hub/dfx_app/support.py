@@ -111,6 +111,8 @@ class GitHub:
     answers: dict[tuple[str, str], tuple[int, Any, dict[str, str]]] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
     minted: int = 0
+    issued: list[str] = field(default_factory=list)
+    """The token each successful default mint answered, in the order of `mints()`."""
 
     def _token(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         self.minted += 1
@@ -121,6 +123,7 @@ class GitHub:
         if any(str(name).lower() not in self.selected for name in names):
             self.minted -= 1
             return 422, {"message": "There is at least one repository that is not accessible to the installation."}
+        self.issued.append(token)
         login = self.installation["account"]["login"]
         return 201, {
             "token": token,
