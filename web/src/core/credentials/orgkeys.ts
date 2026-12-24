@@ -16,8 +16,11 @@
 //   login, mailbox check or screen of the organization's subscription), else null - never from the hub.
 // While the organization's log holds a platform device and no platform log is verified, none of them names a reader:
 // a decertified device would count as one (`excludedFor`, the rule `deviceKeys` keeps for the user's own key).
+// - `kasTrust`, for the organization's KAS login only: that context read once, and a context that cannot be had - or
+//   that changes during the read (`kasTrustHolds`) - is a failed read, never a refusal of the record.
 import { b64uDecode } from '../encoding/b64u';
 import { signWrap, unwrapKey, wrapKey } from '../crypto/wrap';
+import type { Identity } from '../crypto/keys';
 import { Secret } from '../crypto/secret';
 import { HubError } from '../net/signedFetch';
 import { excludedFor } from '../log/platform';
@@ -103,12 +106,21 @@ export function orgKasAuthorKey(
   author: unknown,
 ): { readonly key: Uint8Array; readonly former: boolean } | null {
   const found = trusted(store, org);
-  if (found === null || typeof author !== 'string') return null;
+  return found === null ? null : kasAuthorKey(found, org, author);
+}
+
+/** `orgKasAuthorKey` within one verification context (`kasTrust`), which the KAS login's opening reads once. */
+export function kasAuthorKey(
+  found: { readonly log: VerifiedLog; readonly excluded: readonly string[] },
+  org: string,
+  author: unknown,
+): { readonly key: Uint8Array; readonly former: boolean } | null {
+  if (typeof author !== 'string') return null;
   // no device writes the organization's KAS login, as a reader now or before: a principal keeps its kind, and the log's
   // state keeps a removed one (ADR-418 as amended)
-  if (found.log.state.principals.get(author)?.kind === DEVICE) return null;
-  const current = orgAuthorKey(store, org, author);
-  if (current !== null) return { key: current, former: false };
+  const principal = found.log.state.principals.get(author);
+  if (principal?.kind === DEVICE) return null;
+  if (principal !== undefined && readers(found).has(author)) return { key: b64uDecode(principal.sig), former: false };
   if (revokedAgents([found.log.state]).has(author)) return null;
   const { states } = found.log;
   for (let index = states.length - 1; index >= 0; index -= 1) {
@@ -136,9 +148,63 @@ export function orgKeysStrict(context: RequestsContext, org: string): Promise<Or
   return readOrgKeys(context, org, true);
 }
 
-async function readOrgKeys(context: RequestsContext, org: string, strict: boolean): Promise<OrgKey[]> {
-  const { userId, identity } = context.store.getState().me;
-  const verified = trusted(context.store, org);
+/**
+ * The verification context the opening of the organization's KAS login reads once (ADR-418 as amended): the user, the
+ * organization's verified log and the decertified platform devices. A context that cannot be had is a failed read,
+ * never a refusal of the record - so a reservation of a running takeover is never dropped and no readable record is
+ * deleted or called unreadable because of it: no signed-in identity is `RequestError` `unauthorized`; no verified,
+ * unblocked log of an organization the user is an active admin of (not loaded yet, blocked, or behind the hub), or a
+ * log with a platform device while no platform log is verified (`excludedFor`), is `HubError` `unavailable`.
+ */
+export interface KasTrust {
+  readonly log: VerifiedLog;
+  readonly excluded: readonly string[];
+  readonly userId: string;
+  readonly identity: Identity;
+  /** the platform log the excluded devices come from, compared after the read (`kasTrustHolds`) */
+  readonly platform: unknown;
+}
+
+export function kasTrust(store: Store, org: string): KasTrust {
+  const state = store.getState();
+  const { userId, identity } = state.me;
+  if (userId === null || identity === null) throw new RequestError('unauthorized');
+  const log = adminLog(state, org);
+  if (log === null) throw new HubError('unavailable', 200);
+  const platform = state.orgs.platform;
+  try {
+    return { log, excluded: excludedFor(platform?.state ?? null, log.state), userId, identity, platform };
+  } catch {
+    throw new HubError('unavailable', 200);
+  }
+}
+
+/** Ends with `HubError` `unavailable` when the context of `kasTrust` changed while the read awaited the hub (another
+ *  user, another verified log or platform log): the result belongs to a context the page no longer has, so it is a
+ *  failed read and the next read decides. */
+export function kasTrustHolds(store: Store, org: string, trust: KasTrust): void {
+  const state = store.getState();
+  const same =
+    state.me.userId === trust.userId &&
+    state.me.identity === trust.identity &&
+    adminLog(state, org) === trust.log &&
+    state.orgs.platform === trust.platform;
+  if (!same) throw new HubError('unavailable', 200);
+}
+
+/** `orgKeysStrict` within one context of `kasTrust`. */
+export function kasKeys(context: RequestsContext, org: string, trust: KasTrust): Promise<OrgKey[]> {
+  return readOrgKeys(context, org, true, trust);
+}
+
+async function readOrgKeys(
+  context: RequestsContext,
+  org: string,
+  strict: boolean,
+  given?: KasTrust,
+): Promise<OrgKey[]> {
+  const { userId, identity } = given ?? context.store.getState().me;
+  const verified = given ?? trusted(context.store, org);
   if (userId === null || identity === null || verified === null) return [];
   const { log } = verified;
   const body = await context.client.request('GET', `/v1/wraps?scope=${CRED}&scope_id=${encodeURIComponent(org)}`);

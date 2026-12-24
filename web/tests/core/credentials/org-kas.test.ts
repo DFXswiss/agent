@@ -47,10 +47,14 @@ import { setIdentity } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
-import { actor, actors, type Actor } from '../log/world';
+import { formatTime } from '../../../src/core/encoding/time';
+import { buildBatch } from '../../../src/core/log/rotation';
+import { epochKey } from '../../../src/core/log/state';
+import { actor, actors, type Actor, T0 } from '../log/world';
 import { A, body } from './sub-hub';
 import { seed } from './world';
 
@@ -800,6 +804,99 @@ describe('a failed read of the hub is no unreadable record', () => {
     // a record that does not open here stays unverifiable with its code
     await seedOrgKas(w, KAS, { key: Secret.random(), version: 2 });
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', version: 2 });
+  });
+});
+
+describe('a verification context that cannot be had is a failed read, never a refusal of the record', () => {
+  /** An organization whose log holds a certified platform device, and its KAS login reserved by a running takeover. */
+  async function withPlatformDevice() {
+    const w = await kasWorld();
+    const [dev1] = w.t.devices;
+    const keys = w.t.world.held.get(w.t.me.id)!;
+    const built = await buildBatch({
+      log: w.t.world.log!,
+      author: { id: w.t.me.id, identity: w.t.me.identity },
+      entries: [
+        { type: 'device_assign', device: dev1!.id, wg: w.t.wg, platform_seq: w.t.platform.seqs.get(dev1!.id)! },
+      ],
+      keys: (scope, scopeId, epoch) => keys.get(epochKey(scope, scopeId, epoch)) ?? null,
+      platform: w.t.platform.state,
+      ts: formatTime(T0),
+    });
+    setLog(w.t.store, w.t.org, built.log);
+    const live = {
+      by: w.cara.id,
+      run: '0190f000-0000-7000-8000-0000000000e1',
+      until: new Date(w.t.context.now() + 600_000).toISOString(),
+    };
+    await seedOrgKas(w, { ...KAS, takeover: live }, { author: w.cara });
+    return { w, live };
+  }
+
+  function unavailable(error: unknown) {
+    expect(error).toBeInstanceOf(HubError);
+    expect(requestErrorCode(error)).toBe('unavailable');
+  }
+
+  it('keeps a live reservation while the platform log is unavailable, and opens it once the log is back', async () => {
+    const { w, live } = await withPlatformDevice();
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', version: 1 });
+    const platform = w.t.store.getState().orgs.platform;
+    // the platform log is not verified (not loaded, or its refresh failed): a decertified device could count as a reader
+    w.t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
+    unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
+    unavailable(await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS)));
+    unavailable(await failure(revealOrgKas(w.t.context, w.t.org, shown)));
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]);
+    expect(w.t.client.of(`POST ${base(w)}/reveal`)).toEqual([]);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.cara)).toEqual({ ...KAS, takeover: live });
+    // restored: the record opens, the delete sees the reservation, and a store keeps it
+    w.t.store.update('orgs', (orgs) => ({ ...orgs, platform }));
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+    expect(await failure(deleteOrgKas(w.t.context, w.t.org, shown))).toBeInstanceOf(KasTakeoverRunning);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+  });
+
+  it('fails a read whose context changed while it waited for the hub, and the next read decides', async () => {
+    const { w } = await withPlatformDevice();
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
+    let changes = 2;
+    w.t.client.on('GET /v1/wraps', (body, target) => {
+      if (changes > 0 && target.includes(`scope_id=${w.t.org}`)) {
+        changes -= 1;
+        // a refresh of the platform log lands while the keys are read: a new verified log of the same entries
+        w.t.store.update('orgs', (orgs) => ({
+          ...orgs,
+          platform: new VerifiedPlatformLog(orgs.platform!.entries, orgs.platform!.states),
+        }));
+      }
+      return wraps(body, target);
+    });
+    unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(await failure(deleteOrgKas(w.t.context, w.t.org, shown))).toBeInstanceOf(KasTakeoverRunning);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+  });
+
+  it('fails a read without a signed-in identity or a verified log, before any request of the keys', async () => {
+    const { w } = await withPlatformDevice();
+    const keyReads = () => w.t.client.of('GET /v1/wraps').length;
+    const before = keyReads();
+    w.t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [w.t.org]: { ...orgs.byId[w.t.org]!, log: null } },
+    }));
+    unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    setIdentity(w.t.store, null);
+    expect(requestErrorCode(await failure(loadOrgKas(w.t.context, w.t.org)))).toBe('unauthorized');
+    expect(keyReads()).toBe(before);
   });
 });
 

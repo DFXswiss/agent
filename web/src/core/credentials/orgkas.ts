@@ -48,7 +48,17 @@ import type { StoreState } from '../store';
 import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
-import { ensureOrgKey, ORG_KEY_MISSING, type OrgKey, orgKasAuthorKey, orgKeysStrict } from './orgkeys';
+import {
+  ensureOrgKey,
+  kasAuthorKey,
+  kasKeys,
+  type KasTrust,
+  kasTrust,
+  kasTrustHolds,
+  ORG_KEY_MISSING,
+  type OrgKey,
+  orgKeysStrict,
+} from './orgkeys';
 import {
   fetchRecord,
   isKasBody,
@@ -152,15 +162,16 @@ async function fetchOrgKas(context: RequestsContext, org: string): Promise<Fetch
  *  now or, when it left, by its key of the newest state in which it was one (`orgKasAuthorKey`, ADR-418 as amended),
  *  opened with its key of the record's epoch, a body of `contracts/credentials/kas.json`. */
 async function openOrgKas(
-  context: RequestsContext,
   org: string,
   record: Record<string, unknown>,
   keys: readonly OrgKey[],
+  trust: KasTrust,
 ): Promise<{ readonly header: Fields; readonly body: KasBody }> {
   const header = isRecord(record.header) ? (record.header as Fields) : {};
   if (header.owner !== org || header.kind !== KIND) refuse('header_invalid');
-  // a former reader's record stays readable for the remaining admins (`orgKasAuthorKey`, the `kas` record only)
-  const author = orgKasAuthorKey(context.store, org, header.author) ?? refuse('author_not_writer');
+  // a former reader's record stays readable for the remaining admins (`kasAuthorKey`, the `kas` record only), judged in
+  // the one context the keys were read in
+  const author = kasAuthorKey(trust, org, header.author) ?? refuse('author_not_writer');
   const sigKey = author.key;
   const checked = await verifyCredential(record, sigKey);
   const newest = Math.max(0, ...keys.map((item) => item.epoch));
@@ -175,21 +186,27 @@ async function openOrgKas(
 }
 
 /** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
- *  failure of the record). The keys are read before, outside that catch: a failed or malformed answer of the wraps
- *  (`orgKeysStrict`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as
- *  the delete does (`liveTakeover`): the caller reports the failed read, never an unreadable record. */
+ *  failure of the record). What the opening depends on is had before, outside that catch: the verification context
+ *  (`kasTrust`: the identity, the verified log, the platform log) and the keys (`kasKeys`, a failed or malformed answer
+ *  of the wraps). A failure of either, a context that changed during the read (`kasTrustHolds`), and any failed request
+ *  of the hub (`HubError`) say nothing about the record and are thrown, as the delete does (`liveTakeover`): the caller
+ *  reports the failed read, never an unreadable record. */
 async function openedOrCode(
   context: RequestsContext,
   org: string,
   found: Fetched,
 ): Promise<{ readonly header: Fields; readonly body: KasBody } | { readonly code: string }> {
-  const keys = await orgKeysStrict(context, org);
+  const trust = kasTrust(context.store, org);
+  const keys = await kasKeys(context, org, trust);
+  let opened: { readonly header: Fields; readonly body: KasBody } | { readonly code: string };
   try {
-    return await openOrgKas(context, org, found.record, keys);
+    opened = await openOrgKas(org, found.record, keys, trust);
   } catch (error) {
     if (error instanceof HubError) throw error;
-    return { code: requestErrorCode(error) };
+    opened = { code: requestErrorCode(error) };
   }
+  kasTrustHolds(context.store, org, trust);
+  return opened;
 }
 
 /** The organization's KAS login as an admin sees it (module comment): never the password. A failed request of the hub
@@ -375,7 +392,9 @@ export async function revealOrgKas(
   shown?: ShownKas,
 ): Promise<{ readonly login: string; readonly password: string } & ShownKas> {
   const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
-  const opened = await openOrgKas(context, org, found.record, await orgKeysStrict(context, org));
+  const trust = kasTrust(context.store, org);
+  const opened = await openOrgKas(org, found.record, await kasKeys(context, org, trust), trust);
+  kasTrustHolds(context.store, org, trust);
   const recordId = opened.header.id as string;
   const version = opened.header.version as number;
   if (shown !== undefined && (shown.recordId !== recordId || shown.version !== version)) refuse('version_conflict');
