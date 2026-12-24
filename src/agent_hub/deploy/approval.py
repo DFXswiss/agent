@@ -237,7 +237,8 @@ def read(items: Sequence[object], target: Target) -> Mailbox:
         try:
             if kind == "proposal":
                 request = _proposal(target, header, body)
-                proposals.setdefault(request.request_id, Proposal(seq, request))
+                # the newest entry of a text counts, so a text proposed again supersedes the ones between (section 3.7)
+                proposals[request.request_id] = Proposal(seq, request)
             elif kind == "status":
                 statuses.append(_status(target, seq, header, body))
         except Refused as error:

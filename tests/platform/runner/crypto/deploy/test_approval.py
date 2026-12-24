@@ -255,6 +255,18 @@ def test_expired_superseded_deployed_and_out_of_time() -> None:
     assert approval.state_of(third.read(), rid3, NOW).refusal is None
 
 
+def test_a_text_proposed_again_is_the_newest_proposal() -> None:
+    box = Box()
+    first, second = request_text(), request_text()
+    rid = box.propose(first)
+    other = box.propose(second)
+    box.propose(first)
+    found = box.read()
+    assert approval.state_of(found, rid, NOW).refusal is None
+    assert approval.state_of(found, other, NOW).refusal == "request_superseded"
+    assert [state.request.request_id for state in approval.open_requests(found, NOW)] == [rid]
+
+
 def test_a_status_the_reader_refuses() -> None:
     box = Box()
     rid = box.propose(request_text())
