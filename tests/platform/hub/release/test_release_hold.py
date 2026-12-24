@@ -22,7 +22,7 @@ from agent_hub.mergepolicy import engine, inputs
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.merging import executor, policy
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.release import gate
+from agent_hub.release import gate, merge_word
 from tests.platform.hub.automerge import test_hubfacts_build as github
 from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.contexts.support import Checkpoints
@@ -100,15 +100,10 @@ class GitHub:
 class Scene:
     """An ordered release, GitHub and the hub's own executor with its own assessor."""
 
-    def __init__(
-        self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, sealed: bool = True, before: Any = None
-    ) -> None:
-        """`before` changes the scene, and the reader builds its facts, before the person approves."""
+    def __init__(self, checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, sealed: bool = True) -> None:
         self.release = Release(checkpoints)
         self.github = GitHub(checkpoints, monkeypatch)
-        if before is not None:
-            before(self)
-            self.github.build()
+        self.github.build()
         self.envelope = self.release.ordered(gate.REQUIRED, sealed=sealed)
         self.release.desk.execute("UPDATE hub.merge_request SET policy_version = %s", engine.VERSION)
         self.writer = Writer()
@@ -190,9 +185,10 @@ def _missing(scene: Scene) -> None:
 def test_checks_that_are_not_green_hold_the_merge_and_never_the_review(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, asked: int, checks: Any, review_first: bool
 ) -> None:
-    """The approval of a head whose checks are not green is accepted and releases the person's GitHub approval, before
-    and after the executor looked; the review replaces no check, also when GitHub itself would merge."""
-    scene = Scene(checkpoints, monkeypatch, before=checks)
+    """The checks turned since the approval, whose GitHub approval is given before and after the executor looked; the
+    review replaces no check, also when GitHub itself would merge."""
+    scene = Scene(checkpoints, monkeypatch)
+    checks(scene)
     assert [found[1:3] for found in scene.release.requests()] == [("github.release_review", "pending")]
     if not review_first:
         assert scene.run()[0] == "refused"
@@ -218,9 +214,19 @@ def _approved_and_still_blocked(scene: Scene) -> None:
     scene.github.approve(scene.release.hub.clock() - timedelta(minutes=10))
 
 
-@pytest.mark.parametrize(
-    "held", [_conflict, _behind, _red, _missing, _other_rule, _unread, _approved_and_still_blocked]
-)
+HELD = {
+    _conflict: merge_word.CONFLICT,
+    _behind: merge_word.BEHIND,
+    _red: merge_word.REVIEW,
+    _missing: merge_word.REVIEW,
+    _other_rule: merge_word.BLOCKED,
+    _unread: merge_word.BLOCKED,
+    _approved_and_still_blocked: merge_word.BLOCKED,
+}
+"""What GitHub's word on the merge means for each (`merge_word.reasons`)."""
+
+
+@pytest.mark.parametrize("held", HELD)
 def test_what_is_not_the_missing_review_refuses_at_once(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, asked: int, held: Any
 ) -> None:
@@ -228,7 +234,7 @@ def test_what_is_not_the_missing_review_refuses_at_once(
     held(scene)
     state, reason = scene.run()
     assert state == "refused", reason
-    assert "not_mergeable" in scene.blockers()
+    assert set(HELD.values()) & scene.blockers() == {HELD[held]}  # the true one alone
     assert ("release_gate" in scene.blockers()) == (held in (_red, _missing, _unread))
     assert (reason == "rule_required_signatures") == (held is _other_rule)  # red before: the reason named no rule
     assert scene.writer.calls == []

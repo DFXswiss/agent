@@ -131,6 +131,7 @@ DETAIL_KEYS = frozenset(
         "paging_required",
         "reason",
         "modes",
+        "checks",
         "conditions",
         "readers",
         "status",

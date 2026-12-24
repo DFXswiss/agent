@@ -121,7 +121,9 @@ Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_dou
 
 ``GET …/pulls/{number}`` answers ``mergeable`` and ``mergeable_state`` as GitHub computes them, asynchronously: the
 first read after the head or the base moved is ``null``/``"unknown"`` and starts the computation (KOR-48,
-`agent_doubles.github.repos`); the fault ``mergeable_unknown`` keeps reads unknown, the fault ``mergeable_stale``
+`agent_doubles.github.repos`); the word is ``draft``, ``dirty``, ``blocked``, ``behind``, ``unstable`` or ``clean`` from
+the checks, the reviews and the rules of the base (`agent_doubles.github.render.mergeability`), and ``mergeable`` is
+false for a conflict alone. The fault ``mergeable_unknown`` keeps reads unknown, the fault ``mergeable_stale``
 answers the value of the base commit computed last while the base moved on (c92f3ca0), also in the background rounds'
 GraphQL query. The list and
 the create answer
