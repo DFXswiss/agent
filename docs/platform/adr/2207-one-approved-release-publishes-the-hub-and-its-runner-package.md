@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-23), on the owner side's requirements of 2026-12-23 (a person presses a button on agent.dfx.swiss, approves with an allowlisted key, and the release runs to its end without a session or an agent; one release of the platform publishes the hub and the matching runner package of own devices).
 Amends [ADR-074](074-own-device-without-terminal.md) section 1 (several holders of release keys side by side, and how a device comes to trust a new holder's key) and section 7 (the production device itself, not only an operator, places a release into the download area).
 Builds on [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) (deploy targets, the sealed mailbox, the approval page, the receiving device's gate) and on the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key) (one valid approval from an allowlisted key releases production).
-It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) (two approvals before the merge, the hub merges); that path stays as proposed.
+It does not switch on [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) (one approval before the merge, the hub merges); that path stays as proposed.
 
 - [KONZEPT](../KONZEPT.md): [E-11](../KONZEPT.md#e-11), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

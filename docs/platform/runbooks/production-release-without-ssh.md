@@ -2,7 +2,7 @@
 
 Scope: how a person releases the production hub (`agent.dfx.swiss`, device `agent-core`, gate target `agent-core/agent-hub`) after a merged release pull request `staging` -> `main` of DFXswiss/agent, with nothing but the web client and an approval key, and with no session or agent in the path ([ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
 The manual release by an operator with SSH stays as [platform-release.md §0](platform-release.md#0-the-hubs-release-step-by-step) says until the device side of section 5 is switched on.
-The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) (two approvals before the merge, the hub merges) is a separate path; this runbook does not switch it on.
+The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) (one approval before the merge, the hub merges) is a separate path; this runbook does not switch it on.
 
 ## 1. The path
 
