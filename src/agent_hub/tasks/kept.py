@@ -85,8 +85,8 @@ the rows per dimension (inventory V67), one of 500 stays within 100 ms; a step i
 bounds the time the job holds its row locks."""
 ZERO_PAGE = 2000
 """The kept rows of a workgroup one step of a new generation sets to zero at most, over its four tables (`_zero`): one
-statement over every row took up to 273 ms for the 68,570 rows of `hub.task_count_by` of 100,000 tasks (Review 1 of
-#2239, inventory V67)."""
+statement per table over every row took up to 273 ms for 68,570 rows at 100,000 tasks, about 440 ms for the step
+(Review 1 of #2239); 2,000 rows took at most 16.5 ms (inventory V67)."""
 READ_PENDING_MAX = 1000
 """The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
 PASS_STEPS = 50
@@ -741,7 +741,8 @@ def restart(connection: Connection, now: datetime | None, *, reason: str = "fore
     snapshot's `xmin` and this cluster's identifier, no round, the counts per person and topic this release's again
     (`by_stale` cleared), and every workgroup `building` under its next generation (its counts set to zero by the first
     steps of its backfill, `_zero`). Logged as `tasks.counts_<reason>` (`foreign`: another cluster's; `writer`: another
-    code wrote the job's state); the workgroups started again."""
+    code wrote the job's state; `negative`: a count would fall below zero, `_negative`); the workgroups started
+    again."""
     connection.execute(WRITER_SQL)
     connection.execute(
         f"UPDATE hub.task_count_job SET watermark = ({XMIN_SQL}), cluster = {CLUSTER_SQL}, round_xmin = NULL,"
@@ -1163,6 +1164,16 @@ def _failed(connection: Connection, now: datetime, error: Exception) -> None:
     )
 
 
+def _negative(connection: Connection, now: datetime) -> None:
+    """A step failed on a check of the kept tables (Review 1 of #2239, a note): a count lower than the tasks counted
+    under it, which only a drift leaves, would fall below zero (`tasks >= 0`), so the same step would fail on every
+    pass and the drift check, which runs after the steps, would never run. The counts start again under the job's lock
+    (`restart`, logged `tasks.counts_negative`); requests take the present read until each workgroup is ready."""
+    locked = connection.execute(JOB_LOCK_SQL).fetchone()
+    if locked and locked[0]:
+        restart(connection, now, reason="negative")
+
+
 def _waiting(connection: Connection, now: datetime) -> bool:
     """Whether the job waits after failed steps (`backoff`)."""
     found = connection.execute("SELECT attempts, failed_at FROM hub.task_count_job WHERE id = 1").fetchone()
@@ -1191,6 +1202,8 @@ def run(context: Any) -> int:
             LOG.error("tasks.counts: a step failed with %s", type(error).__name__)
             with transaction(context.pool) as connection:
                 _failed(connection, context.clock(), error)
+                if isinstance(error, psycopg.errors.CheckViolation):
+                    _negative(connection, context.clock())
             return made
         made += 1
         if not more:
