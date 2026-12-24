@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
 const (
@@ -87,17 +89,17 @@ func readPrivate(path string, limit int64, owner int) ([]byte, error) {
 	return read(path, limit, 0o077, []int{owner})
 }
 
-// read reads a small regular file whose owner is one of owners and whose mode has none of the bits denied; owner and
-// mode are read from the opened descriptor (fstat), before a byte of the file is read, so no rename in between counts.
+// read reads a small regular file whose owner is one of owners and whose mode has none of the bits denied. It opens the
+// file with whole.Open: without following a link at its last element and without blocking, so a FIFO or a device is
+// refused at once and never holds the start before the watchdog runs. Kind, owner and mode are read from the opened
+// descriptor (fstat), before a byte of the file is read, so no rename in between counts.
 func read(path string, limit int64, denied os.FileMode, owners []int) ([]byte, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	file, info, err := whole.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is no regular file", path)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
@@ -269,9 +271,13 @@ func closed(data []byte, texts []string, others ...string) error {
 	return nil
 }
 
+// b64u is the raw key of text in canonical base64url without padding, of exactly size bytes, as the runner's
+// b64u_decode (agent_runner.encoding) takes it: Go's decoder skips a carriage return and a line feed anywhere in its
+// input, so the key's encoding must give text back exactly - no character outside the alphabet, no padding, no other
+// trailing bits.
 func b64u(text string, size int) ([]byte, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
-	if err != nil || len(raw) != size {
+	if err != nil || len(raw) != size || base64.RawURLEncoding.EncodeToString(raw) != text {
 		return nil, fmt.Errorf("not b64u of %d bytes", size)
 	}
 	return raw, nil

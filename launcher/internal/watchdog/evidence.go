@@ -12,6 +12,10 @@ package watchdog
 // them the oldest outstanding one leaves the queue and stays only in the log. After a restart the queue is replayed
 // from the log in its order with the same eviction and acknowledgement (Restore), so the same snapshots are pending
 // again, oldest first - also the one the watchdog wrote right before it ended the process - and a dropped one never.
+// Oldest means taken first: the queue's order is the order of Take, which is the order of the log, never the order of
+// the taken_at times; when the wall clock went back between two snapshots, the later-taken one with the earlier time
+// waits behind the other, before and after a restart alike. The time of the newest snapshot (the minute of Every) is
+// the greatest taken_at of the log, whatever its place.
 
 import (
 	"bytes"

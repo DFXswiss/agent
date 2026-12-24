@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -309,6 +311,76 @@ func TestAStalledInspectionEndsTheCallAtItsDeadline(t *testing.T) {
 	}
 	if leader := leaderOf(t, pids); !gone(leader) {
 		t.Fatalf("the leader %d of the stalled call lives on", leader)
+	}
+	if left := records(t, r.Records); len(left) != 0 {
+		t.Fatalf("records left: %v", left)
+	}
+}
+
+// A start that returns only after Run gave up on it (awaitStart: the deadline and endLimit passed), whose record's
+// inspection then stalls: no receiver is left to end the call at its deadline, so launch ends the real group as soon as
+// it has it, before the inspection begins, and the process does not run on for the stall; once the inspection
+// returned, the group is settled and the call's place of the budget is given back.
+func TestALateStartIsEndedBeforeItsRecord(t *testing.T) {
+	path, _ := double(t)
+	r, deadlines := runner(path)
+	r.Records = t.TempDir()
+	replace(t, &endLimit, 100*time.Millisecond)
+	late := make(chan struct{})
+	free := sync.OnceFunc(func() { close(late) })
+	replace(t, &begin, func(command *exec.Cmd) error {
+		<-late
+		return command.Start()
+	})
+	var mu sync.Mutex
+	var kills []int
+	replace(t, &signal, func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGKILL {
+			mu.Lock()
+			kills = append(kills, pid)
+			mu.Unlock()
+		}
+		return syscall.Kill(pid, sig)
+	})
+	stall := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(stall) })
+	inspected := make(chan bool, 1)
+	replace(t, &startTime, func(group int) (string, error) {
+		mu.Lock()
+		ended := slices.Contains(kills, -group)
+		mu.Unlock()
+		inspected <- ended
+		<-stall
+		return "", errors.New("sysctl stalled")
+	})
+	// the late start and the stalled inspection are let go also when the test fails before it does so
+	t.Cleanup(resume)
+	t.Cleanup(free)
+	_, err := r.Run(context.Background(), 100*time.Millisecond, "--tty=false", "hang")
+	var unsettled *Unsettled
+	if !errors.Is(err, errStalled) || !errors.As(err, &unsettled) || deadlines.Load() != 1 {
+		t.Fatalf("a start that outlasted its deadline gave %v, %d deadlines", err, deadlines.Load())
+	}
+	free()
+	select {
+	case ended := <-inspected:
+		if !ended {
+			t.Fatal("the group of a late start was not ended before its record's inspection")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the late start was never inspected")
+	}
+	if running, _, _ := r.Budget.Counts(); running != 1 {
+		t.Fatalf("%d places taken during the stalled inspection", running)
+	}
+	resume()
+	select {
+	case <-unsettled.Settled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the late start was not settled once its inspection returned")
+	}
+	if running, _, _ := r.Budget.Counts(); running != 0 {
+		t.Fatalf("%d places taken after the settle", running)
 	}
 	if left := records(t, r.Records); len(left) != 0 {
 		t.Fatalf("records left: %v", left)

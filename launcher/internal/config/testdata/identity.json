@@ -68,6 +68,16 @@
    "valid": false
   },
   {
+   "name": "hub_key with a line end inside",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIII\\r\\nIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key with a line end after it",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\\r\\n\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
    "name": "no object",
    "text": "[]",
    "valid": false
@@ -104,6 +114,26 @@
   {
    "name": "kem not canonical",
    "text": "{\"kem\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem with a line end inside",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEE\\r\\nEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem with a line end after it",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\\r\\n\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "sig with a line end inside",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAA\\r\\nAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "sig with a line end after it",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\\r\\n\",\"v\":1}",
    "valid": false
   },
   {

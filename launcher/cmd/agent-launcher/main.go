@@ -74,9 +74,10 @@ func client(cfg config.Config, id config.Identity) (*hub.Client, error) {
 }
 
 // run wires the launcher after the drop and the limits and runs it until ctx ends or a bound of L3 is crossed; its
-// exit code. Before the first round it ends the limactl calls a launcher before it left (lima.Reap), removes the
-// templates and old markers of the run directory (CleanRun) and the partial downloads (images.Clean), and reads the
-// recent results back from the log (Restore). prepare, when not nil, changes the launcher before it runs (tests).
+// exit code. Before the first round it signals the recorded limactl calls a launcher before it left (lima.Reap; a
+// record it cannot settle stays, and the new budget and targets know nothing of it), removes the templates and old
+// markers of the run directory (CleanRun) and the partial downloads (images.Clean), and reads the results the log still
+// holds back from it (Restore). prepare, when not nil, changes the launcher before it runs (tests).
 func run(ctx context.Context, cfg config.Config, prepare func(*agent.Agent)) int {
 	ring, err := logs.Open(cfg.Log(), logs.Size)
 	if err != nil {

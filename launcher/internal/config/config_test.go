@@ -4,10 +4,14 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const good = `{"schema":"launcher-config/v1","hub_url":"https://hub.example","home":"/var/agent-launcher",` +
@@ -255,6 +259,57 @@ func TestTheIdentityFilesMustBeTheAccountsAndPrivate(t *testing.T) {
 	}
 	if _, err := read(shared, maxFile, 0o022, []int{os.Geteuid() + 1}); err == nil {
 		t.Fatal("a configuration of another owner was read")
+	}
+}
+
+// A FIFO without a writer in place of the configuration, the pinned roots, the device identity or the private key is
+// refused at once and never waited for (whole.Open opens without blocking): the start before the watchdog cannot hang
+// on it.
+func TestAFIFOInPlaceOfAFileIsRefusedWithoutBlocking(t *testing.T) {
+	fifo := func(path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(name string, call func() error) {
+		t.Helper()
+		ended := make(chan error, 1)
+		go func() {
+			ended <- call()
+		}()
+		select {
+		case err := <-ended:
+			if err == nil {
+				t.Errorf("%s: a FIFO was taken", name)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: the read of a FIFO blocks", name)
+		}
+	}
+	configuration := filepath.Join(t.TempDir(), "config.json")
+	fifo(configuration)
+	refused("the configuration", func() error {
+		_, err := Load(configuration)
+		return err
+	})
+	roots := filepath.Join(t.TempDir(), "hub-roots.pem")
+	fifo(roots)
+	refused("the pinned roots", func() error {
+		_, err := ReadFile(roots, 1<<20)
+		return err
+	})
+	for _, name := range []string{"device.json", filepath.Join("keys", "device.key")} {
+		dir := t.TempDir()
+		writeIdentity(t, dir)
+		fifo(filepath.Join(dir, name))
+		refused(name, func() error {
+			_, err := LoadIdentity(dir, "https://hub.example")
+			return err
+		})
 	}
 }
 

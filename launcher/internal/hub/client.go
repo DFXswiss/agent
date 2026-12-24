@@ -94,6 +94,12 @@ func retryAfter(header http.Header) time.Duration {
 // ErrUnsigned is an answer without a valid signature of the pinned hub key.
 var ErrUnsigned = errors.New("hub: answer not signed by the pinned hub key")
 
+// ErrUndecodable is a 2xx answer the pinned hub key signed whose body does not decode into the caller's value (no JSON,
+// or JSON of another type): the hub answered and authenticated it, so it is no failure of the connection or of the
+// signature, and what an answer outside its contract means is the caller's (agent.postResults puts the result behind
+// the others, as for JSON of another shape).
+var ErrUndecodable = errors.New("hub: a signed answer that does not decode")
+
 // Client signs requests and checks answers.
 type Client struct {
 	origin string
@@ -221,7 +227,8 @@ func (c *Client) verify(sign signed, status int, header http.Header, body []byte
 	return nil
 }
 
-// Call sends one signed request with a JSON body (nil for none) and returns the JSON object of a 2xx answer.
+// Call sends one signed request with a JSON body (nil for none) and returns the JSON object of a 2xx answer; a signed
+// 2xx answer that does not decode into into is ErrUndecodable.
 func (c *Client) Call(ctx context.Context, method, target string, body any, into any) error {
 	var raw []byte
 	if body != nil {
@@ -260,7 +267,10 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 	if into == nil {
 		return nil
 	}
-	return json.Unmarshal(answer, into)
+	if err := json.Unmarshal(answer, into); err != nil {
+		return fmt.Errorf("%w: %w", ErrUndecodable, err)
+	}
+	return nil
 }
 
 // Fields reads body as exactly one JSON object with nothing after it whose member names are each one of names,

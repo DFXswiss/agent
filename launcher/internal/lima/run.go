@@ -64,12 +64,14 @@ var (
 	errStalled = fmt.Errorf("%w: the call's start or record outlasted it", ErrDeadline)
 )
 
-// startTime and signal are host.StartTime and syscall.Kill; endLimit bounds the wait for the leader of a killed call
-// and, once a leader ended, the confirmation that its group is gone; probeEvery is the pause between two probes of a
-// group. The tests replace them to reach a stalled or failed inspection, a failed kill and a group that lives on.
+// startTime and signal are host.StartTime and syscall.Kill, begin is the start of a call's command; endLimit bounds the
+// wait for the leader of a killed call and, once a leader ended, the confirmation that its group is gone; probeEvery is
+// the pause between two probes of a group. The tests replace them to reach a stalled or failed inspection, a failed
+// kill, a group that lives on and a start that returns only after Run gave up on it.
 var (
 	startTime  = host.StartTime
 	signal     = syscall.Kill
+	begin      = (*exec.Cmd).Start
 	endLimit   = 5 * time.Second
 	probeEvery = 50 * time.Millisecond
 )
@@ -272,12 +274,14 @@ func settledOr(err error, settled chan struct{}) error {
 // launch is the way of one admitted call beside Run: it starts limactl, writes the call's record and waits for the
 // leader; then it settles the group, and only a group confirmed gone gives the place of the budget back and closes
 // settled, also after Run returned; the place and the record of a group whose end is not established stay for the next
-// launcher (Reap). It ends the group itself when the record cannot be kept or when ctx ended by the time the record
-// was written: it reads ctx only after it handed the start to Run, so a call Run gave up on (awaitStart) is always
-// ended. settled is closed before done is sent, so Run finds it closed for every group launch confirmed gone.
+// launcher (Reap). It ends the group itself when ctx ended by the time it handed the start to Run - before the record,
+// whose inspection or write may stall, so a start that returned only after Run gave up on it (awaitStart) runs on for
+// no stall: no receiver is left to end it at its deadline - and again when the record cannot be kept or ctx ended by
+// the time the record was written. It reads ctx only after it handed the start to Run, so a call Run gave up on is
+// always ended. settled is closed before done is sent, so Run finds it closed for every group launch confirmed gone.
 func (r *Runner) launch(ctx context.Context, command *exec.Cmd, release func(), started chan<- begun,
 	recorded chan<- error, done chan<- finished, settled chan<- struct{}) {
-	if err := command.Start(); err != nil {
+	if err := begin(command); err != nil {
 		// nothing was started: no group to settle
 		release()
 		close(settled)
@@ -286,8 +290,13 @@ func (r *Runner) launch(ctx context.Context, command *exec.Cmd, release func(), 
 	}
 	group := command.Process.Pid
 	started <- begun{group: group}
+	if ctx.Err() != nil {
+		// the deadline passed by the hand-over: the group ends before anything that can block
+		_ = endGroup(group)
+	}
 	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap); it is
-	// written before the wait could reap the leader, whose start time it holds
+	// written before the wait could reap the leader, whose start time it holds. A launcher that ends before it is
+	// written leaves the call to its own end (an open point before any device is activated)
 	record, recordErr := r.record(group)
 	recorded <- recordErr
 	if recordErr != nil || ctx.Err() != nil {
@@ -419,8 +428,11 @@ func (r *Runner) record(group int) (string, error) {
 // ID any more, the whole group is killed with SIGKILL (a group without a process is gone already); when another
 // process has the ID now (a different start time, also a Lima host agent of the same account, which leads a group of
 // its own), the call's group ended before the ID came free, and nothing is killed. A record is removed only when its
-// group is gone or was killed, or when it is no record of a call; a record whose inspection or kill failed stays for the
-// next start.
+// group is gone or the kernel accepted its SIGKILL - not seen gone -, or when it is no record of a call; a record whose
+// inspection or kill failed stays for the next start. Not yet closed (an open point before any device is activated):
+// Reap tells its caller only the count of its kills, and a record names no VM, so the new launcher holds neither a
+// place of its budget nor a target for a group it left or signalled; and a call whose launcher ended between
+// command.Start and the write of its record has no record at all, so no later launcher finds it.
 func Reap(dir string) int {
 	entries, _ := os.ReadDir(dir)
 	killed := 0

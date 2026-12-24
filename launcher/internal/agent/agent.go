@@ -233,7 +233,7 @@ const (
 )
 
 // resultFields are the fields of a record that carries the result of id: its outcome, fault and tail, so a restart
-// sends the same result (Restore).
+// that still finds the record sends the same result (Restore).
 func resultFields(id string, result Result) map[string]any {
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
 	if result.Fault != nil {
@@ -249,12 +249,14 @@ func resultFields(id string, result Result) map[string]any {
 // its key and configuration, L5). It replays the records of the outbox in the log's order, which is the order of the
 // outbox's changes (a.queue): `order_ended` and `result_queued` put the result behind the waiting ones (one that waits
 // keeps its place), `result_requeued` puts it behind the others - also when the log no longer holds how it entered, as
-// each of these records carries the whole result - and `result_sent` ends its wait. So every result that waited waits
-// again in the same order, none is dropped, and the bound of OpenOrdersMax holds on (take admits no order beyond it);
-// the hub hands out no order whose expires_at has passed and would end it `expired` otherwise. A re-delivered order
-// answers its recorded result - also a delete, whose instance directory is gone - instead of being carried out again;
-// starts and stops find what they did in the instance directories as well (Execute). It returns the results of the
-// `order_ended` records it restored.
+// each of these records carries the whole result - and `result_sent` ends its wait. So every result whose record the
+// log still holds waits again in the same order, and the bound of OpenOrdersMax holds on (take admits no order beyond
+// it); the hub hands out no order whose expires_at has passed and would end it `expired` otherwise. The log is a ring
+// (L9) and the only copy: a result whose records the ring overwrote while it waited - a failed report or post writes no
+// new copy - is not restored (an open point before any device is activated). A re-delivered order answers its
+// recorded result - also a delete, whose instance directory is gone - instead of being carried out again; starts and
+// stops find what they did in the instance directories as well (Execute). It returns the results of the `order_ended`
+// records it restored.
 func (a *Agent) Restore() int {
 	if a.Log == nil {
 		return 0
@@ -587,7 +589,9 @@ func (a *Agent) Report() report.Report {
 }
 
 // postResults posts at most MaxResultsPerRound waiting results, the longest waiting first, so no result is passed for
-// good by results that enter later; false when a call failed for the connection (the round ends, the results wait).
+// good by results that enter later; false when a call failed for the connection (the round ends, the results wait). A
+// signed answer outside its contract - JSON of another shape, or a body that does not decode (hub.ErrUndecodable) -
+// and a refusal that shows nothing about the result put that result behind the others (requeue).
 func (a *Agent) postResults(ctx context.Context) bool {
 	a.mu.Lock()
 	ids := make([]string, 0, len(a.outbox))
@@ -621,6 +625,11 @@ func (a *Agent) postResults(ctx context.Context) bool {
 		case errors.As(err, &refusal) && refusal.Refused():
 			// a refusal of this request that shows nothing about the result: it waits behind the others
 			a.requeue(id, err.Error())
+		case errors.Is(err, hub.ErrUndecodable):
+			// a signed answer that is no JSON is outside its contract like one of another shape: it waits behind the
+			// others, so it never holds them back
+			a.answerInvalid(target, "answer", nil)
+			a.requeue(id, "answer_invalid")
 		default:
 			// the connection, a 429 or a 5xx: the hub took nothing, so the result waits and is sent after the pause
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
@@ -718,9 +727,10 @@ func reportPeriod(seconds int64) (time.Duration, bool) {
 // hub and asks for a round at once (once per ended order).
 func (a *Agent) record(id string, result Result) { a.end(id, "", result) }
 
-// end notes `order_ended` with the whole result of an order (so a restart before the hub holds it sends the same,
-// Restore), removes the order's delete marker only once that record is in the log (a record that could not be written
-// keeps the marker, so a restart answers the re-delivered delete `done`, not `not_found`), and then keeps the result,
+// end notes `order_ended` with the whole result of an order (so a restart before the hub holds it sends the same while
+// the log holds the record, Restore), removes the order's delete marker only once that record is in the log (a record
+// that could not be written keeps the marker, so a restart answers the re-delivered delete `done`, not `not_found`),
+// and then keeps the result,
 // queues it for the hub and, for an order that ran on target, retires it from the running orders - these three under
 // one hold of a.mu, so a re-delivery of the order (take) finds it running or finds its result, never neither, and is
 // never carried out twice; the record and the change of the outbox under a.queue. A target whose call may still run

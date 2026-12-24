@@ -42,10 +42,21 @@ def test_the_uninstallation_removes_the_one_account() -> None:
     assert re.search(r"^name=_agentlauncher$", text, re.M)
     assert 'dscl . -delete "/Users/$name"' in text
     assert 'dscl . -delete "/Groups/$name"' in text
-    # the account goes only with --vms (the option sets vms=1, its absence keeps vms=0), after the directory proved UID
-    # and GID 470 the installation's and after its processes and files: nothing is left to an orphaned UID
-    assert re.search(r"^vms=0$", text, re.M)
-    assert re.search(r'^\[ "\$\{1:-\}" != --vms \] \|\| vms=1$', text, re.M)
+    # the account goes only with --vms, after the directory proved UID and GID 470 the installation's and after its
+    # processes and files: nothing is left to an orphaned UID. The arguments are closed: no argument keeps vms=0, the
+    # one argument --vms sets vms=1, and any other argument or more than one ends in usage with exit 2 (the behaviour:
+    # test_script_scenarios.py, test_a_refused_invocation_of_the_way_back_ends_and_removes_nothing)
+    parser = re.search(r"^case \$# in\n(.*?)^esac$", text, re.M | re.S)
+    assert parser
+    arms = parser.group(1)
+    assert re.findall(r"^(\S+)\)", arms, re.M) == ["0", "1", "*"]
+    assert re.search(r"^0\) vms=0 ;;$", arms, re.M)
+    assert re.search(r'^\t\[ "\$1" = --vms \] \|\| usage ', arms, re.M)
+    assert re.search(r"^\tvms=1$", arms, re.M)
+    assert re.search(r"^\*\) usage ", arms, re.M)
+    assert re.findall(r"\bvms=(\d)", text) == ["0", "1"]
+    assert re.search(r"^usage\(\) \{\n\t[^\n]*\n\texit 2\n\}$", text, re.M)
+    assert text.index("case $# in") < text.index('launchctl bootout system "$plist"')
     checks = text.index('if [ "$vms" = 1 ]; then')
     plain = text.index('if [ "$vms" = 0 ]; then')
     stop = text.index("launchctl bootout system")

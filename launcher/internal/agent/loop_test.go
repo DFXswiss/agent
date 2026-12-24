@@ -331,8 +331,16 @@ func TestOrdersBeyondTheOutstandingBoundStayAtTheHub(t *testing.T) {
 func TestAWaitingResultWhoseOrderLeftTheMemoryIsNotRunAgain(t *testing.T) {
 	w := newWorld(t)
 	w.withLog(t)
+	// like the real hub, the double hands out no order it holds a result of: the start's result is taken once and is
+	// not queued again (queueAgain), so only the stop below waits for the hub
+	w.hub.mu.Lock()
+	w.hub.firstEnds = true
+	w.hub.mu.Unlock()
 	w.start(t, "vm-0000fe01")
 	w.settle(t)
+	if waiting := waitingOrder(w.agent); len(waiting) != 0 {
+		t.Fatalf("after the start %v wait", waiting)
+	}
 	w.agent.Hub = withholding{w.hub}
 	id := w.order(t, "stop", map[string]any{"vm_id": "vm-0000fe01"})
 	raw := w.last(t)
@@ -371,9 +379,6 @@ func TestAWaitingResultWhoseOrderLeftTheMemoryIsNotRunAgain(t *testing.T) {
 		t.Fatalf("%v wait", waiting)
 	}
 	next.Hub = w.hub
-	w.hub.mu.Lock()
-	w.hub.firstEnds = true
-	w.hub.mu.Unlock()
 	w.settle(t)
 	if got := w.results(id); len(got) != 1 || got[0].Outcome != "done" {
 		t.Fatalf("the hub got %+v", got)

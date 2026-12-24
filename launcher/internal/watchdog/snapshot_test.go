@@ -52,13 +52,15 @@ func TestTheNewestSnapshotOfALogWithOtherRecords(t *testing.T) {
 	if taker.Table == nil || taker.Kernel == nil || taker.Now == nil || !taker.last.Equal(LastSnapshot(ring)) {
 		t.Fatal("a taker over the real system calls reads the newest snapshot of its log")
 	}
-	// both snapshots no report carried wait, the earlier taken first, whatever their order in the log
-	if taker.Outstanding() != 2 || taker.Pending().TakenAt != "2026-12-23T10:00:00.000Z" {
+	// both snapshots no report carried wait in the order they were taken, the order of the log, as the running taker
+	// queued them: the clock went back between them, so the 11:00 one, taken first, comes before the 10:00 one, while
+	// the newest time above is the greatest of them
+	if taker.Outstanding() != 2 || taker.Pending().TakenAt != "2026-12-23T11:00:00.000Z" {
 		t.Fatalf("the snapshots no report carried are not pending: %d, %+v", taker.Outstanding(), taker.Pending())
 	}
 	taker.Acknowledge(taker.Pending())
-	if taker.Pending() == nil || taker.Pending().TakenAt != "2026-12-23T11:00:00.000Z" {
-		t.Fatalf("the later snapshot does not wait after the earlier one was carried: %+v", taker.Pending())
+	if taker.Pending() == nil || taker.Pending().TakenAt != "2026-12-23T10:00:00.000Z" {
+		t.Fatalf("the snapshot taken later does not wait after the first one was carried: %+v", taker.Pending())
 	}
 	if newest, unsent := Restore(nil); !newest.IsZero() || unsent != nil {
 		t.Fatal("a launcher without a log restores a snapshot")

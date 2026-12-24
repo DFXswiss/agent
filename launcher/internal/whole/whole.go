@@ -54,23 +54,36 @@ func Write(path string, data []byte) error {
 // device) or a file larger than the bound.
 var ErrInvalid = errors.New("whole: no regular file within its bound")
 
-// Read returns the content of the regular file at path, at most limit bytes. The file is opened read-only without
-// following a link at its last component and without blocking (a FIFO cannot hold the caller), checked on the opened
-// descriptor and read no further than limit+1 bytes; a link, a special file or a file beyond limit is ErrInvalid.
-func Read(path string, limit int64) ([]byte, error) {
+// Open opens the file at path read-only without following a link at its last component and without blocking (a FIFO
+// or a device cannot hold the caller) and gives its information read from the opened descriptor (fstat); a link is
+// ErrInvalid. The caller checks the kind - nothing of a file that is no regular one is read - and closes the file. Read
+// and the reader of the installation's and the identity's files (config.read) open with it.
+func Open(path string) (*os.File, os.FileInfo, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, fmt.Errorf("%w: %s is a link", ErrInvalid, path)
+		return nil, nil, fmt.Errorf("%w: %s is a link", ErrInvalid, path)
 	}
 	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		return nil, nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
 	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, err
+	}
+	return file, info, nil
+}
+
+// Read returns the content of the regular file at path, at most limit bytes. The file is opened by Open, checked on the
+// opened descriptor and read no further than limit+1 bytes; a link, a special file or a file beyond limit is
+// ErrInvalid.
+func Read(path string, limit int64) ([]byte, error) {
+	file, info, err := Open(path)
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, fmt.Errorf("%w: %s (%s, %d bytes)", ErrInvalid, path, info.Mode().Type(), info.Size())
 	}

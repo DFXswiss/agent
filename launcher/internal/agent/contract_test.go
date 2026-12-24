@@ -7,15 +7,26 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/DFXswiss/agent/launcher/internal/hub"
 	"github.com/DFXswiss/agent/launcher/internal/whole"
 )
 
@@ -155,6 +166,108 @@ func TestAResultAnsweredOutsideTheContractStaysWaiting(t *testing.T) {
 		if waits != c.waits || noted != c.waits || sent == c.waits {
 			t.Errorf("%s: waits %v, noted %v, sent %v", c.answer, waits, noted, sent)
 		}
+	}
+}
+
+// signingHub is a hub over TLS that signs every answer with its key as the hub does (agent-response-v1): the report
+// and the orders route answer within their contracts, a result the body bodies names for its order; posted counts the
+// posts of each order's result.
+type signingHub struct {
+	key    ed25519.PrivateKey
+	mu     sync.Mutex
+	bodies map[string]string
+	posted map[string]int
+}
+
+func (h *signingHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	answer := `{"orders":[],"report_s":15}`
+	switch {
+	case r.Method == "POST" && r.URL.Path == ReportTarget:
+		answer = `{"open_orders":0}`
+	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/result"):
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, OrdersTarget+"/"), "/result")
+		h.mu.Lock()
+		h.posted[id]++
+		answer = h.bodies[id]
+		h.mu.Unlock()
+	}
+	hubTime := time.Now().UTC().Format("2006-01-02T15:04:05Z")
+	sum := sha256.Sum256([]byte(answer))
+	text := hub.ResponseText(r.Header.Get("Agent-Key"), r.Header.Get("Agent-Nonce"), r.Header.Get("Agent-Time"),
+		http.StatusOK, hubTime, hex.EncodeToString(sum[:]))
+	w.Header().Set("Agent-Hub-Key", "hub-test-1")
+	w.Header().Set("Agent-Hub-Time", hubTime)
+	w.Header().Set("Agent-Hub-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(h.key, text)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(answer))
+}
+
+func (h *signingHub) posts(id string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.posted[id]
+}
+
+// A signed answer to a result that is no JSON at all comes through the real client as hub.ErrUndecodable, not as a
+// failure of the connection: the result goes behind the others, named in the log (answer_invalid, result_requeued),
+// and the next result is still posted in the same round and ends. After a restart the result waits again with its
+// outcome, until an answer of the contract ends it; each result reaches the hub as often as it was posted.
+func TestASignedAnswerThatIsNoJSONPutsTheResultBehindTheOthers(t *testing.T) {
+	malformed := "0193002d-0000-7000-8000-000000000911"
+	next := "0193002d-0000-7000-8000-000000000912"
+	w := newWorld(t)
+	w.withLog(t)
+	w.agent.record(malformed, done())
+	w.agent.record(next, done())
+	hubPublic, hubKey, _ := ed25519.GenerateKey(nil)
+	_, device, _ := ed25519.GenerateKey(nil)
+	double := &signingHub{key: hubKey, bodies: map[string]string{malformed: `{"state":`, next: `{"state":"done"}`},
+		posted: map[string]int{}}
+	server := httptest.NewTLSServer(double)
+	t.Cleanup(server.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client, err := hub.New(server.URL, "device.0193002d000070008000000000000001", device, hubPublic, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.agent.Hub = client
+	w.agent.Round(context.Background())
+	if waiting := waitingOrder(w.agent); !slices.Equal(waiting, []string{malformed}) {
+		t.Fatalf("after the round %v wait", waiting)
+	}
+	if double.posts(malformed) != 1 || double.posts(next) != 1 {
+		t.Fatalf("posted %d and %d times", double.posts(malformed), double.posts(next))
+	}
+	if !logged(t, w, `"event":"answer_invalid"`, `"field":"answer"`, malformed) {
+		t.Fatal("the undecodable answer is not named")
+	}
+	if !logged(t, w, `"event":"result_requeued"`, malformed, `"error":"answer_invalid"`) {
+		t.Fatal("the result of the undecodable answer was not put behind the others")
+	}
+	if !logged(t, w, `"event":"result_sent"`, next) {
+		t.Fatal("the next result did not end")
+	}
+	again := w.again(t)
+	if waiting := waitingOrder(again); !slices.Equal(waiting, []string{malformed}) {
+		t.Fatalf("after a restart %v wait", waiting)
+	}
+	again.mu.Lock()
+	outcome := again.outbox[malformed].result.Outcome
+	again.mu.Unlock()
+	if outcome != "done" {
+		t.Fatalf("after a restart the result is %q", outcome)
+	}
+	double.mu.Lock()
+	double.bodies[malformed] = `{"state":"done"}`
+	double.mu.Unlock()
+	again.Round(context.Background())
+	if waiting := waitingOrder(again); len(waiting) != 0 {
+		t.Fatalf("%v wait after an answer of the contract", waiting)
+	}
+	if double.posts(malformed) != 2 || double.posts(next) != 1 {
+		t.Fatalf("posted %d and %d times", double.posts(malformed), double.posts(next))
 	}
 }
 

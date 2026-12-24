@@ -58,7 +58,7 @@ ADMISSION = "release, err := r.Budget.Wait(ctx)"
 LAUNCHED = "go r.launch(ctx, command, release, started, recorded, done, settled)"
 """The call's way beside Run - its start, its record, the wait for its leader and the settle of its group."""
 LAUNCH = re.compile(
-    r"\tif err := command\.Start\(\); err != nil \{\n"
+    r"\tif err := begin\(command\); err != nil \{\n"
     r"(?:[ \t]*\n)*"
     r"\t\trelease\(\)\n"
     r"\t\tclose\(settled\)\n"
@@ -67,6 +67,10 @@ LAUNCH = re.compile(
     r"\t\}\n"
     r"\tgroup := command\.Process\.Pid\n"
     r"\tstarted <- begun\{group: group\}\n"
+    r"\tif ctx\.Err\(\) != nil \{\n"
+    r"(?:[ \t]*\n)*"
+    r"\t\t_ = endGroup\(group\)\n"
+    r"\t\}\n"
     r"(?:[ \t]*\n)*"
     r"\trecord, recordErr := r\.record\(group\)\n"
     r"\trecorded <- recordErr\n"
@@ -81,10 +85,12 @@ LAUNCH = re.compile(
     r"\t\}\n"
     r"\tdone <- finished\{err: err, gone: gone\}\n"
 )
-"""launch hands the start over before it reads the deadline, ends the group itself when the record failed or the
-deadline passed by then, and gives the place of the budget back - and marks the call settled - only once its group is
-confirmed gone; the place of a group whose end is not established stays taken. The comments of the source are gone,
-their lines stay empty."""
+"""launch hands the start over before it reads the deadline, ends the group itself when the deadline passed by the
+hand-over - before the record, which may stall - and when the record failed or the deadline passed by then, and gives
+the place of the budget back - and marks the call settled - only once its group is confirmed gone; the place of a group
+whose end is not established stays taken. The comments of the source are gone, their lines stay empty."""
+BEGIN = re.compile(r"^\tbegin\s+= \(\*exec\.Cmd\)\.Start$", re.M)
+"""begin, the start of the call's command, is the standard library's start itself (the tests replace it)."""
 STALLED = (
     re.compile(
         r"\tcase !known:\n(?:[ \t]*\n)*\t\tr\.expired\(\)\n"
@@ -164,8 +170,15 @@ def start_divergences(files: dict[str, str]) -> list[str]:
     if not 0 <= run.find(DEADLINE) < run.find(ADMISSION) < run.find(LAUNCHED):
         found.append("the call's deadline does not begin before its admission and its launch")
     launch = bodies.get("launch", "")
-    if not LAUNCH.search(launch) or launch.count("command.Start()") != 1:
+    if not LAUNCH.search(launch) or launch.count("begin(command)") != 1:
         found.append("launch does not hand the start over, end a group past its deadline and settle before release")
+    if not BEGIN.search(files.get(RUN, "")):
+        found.append("begin is not the standard library's start of a command")
+    starts = [
+        (path, name) for path, text in files.items() for name, body in functions(text).items() if "begin(" in body
+    ]
+    if starts != [(RUN, "launch")]:
+        found.append(f"the calls of begin are {starts}, not one in launch")
     if not all(branch.search(run) for branch in STALLED):
         found.append("a start or a record that outlasts the deadline does not fail the call")
     if not DEADLINE_BRANCH.search(run) or run.count("<-done") != 1:
@@ -202,6 +215,15 @@ ALTERATIONS = {
         "if recordErr != nil || ctx.Err() != nil {",
         "if recordErr != nil {",
     ),
+    "a late start ended only after its record": (
+        "\tstarted <- begun{group: group}\n\tif ctx.Err() != nil {\n",
+        "\tstarted <- begun{group: group}\n\tif false {\n",
+    ),
+    "a second start in launch": (
+        "\tgroup := command.Process.Pid\n",
+        "\tgroup := command.Process.Pid\n\t_ = begin(command)\n",
+    ),
+    "a start that is not the standard library's": ("= (*exec.Cmd).Start", "= (*exec.Cmd).Run"),
     "a place given back before the settle": (
         "\tgone := settle(group, record)\n\tif gone {\n\t\trelease()\n",
         "\trelease()\n\tgone := settle(group, record)\n\tif gone {\n",
