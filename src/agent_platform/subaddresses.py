@@ -31,7 +31,8 @@ replaced meanwhile, or the same version of a record deleted and created again un
 (`409 version_conflict`) and named `stale`, so the next run reads the record again.
 A verified record whose body passes its contract and names no address ends its stored addresses (`sealed` null); a
 record that does not verify or open, or whose signed kind or body does not pass, is never written.
-A refused record is named in `skipped` with its reason and next step (`STEPS`) and never stops the others.
+A refused record is named in `skipped` with its reason and next step (`STEPS`) and never stops the others; so is an
+organization whose log cannot be read or verified (`no_log`), whose epoch is never guessed.
 """
 
 from __future__ import annotations
@@ -304,14 +305,36 @@ def _targets(opener: Opener, entry: dict[str, Any], email: str | None) -> list[s
     return sorted(orgs)
 
 
+def _epoch(account: Any, org: str) -> int | str:
+    """The current epoch of `org`'s member key from its verified log, else why there is none: the code of a log that
+    cannot be read (`PlatformError`, the hub's code as `_put` names it) or verified here (`CryptoError`), `log_missing`
+    for a log the account does not hold (`KeyError`, as `Opener.key`), `epoch_unknown` for a verified log that names
+    none. Never an epoch of a log that did not verify."""
+    try:
+        epoch = account.org_log(org).state.epoch(ORG, org)
+    except PlatformError as error:
+        return str(error.fields.get("hub_error") or error.code)
+    except CryptoError as error:
+        return error.code
+    except KeyError:
+        return "log_missing"
+    return epoch if type(epoch) is int else "epoch_unknown"
+
+
 def _sealed(
     account: Any, opener: Opener, record_id: str, email: str | None, orgs: Iterable[str]
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """The address sealed for each organization under its current epoch, or `sealed` None for a record that names none;
-    one whose current member key the caller does not hold (for an address to seal) is left out."""
+    one whose current member key the caller does not hold (for an address to seal) is left out. An organization whose
+    log cannot be read or verified is left out as well and named with the code why (`_epoch`), so the other
+    organizations and records go on."""
     found = []
+    unread: dict[str, str] = {}
     for org in orgs:
-        epoch = account.org_log(org).state.epoch(ORG, org)
+        epoch = _epoch(account, org)
+        if isinstance(epoch, str):
+            unread[org] = epoch
+            continue
         if email is None:
             found.append({"org_id": org, "epoch": epoch, "sealed": None})
             continue
@@ -320,7 +343,7 @@ def _sealed(
             continue
         sealed = seal_address(key, org_id=org, epoch=epoch, record_id=record_id, email=email)
         found.append({"org_id": org, "epoch": epoch, "sealed": sealed})
-    return found
+    return found, unread
 
 
 Opened = dict[str, tuple[int, str, str | None]]
@@ -428,6 +451,11 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
 STEPS = {
     "unreadable": "its record does not open here: log the subscription in again, then run the command again",
     "no_key": "the member key of the organization's current epoch is not here: run the command again once it is",
+    "no_log": (
+        "the organization's log could not be read or verified here, so its current epoch is unknown: run the command"
+        " again; if it stays, the code names why"
+    ),
+    "unsealed": "its address could not be sealed here: run the command again; if it stays, the code names why",
     "stale": "a login stored a newer version meanwhile: run the command again",
     "failed": "the hub refused or did not answer: run the command again; if it stays, the error names why",
 }
@@ -467,10 +495,12 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     """`subscriptions addresses [--org <org_id>]` (module docstring): `written` names each record with the
     organizations it stored the address in (`orgs`), or ended the stored one in because the record names none (`ended`),
     `skipped` each record whose address it could not store, with the reason and the next step (`STEPS`: `unreadable`
-    its record does not open, `no_key` the caller holds no current member key of an organization it is due in, `stale`
-    a login stored a newer version, `failed` the hub refused); a refused record never stops the others. Each write
-    names the version and the signature of the record the command opened and verified, never the `version` of the
-    entry beside it.
+    its record does not open, `no_key` the caller holds no current member key of an organization it is due in, `no_log`
+    the log of an organization it is due in cannot be read or verified here - one entry per such organization (`org`)
+    with the `code`, its other organizations written -, `unsealed` its address could not be sealed (`code`), `stale` a
+    login stored a newer version, `failed` the hub refused); a refused record or organization never stops the others.
+    Each write names the version and the signature of the record the command opened and verified, never the `version`
+    of the entry beside it.
     A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
     `written` names the organizations the earlier ones stored and `skipped` the refusal with the others (`orgs`)."""
     from agent_platform.eventio import uuid_argument  # noqa: PLC0415
@@ -492,8 +522,15 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
         orgs = _targets(opener, entry, email)
         if not orgs:
             continue
-        items = _sealed(account, opener, record_id, email, orgs)
-        if len(items) < len(orgs):
+        try:
+            items, unread = _sealed(account, opener, record_id, email, orgs)
+        except CryptoError as error:
+            # an address that cannot be sealed here ends this record, never the others
+            skipped.append(_skip(record_id, "unsealed", code=error.code))
+            continue
+        # an organization whose log cannot be read or verified: named with its code, its epoch never guessed
+        skipped.extend(_skip(record_id, "no_log", org=other, code=code) for other, code in sorted(unread.items()))
+        if len(items) + len(unread) < len(orgs):
             skipped.append(_skip(record_id, "no_key"))
         if not items:
             continue

@@ -290,8 +290,8 @@ async function writeItems(state: StoreState, write: AddressWrite) {
 /** Seals and stores `writes`, each record in requests of at most `MAX_WRITE` addresses naming the version and the
  *  signature of the record its writer opened, each request only while `live()` (the load that read them is still the
  *  newest of its page and nobody signed out). A refused request ends that record's write with its outcome (`stale` for
- *  `409 version_conflict`, else `failed` with the code); the other records are written all the same. Returns the
- *  outcome of every record it started.
+ *  `409 version_conflict`, else `failed` with the code), and so does an address that cannot be sealed (`failed` with
+ *  the crypto code); the other records are written all the same. Returns the outcome of every record it started.
  *  An organization `writeItems` left out (its verified log or current key went between planning and sending) makes the
  *  record `unwritable` as well, also when nothing of it was left to send; join it with the outcomes of `addressWrites`
  *  through `joinOutcomes`, which names one record with one status once. */
@@ -303,7 +303,14 @@ export async function writeAddresses(
   const outcomes: AddressOutcome[] = [];
   for (const write of writes) {
     if (!live()) return outcomes;
-    const items = await writeItems(context.store.getState(), write);
+    let items: Awaited<ReturnType<typeof writeItems>>;
+    try {
+      items = await writeItems(context.store.getState(), write);
+    } catch (error) {
+      // an address that cannot be sealed here ends this record's write with the code, never the others'
+      outcomes.push({ id: write.id, status: 'failed', code: requestErrorCode(error) });
+      continue;
+    }
     if (items.length < write.orgs.length) outcomes.push({ id: write.id, status: 'unwritable' });
     let outcome: AddressOutcome | null = null;
     for (let start = 0; start < items.length && outcome === null; start += MAX_WRITE) {

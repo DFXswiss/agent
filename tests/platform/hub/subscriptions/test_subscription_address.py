@@ -398,6 +398,73 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
     assert _reasons(studio, ours) == [("written",)]
 
 
+def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(desk: Any, owner: Any) -> None:
+    # Review 2 of #2372 at 4ca9ea6, finding 2: a write holds its record and its organizations only for share, and the
+    # trigger of each row it inserts updates the pair's row of `hub.subscription_address_head`. Two writes of one record
+    # that name its organizations in opposite orders insert them by organization (`INSERT`), so they lock the head rows
+    # in one order: the second waits for the first instead of a deadlock, both complete, and each head is the newest
+    # history row of its pair. A third party holds the head row of the second organization until both writers wait
+    # (read from PostgreSQL, `until_waiting`: no statement waits longer than that read); the writer that names the
+    # organizations in reverse starts first, so in request order it would take that row before the other one.
+    studio = Studio(desk)
+    person = studio.scene.admin
+    other = desk.world.public_org(person).id
+    first, second = sorted([studio.org, other], key=UUID)
+    mine = _record(studio, str(person.id), "user")
+    opened = addresses.Opened(1, bytes(64))
+
+    def items(email: str, *orgs: str) -> list[tuple[str, int, str | None]]:
+        found: list[tuple[str, int, str | None]] = []
+        for org in orgs:
+            [(epoch,)] = studio.rows(
+                "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s", org
+            )
+            sealed = seal_address(ORG_KEY, org_id=org, epoch=int(epoch), record_id=mine, email=email)
+            found.append((org, int(epoch), sealed))
+        return found
+
+    written: dict[str, list[int]] = {"start": [], "reverse": [], "forward": []}
+    failures: list[Exception] = []
+
+    def write(name: str, batch: list[tuple[str, int, str | None]]) -> None:
+        try:
+            with studio.hub.pool.connection() as connection, connection.transaction():
+                now = studio.hub.clock()
+                done = addresses.write(connection, UUID(mine), UUID(str(person.id)), opened, batch, now=now)
+                written[name].append(done.written)
+        except (psycopg.Error, HubError) as error:
+            failures.append(error)
+
+    write("start", items("start@example.com", first, second))
+    held = "SELECT 1 FROM hub.subscription_address_head WHERE record_id = %s AND org_id = %s FOR UPDATE"
+    with owner.transaction():
+        owner.execute(held, (mine, second))
+        reverse = threading.Thread(target=write, args=("reverse", items("one@example.com", second, first)))
+        reverse.start()
+        until_waiting(studio.hub.pool, what="the write naming the organizations in reverse")
+        forward = threading.Thread(target=write, args=("forward", items("two@example.com", first, second)))
+        forward.start()
+        until_waiting(studio.hub.pool, 2, what="the write naming the organizations in order")
+    reverse.join(20)
+    forward.join(20)
+    assert failures == []
+    assert written == {"start": [2], "reverse": [2], "forward": [2]}
+    heads = studio.rows(
+        "SELECT h.org_id, h.history_id = (SELECT max(a.id) FROM hub.subscription_address a"
+        " WHERE a.record_id = h.record_id AND a.org_id = h.org_id)"
+        " FROM hub.subscription_address_head h WHERE h.record_id = %s ORDER BY h.org_id",
+        mine,
+    )
+    assert [(str(org), newest) for org, newest in heads] == [(first, True), (second, True)]
+    # the items are checked in the order of the request, so a refusal names the item the client sent
+    wrong = items("three@example.com", second, first)
+    body = [{"org_id": org, "epoch": epoch, "sealed": sealed} for org, epoch, sealed in wrong]
+    body[1]["epoch"] = wrong[1][1] + 1
+    refused = _write(person, mine, *body)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"]["pointers"] == ["/addresses/1/epoch"]
+
+
 def test_a_verified_version_without_an_address_ends_the_stored_one(desk: Any) -> None:
     # The second review of #2312, finding 3: a client whose verified record of the version names no address (a setup
     # token after a new login) ends the stored address with `sealed` null; the hub stores it as a cleared row, as a

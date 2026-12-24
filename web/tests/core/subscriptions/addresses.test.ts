@@ -420,6 +420,27 @@ describe('the address of a subscription sealed in its record', () => {
     expect(hub.puts.map((put) => put.id)).toEqual([C]);
   });
 
+  it('names a record whose address cannot be sealed with the code and writes the next record all the same', async () => {
+    // the sibling of finding 3 of Review 2 of #2372 at 4ca9ea6: sealing runs inside the error handling, so one record
+    // that cannot be sealed (here an ID that is no record's) never ends the write of the others
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(C);
+    const writes = ['no-record', C].map((id) => ({
+      id,
+      version: 1,
+      sig: SIG,
+      email: 'seat@example.com',
+      orgs: [t.org],
+    }));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: 'no-record', status: 'failed', code: 'header_invalid' },
+      { id: C, status: 'written' },
+    ]);
+    expect(hub.puts.map((put) => put.id)).toEqual([C]);
+  });
+
   it('names a record unwritable in one organization and refused by the hub for the others, both', async () => {
     // Review 1 of #2372 at d9b0e76: the outcomes of `addressWrites` and `writeAddresses` are joined, so one record may
     // carry two; both are kept, each with its own status

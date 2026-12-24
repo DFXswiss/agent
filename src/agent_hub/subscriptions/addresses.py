@@ -116,17 +116,21 @@ INSERT = (
     " SELECT %(record)s, w.org_id, w.epoch, w.sealed, CASE WHEN w.sealed IS NULL THEN 'absent' ELSE 'written' END,"
     " CASE WHEN w.sealed IS NULL THEN NULL ELSE %(author)s::uuid END, %(now)s, %(version)s"
     " FROM unnest(%(orgs)s::uuid[], %(epochs)s::integer[], %(sealed)s::text[]) AS w(org_id, epoch, sealed)"
+    " ORDER BY w.org_id"
 )
 """A write of one record's addresses, every organization in one statement: a sealed address (`written`), or the end of
-the stored one because the opened version names none (`absent`, no epoch, no author)."""
+the stored one because the opened version names none (`absent`, no epoch, no author).
+The rows are inserted by organization (`ORDER BY`, and `write` passes them sorted): the trigger of each row updates the
+pair's row of `hub.subscription_address_head` in that order, so two writes of the same record that hold it only for
+share and name the same organizations in another order lock those rows in one order and never deadlock."""
 CLEAR = (
     "INSERT INTO hub.subscription_address (record_id, org_id, reason, written_at)"
     " SELECT record_id, org_id, 'login', %(now)s FROM hub.subscription_address_head"
-    " WHERE record_id = %(record)s AND reason <> 'login'"
+    " WHERE record_id = %(record)s AND reason <> 'login' ORDER BY org_id"
 )
 """Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed or
 ended as `absent`, in one statement over the record's rows of `hub.subscription_address_head` (a range of its primary
-key).
+key), by organization as `INSERT`, so its trigger locks the rows of the head in the same order as a write.
 A row a login already cleared is left, so a repeated clear appends nothing.
 An `absent` row is cleared as well: it ended the address of a version of the former record, and under the same ID and
 version a record created again would otherwise find it not due and show `absent` for an account that may name one."""
@@ -387,13 +391,17 @@ def write(
     right and the targets read again under them (`_locked`), so a login, a deletion, a member who leaves, an admin who
     loses the right or a new epoch either committed before and is seen, or waits for this write. A stored record other
     than the opened one is `409 version_conflict`: the writer loads it again. The items are checked under the locks
-    (`_check`). An item that repeats the organization's current row (`_same`) is left; the others are appended in one
-    statement."""
+    (`_check`, in the order of the request, whose pointers name its items). An item that repeats the organization's
+    current row (`_same`) is left; the others are appended in one statement, sorted by organization (`INSERT`), so two
+    writes of the record that name the same organizations in another order never deadlock."""
     targets(connection, record, user)
     allowed = _locked(connection, record, user, opened, (org for org, _epoch, _sealed in addresses))
     _check(connection, allowed, addresses)
     held = current(connection, [record], (org for org, _epoch, _sealed in addresses)).get(str(record), {})
-    fresh = [item for item in addresses if not _same(held.get(item[0]), opened.version, item[1], item[2])]
+    fresh = sorted(
+        (item for item in addresses if not _same(held.get(item[0]), opened.version, item[1], item[2])),
+        key=lambda item: UUID(item[0]),
+    )
     if fresh:
         connection.execute(
             INSERT,

@@ -2901,6 +2901,41 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     await opened();
   });
 
+  it('counts a refused write in one line with its step, and the record says why on its own row', async () => {
+    // Review 2 of #2372 at 4ca9ea6, finding 1: no list of records above the subscriptions (calm pages C3) - one line
+    // per kind with the count and the step, and the record's own row names why its address was not stored, on the
+    // landing page and on the full list
+    const t = await addressWorld();
+    memberKey(t.store, t.org);
+    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(t, ALL, '/subscriptions');
+    const summary = await screen.findByTestId('subscriptions.addresses');
+    const lines = within(summary).getAllByTestId('subscriptions.addresses.line');
+    expect(lines.map((line) => [line.dataset.kind, line.dataset.code, line.dataset.count])).toEqual([
+      ['failed', 'forbidden', '1'],
+    ]);
+    expect(lines[0]).toHaveTextContent('reload the page');
+    expect(summary).not.toHaveTextContent(id(1));
+    await waitFor(() => expect(tableRow(id(1))).not.toBeNull());
+    const note = within(tableRow(id(1))!).getByTestId('subscriptions.row.address');
+    expect(note).toHaveAttribute('data-status', 'failed');
+    expect(note).toHaveTextContent('Not stored for the members:');
+    expect(note).not.toHaveTextContent(id(1));
+    cleanup();
+    mount(t, ALL, '/subscriptions/all');
+    toggle(await openedSection(), true);
+    await waitFor(() =>
+      expect(within(account(id(1))).getByTestId('subscriptions.account.address')).toHaveAttribute(
+        'data-status',
+        'failed',
+      ),
+    );
+    // the full list names the record on its row only: no summary there
+    expect(screen.queryByTestId('subscriptions.addresses')).toBeNull();
+  });
+
   it('keeps the page when a write fails before it reaches the hub, and reads nothing again', async () => {
     const t = await addressWorld();
     // a member key that cannot seal (of another length): sealing the address throws, the write is dropped quietly

@@ -15,6 +15,7 @@ import pytest
 
 from agent_platform import orgsubs, subaddresses, subscriptions
 from agent_platform.errors import PlatformError
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import open_address, seal_address
 
@@ -74,6 +75,8 @@ class Account:
         """Other refusals of the hub, by the path of the write."""
         self.later: dict[str, PlatformError] = {}
         """Refusals of every write of a path after its first, which the hub stored."""
+        self.unlogged: dict[str, Exception] = {}
+        """Organizations whose log cannot be read or verified, with the failure `org_log` raises."""
 
     def keys(self, org: str) -> dict[Any, bytes]:
         self.key_reads.append(org)
@@ -82,6 +85,8 @@ class Account:
         return {(LOG_ORG, ORG, EPOCH): KEY}
 
     def org_log(self, org: str) -> Log:
+        if org in self.unlogged:
+            raise self.unlogged[org]
         return Log(self.admin)
 
     def org_cred_keys(self, org: str) -> dict[int, bytes]:
@@ -426,6 +431,70 @@ def test_a_refused_later_request_keeps_the_stored_organizations_and_the_next_rec
         (REC, 2),
         (SECOND, 1),
     ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (PlatformError("hub_refused", hub_error="unavailable"), "unavailable"),
+        (CryptoError("log_signature"), "log_signature"),
+        (KeyError(OTHER_ORG), "log_missing"),
+    ],
+)
+def test_an_organization_whose_log_is_unavailable_is_named_and_the_others_go_on(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str
+) -> None:
+    # Review 2 of #2372 at 4ca9ea6, finding 3: the log of a due organization that cannot be read or verified never
+    # aborts the command and never gives an epoch: that organization is named in `skipped` with the code and its next
+    # step, the record's other organizations are written, and so are the records after it - also one that names no
+    # address (`sealed` null), which needs no member key
+    third, fourth = "0193002d-0000-7000-8000-0000000000c4", "0193002d-0000-7000-8000-0000000000c5"
+    entries = [
+        entry(REC, sealed=[], due=[ORG]),
+        entry(SECOND, sealed=[], due=[ORG, OTHER_ORG]),
+        entry(third, sealed=[], due=[OTHER_ORG, ORG]),
+        entry(fourth, sealed=[], due=[ORG]),
+    ]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    account.unlogged[OTHER_ORG] = failure
+    listed = {
+        "subscriptions": [
+            {"id": REC, "email": "rec@example.com"},
+            {"id": SECOND, "email": "two@example.com"},
+            {"id": third, "email": None},
+            {"id": fourth, "email": "four@example.com"},
+        ]
+    }
+    monkeypatch.setattr(subscriptions, "overview", overview(listed))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == [
+        {"id": REC, "orgs": [ORG]},
+        {"id": SECOND, "orgs": [ORG]},
+        {"id": third, "orgs": [ORG], "ended": True},
+        {"id": fourth, "orgs": [ORG]},
+    ]
+    assert found["skipped"] == [
+        skip(SECOND, "no_log", org=OTHER_ORG, code=code),
+        skip(third, "no_log", org=OTHER_ORG, code=code),
+    ]
+    # no request names the organization whose epoch is unknown
+    assert {item["org_id"] for _path, body in puts(account) for item in body["addresses"]} == {ORG}
+    assert [path.split("/")[3] for path, _body in puts(account)] == [REC, SECOND, third, fourth]
+
+
+def test_a_record_whose_address_cannot_be_sealed_is_named_and_the_next_one_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the sibling of finding 3 of Review 2 of #2372 at 4ca9ea6: sealing runs inside the error handling, so a record that
+    # cannot be sealed (here an ID that is no record's) is named `unsealed` with the code and never ends the command
+    entries = [entry("no-record", sealed=[], due=[ORG]), entry(REC, sealed=[], due=[ORG])]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    listed = {"subscriptions": [{"id": "no-record", "email": "x@example.com"}, {"id": REC, "email": "rec@example.com"}]}
+    monkeypatch.setattr(subscriptions, "overview", overview(listed))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == [{"id": REC, "orgs": [ORG]}]
+    assert found["skipped"] == [skip("no-record", "unsealed", code="header_invalid")]
+    assert [path.split("/")[3] for path, _body in puts(account)] == [REC]
 
 
 def test_a_write_of_a_version_a_login_replaced_is_named_stale_and_the_others_go_on(

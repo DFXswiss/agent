@@ -12,6 +12,8 @@ import type { Sealed } from '../../src/core/crypto/signed';
 import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { addKeys } from '../../src/core/store/slices/orgs';
+import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
+import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
 import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSubscriptions';
 import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
@@ -277,9 +279,10 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
   });
 
-  it('names each address not stored for the members with its step', async () => {
-    // Review 2 of #2312, finding 5: a refused record never stops the others, and each one not stored is named with
-    // its ID and the step that works
+  it('counts each kind of address not stored for the members with its step, and each row says why', async () => {
+    // Review 2 of #2312, finding 5: a refused record never stops the others. Review 2 of #2372 at 4ca9ea6, finding 1:
+    // no list of records above the rows (calm pages C3) - one line per kind with the count and the step, and the
+    // record's own row names why its address was not stored
     const { t, answer } = await orgWorld();
     memberKey(t.store, t.org);
     const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
@@ -291,15 +294,23 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
     mount(t, page(), '/subscriptions');
     const shown = await screen.findByTestId('orgsubs.addresses');
-    const items = within(shown).getAllByTestId('orgsubs.addresses.item');
-    expect(items.map((item) => [item.dataset.record, item.dataset.status, item.dataset.code])).toEqual([
-      [C, 'unreadable', undefined],
-      [A, 'failed', 'forbidden'],
+    const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
+    expect(lines.map((line) => [line.dataset.kind, line.dataset.code, line.dataset.count])).toEqual([
+      ['unreadable', undefined, '1'],
+      ['failed', 'forbidden', '1'],
     ]);
-    // each with its ID and the step that works, never the generic visit of the page alone
-    expect(items[0]).toHaveTextContent(`Subscription ${C}`);
-    expect(items[0]).toHaveTextContent('log the subscription in again');
-    expect(items[1]).toHaveTextContent('Reload the page');
+    // each with the step that works and no ID: the row names the subscription
+    expect(lines[0]).toHaveTextContent('log each subscription whose row says so in again');
+    expect(lines[1]).toHaveTextContent('reload the page');
+    for (const id of [A, B, C]) expect(shown).not.toHaveTextContent(id);
+    // on its own row, where its title already says what it can
+    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
+    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveTextContent('could not be opened here');
+    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
+    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveTextContent('Not stored for the members');
+    expect(within(row(B)).queryByTestId('orgsubs.row.address')).toBeNull();
+    // the waiting rows keep their actions
+    expect(within(row(A)).getByTestId('orgsubs.row.login')).toBeVisible();
     // a page that holds no outcome to show names none
     cleanup();
     const quiet = await orgWorld();
@@ -310,11 +321,67 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     mount(quiet.t, page(), '/subscriptions');
     await waitFor(() => expect(quiet.t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(1));
     expect(screen.queryByTestId('orgsubs.addresses')).toBeNull();
+    expect(screen.queryByTestId('orgsubs.row.address')).toBeNull();
   });
 
-  it('names a record unwritable in one organization and refused in another as two items', async () => {
-    // Review 1 of #2372 at d9b0e76: one record with two outcomes gives two items with keys of their own, never a
-    // duplicate key
+  it('gives a record that waits for nothing a row of its own for its address, without actions', async () => {
+    // Review 2 of #2372 at 4ca9ea6, finding 1: every outcome stands on its record's row - one the hub does not name as
+    // waiting gets a row after the waiting ones, titled by the address its opened record names, or saying that it did
+    // not open; on the landing page and on the full list
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
+    t.client.on(list(t), () => ({
+      ...answer,
+      owner_requests: { count: 1, subscriptions: [B] },
+      addresses: [entry(A), entry(B), entry(C)],
+    }));
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+    for (const [shape, total] of [
+      [page(), null],
+      [page(undefined, ALL), '3'],
+    ] as const) {
+      mount(t, shape, '/subscriptions');
+      await waitFor(() =>
+        expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, C, A]),
+      );
+      expect(screen.getByTestId('orgsubs.org')).toHaveAttribute('data-total', '3');
+      if (total !== null) expect(screen.getByTestId('orgsubs.count')).toHaveTextContent(total);
+      expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
+      expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
+      expect(within(row(A)).queryByTestId('orgsubs.row.login')).toBeNull();
+      expect(within(row(A)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+      expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'unverifiable');
+      expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
+      expect(within(row(B)).getByTestId('orgsubs.row.login')).toBeVisible();
+      cleanup();
+    }
+  });
+
+  it('keeps the summary at ten lines at most, the further reasons of the hub counted on the last', () => {
+    const codes = Array.from({ length: 12 }, (_, index) => `code_${index}`);
+    const outcomes: AddressOutcome[] = [
+      ...codes.map((code, index) => ({ id: `r${index}`, status: 'failed' as const, code })),
+      { id: 'r20', status: 'unreadable' },
+      { id: 'r21', status: 'written' },
+      { id: 'r22', status: 'stale' },
+      { id: 'r23', status: 'failed', code: 'code_0' },
+    ];
+    const lines = issueLines(outcomes);
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toEqual({ kind: 'unreadable', code: null, count: 1 });
+    expect(lines[1]).toEqual({ kind: 'failed', code: 'code_0', count: 2 });
+    // the eight reasons that fit, then one line for the four beyond them
+    expect(lines[9]).toEqual({ kind: 'failed', code: null, count: 4 });
+    expect(issueLines(outcomes.slice(12, 15))).toEqual([{ kind: 'unreadable', code: null, count: 1 }]);
+  });
+
+  it('names a record unwritable in one organization and refused in another once on its row', async () => {
+    // Review 1 of #2372 at d9b0e76: one record with two outcomes is counted on both lines and named once on its row,
+    // never with a duplicate key
     const { t, answer } = await orgWorld();
     memberKey(t.store, t.org);
     const elsewhere = '0190f000-0000-7000-8000-0000000000e9';
@@ -327,17 +394,16 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     try {
       mount(t, page(), '/subscriptions');
       const shown = await screen.findByTestId('orgsubs.addresses');
-      const items = within(shown).getAllByTestId('orgsubs.addresses.item');
-      expect(items.map((item) => [item.dataset.record, item.dataset.status])).toEqual([
-        [A, 'unwritable'],
-        [A, 'failed'],
+      const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
+      expect(lines.map((line) => [line.dataset.kind, line.dataset.count])).toEqual([
+        ['unwritable', '1'],
+        ['failed', '1'],
       ]);
-      // the rows of the shared list (ADR-086), each under a key of its own
-      expect(items.map((item) => item.dataset.key)).toEqual([`${A}:unwritable`, `${A}:failed`]);
-      expect(within(shown).getByTestId('orgsubs.addresses.list').closest('[data-list]')).toHaveAttribute(
-        'data-list',
-        'subscriptions.address-outcomes',
-      );
+      // one note on its row with both sentences
+      const note = within(row(A)).getByTestId('orgsubs.row.address');
+      expect(note).toHaveAttribute('data-status', 'unwritable failed');
+      expect(note).toHaveTextContent('whose key is not in this browser yet');
+      expect(note).toHaveTextContent('Not stored for the members:');
       const warned = errors.mock.calls.map((call) => call.map(String).join(' '));
       expect(warned.filter((text) => text.includes('same key'))).toEqual([]);
     } finally {

@@ -220,17 +220,20 @@ async function programAddress(
  * further read: the requests are the writes alone. A verified record that names no address ends the stored ones; a
  * record that does not open is written nothing (`unreadable`), and its rows keep saying why the address is missing.
  * Returns the outcome of every record with work (`stale` when the hub refused a record a login replaced since the
- * read); nothing for a non-admin or while the switch is off.
+ * read); nothing for a non-admin or while the switch is off. `opened` receives, by ID, every record that opened (its
+ * version, signature and the address it names), so the page titles the row of a record whose address was not stored
+ * by that address; a record with work that is not in it did not open.
  */
 export async function syncOrgAddresses(
   context: TasksContext,
   found: OrgSubscriptions,
   live: () => boolean,
+  opened: Map<string, OpenedAddress> = new Map(),
 ): Promise<AddressOutcome[]> {
   const { org } = found;
   if (!adminOrgIds(context.store.getState()).includes(org)) return [];
   const { entries, sealed, keys } = found.addresses;
-  const opened = new Map<string, OpenedAddress>(found.addresses.opened);
+  for (const [id, record] of found.addresses.opened) opened.set(id, record);
   for (const entry of entries) {
     if (opened.has(entry.id)) continue;
     const program = sealed.program.get(entry.id);

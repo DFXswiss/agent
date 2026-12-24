@@ -88,7 +88,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
 import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
-import { AddressOutcomes } from '../../subscriptions/AddressOutcomes';
+import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -126,6 +126,7 @@ function useSubscriptionsPage(rangeId: string | null) {
   // variant is read (SUB-VARIANT), `page.asking` names the subscriptions that ask their owner to act, as the hub names
   // them, and `listed` holds while a variant just switched to is read
   const { locked, rows, listed, now, page, read, load, reload, addresses } = useSubscriptionsRead(rangeId, fable);
+  const notes = useMemo(() => notesById(addresses), [addresses]);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -185,6 +186,8 @@ function useSubscriptionsPage(rangeId: string | null) {
     closeLogin: () => setLoginKey(null),
     reload,
     addresses,
+    // each own record's outcome for its own row (`AddressNote`), the same object while the outcomes stay
+    notes,
   };
 }
 
@@ -592,8 +595,8 @@ export function SubscriptionsScreen() {
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
       {state.listed && <LoginSection state={state} />}
-      {/* the members' addresses of the own records this load could not store, each with why and its step (ADR-1892
-          section 6c) */}
+      {/* the members' addresses of the own records this load could not store: one line per kind with how many and
+          the step, each record's own row says why (ADR-1892 section 6c, `AddressOutcomes`) */}
       <AddressOutcomes outcomes={state.addresses} testId="subscriptions.addresses" />
       {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): the first
           ten, then the way to the full list of the waiting ones */}
@@ -601,7 +604,7 @@ export function SubscriptionsScreen() {
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
-        <>
+        <AddressNotes.Provider value={state.notes}>
           <Availability state={state} variant={page.variant} found={page.entries} asking={page.asking}>
             <Charts
               state={state}
@@ -615,7 +618,7 @@ export function SubscriptionsScreen() {
             />
           </Availability>
           <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
-        </>
+        </AddressNotes.Provider>
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
       {rows !== null && (page === null || page.entries.size === 0) && <AddLink />}
@@ -770,7 +773,13 @@ export function SubscriptionsAllScreen() {
       searchLabel={t('subscriptions.all.search')}
       localSearch
       {...(listed && { sorts, filters, intro: <FableSwitch state={state} /> })}
-      body={(view) => (only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />)}
+      // each own record's row says why its address was not stored for the members (`AddressNote`), as on the landing
+      // page
+      body={(view) => (
+        <AddressNotes.Provider value={state.notes}>
+          {only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />}
+        </AddressNotes.Provider>
+      )}
       testId="subscriptions.all"
     />
   );

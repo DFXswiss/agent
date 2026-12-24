@@ -47,13 +47,6 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
         'from C4 and C9 of ADR-1892 section 6c as amended on 2026-12-23)',
     ]),
   ),
-  ...Object.fromEntries(
-    ['unreadable', 'unwritable', 'failed'].map((status) => [
-      `subscriptions.address.write.${status}`,
-      "a write of the members' addresses that failed names its record by the ID, the one fact its repair and the " +
-        'agent tool name, as the rows without an address do (the same deviation of ADR-1892 section 6c)',
-    ]),
-  ),
 };
 
 /** Source lines under `src/ui` that may cut an ID, with the reason. */
