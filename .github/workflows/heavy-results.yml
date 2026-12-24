@@ -326,10 +326,24 @@ jobs:
           RESULTS: docs/platform/test-results.csv
         run: |
           set -euo pipefail
-          if [ "$(head -n 1 entered/test-results.csv)" != test,last_run,duration_seconds,cpu_cores,result ]; then
-            echo "::error::the job enter handed over no result file"
+          # The file and the verdict come from a job that ran code of the tested commit, so both are checked here: at
+          # most 20 MB (the file has about 5), the header, and rows of five columns without a control character.
+          file=entered/test-results.csv
+          name='([^",[:cntrl:]]+|"([^"[:cntrl:]]|"")+")'
+          time='([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?'
+          row="^$name,$time,([0-9]+\.[0-9]+)?,[0-9]*,(pass|fail)?\$"
+          refuse() {
+            echo "::error::the job enter handed over no result file: $1"
             exit 1
+          }
+          if [ "$(stat -c %s "$file")" -gt 20000000 ]; then refuse "it is larger than 20 MB"; fi
+          if ! head -n 1 "$file" | cmp -s - <(echo test,last_run,duration_seconds,cpu_cores,result); then
+            refuse "its first line is not the header"
           fi
+          good=$(tail -n +2 "$file" | LC_ALL=C.UTF-8 grep -aEc "$row") || true
+          if [ "$((good + 1))" != "$(wc -l < "$file")" ]; then refuse "a row has another form"; fi
+          # plain characters alone, at most 140, in a code span: no markup, no link and no mention
+          verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
           branch="heavy-results/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # the pull request has no session: the tested commit stands in the place of its prefix (CONTRIBUTING.md)
           title="${COMMIT:0:8} - Heavy test results of develop (run $GITHUB_RUN_ID)"
@@ -363,7 +377,7 @@ jobs:
             "" \
             "- Tested commit: $COMMIT" \
             "- Run: $RUN_URL (attempt $ATTEMPT)" \
-            "- Verdict of the heavy results check: $(head -n 1 entered/verdict.txt)" \
+            "- Verdict of the heavy results check: \`${verdict:-none}\`" \
             "- The summary of the run names each test that did not pass." \
             "" \
             "</details>" > "$RUNNER_TEMP/body.md"

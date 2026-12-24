@@ -668,7 +668,8 @@ def open_pull(cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0) ->
     (cwd / "entered").mkdir(exist_ok=True)
     if not (cwd / "entered" / "test-results.csv").exists():
         (cwd / "entered" / "test-results.csv").write_text(f"{HEADER}\n", encoding="utf-8")
-    (cwd / "entered" / "verdict.txt").write_text(f"{MESSAGE}\n", encoding="utf-8")
+    if not (cwd / "entered" / "verdict.txt").exists():
+        (cwd / "entered" / "verdict.txt").write_text(f"{MESSAGE}\n", encoding="utf-8")
     (cwd / "pulls").write_text(json.dumps(pulls), encoding="utf-8")
     env = {
         "PATH": stand_in(cwd, "gh", FAKE_GH),
@@ -711,7 +712,7 @@ def test_it_opens_one_draft_with_the_result_file_alone(tmp_path: Path) -> None:
     assert len(calls) == 4
     text = body.read_text(encoding="utf-8")
     assert f"- Tested commit: {SHA}\n- Run: {RUN} (attempt 1)\n" in text
-    assert f"- Verdict of the heavy results check: {MESSAGE}\n" in text
+    assert f"- Verdict of the heavy results check: `{MESSAGE}`\n" in text
 
 
 def test_its_title_and_text_keep_the_rule_of_every_pull_request(tmp_path: Path) -> None:
@@ -757,10 +758,80 @@ def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_bran
     assert done.stdout.count("::warning::the branch") == 2 * deleted
 
 
-def test_a_file_that_is_no_result_file_opens_nothing(tmp_path: Path) -> None:
-    (tmp_path / "entered").mkdir()
-    (tmp_path / "entered" / "test-results.csv").write_text("something else\n", encoding="utf-8")
+ROW = "tests/test_a.py::test_b,2026-12-24T09:00:00Z,0.100,4,pass"
+TOO_LARGE = 20_000_001
+
+
+def hand_over(cwd: Path, name: str, content: bytes) -> None:
+    (cwd / "entered").mkdir()
+    (cwd / "entered" / name).write_bytes(content)
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (b"something else\n", "its first line is not the header"),
+        (b"", "its first line is not the header"),
+        (f"{HEADER}\0\n{ROW}\n".encode(), "its first line is not the header"),
+        (HEADER.encode() + b"\n" + b"a" * TOO_LARGE, "it is larger than 20 MB"),
+        *(
+            (f"{HEADER}\n{ROW}\n{row}".encode(), "a row has another form")
+            for row in (
+                "a,,,\n",
+                "a,,,,,\n",
+                ",,,,\n",
+                "\n",
+                "a,,,,skip\n",
+                "a,,,,pass \n",
+                "a,today,,,\n",
+                "a,,fast,,\n",
+                "a,,,many,\n",
+                'a"b,,,,\n',
+                '"a"b",,,,\n',
+                "a\tb,,,,\n",
+                "a\x1b[2Jb,,,,\n",
+                "a\0b,,,,\n",
+                "a\u0085b,,,,\n",
+                "a,,,,pass\r\n",
+                f"{HEADER}\n",
+                # cut off in the middle of a row
+                ROW,
+            )
+        ),
+        (f"{HEADER}\n".encode() + b"a\xffb,,,,\n", "a row has another form"),
+    ],
+)
+def test_a_file_that_is_no_result_file_opens_nothing(tmp_path: Path, content: bytes, why: str) -> None:
+    hand_over(tmp_path, "test-results.csv", content)
     done = open_pull(tmp_path, [[]])
     assert done.returncode == 1
-    assert "::error::the job enter handed over no result file" in done.stdout
+    assert done.stdout == f"::error::the job enter handed over no result file: {why}\n"
     assert not (tmp_path / "calls").exists()
+
+
+def test_the_result_file_of_the_repository_and_every_form_of_a_row_are_taken(tmp_path: Path) -> None:
+    rows = ["a,,,,", ROW, '"web/a.test.ts > ""é"", \U0001f600",,,,', "job::a/b,,,4,fail"]
+    whole = (ROOT / RESULTS).read_text(encoding="utf-8") + "".join(f"{row}\n" for row in rows)
+    hand_over(tmp_path, "test-results.csv", whole.encode())
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 0, done.stdout + done.stderr
+    written = json.loads((tmp_path / "commit.json").read_text(encoding="utf-8"))
+    assert base64.b64decode(written["content"]).decode() == whole
+
+
+@pytest.mark.parametrize(
+    ("verdict", "shown"),
+    [
+        ("Heavy tests: 1 failed: test_a_b (2), c\nmore", "Heavy tests: 1 failed: test_a_b (2), c"),
+        ("x` #12 @someone <b> [a](//b) **c** \\ é\x1b", "x 12 someone b a(//b) c  "),
+        ("a" * 5000, "a" * 140),
+        ("`#@\n", "none"),
+        ("", "none"),
+    ],
+)
+def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Path, verdict: str, shown: str) -> None:
+    hand_over(tmp_path, "verdict.txt", verdict.encode())
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 0, done.stderr
+    text = (tmp_path / "body.md").read_text(encoding="utf-8")
+    assert f"- Verdict of the heavy results check: `{shown}`\n" in text
