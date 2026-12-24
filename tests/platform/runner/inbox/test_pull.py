@@ -609,13 +609,15 @@ def generations(inbox: Inbox) -> dict[tuple[str, str, int], int]:
     return {slot: generation for slot, (generation, _judged) in inbox.missing.items()}
 
 
-def logs_unavailable(env: Env) -> list[str]:
-    """`GET /v1/device/logs` answers 503 while the returned list holds an item (as in `test_wraps_ahead.py`)."""
+def logs_unavailable(env: Env, org: str | None = None) -> list[str]:
+    """`GET /v1/device/logs` (of `org` only, if given) answers 503 while the returned list holds an item (as in
+    `test_wraps_ahead.py`)."""
     down = ["down"]
     serve = env.hub.logs
 
     def logs(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
-        return (503, {"error": "unavailable"}) if down else serve(query)
+        hit = down and org in (None, query["org"][0])
+        return (503, {"error": "unavailable"}) if hit else serve(query)
 
     env.hub.logs = logs  # type: ignore[method-assign]
     return down
@@ -857,6 +859,52 @@ def test_a_kept_slot_is_asked_for_again_once_the_logs_its_wrap_was_judged_agains
             assert asked(env) - before == 1  # the L10 refresh advanced the org's head: asked again
             assert [e.event_id for e in recorder.seen] == [pid("event/a/new")]
             assert inbox.missing == {}
+
+    asyncio.run(body())
+
+
+def test_a_head_the_refresh_advances_itself_reopens_the_slot(rig: Rig) -> None:
+    """Review 1 of #2462 at 1d0743b: the inbox's refresh skips wrap B (the held slot of org X) as refused at X's
+    position before the run refreshed its logs; a later wrap A (org Y), refused until the logs are refreshed, makes the
+    same run refresh the acting orgs' logs, which advances X and fails for Y (A stays unsure). B is never checked at X's
+    new head, so the slot is kept with the heads the refresh began at, and the next pull asks for the wraps again and
+    hands B's held event over, without a hint or a reconcile run."""
+
+    async def body() -> None:
+        world = standard_world("a", "b")
+        x, y = world.orgs.values()
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            engine = env.context.reconcile_engine
+            copy_x = len(x.log.entries) - 1
+            world.offered[x.org] = world.head(x.log.entries)  # step 2 fetches nothing of X
+            x.log.add("rotate", "alice", scope="wg", scope_id=x.default_wg, epoch=2)  # on the hub, no hint
+            world.wraps.append(wrap_for("alice", "wg", x.default_wg, 2))  # B
+            down_x = logs_unavailable(env, x.org)
+            for _ in range(reconcile_wraps.REFRESH_TRIES):
+                await engine.run_once()
+            assert (f"wg:{x.default_wg}:2", "wrap_unauthorized") in await rejections(env)  # B, at X's copy
+            down_x.clear()
+            world.offered[y.org] = world.head(y.log.entries)
+            y.log.add("rotate", "alice", scope="wg", scope_id=y.default_wg, epoch=2)
+            world.wraps.append(wrap_for("alice", "wg", y.default_wg, 2))  # A, after B in the answer
+            logs_unavailable(env, y.org)
+            world.add_event(x.default_wg, 1, prompt(x, label="x-old", epoch=2, lh=copy_x))  # asks for the wraps
+            world.add_event(x.default_wg, 2, prompt(x, label="x-new", epoch=2))  # within X's head after the refresh
+            before = asked(env)
+            await inbox.pull_all()
+            assert asked(env) - before == 1
+            head_x = env.context.org_book.head(x.org)
+            assert head_x is not None
+            assert head_x.seq == len(x.log.entries) - 1  # the refresh advanced X itself
+            assert generations(inbox) == {("wg", x.default_wg, 2): 0}  # kept, at the heads the refresh began at
+            assert recorder.seen == []  # B's event waits for its key
+            runs = engine.runs
+            await inbox.pull_all()
+            assert engine.runs == runs  # no reconcile run, no hint
+            assert asked(env) - before == 2, "the next pull did not ask for the wraps again"
+            assert pid("event/a/x-new") in [e.event_id for e in recorder.seen]
 
     asyncio.run(body())
 
