@@ -43,7 +43,7 @@
     },
     "start_params": {
       "type": "object",
-      "description": "start (section 3 point 1): create the VM from the image with exactly these values and start it; vm_id is the hub's ID of the VM, cpus a size of the class table of the device with its memory_mib and disk_gib (E-84), network the one network the installation loaded (platform; O-2020-2 decides its mechanism, L8), boot the VM's cloud-init user data with its single-use enrollment code, which reach the VM unchanged and which the launcher neither reads nor keeps (D-2020-9)",
+      "description": "start (section 3 point 1): create the VM from the image with exactly these values and start it; vm_id is the hub's ID of the VM, cpus a size of the class table of the device with its memory_mib and disk_gib (E-84), network the one network the installation loaded (platform; O-2020-2 decides its mechanism, L8), boot the VM's boot data with its single-use enrollment code, which reach the VM unchanged as the order's b64u text in the file /var/lib/agent/boot.b64u - not as cloud-init user data, because the pinned Lima writes its own user data - and which the launcher neither decodes, reads nor keeps; the guest decodes them (D-2020-9 as amended on 2026-12-23)",
       "properties": {
         "vm_id": {
           "$ref": "../common.json#/$defs/vm_id"
@@ -69,6 +69,12 @@
         },
         "boot": {
           "$ref": "#/$defs/boot"
+        },
+        "reserve_gib": {
+          "type": "integer",
+          "description": "the room in GiB that must stay free on the VM volume after the launcher fetched the image of this start, beyond the fetches in flight, for the disks of the VMs there: the hub names it in every start order (agent_hub.launcher.orders.RESERVE_GIB), the launcher applies it and has no value of its own; without that room the start fails disk (ADR-2020, amendment of 2026-12-23)",
+          "minimum": 1,
+          "maximum": 4096
         }
       },
       "required": [
@@ -78,13 +84,14 @@
         "memory_mib",
         "disk_gib",
         "network",
-        "boot"
+        "boot",
+        "reserve_gib"
       ],
       "additionalProperties": false
     },
     "boot": {
       "type": "string",
-      "description": "b64u of 1 to 16,384 bytes of boot data (21,846 characters)",
+      "description": "b64u of 1 to 16,384 bytes of boot data (21,846 characters), which reach the VM unchanged as this text in the file /var/lib/agent/boot.b64u; the guest decodes them, the launcher neither decodes, reads nor keeps them",
       "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
       "minLength": 2,
       "maxLength": 21846

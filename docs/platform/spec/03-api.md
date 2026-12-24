@@ -1471,8 +1471,9 @@ as changed): it is taken while it is eligible among all candidates (strain count
 candidates as without a choice.
 A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice (`placement_offline` and `placement_full` are no longer given; kept as known reasons of stored tasks).
 Running sessions, their prompts and resumes, their subagents and their work VMs are not touched.
-A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one.
-That fallback to the parent's device is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
+A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one, except in the cases the request is denied (§4.6.2).
+While the hub switch `child_anywhere` is on, with none it waits without a device until one has room, or the request is denied `workvm_unavailable` where no other device could ever start it, never on its parent's closed device (rule E-92, ADR-1774 gap V5).
+That fallback to the parent's device while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 
 **The load score and the order** (rule E-71, ADR-819; `agent_hub.scheduler.core`).
 Every device measures the CPU use
@@ -1668,6 +1669,7 @@ The hub re-runs the scheduler also after a placement change.
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (ADR-079 §4) and the sessions `POST /v1/device/pr-watch` starts for conflict notices create their new sessions waiting, or leave the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling above.
 Until then a new session waits without a device and its task is `scheduling` with `state_reason` null (the situation view's `working/queued`); the answer of such a request shows that state, and the `task` and `session` frames of the placement follow it.
 The same audit rows, frames and hints are written as when the request placed them; only their time moves after the answer, and the job of the re-scheduling places them within 15 s when the worker did not.
+This holds whether the hub switch `child_anywhere` (rule E-92) is on or off; the worker's queue keeps one pending pass per workgroup, shared with the presence, capacity and assignment signals (`agent_hub.scheduler.signals.on_workgroup`).
 Creating a session costs time too, so a credential write creates at most five attempts itself (the worker creates the others right after the answer) and a conflict report starts at most five tasks (the device's next reports start the others).
 Tasks waiting
 with `platform_access_required`, or with `no_device` while no device could be assigned, are listed for the operator
@@ -1776,9 +1778,20 @@ The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
 With these terms the hub moves a task off a short device
-(§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
-`child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
-That a subagent goes elsewhere only when its parent's device has no room is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
+(§4.6.3, §4.6.5), places a new subagent on another device with room (§8.3, `child_elsewhere`) and hands a `test.run`
+or a CI check to a device with room (`13-work-vm.md` §12.2a).
+While the hub switch `child_anywhere` is on, the hub places a new subagent on the first usable device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request (rule E-92).
+It waits only while another device of the workgroup could ever start it (one the scheduler could take for the task, that takes a remote child and runs the program the task is pinned to); else the request is denied `workvm_unavailable`.
+It also waits only while its task has fewer sessions that have not ended than the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2); else the request is denied `limit_exceeded`.
+It also waits only while fewer first children of the sessions of its parent's device wait without a device than the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000, ADR-088 section 2), so that device's listing of them stays bounded; else the request is denied `limit_exceeded`.
+A waiting subagent is placed by the 15 s job once a device has room, or ended `stopped` with the reason `capacity_exhausted` after 12 hours (`child_retry.OVERDUE`) by the first pass of the scheduler or the 15 s job that holds its rows, never placed after that time, so its parent's request fails.
+`PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself, with the switch on or off (ADR-2431, "Placements after the answer" in §4.6.2): after its commit its workgroup goes to the scheduler's signal thread (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
+While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
+A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
+Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
+Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
+When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
+That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
 fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
@@ -5399,15 +5412,17 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
   - Request → Response: body `{schema, outcome, fault, tail}` (`launcher-result/v1`: `done`, or `failed` with one fault of the closed list and at most 2,048 characters of `limactl`'s error) → `{state}` (`done`, `failed` or `expired`).
     The first result of a queued order ends it and clears its boot data (audit `device.launcher_order`, actor the device); a result of an order that ended already changes nothing and answers the recorded state; another device's order or an unknown ID is `404 not_found`.
+    While another transaction holds the queued order, or when the order is still queued after the hub's claim, the request changes nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher sends the result again (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/launcher/report` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
   - Request → Response: body `launcher-report/v1` (version, uptime, the time of the measurement, the instances with the state Lima writes, the images, the capacity with the disk terms of D-2020-15, the launcher's health, the orders it carries out and the evidence snapshot of D-2020-17 or null) → `{open_orders}`.
     `open_orders` is the count of the device's queued orders, so the launcher fetches at once when there is work.
     Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
+    While another report of the device is stored or a writer holds the device row, the request stores nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher reports again with its snapshot still pending (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
   - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
-    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
+    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
     Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
     A runner calls this route and the next one only while its device state names `guest_links` (section `guest_links` of `GET /v1/device/state`: true to a platform device while `guest_hub_link` is on, else absent).
 - Endpoint: `GET /v1/device/guest-links` **(ML-06)**
@@ -5418,21 +5433,26 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `own_ask_max_s` is the hub's 600 (`store.OWN_ASK_MAX_S`, 1 to 3600 in the contract); a device that reads no such value, or one outside the contract, asks every VM itself.
     `enrolled` says that the VM's guest signed in with the link: the device then asks for no new link of the VM, also after a restart.
     Ended links are left out, and the one link per VM is chosen in the statement before the limit.
+    A runner counts an answer with two entries of one VM as a failed read, so it never chooses between two decisions of the hub.
+    An entry `live` with `enrolled` false is no answer of the hub, which reads `live` only from the reports of a signed-in guest, and a runner counts it as a failed read as well.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay); `ended` is how many, 0 on a repeat.
+  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
     A runner calls it when it deletes a work VM, only while its device state names `guest_links`.
     While a sign-in of the VM holds the VM's link lock, the end is `429 rate_limited` with `Retry-After: 1`; the runner sends it again after the wait the hub names while its device state still names `guest_links`, and a refusal without one is logged, with the age bound of 7 days as the backstop.
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
   - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
   - Request → Response: body `{schema, code, public_key, proof}` (`guest-enroll/v1`; `proof` the guest's Ed25519 signature over `agent-guest-enroll/v1`, the code and the public key, each on a line of its own) → `{link, report_s}`.
     The code signs in once and only before it ends; a wrong, used or ended code is `404 not_found`, a wrong proof `401 signature_invalid`.
+    A guest that keeps a link the hub names no more signs in with a new code as well, and the sign-in ends the VM's other live links (`superseded`).
     Two sign-ins of one VM, and a sign-in and the VM's end, change the VM's rows one after the other under the VM's link lock, which is never waited for: the one that finds it held is `429 rate_limited` with `Retry-After: 1`, and the guest asks again after it within its sign-in's deadline.
+    Each of them reads the hub's time only once it holds that lock, so a sign-in that takes the lock after its code ended is `404 not_found`, also when the VM's end or a newer link's sign-in came between.
 - Endpoint: `POST /v1/guest/health` **(ML-06)**
   - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
     An unknown or not enrolled link is `401 key_unknown`, a wrong signature `401 signature_invalid`, a `sent_at` more than 120 s from the hub's time `401 time_skew`, a `seq` not above the last one `401 nonce_replayed`.
     A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
+    The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
@@ -6331,6 +6351,7 @@ Integers reject booleans.
   - Arguments: `{}`
   - Result: `{org:{id,name},workgroup:{id,name,is_default},task:{id,title,state,owner:{id,display_name}},session:{id,parent_session_id,depth,model_id},rights:{workgroup:"read"|"write"},limits:{subagent_max_depth,subagent_max_parallel,subagent_max_total},agent:{kind,handle,name,name_source,main:{handle,name},parent},children:[{session_id,handle,state}],api_version:1}` – `agent`:
     who this session is (`main`/`subagent`, handle `#<task number>[.<agent path>]`, the main agent's name given by a person (`task.agent_name`) or automatic, `parent` null for a main session); `children`: its own child sessions, oldest first, at most 100 (KOR-52, ADR-095 §3); both only for a guest from 0.5.0 (HOT-23)
+    `limits` also names the optional `subagent_max_task_live` and `subagent_max_device_waiting` when the hub sends them, only for a guest with the change `E-92-V5-WAITING-LIMITS` (ADR-088 §2).
 - Tool: `list_workgroups`
   - Arguments: `{}`
   - Result: `[{id,name,is_default,my_access}]` – names of all org workgroups (archived ones left out); `my_access` = the session's access: the task owner's explicit access for the own workgroup, else null (a session reads only its own workgroup, ADR-636)
@@ -6716,6 +6737,7 @@ cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).
+While the hub switch `child_anywhere` is on, `child_elsewhere: true` also answers a child that waits without a device until the hub places it on one (rule E-92, `05-runner.md` §13).
 While the feature `placed_test_runs` is on, a `test.run`'s VM is placed by the hub (WORK-START with the kind `run`, ADR-1776): on the least loaded eligible device, the session's own device by the same path; the hub takes no copy of its workspace (`13-work-vm.md` §12.2a).
 For the test run this ends the deviation of E-78 (the owner's sharpening of 2026-12-22) that ML-19 of `runner-host-inventory.md` names, once the switch is on; it ships off in `dev`, `stg` and `prd`, and while it is off the test run stays on the session's device and the deviation stays open.
 
@@ -7664,6 +7686,7 @@ Which calls are open and what a pull request that touches a call must show is st
   - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
+    (beside them `…_MAX_TASK_LIVE` per task: 20, 1 to 1000, no 0, the sessions not ended while a first child waits for a device, and `…_MAX_DEVICE_WAITING` per parent's device: 100, 1 to 1000, no 0, the first children waiting without a device, rule E-92, #2046; published there as the optional `subagent_max_task_live` and `subagent_max_device_waiting`)
 - Item: Context checkpoints (ADR-072 §6)
   - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); no log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12; `AGENT_HUB_LOG_*` bound nothing);
     an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal is a move into the archives `context_*_removed`

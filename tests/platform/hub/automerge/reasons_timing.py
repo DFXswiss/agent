@@ -13,7 +13,11 @@ The volume is the core pull requests' own timing seed (`tests/platform/hub/pulls
 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), an involvement
 row of the workgroup for every one of those task links (the probe of `reads.rows` walks `pr_involvement_pull`), and the
 6,000 links of `tests/platform/hub/contexts/test_pr_links_timing.py`, each with a state of auto-merge. The measured
-link is tied to the seed's pull request `dfxswiss/repo-25#501`, read by the hub's reader.
+link is tied to the seed's pull request `dfxswiss/repo-25#501`, read by the hub's reader. The switch `records_decide`
+is on, as the hub binds it, so the measured statements are those that count a review by its record
+(`review_columns.COLUMNS`): the pull requests of the measured link and of the other candidates carry a defect-free
+review record of each run at exactly their head with its review row and review columns (`RECORDED`), and the kept facts
+the mark of such a build (`review_columns.mark`).
 
 Each call is measured by the timer around the hub app's whole ASGI stack of
 `tests/platform/hub/autofix/test_autofix_timing.py` (ADR-1191 section 2): `WARM` calls of each route first, a full
@@ -66,6 +70,32 @@ SELECT t.id, %(wg)s, 1, substr(md5(t.id::text) || md5(t.number::text), 1, 42) ||
 ANALYZE hub.pr_involvement
 """
 """An involvement row under the ID of every task link of the seed (as `contexts.involvement.register` writes them)."""
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+RECORDED = f"""
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, p.org_id, %(wg)s, p.repo_id, p.number, 'review', p.head_sha, %(session)s, %(task)s, %(at)s, k, 1,
+  ARRAY['model-a'], 0, 0, 0
+FROM hub.core_pull p CROSS JOIN generate_series(1, 2) k
+WHERE p.org_id = %(org)s AND p.number > %(number)s - %(count)s AND p.number <= %(number)s
+  AND p.repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s);
+INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, 'no_defect', 0, p.author, x.at, x.at
+FROM hub.pull_record x JOIN hub.core_pull p ON p.repo_id = x.repo_id AND p.number = x.number
+WHERE x.org_id = %(org)s AND x.kind = 'review';
+UPDATE hub.core_pull p SET review1_count = 1, review1_result = 'no_defect', review1_head_sha = p.head_sha,
+  review1_on_head = true, review2_count = 1, review2_result = 'no_defect', review2_head_sha = p.head_sha,
+  review2_on_head = true
+FROM hub.pull_record x WHERE x.org_id = %(org)s AND x.kind = 'review' AND x.run = 1 AND p.repo_id = x.repo_id
+  AND p.number = x.number AND p.head_sha = x.head_sha;
+ANALYZE hub.pull_record, hub.core_review, hub.core_pull
+"""
+"""A defect-free review record of each run at exactly the head of the measured link's pull request and of every other
+candidate's (`CANDIDATES`, the numbers up to `NUMBER` of `REPO`), with its review row and the pull request's review
+columns, as `agent_hub.records.store.decide_review` and the reader write them: with the switch `records_decide` on
+(`prepare` holds it on), the hub counts a run only by such a record (`review_columns.COLUMNS`), so without them every
+candidate waits `review1`. One set-based statement each, at the seed's volume."""
 STATES = """
 INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)
 SELECT wg_id, epoch, tag, 'waiting', 'checks', 0, now() FROM hub.pr_link WHERE wg_id = %(wg)s AND tag <> %(tag)s
@@ -75,6 +105,8 @@ ANALYZE hub.auto_merge_state
 SEEDED = (
     *SEEDED_PULLS,
     "hub.core_pull_facts",
+    "hub.pull_record",
+    "hub.core_review",
     "hub.pr_involvement",
     "hub.pr_link",
     "hub.pr_link_watch",
@@ -97,6 +129,9 @@ def prepare(
     app; the calls of each route (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    # the statements measured are those of the switch `records_decide` on, as the hub binds it (`create_app`), whatever
+    # the folder's `checkpoints` pinned (as `test_hubfacts_lifecycle.py` pins it)
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
     org, now = str(scene.org), hub.clock()
     for statement in SEED.split(";"):
@@ -106,6 +141,9 @@ def prepare(
     task, session, _identity = ready(checkpoints)
     wg = str(checkpoints.outbox.desk.wg)
     values = {"org": org, "wg": wg, "task": task, "session": session, "sealed": SEALED, "tag": TAG}
+    recorded = {**values, "at": now, "number": NUMBER, "count": CANDIDATES, "repo": REPO}
+    for statement in RECORDED.split(";"):
+        owner.execute(statement, recorded)
     for statement in INVOLVEMENT.split(";"):
         owner.execute(statement, values)
     seed_links(checkpoints)

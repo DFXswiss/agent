@@ -919,7 +919,7 @@ class Remote:
         if child.parent_id != caller.id or child.task_id != caller.task_id:
             return None
         entry = listing(self.env.desired).get(child.session_id) or {}
-        code = entry.get("reason") if isinstance(entry.get("reason"), str) else None
+        code = retries.listed_reason(entry, child.session_id, self.line)
         async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:

@@ -10,22 +10,43 @@ is checked against the contracts by the test clients.
 from __future__ import annotations
 
 import json
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub import config
+from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
+from agent_hub.db.pool import transaction
+from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
+from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
+from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler import reschedule as scheduler_reschedule
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
+from agent_hub.sessions import child_retry
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.usage import binding
+from agent_runner.subagents import remote as runner_remote
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_outbox import _waiting as _lock_waits
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
+from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
 from tests.platform.hub.tasks.support import hints
 
 SUBAGENT = "subagent.request"
@@ -177,40 +198,339 @@ def test_the_least_strained_device_takes_the_child_whatever_the_scores(ops: Ops)
     assert _device_of(ops, answer["child_session_id"]) == third.id
 
 
-def test_without_room_on_another_device_the_child_stays_with_its_parent(ops: Ops) -> None:
+def _retrying(ops: Ops, *devices: Actor) -> None:
+    """The devices announce `subagent.retry`, so the parent's device state lists the `reason` a child waits for."""
+    for device in devices:
+        ops.desk.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_RETRY, device.id
+        )
+
+
+def _waiting(ops: Ops, child: str) -> tuple[Any, ...]:
+    """`(device, state, reason of the first transition, placed_at is set)` of the child."""
+    rows = ops.desk.rows(
+        "SELECT s.device_id::text, s.state, t.reason, s.placed_at IS NOT NULL FROM hub.session s"
+        " JOIN hub.session_transition t ON t.session_id = s.id AND t.seq = 1 WHERE s.id = %s",
+        child,
+    )
+    return tuple(rows[0])
+
+
+def test_without_room_anywhere_the_child_waits_and_starts_once_a_device_has_room(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """Rule E-92 (ADR-1774 gap V5): no device has room. No full device is named and the parent's device is no fallback:
+    the child is accepted without a device (`child_elsewhere`, its device is not its parent's), with its typed reason,
+    listed `requested` to the parent's device, and no device is told to start it. Recovery: once a device has room the
+    sweep places it there with the request as its first instruction - never on the parent's device, even when that one
+    has room first (its runner starts only a child it requested itself, gap V5 (a))."""
+    _retrying(ops, ops.device, ops.scene.other_device)
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=0.5, low=True)
-    _operation, answer = ops.decide(parent, SUBAGENT)
+    published.clear()
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child) == (None, "requested", "capacity_exhausted", False)
+    assert hints(published, ops.device, "session.start") == []
+    assert hints(published, ops.scene.other_device, "session.start") == []
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert (listed[child]["state"], listed[child]["reason"]) == ("requested", "capacity_exhausted")
+    assert "retry_of" not in listed[child]
+    # the parent's device gets room first: still no placement there (protocol, not order)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=5)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] is None
+    # another device gets room: the sweep places the child there, with its request
+    published.clear()
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child) == (ops.scene.other_device.id, "requested", "capacity_exhausted", True)
+    assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
+    placed = {item["session_id"]: item for item in _state(ops, ops.scene.other_device)["sessions"]}
+    assert placed[child]["parent_elsewhere"] is True
+    assert [entry["operation_id"] for entry in placed[child]["child_prompts"]] == [operation]
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(1,)]
+
+
+def test_a_waiting_child_whose_request_ended_is_never_started_and_ends(ops: Ops) -> None:
+    """No start without its request: a first child that waits is placed only while its `subagent.request` lives; once
+    the request ended the sweep ends the child `stopped`, so it no longer keeps its parent's task busy, and the
+    parent's device sees its end."""
+    task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) == "remote_child"
+    ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT state, device_id FROM hub.session WHERE id = %s", child) == [("stopped", None)]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["state"] == "stopped"
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) == [("working",)]
+
+
+def test_a_waiting_child_ends_with_its_parent(ops: Ops, published: MemoryPublisher) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    child = str(ops.decide(parent, SUBAGENT)[1]["child_session_id"])
+    ops.desk.walk(parent, "stopping", "stopped")
+    assert ops.desk.rows("SELECT state, device_id FROM hub.session WHERE id = %s", child) == [("stopped", None)]
+
+
+def test_an_older_parent_without_room_is_denied_not_started_on_a_full_device(ops: Ops) -> None:
+    """A parent whose runner has not announced `capacity.move` cannot follow a child elsewhere: with its own device
+    full the request is denied with the existing code `workvm_unavailable`, no child exists; with room there it starts
+    on its own device."""
+    _task, parent = ops.session()
+    _older(ops, ops.device)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=3)
+    operation, answer = ops.decide(parent, SUBAGENT)
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move(ops: Ops) -> None:
+def test_a_parent_on_an_older_runner_gets_no_child_elsewhere_and_no_capacity_move(ops: Ops) -> None:
     """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
-    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
-    `capacity_move`, as before; a current runner gets both."""
+    `child_elsewhere`, so its child can only start on its own device - which is short, so the request is denied
+    (`workvm_unavailable`, rule E-92: no start on a full device) although another device has room - and its device
+    state carries no `capacity_move`, as before; a current runner gets both."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _older(ops, ops.device)
     _operation, answer = ops.decide(parent, SUBAGENT)
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
     assert "capacity_move" not in _state(ops, ops.device)
     assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
 
 
 def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
-    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
-    stays with its parent."""
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child is
+    not placed there and not on its parent's short device (rule E-92), and since no device could ever start it, it
+    does not wait either - the request is denied `workvm_unavailable` (Review 2 of #1845)."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _older(ops, ops.scene.other_device)
-    _operation, answer = ops.decide(parent, SUBAGENT)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+
+
+def _denied(ops: Ops, parent: str, code: str = "workvm_unavailable") -> None:
+    """A `subagent.request` of `parent` is denied with `code` and makes no child."""
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", code)
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+
+
+def _waits(ops: Ops, parent: str) -> None:
+    """A `subagent.request` of `parent` is accepted with a first child that waits without a device."""
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, str(answer["child_session_id"]))[:2] == (None, "requested")
+
+
+def test_a_child_whose_other_device_offers_no_session_vm_of_its_workgroup_is_denied_not_waiting(ops: Ops) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: the workgroup's session VM has 12 cores, which only class M6 offers
+    (`contracts/vm/packages.json`); the parent's M6 device is full, and the other device, of class M5, announced
+    `capacity.move` and has room. The scheduler's candidates never hold the M5 (`load.structural_sql`), so a waiting
+    child could never start there: the request is denied `workvm_unavailable` and no child exists. The same device of
+    class M6 is a candidate: while it is full the child waits for it."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", ops.desk.wg)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", ops.device.id)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", other.id)
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    _denied(ops, parent)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", other.id)
+    _capacity(ops, other, children=0.5, low=True)
+    _waits(ops, parent)
+
+
+def test_a_child_whose_other_device_holds_a_central_certificate_is_denied_not_waiting(ops: Ops) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: the other device announced `capacity.move` and has room, but a central
+    certificate names it (ADR-538 section 1: it runs no session VM), so the scheduler's candidates never hold it
+    (`load.structural_sql`) and a waiting child could never start: the request is denied `workvm_unavailable`, no child
+    exists, while the parent's device is full."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+        other.id,
+        bytes(64),
+        ops.hub.clock(),
+    )
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    _denied(ops, parent)
+
+
+@pytest.mark.parametrize("absent", ["full", "offline"])
+def test_a_child_waits_for_a_compatible_other_device_that_is_full_or_offline_now(ops: Ops, absent: str) -> None:
+    """Review 2 of #2046 at 99402563, finding 1: a device the conditions of a candidate that do not depend on the moment
+    let through (`load.other_structural`) counts for a waiting child whatever its state now - full, or offline: the
+    child waits without a device, and the sweep places it there once it is back with room."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    if absent == "full":
+        _capacity(ops, other, children=0.5, low=True)
+    else:
+        _capacity(ops, other, children=3)
+        ops.desk.offline(other)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    ops.desk.online(other)
+    _capacity(ops, other, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == other.id
+
+
+def test_the_routability_of_a_waiting_child_reads_the_assignments_of_its_workgroup_by_their_key(ops: Ops) -> None:
+    """ADR-1191: the one statement of `placement.other_mover` (`load.other_structural_sql`) reads `hub.wg_device` by its
+    primary key and examines at most the assignments of the workgroup, and answers as the scene's devices are: True
+    for the parent's device (the other one qualifies), False once that one has a class without the workgroup's session
+    VM size."""
+    with ops.hub.pool.connection() as connection:
+        assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is True
+    [(assigned,)] = ops.desk.rows("SELECT count(*) FROM hub.wg_device WHERE wg_id = %s", ops.desk.wg)
+    params = {"wg": ops.desk.wg, "device": ops.device.id, "feature": CAPACITY_MOVE, "runtime": None}
+    indexes, examined = _examined(ops, load.other_structural_sql(), params, table="wg_device")
+    assert "wg_device_pkey" in indexes, indexes
+    assert examined <= int(assigned), (examined, assigned)
+    ops.desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", ops.desk.wg)
+    ops.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", ops.scene.other_device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is False
+
+
+def _runs_codex(ops: Ops, device: Actor) -> None:
+    """The device announces the runtime of the program `codex-app-server` (`AGENT_CODEX`)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", AGENT_CODEX, device.id
+    )
+
+
+def _pinned(ops: Ops, task: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task is pinned to the program `codex-app-server` (ADR-1027): `load.runtime_of` names `AGENT_CODEX` for it,
+    as with the switch `multi_agent` on and that pin, for every caller (the registration, `placement.other_mover`, the
+    sweep); the parent's device runs the program."""
+    monkeypatch.setattr(load, "runtime_of", lambda _connection, task_id: AGENT_CODEX if str(task_id) == task else None)
+    _runs_codex(ops, ops.device)
+
+
+def test_a_child_of_a_pinned_task_whose_other_device_does_not_run_its_program_is_denied_not_waiting(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at 76f27565, finding 1: the task is pinned to a program its parent's device runs; that device
+    is full, and the other device announced `capacity.move` and has room but does not run the program. The scheduler
+    never places a session of the task there (`load.with_runtime`), so a waiting child could never start: the request
+    is denied `workvm_unavailable` and no child exists."""
+    task, parent = ops.session()
+    _pinned(ops, task, monkeypatch)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _denied(ops, parent)
+
+
+@pytest.mark.parametrize("absent", ["full", "offline"])
+def test_a_child_of_a_pinned_task_waits_for_another_device_that_runs_its_program(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, absent: str
+) -> None:
+    """Review 2 of #2046 at 76f27565, finding 1: as above, but the other device runs the task's program too and is
+    full or offline now: the child waits without a device, and the sweep places it there once it is back with room."""
+    task, parent = ops.session()
+    other = ops.scene.other_device
+    _pinned(ops, task, monkeypatch)
+    _runs_codex(ops, other)
+    _short(ops, ops.device)
+    if absent == "full":
+        _capacity(ops, other, children=0.5, low=True)
+    else:
+        _capacity(ops, other, children=3)
+        ops.desk.offline(other)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    ops.desk.online(other)
+    _capacity(ops, other, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == other.id
+
+
+def test_a_workgroup_of_one_full_device_denies_the_request_instead_of_waiting_for_good(ops: Ops) -> None:
+    """Review 2 of #1845, defect 1: the parent's device is the only device of the workgroup and it is full. A waiting
+    child could never start (the parent's device takes no child placed later), so the request is denied with the
+    existing code `workvm_unavailable` and no child exists; with room there the child starts on that device; below the
+    minimum runner version the denial names the version (`CHILD_VERSION_REFUSAL`, the same code)."""
+    _task, parent = ops.session()
+    ops.desk.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = 1 WHERE device_id = %s AND wg_id = %s",
+        ops.scene.other_device.id,
+        ops.desk.wg,
+    )
+    _short(ops, ops.device)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    # below the minimum runner version: denied as well, with the version's code (the same `workvm_unavailable`)
+    ((version,),) = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", ops.device.id)
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", CHILD_VERSION_REFUSAL)
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=3)
+    answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+def test_the_sweep_keeps_a_waiting_child_off_a_runner_that_takes_no_remote_child(ops: Ops) -> None:
+    """Review 2 of #1845 at c0c2b3d, defect 1: the parent's device is full, an older runner (no `capacity.move`) has
+    room, a third device with `capacity.move` has none. The child waits (the third could start it), the sweep never
+    places it on the older runner, and it is placed on the third once that one has room (`child_retry.fitting` with
+    `attempt` False, `following` with `capacity.move`)."""
+    third = _third(ops)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _capacity(ops, third, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] is None  # not on the older runner, which has room
+    _capacity(ops, third, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == third.id
 
 
 def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:
@@ -270,7 +590,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
 def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(ops: Ops) -> None:
     """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
     child that takes the setting is placed on another device only when that device announced `model.access_order`;
-    a device that did not is not eligible, so the child stays with its parent."""
+    a device that did not is not eligible, so the child waits without a device (the parent's device is short, and
+    rule E-92 names no full device); once the other device announced the feature, it is placed there."""
     task, parent = ops.session()
     [(owner,)] = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
     ops.desk.execute(
@@ -288,11 +609,13 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     _capacity(ops, ops.scene.other_device, children=3)
     _operation, kept = ops.decide(parent, SUBAGENT)
     assert kept["state"] == "accepted"
-    assert "child_elsewhere" not in kept
-    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
-    # once the other device announced the feature, the next child goes there
+    assert kept.get("child_elsewhere") is True
+    assert _waiting(ops, kept["child_session_id"])[0] is None
+    # once the other device announced the feature, the waiting child is placed there and the next child goes there
     other = ops.scene.other_device.id
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, kept["child_session_id"])[0] == other
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -408,13 +731,24 @@ def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
-def test_without_a_device_with_room_the_child_stays_with_its_parent(ops: Ops) -> None:
+def test_with_no_eligible_device_at_all_the_child_waits_with_the_schedulers_reason(ops: Ops) -> None:
+    """Zero eligibility (rule E-92): the other device is offline and the parent's device has no load score - neither
+    is eligible. Nothing is named, the reason is the scheduler's own (`load_unknown`), and once the other device comes
+    back with room the sweep places the child there."""
+    _retrying(ops, ops.device, ops.scene.other_device)
     _task, parent = ops.session()
-    _short(ops, ops.device)
-    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    ops.desk.offline(ops.scene.other_device)
+    ops.desk.execute("UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", ops.device.id)
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    child = str(answer["child_session_id"])
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, child)[:3] == (None, "requested", "load_unknown")
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["reason"] == "load_unknown"
+    ops.desk.online(ops.scene.other_device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == ops.scene.other_device.id
 
 
 def _close(ops: Ops, device: Actor) -> None:
@@ -431,7 +765,8 @@ def _close(ops: Ops, device: Actor) -> None:
 def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): a closed
     parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
-    with none it still starts on its parent's device, also a closed one."""
+    with none it waits without a device, never on the closed parent's device (rule E-92: the parent's device is no
+    fallback)."""
     _task, parent = ops.session()
     _capacity(ops, ops.device, children=5)
     _capacity(ops, ops.scene.other_device, children=2)
@@ -441,8 +776,8 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, answer["child_session_id"])[0] is None
 
 
 def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops) -> None:
@@ -471,7 +806,9 @@ def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops) -> None:
     _short(ops, ops.device)
     _capacity(ops, other, children=3)
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert _waiting(ops, answer["child_session_id"])[0] is None  # not there, and not on the short parent (E-92)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, answer["child_session_id"])[0] is None
 
 
 def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops) -> None:
@@ -536,15 +873,103 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
         assert placement.room(connection, candidate(tight), now) is False
 
 
+def _sent(ops: Ops, call: Callable[[Any], Any]) -> tuple[list[str], Any]:
+    """The statements `call` sends on a connection of the hub's pool, counted at the connection, and its result."""
+    found: list[str] = []
+    with ops.hub.pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+            found.append(str(query))
+            return execute(query, *args, **kwargs)
+
+        connection.execute = counted
+        try:
+            return found, call(connection)
+        finally:
+            del connection.execute
+
+
+@pytest.mark.parametrize("setting", [False, True], ids=["task_model", "subagent_setting"])
+def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting: bool) -> None:
+    """ADR-1191: the room of a child's candidates (`placement.with_room`, which the first placement and
+    `child_retry.fitting` use) reads the bookings of all of them at once (`capacity_room.booked_many`), so one candidate
+    and 300 cost the same statements, and so do one task and six that a move books there (`capacity_room.need_many`);
+    the outcome and its order are those of `capacity_room.booked_mib` per candidate, and a move booked on the scene's
+    other device still leaves it no room."""
+    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_measured_free_mib": BUDGET}
+    fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
+    warned = Capacity.of({**budget, "memory_free_mib": 1024})
+    other = ops.scene.other_device
+    _moving_task, moving_session = ops.session()
+    # a move booked on the other device: it leaves no room there for a child (`capacity_room.booked_mib`)
+    ops.desk.execute(
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        other.id,
+        ops.hub.clock(),
+        2 * placement.CHILD_MIB,
+        moving_session,
+    )
+    many = [Candidate(other.id, True, fits), Candidate(ops.device.id, True, fits)] + [
+        Candidate(new_id(), True, warned if index % 3 == 0 else fits) for index in range(298)
+    ]
+    now = ops.hub.clock()
+
+    def sent(call: Callable[[Any], Any]) -> tuple[list[str], Any]:
+        return _sent(ops, call)
+
+    # one candidate - the one with the booked move, so both read its task's need - against all 300
+    one, _ = sent(lambda connection: placement.with_room(connection, many[:1], now))
+    alls, chosen = sent(lambda connection: placement.with_room(connection, many, now))
+    assert len(alls) == len(one), (one, alls)
+    with ops.hub.pool.connection() as connection:
+        each = [
+            item
+            for item in many
+            if capacity_room.has_room(
+                item, placement.CHILD_MIB, capacity_room.booked_mib(connection, item.device_id, now)
+            )
+        ]
+    found = [item.device_id for item in chosen]
+    assert found == [item.device_id for item in each]
+    assert other.id not in found, found
+    assert ops.device.id in found, found
+    assert len(found) == 1 + 2 * 298 // 3, len(found)
+    # the filter of a child placed later reads every condition for all candidates at once as well; the parent's device
+    # is left out, and devices the hub does not know announced nothing it would leave out
+    fitting = child_retry.fitting
+    one, _ = sent(lambda connection: fitting(connection, many[2:3], ops.device.id, now, setting=setting, attempt=False))
+    alls, _ = sent(lambda connection: fitting(connection, many[1:], ops.device.id, now, setting=setting, attempt=False))
+    assert len(alls) == len(one), (one, alls)
+    # five more tasks a move books on the other device: their needs are read in one batch (`capacity_room.need_many`),
+    # so the placement sends the same statements as with one moving task, with the same outcome
+    single, _ = sent(lambda connection: placement.with_room(connection, many, now))
+    for _index in range(5):
+        _task, session = ops.session()
+        ops.desk.execute(
+            "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+            " release_need_mib = %s WHERE id = %s",
+            other.id,
+            now,
+            placement.CHILD_MIB,
+            session,
+        )
+    moving, again = sent(lambda connection: placement.with_room(connection, many, now))
+    assert len(moving) == len(single), (single, moving)
+    assert [item.device_id for item in again] == found
+
+
 def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> None:
     """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
-    1): an open release mark whose target is `other_device` books the moving task's need there, so the child of a
-    parent on a short device stays with its parent; once the mark is cleared, the next child goes there. The children
-    themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
+    1): an open release mark whose target is `other_device` books the moving task's need there, so the child goes to
+    the next device of the order with room, the parent's; once the mark is cleared, the next child goes to the first
+    device of the order again. The children themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
     _task, parent = ops.session()
     _moving_task, moving_session = ops.session()
     other = ops.scene.other_device
-    _short(ops, ops.device)
+    _capacity(ops, ops.device, children=5)
+    ops.occupy(ops.device, 4)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     now = ops.hub.clock()
     ops.desk.execute(
@@ -569,10 +994,12 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
-    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
+    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM). The
+    parent's device has room but comes later in the order (rule E-92: it takes a child only by the order)."""
     task, parent = ops.session()
     other = ops.scene.other_device
-    _short(ops, ops.device)
+    _capacity(ops, ops.device, children=8)
+    ops.occupy(ops.device, 8)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
@@ -1046,3 +1473,1050 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
         assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_without_room_on_another_device_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move_switch_off(ops: Ops) -> None:
+    """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
+    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
+    `capacity_move`, as before; a current runner gets both."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert "capacity_move" not in _state(ops, ops.device)
+    assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_child_never_goes_to_an_older_runner_switch_off(ops: Ops) -> None:
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
+    stays with its parent."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_switch_off(ops: Ops) -> None:
+    """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
+    child that takes the setting is placed on another device only when that device announced `model.access_order`;
+    a device that did not is not eligible, so the child stays with its parent."""
+    task, parent = ops.session()
+    [(owner,)] = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    ops.desk.execute(
+        "INSERT INTO hub.user_settings (user_id, updated_at, subagent_model_id) VALUES (%s, %s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET subagent_model_id = EXCLUDED.subagent_model_id",
+        owner,
+        ops.hub.clock(),
+        "claude-sonnet-5-5",
+    )
+    ops.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], ops.device.id
+    )
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CAPACITY_MOVE], ops.scene.other_device.id)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _operation, kept = ops.decide(parent, SUBAGENT)
+    assert kept["state"] == "accepted"
+    assert "child_elsewhere" not in kept
+    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
+    # once the other device announced the feature, the next child goes there
+    other = ops.scene.other_device.id
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
+    _operation, moved = ops.decide(parent, SUBAGENT)
+    assert moved.get("child_elsewhere") is True
+    assert _device_of(ops, moved["child_session_id"]) == other
+    assert ops.desk.rows("SELECT subagent_setting_model FROM hub.session WHERE id = %s", moved["child_session_id"]) == [
+        ("claude-sonnet-5-5",)
+    ]
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_without_a_device_with_room_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_closed_parent_device_has_no_room_for_a_new_child_switch_off(ops: Ops) -> None:
+    """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): a closed
+    parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
+    with none it still starts on its parent's device, also a closed one."""
+    _task, parent = ops.session()
+    _capacity(ops, ops.device, children=5)
+    _capacity(ops, ops.scene.other_device, children=2)
+    _close(ops, ops.device)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_device_without_the_workgroup_key_is_never_chosen_switch_off(ops: Ops) -> None:
+    """A device assigned through the organization only that holds no wrap of the workgroup's key cannot open the
+    task (the scheduler's key check)."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute(
+        "INSERT INTO hub.org_device (org_id, device_id, assigned_seq) VALUES (%s, %s, 1)", ops.desk.org, other.id
+    )
+    ops.desk.execute("DELETE FROM hub.key_wrap WHERE recipient_id = %s AND scope = 'wg'", other.id)
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: Ops) -> None:
+    """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
+    1): an open release mark whose target is `other_device` books the moving task's need there, so the child of a
+    parent on a short device stays with its parent; once the mark is cleared, the next child goes there. The children
+    themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
+    _task, parent = ops.session()
+    _moving_task, moving_session = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    _capacity(ops, other, children=1.5)
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        now,
+        other.id,
+        placement.CHILD_MIB,
+        moving_session,
+    )
+    with ops.hub.pool.connection() as connection:
+        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB
+    first = ops.decide(parent, SUBAGENT)[1]
+    assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
+    ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
+    second = ops.decide(parent, SUBAGENT)[1]
+    assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
+    with ops.hub.pool.connection() as connection:
+        assert capacity_room.unstarted_mib(connection, other.id, now) == placement.CHILD_MIB
+        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB  # the child, once
+
+
+# --- the switch `child_anywhere` off: the statements and decisions of before it -------------------------------------
+
+
+def _first_child_waiting(ops: Ops) -> tuple[str, str, str]:
+    """A first child created without a device while the switch `child_anywhere` is on (the app's switches): task,
+    request and child. Both devices announce `subagent.retry`, so the parent's device state lists a `reason`."""
+    assert load.child_anywhere()
+    _retrying(ops, ops.device, ops.scene.other_device)
+    task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
+    return task, operation, child
+
+
+def _read_children(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The sessions `child_retry.waiting` is called for from now on, in their order."""
+    read: list[str] = []
+    real = child_retry.waiting
+
+    def spied(connection: Any, session_id: Any) -> child_retry.Waiting | None:
+        read.append(str(session_id))
+        return real(connection, session_id)
+
+    monkeypatch.setattr(child_retry, "waiting", spied)
+    return read
+
+
+def test_with_the_switch_off_the_sweep_still_ends_a_first_child_whose_request_ended(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orphan stop does not hang on the switch: a first child created waiting while `child_anywhere` was on whose
+    `subagent.request` ended is ended `stopped` by the sweep after the switch went off, so it no longer keeps its
+    parent's task busy; the sweep reads it through `child_retry.leftovers`, the one statement it adds while off."""
+    task, operation, child = _first_child_waiting(ops)
+    ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    read = _read_children(monkeypatch)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert read == [child]
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", None, None)
+    ]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+
+
+def test_waiting_answers_none_for_a_main_session_and_reads_its_waiting_child(ops: Ops) -> None:
+    """`child_retry.waiting` (`WAITING_SQL`, joined to the parent and to the `subagent.request`) answers None for a
+    session without a parent - the main session of the task - and reads its waiting first child: the parent's device,
+    a first child (no attempt) whose request still lives."""
+    _task, _operation, child = _first_child_waiting(ops)
+    [(parent,)] = ops.desk.rows("SELECT parent_session_id::text FROM hub.session WHERE id = %s", child)
+    with ops.hub.pool.connection() as connection:
+        assert child_retry.waiting(connection, parent) is None
+        read = child_retry.waiting(connection, child)
+    assert read is not None
+    assert (read.parent_device, read.attempt, read.live) == (ops.device.id, False, True)
+
+
+@pytest.mark.parametrize("parent_room", [True, False], ids=["parent_has_room", "no_room"])
+def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason_never_placed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, parent_room: bool
+) -> None:
+    """A first child created waiting while `child_anywhere` was on, its request still open, after the switch went
+    off: never placed by the rules of a main session and never beside its parent - its parent's runner follows it as
+    a child on another device and refuses a child it did not request itself (`subagent_not_requested`), so a start
+    there would only fail. Whether the parent's device has room (`parent_has_room`, with room on the other device as
+    well) or no device has (`no_room`), the sweep ends it `stopped` with `child_retry.REASON`, so its parent's
+    request fails and its task is free."""
+    task, _operation, child = _first_child_waiting(ops)
+    if parent_room:
+        ops.desk.execute("DELETE FROM hub.device_vm_queue")
+        _capacity(ops, ops.device, children=5)
+        _capacity(ops, ops.scene.other_device, children=3)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    read = _read_children(monkeypatch)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert read == [child]
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", child_retry.REASON, None)
+    ]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["state"] == "stopped"
+
+
+def test_with_the_switch_off_the_remote_listing_sends_no_new_reason(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parent's `remote_children` names the typed reason of a first child without a device only while the switch
+    is on; off, the listing's statement is the one of before (no read of its first transition) and the child carries
+    no `reason`."""
+    _task, _operation, child = _first_child_waiting(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        listed = {item["session_id"]: item for item in remote.listing(connection, UUID(ops.device.id), now)}
+    assert listed[child]["reason"] == "capacity_exhausted"
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    with ops.hub.pool.connection() as connection:
+        listed = {item["session_id"]: item for item in remote.listing(connection, UUID(ops.device.id), now)}
+    assert listed[child]["state"] == "requested"
+    assert "reason" not in listed[child]
+    assert "reason" not in {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}[child]
+
+
+@pytest.mark.parametrize("anywhere", [False, True], ids=["off", "on"])
+def test_choosing_a_task_device_never_reruns_the_scheduler_in_the_request(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
+    """`PUT /v1/tasks/{task}/placement`, with the switch on or off: the request runs no pass and queues the workgroup
+    on the scheduler's background thread after its commit (ADR-2431: its signal `sessions.waiting`, whose subscriber
+    `scheduler_signals.on_waiting` hands it to `on_workgroup`; with the switch on also Review 2 of #2046 at 0420519e,
+    finding 4); no request ends a leftover (`reschedule.end_leftovers` is the job's)."""
+    task, _parent = ops.session()
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    calls: list[list[UUID]] = []
+    queued: list[UUID] = []
+    ended: list[Any] = []
+
+    def rerun(_context: Any, wg_ids: Any) -> int:
+        calls.append(list(wg_ids))
+        return 0
+
+    monkeypatch.setattr(scheduler_reschedule, "reschedule", rerun)
+    monkeypatch.setattr(scheduler_reschedule, "end_leftovers", ended.append)
+    monkeypatch.setattr(scheduler_signals, "on_workgroup", queued.append)
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+    assert response.status_code == 200, response.text
+    wg = UUID(ops.desk.wg)
+    assert (calls, queued) == ([], [wg])
+    assert ended == []
+
+
+def _main_waiting(ops: Ops) -> str:
+    """A main session of another task of the workgroup that waits without a device (the row of a session the scheduler
+    has not placed yet, as `Ops.occupy` writes a session), after every re-run the signal thread had queued."""
+    other, _main = ops.session()
+    session = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, 0, 'requested', %s)",
+        session,
+        other,
+        ops.desk.org,
+        ops.desk.wg,
+        ops.desk.scene.writer.id,
+        ops.hub.clock(),
+    )
+    scheduler_signals.wait()
+    return session
+
+
+def _turns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The waiting sessions a pass of `reschedule` takes a turn for from now on (`reschedule._turn`), in every
+    thread."""
+    turned: list[str] = []
+    real = scheduler_reschedule._turn
+
+    def spied(context: Any, task_id: Any, session_id: Any, act: Any, *, tried: bool = False) -> int:
+        turned.append(str(session_id))
+        return real(context, task_id, session_id, act, tried=tried)
+
+    monkeypatch.setattr(scheduler_reschedule, "_turn", spied)
+    return turned
+
+
+@pytest.mark.parametrize("held", ["task", "session"])
+def test_with_the_switch_on_choosing_a_task_device_never_waits_for_a_row_and_the_signal_thread_runs_the_pass(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """Review 2 of #2046 at 0420519e, finding 4: with the switch on, another transaction holds the task row or the
+    session row (`held`) of another task's main session that waits in the workgroup. `PUT /v1/tasks/{task}/placement`
+    answers while the row is held - it runs no pass of the workgroup, which would wait for that row - and queues the
+    workgroup on the scheduler's background thread, whose pass takes the waiting session once the holder committed."""
+    assert load.child_anywhere()
+    task, _parent = ops.session()
+    waiting = _main_waiting(ops)
+    turned = _turns(monkeypatch)
+    answers: list[int] = []
+    browser = ops.scene.writer.browser
+
+    def choose() -> None:
+        answers.append(browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None}).status_code)
+
+    with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
+        holder.execute(_HOLD[held], (waiting,))
+        request = threading.Thread(target=choose)
+        request.start()
+        request.join(timeout=30)
+        assert not request.is_alive()  # it answered while the row is held: it waited for no row
+        assert answers == [200]
+    scheduler_signals.wait()
+    assert waiting in turned
+
+
+def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_per_workgroup(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at eb162196, finding 3: while the one worker thread runs a pass of the task's workgroup that
+    does not end, repeated `PUT /v1/tasks/{task}/placement` requests and signals of another workgroup leave one pending
+    entry per workgroup (each request adds one entry under the lock and walks no backlog). Once the pass ends, the
+    workgroup whose requests came while its own pass ran gets one more pass, and the other workgroup gets its pass."""
+    assert load.child_anywhere()
+    task, _parent = ops.session()
+    scheduler_signals.wait()
+    # the scene's hub context, bound here and restored after the test: the signals queue nothing without one, and the
+    # test hub runs no job that would bind it (Review 1 pass 28 at 38f5a9b2, finding 1)
+    monkeypatch.setitem(scheduler_signals._context, "hub", ops.hub.app.state.hub)
+    wg, other = UUID(ops.desk.wg), UUID(new_id())
+    started, release = threading.Event(), threading.Event()
+    passes: list[tuple[str, tuple[Any, ...]]] = []
+
+    def blocked(where: str, params: tuple[Any, ...]) -> None:
+        passes.append((where, params))
+        started.set()
+        release.wait(timeout=30)
+
+    monkeypatch.setattr(scheduler_signals, "run", blocked)
+    scheduler_signals.on_workgroup(wg)
+    assert started.wait(timeout=30)  # the worker runs the pass of the task's workgroup and does not end it
+    browser = ops.scene.writer.browser
+    for _ in range(20):
+        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+        assert response.status_code == 200, response.text
+        scheduler_signals.on_workgroup(other)
+    by_wg = [entry[1:] for entry in scheduler_signals._pending if entry[1] == scheduler_reschedule.BY_WG]
+    assert by_wg == [(scheduler_reschedule.BY_WG, (wg,)), (scheduler_reschedule.BY_WG, (other,))]
+    release.set()
+    scheduler_signals.wait()
+    assert [item for item in passes if item[0] == scheduler_reschedule.BY_WG] == [
+        (scheduler_reschedule.BY_WG, (wg,)),
+        (scheduler_reschedule.BY_WG, (wg,)),
+        (scheduler_reschedule.BY_WG, (other,)),
+    ]
+    assert not scheduler_signals._pending
+
+
+def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2431: with the switch off as well the request runs no pass - it takes no turn of another task's main session
+    that waits in the workgroup - and queues one re-run of its workgroup on the signal thread (whose queue records the
+    entries here and runs none of them)."""
+    task, _parent = ops.session()
+    _main_waiting(ops)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    queued: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
+    turned = _turns(monkeypatch)
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+    assert response.status_code == 200, response.text
+    assert turned == []
+    assert [args[1:] for args in queued if args[1] == scheduler_reschedule.BY_WG] == [
+        (scheduler_reschedule.BY_WG, (UUID(ops.desk.wg),))
+    ]
+
+
+class _Counted:
+    """A connection of `reschedule` whose statements are written down with the rows each returned (`_counted`);
+    everything else is the connection's."""
+
+    def __init__(self, connection: Any, sent: list[tuple[str, int]]) -> None:
+        self._connection = connection
+        self._sent = sent
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        found = self._connection.execute(query, *args, **kwargs)
+        self._sent.append((str(query), found.rowcount))
+        return found
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """The statements `agent_hub.scheduler.reschedule.reschedule` sends from now on, in every transaction of its own,
+    each with the number of rows it returned (psycopg's `rowcount` of a `SELECT`)."""
+    sent: list[tuple[str, int]] = []
+
+    @contextmanager
+    def counted(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+            yield _Counted(connection, sent)
+
+    monkeypatch.setattr(scheduler_reschedule, "transaction", counted)
+    return sent
+
+
+def _leftover_parent(ops: Ops) -> str:
+    """The parent of `_first_child_waiting`, before its first child: every child it requests waits without a device
+    while the switch is on."""
+    assert load.child_anywhere()
+    _retrying(ops, ops.device, ops.scene.other_device)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    return parent
+
+
+def _requested(ops: Ops, parent: str, count: int, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """`count` more first children of `parent`, each waiting without a device (the switch on). When it returns, the
+    signal thread's re-runs of them are over and it starts no other until the test ends (no bound hub context,
+    `agent_hub.scheduler.signals.run`): only the calls of the test re-run the scheduler and send counted statements."""
+    made: list[str] = []
+    for _ in range(count):
+        ops.hub.clock.advance(1)
+        made.append(str(ops.decide(parent, SUBAGENT)[1]["child_session_id"]))
+    scheduler_signals.wait()
+    monkeypatch.delitem(scheduler_signals._context, "hub", raising=False)
+    return made
+
+
+def _states(ops: Ops, children: list[str]) -> list[str]:
+    """The states of the children, oldest first."""
+    rows = ops.desk.rows("SELECT state FROM hub.session WHERE id = ANY(%s::uuid[]) ORDER BY created_at, id", children)
+    return [str(row[0]) for row in rows]
+
+
+def _examined(
+    ops: Ops, statement: str, params: tuple[Any, ...] | dict[str, Any], *, table: str = "session"
+) -> tuple[set[str], int]:
+    """How `statement` reads `hub.<table>` (`EXPLAIN ANALYZE`, with the scan of the whole table switched off, which the
+    planner takes only for a table as small as a test's): the indexes its scans read and the rows of the table they
+    examine - returned, or removed again by a filter or a recheck, over all loops (as
+    `tests/platform/hub/sessions/test_routing_indexes.py` reads a plan)."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
+    assert row is not None
+    plan = dict(row[0][0]["Plan"])
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == table]
+    indexes: set[str] = set()
+    for scan in scans:
+        indexes |= _own_indexes(scan)
+    returned = sum(int(scan["Actual Rows"]) * int(scan["Actual Loops"]) for scan in scans)
+    return indexes, returned + _reads(plan, table)[1]
+
+
+def _request_reads(ops: Ops, statements: list[str]) -> list[tuple[set[str], int]]:
+    """`_examined` of the reads of the waiting sessions of the workgroup `reschedule` sent (`statements`), and of the
+    read of the workgroups with waiting sessions (`reschedule.wgs_sql`), at the hub's clock."""
+    now = ops.hub.clock()
+    found = [_examined(ops, statement, (now, [UUID(ops.desk.wg)])) for statement in statements]
+    return [*found, _examined(ops, scheduler_reschedule.wgs_sql(""), (now,))]
+
+
+def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them_in_bounded_passes(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (Review 2 of #2046 at b190312a, defect 1, and at a81f3c97, defects 1 and 2): with the switch off, the
+    re-run of a workgroup (`reschedule.reschedule`, which the signal thread runs after `PUT /v1/tasks/{task}/placement`,
+    ADR-2431) reads no first child left from a time the switch was on - its one statement leaves them out in its SQL
+    (`reschedule.FIRSTS_OUT`) and reads the partial index `session_waiting_ordinary`, which holds none of them (no
+    request runs a pass, with the switch on or off); the job's read of the workgroups with waiting sessions (`reschedule.wgs_sql`) reads
+    `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
+    leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
+    reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
+    plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with
+    `child_retry.REASON`; the rest at its next pass, which goes on after the last one it handled."""
+    parent = _leftover_parent(ops)
+    children = _requested(ops, parent, 1, monkeypatch)
+    hub, wg = ops.hub.app.state.hub, [UUID(ops.desk.wg)]
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    sent = _counted(monkeypatch)
+    scheduler_reschedule.reschedule(hub, wg)
+    alone = list(sent)
+    assert len(alone) == 1, alone
+    statements = [query for query, _rows in alone]
+    examined = _request_reads(ops, statements)
+    indexes = [found for found, _rows in examined]
+    assert indexes == [{"session_waiting_ordinary"}, {"session_waiting_ordinary"}], examined
+    monkeypatch.setitem(load._bound, "child_anywhere", True)
+    children += _requested(ops, parent, 2, monkeypatch)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    sent.clear()
+    scheduler_reschedule.reschedule(hub, wg)
+    assert sent == alone
+    assert _request_reads(ops, statements) == examined
+    assert _states(ops, children) == ["requested"] * 3
+    batch = (*child_retry.BEGINNING, 2)
+    assert _examined(ops, child_retry.LEFTOVER_SQL, batch) == ({"session_waiting_first"}, 2)
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    sent.clear()
+    jobs.sweep(hub)
+    assert [rows for query, rows in sent if query == child_retry.LEFTOVER_SQL] == [2], sent
+    assert _states(ops, children) == ["stopped", "stopped", "requested"]
+    jobs.sweep(hub)
+    assert _states(ops, children) == ["stopped"] * 3
+    reasons = ops.desk.rows("SELECT state_reason FROM hub.session WHERE id = ANY(%s::uuid[])", children)
+    assert {str(row[0]) for row in reasons} == {child_retry.REASON}
+
+
+def test_with_the_switch_off_a_leftover_that_always_fails_holds_up_no_later_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2046 at a81f3c97, defect 3: the oldest leftover fails in every pass (its read raises); each pass
+    logs it and goes on, and the next pass begins after the last leftover it handled, so the two behind it - one in
+    the first batch, one only in the second (`LEFTOVERS_PER_PASS` 2) - are ended after two passes while it still waits,
+    and the placement of the waiting sessions runs in every pass (`reschedule.end_leftovers` comes first in the job and
+    raises nothing)."""
+    parent = _leftover_parent(ops)
+    children = _requested(ops, parent, 3, monkeypatch)
+    hub = ops.hub.app.state.hub
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    real = child_retry.waiting
+
+    def broken(connection: Any, session_id: Any) -> child_retry.Waiting | None:
+        if str(session_id) == children[0]:
+            raise RuntimeError("a leftover that fails every time")
+        return real(connection, session_id)
+
+    monkeypatch.setattr(child_retry, "waiting", broken)
+    placements: list[int] = []
+    rerun = scheduler_reschedule.reschedule
+
+    def counted(context: Any, wg_ids: Any) -> int:
+        placements.append(len(list(wg_ids)))
+        return rerun(context, wg_ids)
+
+    monkeypatch.setattr(jobs, "reschedule", counted)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        jobs.sweep(hub)
+        assert _states(ops, children) == ["requested", "stopped", "requested"]
+        jobs.sweep(hub)
+    assert _states(ops, children) == ["requested", "stopped", "stopped"]
+    assert len(placements) == 2
+    failed = [record.getMessage() for record in caplog.records if "leftover_failed" in record.getMessage()]
+    assert failed == [f"reschedule.leftover_failed session={children[0]}"]
+
+
+_HOLD = {
+    "task": "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR NO KEY UPDATE",
+    "session": "SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE",
+}
+"""The row of a leftover another transaction holds, as a writer of its task or of the session holds it."""
+
+
+@pytest.mark.parametrize("held", ["task", "session"])
+def test_with_the_switch_off_a_leftover_whose_row_another_transaction_holds_holds_up_nothing(
+    ops: Ops,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    held: str,
+) -> None:
+    """Review 2 of #2046 at 99402563, finding 2: before the pass starts, another transaction holds the task row or the
+    session row of the oldest leftover (`held`). The pass only tries the rows (`reschedule._locked` with `tried`,
+    `NOWAIT`): it rolls that leftover back, logs `reschedule.leftover_held`, ends the later leftover of another task and
+    goes on to the placement of the waiting sessions, never waiting for the row. Its position has moved past the held
+    leftover (`LEFTOVERS_PER_PASS` 2: the next pass reads nothing after it and begins with the oldest again), so after
+    the holder committed, the pass after that ends it."""
+    first = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    later = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    children = first + later
+    hub = ops.hub.app.state.hub
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    placements: list[int] = []
+    rerun = scheduler_reschedule.reschedule
+
+    def counted(context: Any, wg_ids: Any) -> int:
+        placements.append(len(list(wg_ids)))
+        return rerun(context, wg_ids)
+
+    monkeypatch.setattr(jobs, "reschedule", counted)
+    with psycopg.connect(migrated_db.writer_url) as holder:
+        with holder.transaction():
+            holder.execute(_HOLD[held], (first[0],))
+            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+                jobs.sweep(hub)
+            assert _states(ops, children) == ["requested", "stopped"]
+        assert len(placements) == 1
+        jobs.sweep(hub)  # reads nothing after the position: the next pass begins with the oldest
+        assert _states(ops, children) == ["requested", "stopped"]
+        jobs.sweep(hub)
+    assert _states(ops, children) == ["stopped", "stopped"]
+    assert len(placements) == 3
+    logged = [record.getMessage() for record in caplog.records if "leftover_held" in record.getMessage()]
+    assert logged == [f"reschedule.leftover_held session={first[0]}"]
+
+
+def test_a_tried_turn_passes_over_a_task_or_session_that_does_not_exist(ops: Ops) -> None:
+    """`reschedule._turn` with `tried` (the leftovers' pass): an unknown task, or an unknown session of a known task,
+    is no row to hold - 0, and nothing is done for it."""
+    task, _parent = ops.session()
+    hub = ops.hub.app.state.hub
+
+    def act(*_args: Any) -> int:
+        raise AssertionError("nothing is done for a row that does not exist")
+
+    assert scheduler_reschedule._turn(hub, UUID(new_id()), UUID(new_id()), act, tried=True) == 0
+    assert scheduler_reschedule._turn(hub, UUID(task), UUID(new_id()), act, tried=True) == 0
+
+
+@pytest.mark.parametrize("held", ["task", "session"])
+def test_with_the_switch_on_a_first_child_whose_row_another_transaction_holds_holds_up_no_other(
+    ops: Ops,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    held: str,
+) -> None:
+    """Review 2 of #2046 at 76f27565, finding 3: with the switch on, another transaction holds the task row or the
+    session row (`held`) of the older of two first children of two tasks that wait while a device has room for both.
+    The pass only tries a first child's rows (`reschedule.FIRST`, `_turn` with `tried`, `NOWAIT`): it rolls that child
+    back, logs `reschedule.child_held` and places the later child in the same pass, never waiting for the row; once the
+    holder committed, the next pass places the held one."""
+    first = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    later = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    hub, wg, other = ops.hub.app.state.hub, [UUID(ops.desk.wg)], ops.scene.other_device
+    _capacity(ops, other, children=3)
+    with psycopg.connect(migrated_db.writer_url) as holder:
+        with holder.transaction():
+            holder.execute(_HOLD[held], (first[0],))
+            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+                assert scheduler_reschedule.reschedule(hub, wg) == 1
+            assert [_waiting(ops, child)[0] for child in first + later] == [None, other.id]
+        assert scheduler_reschedule.reschedule(hub, wg) == 1
+    assert _waiting(ops, first[0])[0] == other.id
+    logged = [record.getMessage() for record in caplog.records if "child_held" in record.getMessage()]
+    assert logged == [f"reschedule.child_held session={first[0]}"]
+
+
+def test_with_the_switch_on_the_sweep_ends_a_first_child_that_waits_too_long_once(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at 76f27565, finding 2: with the switch on, a first child that has waited for a device no
+    longer than `child_retry.OVERDUE` waits on through the sweep; once it waited longer, the sweep ends it `stopped`
+    with the reason `child_retry.REASON` on the path the leftovers end by (`reschedule._leftover`), its task is free
+    and its parent's device lists it `stopped` (the parent's runner answers its request with that end); a later sweep
+    changes nothing."""
+    task, _operation, child = _first_child_waiting(ops)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    hub = ops.hub.app.state.hub
+    ops.hub.clock.advance(int(child_retry.OVERDUE.total_seconds()) - 60)
+    jobs.sweep(hub)
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    ops.hub.clock.advance(120)
+    jobs.sweep(hub)
+    ended = "SELECT state, state_reason, device_id FROM hub.session WHERE id = %s"
+    assert ops.desk.rows(ended, child) == [("stopped", child_retry.REASON, None)]
+    transitions = ops.desk.rows("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", child)
+    jobs.sweep(hub)
+    assert ops.desk.rows(ended, child) == [("stopped", child_retry.REASON, None)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", child) == transitions
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["state"] == "stopped"
+
+
+def _overdue_and_young(ops: Ops, monkeypatch: pytest.MonkeyPatch, count: int) -> tuple[list[str], str]:
+    """`count` first children of one parent that have waited `child_retry.OVERDUE` and one younger child of it; then
+    the other device is online with a fresh load measurement and room for three children, so a pass would place a
+    waiting first child there now (the younger one shows it)."""
+    parent = _leftover_parent(ops)
+    overdue = _requested(ops, parent, count, monkeypatch)
+    ops.hub.clock.advance(int(child_retry.OVERDUE.total_seconds()) - 3600)
+    [young] = _requested(ops, parent, 1, monkeypatch)
+    ops.hub.clock.advance(3600)
+    ops.desk.online(ops.scene.other_device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    return overdue, young
+
+
+def _end_of(ops: Ops, child: str) -> tuple[Any, ...]:
+    """The state, reason and device of a session."""
+    return tuple(ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child)[0])
+
+
+OVERDUE_END = ("stopped", child_retry.REASON, None)
+"""How a first child that waited `child_retry.OVERDUE` ends: never placed (`reschedule._end_first`)."""
+
+
+def test_with_the_switch_on_a_signal_pass_ends_an_overdue_first_child_instead_of_placing_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at 0420519e, finding 2: a pass of the signal thread (`scheduler_signals.run`: no job and no
+    `end_leftovers` before it) with room on the other device ends the first child that has waited `child_retry.OVERDUE`
+    with `child_retry.REASON` under its rows (`reschedule._waiting`, `Waiting.overdue`) and places the younger one."""
+    [old], young = _overdue_and_young(ops, monkeypatch, 1)
+    # bound for this test alone and restored after it: no later test inherits the context (Review 1 pass 28, finding 1)
+    monkeypatch.setitem(scheduler_signals._context, "hub", ops.hub.app.state.hub)
+    scheduler_signals.run(scheduler_reschedule.BY_DEVICE, (ops.scene.other_device.id,))
+    assert _end_of(ops, old) == OVERDUE_END
+    assert _device_of(ops, young) == ops.scene.other_device.id
+
+
+def test_with_the_switch_on_an_overdue_backlog_beyond_the_cleanup_batch_is_ended_never_placed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at 0420519e, finding 2: three overdue first children and a cleanup batch of two
+    (`LEFTOVERS_PER_PASS`) while the other device has room. The job's batch ends the two oldest, and its placement pass
+    after it ends the third under its rows instead of placing it; only the younger child is placed."""
+    overdue, young = _overdue_and_young(ops, monkeypatch, 3)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert [_end_of(ops, child) for child in overdue] == [OVERDUE_END] * 3
+    assert _device_of(ops, young) == ops.scene.other_device.id
+
+
+@pytest.mark.parametrize("held", ["task", "session"])
+def test_with_the_switch_on_an_overdue_first_child_the_cleanup_passed_over_is_ended_once_its_row_is_free(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """Review 2 of #2046 at 0420519e, finding 2: another transaction holds the task row or the session row (`held`) of
+    an overdue first child while the job's batch comes to it, which passes it over (`reschedule.leftover_held`). The
+    holder commits before the next placement pass, which then holds the child's rows and ends it instead of placing it
+    on the other device with room."""
+    [old], _young = _overdue_and_young(ops, monkeypatch, 1)
+    hub = ops.hub.app.state.hub
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    with psycopg.connect(migrated_db.writer_url) as holder:
+        with holder.transaction():
+            holder.execute(_HOLD[held], (old,))
+            assert scheduler_reschedule.end_leftovers(hub) == 0
+        assert _end_of(ops, old)[0] == "requested"
+    scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
+    assert _end_of(ops, old) == OVERDUE_END
+
+
+def test_a_first_child_waits_at_most_until_well_before_its_parents_runner_drops_the_request() -> None:
+    """Review 2 of #2046 at 76f27565, finding 2: the longest wait of a first child (`child_retry.OVERDUE`) and the wait
+    of the device it is placed on for the request's parameters (`PARAMS_CEILING_S` of
+    `agent_runner.subagents.remote`) end before the parent's runner drops them (`KEEP_PARAMS`, a day)."""
+    assert child_retry.OVERDUE + timedelta(seconds=runner_remote.PARAMS_CEILING_S) < runner_remote.KEEP_PARAMS
+
+
+def _waiting_elsewhere(ops: Ops, device: Actor, count: int) -> None:
+    """`count` other tasks, each with a working main session on `device` and one first child that waits without a
+    device (the rows of the registration, without their transitions, as `Ops.occupy` writes a session): waiting first
+    children of other tasks and another device, for the count of a task's sessions to pass over."""
+    for _ in range(count):
+        task, parent, now = new_id(), new_id(), ops.hub.clock()
+        values = (task, ops.desk.org, ops.desk.wg, ops.desk.scene.writer.id)
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+            parent,
+            *values,
+            device.id,
+            now,
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+            " created_at) VALUES (%s, %s, %s, %s, %s, %s, 1, 'requested', %s)",
+            new_id(),
+            *values,
+            parent,
+            now,
+        )
+
+
+def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_count_reads_only_its_task(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2046 at f128e74b, pass 23, and Review 2 at 0420519e, finding 3 (the hub setting
+    `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`, 3 here): another task of the parent's device reaches its bound with
+    its parent and two waiting first children (its next request is denied), and three tasks whose parents run on the
+    other device have a waiting first child each; none of them counts for the parent's task. With its parent and one
+    waiting child (one below the bound) the parent's next child is admitted and waits; at the bound the next request is
+    denied `limit_exceeded`, the code of the subagent limits of ADR-088 section 2 (`register.TASK_LIVE_REFUSAL`), and
+    makes no child, and the parent's device state still lists every waiting child (nothing is cut). The count
+    (`placement.LIVE_OF_TASK_SQL`) reads the partial index `session_task_live` alone and examines at most the bound's
+    entries at the bound (the worst case) and the one session of a task below it (the common case), whatever the other
+    tasks hold; the device state's read of the children (`remote.listing`) each session of the parent's device and
+    their children at most once as a child and once as a parent."""
+    # the bound setting (`binding.task_live_max`; each device state request binds the hub's configuration again)
+    monkeypatch.setattr(binding, "task_live_max", lambda: 3)
+    other = _leftover_parent(ops)
+    assert _states(ops, _requested(ops, other, 2, monkeypatch)) == ["requested", "requested"]
+    _denied(ops, other, TASK_LIVE_REFUSAL)
+    _waiting_elsewhere(ops, ops.scene.other_device, 3)
+    parent = _leftover_parent(ops)
+    children = _requested(ops, parent, 2, monkeypatch)
+    assert _states(ops, children) == ["requested", "requested"]
+    _denied(ops, parent, TASK_LIVE_REFUSAL)
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert [listed[child]["state"] for child in children] == ["requested", "requested"]
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", parent)
+    below, _below_parent = ops.session()
+    with ops.hub.pool.connection() as connection:
+        assert placement.task_full(connection, UUID(task), 3)
+        assert not placement.task_full(connection, UUID(below), 3)
+    indexes, examined = _examined(ops, placement.LIVE_OF_TASK_SQL, (task, 3))
+    assert indexes == {"session_task_live"}, indexes
+    assert examined <= 3, examined
+    indexes, examined = _examined(ops, placement.LIVE_OF_TASK_SQL, (below, 3))
+    assert indexes == {"session_task_live"}, indexes
+    assert examined <= 1, examined
+    sent: list[tuple[str, int]] = []
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        remote.listing(cast(Any, _Counted(connection, sent)), UUID(ops.device.id), now)
+    params = (remote.INSTRUCT, remote.LIST_MAX, remote.INSTRUCT, remote.LIST_MAX, ops.device.id, now - remote.RECENT)
+    _indexes, read = _examined(ops, sent[0][0], params)
+    # the sessions of the parent's device and their children - here two parents with two waiting children each and the
+    # main session of the task below its bound - each at most once as a child and once as a parent, whatever join the
+    # planner takes
+    [(own,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.session WHERE device_id = %s"
+        " OR parent_session_id IN (SELECT id FROM hub.session WHERE device_id = %s)",
+        ops.device.id,
+        ops.device.id,
+    )
+    assert read <= 2 * int(own), (read, own)
+
+
+def _waiting_of_device(ops: Ops, device: Actor, count: int) -> None:
+    """`count` first children that wait without a device for a working main session of `device`, each of another task,
+    as the registration writes them (`agent_hub.operations.children.create_child`: with `parent_device_id`)."""
+    for _ in range(count):
+        task, parent, now = new_id(), new_id(), ops.hub.clock()
+        values = (task, ops.desk.org, ops.desk.wg, ops.desk.scene.writer.id)
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+            parent,
+            *values,
+            device.id,
+            now,
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, parent_device_id, depth,"
+            " state, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'requested', %s)",
+            new_id(),
+            *values,
+            parent,
+            device.id,
+            now,
+        )
+
+
+def test_the_waiting_first_children_of_a_device_stay_below_the_setting_across_its_tasks(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at eb162196, finding 2 (the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`, 3 here, the
+    bound per task far above): three tasks on the parent's device - two with one waiting first child and a third whose
+    first child brings the device to its bound - each below its own bound per task; the next request of any of them is
+    denied `limit_exceeded` (`register.DEVICE_WAITING_REFUSAL`, the code of the subagent limits of ADR-088 section 2)
+    and makes no child, and the device state still lists every waiting child (nothing is cut). Two first children that
+    wait for sessions of the other device count for that device alone: it stays below the bound, and they do not count
+    for the parent's device. The count (`placement.WAITING_OF_DEVICE_SQL`) reads the partial index
+    `session_waiting_parent_device` alone and examines at most the bound's entries, whatever other devices hold."""
+    monkeypatch.setattr(binding, "task_live_max", lambda: 20)
+    monkeypatch.setattr(binding, "device_waiting_max", lambda: 3)
+    parents = [_leftover_parent(ops) for _ in range(3)]
+    children = _requested(ops, parents[0], 1, monkeypatch)
+    # after the first `_requested` no re-run of the scheduler takes them: two first children of the other device that
+    # wait while the parent's device admits its second and third
+    _waiting_of_device(ops, ops.scene.other_device, 2)
+    children += [child for parent in parents[1:] for child in _requested(ops, parent, 1, monkeypatch)]
+    assert _states(ops, children) == ["requested", "requested", "requested"]
+    for parent in parents:
+        _denied(ops, parent, DEVICE_WAITING_REFUSAL)
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert [listed[child]["state"] for child in children] == ["requested", "requested", "requested"]
+    device, other = UUID(ops.device.id), UUID(ops.scene.other_device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.device_full(connection, device, 3)
+        assert not placement.device_full(connection, other, 3)
+        assert placement.waiting_full(connection, UUID(new_id()), device) == placement.DEVICE_WAITING
+        assert placement.waiting_full(connection, UUID(new_id()), other) is None
+    indexes, examined = _examined(ops, placement.WAITING_OF_DEVICE_SQL, (device, 3))
+    assert indexes == {"session_waiting_parent_device"}, indexes
+    assert examined <= 3, examined
+    indexes, examined = _examined(ops, placement.WAITING_OF_DEVICE_SQL, (other, 3))
+    assert indexes == {"session_waiting_parent_device"}, indexes
+    assert examined <= 2, examined
+
+
+def test_the_waiting_bound_of_a_device_keeps_its_listing_within_the_contract() -> None:
+    """Review 2 of #2046 at eb162196, finding 2: the waiting first children the device state lists
+    (`remote_children`, at most `maxItems` of `contracts/api/device-state.response.json`) are bounded per device by
+    `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`, at most `config.MAX_SUBAGENT_DEVICE_WAITING` (1000): a tenth of the 10000
+    entries, the rest stays for the children placed elsewhere, the attempts and the children ended within the hour that
+    the listing held before #2046."""
+    path = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-state.response.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    [most] = [
+        form["properties"]["remote_children"]["maxItems"]
+        for form in document["oneOf"]
+        if "remote_children" in form.get("properties", {})
+    ]
+    assert most == 10_000
+    assert most == config.MAX_SUBAGENT_DEVICE_WAITING * 10
+    assert config.DEFAULT_SUBAGENT_MAX_DEVICE_WAITING <= config.MAX_SUBAGENT_DEVICE_WAITING
+
+
+@pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])
+def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_for_its_task(
+    ops: Ops,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    anywhere: bool,
+) -> None:
+    """Review 2 of #2046 at 47a5b110, defect 1: a registration takes the global audit lock and then its task's row
+    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`), the sweep the child's task
+    and session rows and then that lock. Here a registration of the child's task (the test's `holder`, with the same
+    two calls) holds the audit lock and waits for the task row the sweep holds when the sweep comes to the lock: the
+    sweep only tries it (`audit.chain.try_audit_lock`), rolls the child's transaction back - which frees the task row
+    for the registration - logs `reschedule.held` and leaves the child as it was, on (`reschedule.reschedule`) and off
+    (`reschedule.end_leftovers`, whose position does not pass it). Every writer of an operation's state takes the lock
+    first (`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`): the holder ends the request and
+    commits, and the next pass reads the ended request under the lock and ends the child `stopped` without a reason -
+    on never placed on a device with room, off never with the reason of a live request (`child_retry.REASON`)."""
+    task, operation, child = _first_child_waiting(ops)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=5)
+    _capacity(ops, ops.scene.other_device, children=3)
+    scheduler_signals.wait()
+    monkeypatch.delitem(scheduler_signals._context, "hub", raising=False)
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
+    hub = ops.hub.app.state.hub
+
+    def sweep() -> int:
+        if anywhere:
+            return scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
+        return scheduler_reschedule.end_leftovers(hub)
+
+    with psycopg.connect(migrated_db.writer_url) as holder, psycopg.connect(migrated_db.writer_url) as watcher:
+        registering = threading.Thread(target=lambda: lock_task(holder, task))
+        real = try_audit_lock
+
+        def tried(connection: Any) -> None:
+            """The sweep holds the child's task row: the registration asks for it and waits, then the sweep tries."""
+            registering.start()
+            deadline = time.monotonic() + 30
+            while _lock_waits(watcher) < 1:
+                assert time.monotonic() < deadline, "the registration waits for the task row the sweep holds"
+                time.sleep(0.05)
+            real(connection)
+
+        with holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", tried)
+            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+                assert sweep() == 0
+            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", real)
+            registering.join(timeout=60)
+            assert not registering.is_alive()
+            assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
+            holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
+    held = [record.getMessage() for record in caplog.records if "reschedule.held" in record.getMessage()]
+    assert held == [f"reschedule.held session={child}"]
+    sweep()
+    assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
+        ("stopped", None, None)
+    ]
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops) -> None:
+    """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
+    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
+    task, parent = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    _capacity(ops, other, children=1.5)
+    first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+    # its device starts it and reports its VM, but no capacity report newer than that: two more placements in that
+    # window still find it booked
+    ops.scene.sessions[first] = (task, ops.desk.wg)
+    seq = ops.outbox.position(other) + 1
+    assert ops.outbox.statuses(
+        ops.outbox.transition(seq, first, "vm_assigning"),
+        ops.outbox.transition(seq + 1, first, "vm_ready"),
+        device=other,
+    ) == [(seq, "ok", None), (seq + 1, "ok", None)]
+    third = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
+    # the device's next capacity report shows the child's VM: its booking ends
+    ops.hub.clock.advance(1)
+    ops.desk.online(
+        other,
+        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+    )
+    fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert _device_of(ops, fifth) == other.id

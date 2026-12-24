@@ -179,7 +179,7 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
     # ADR-2431: the attempts a credential write left for the worker wait for the job's `catch_up` as well
     signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
-    assert scheduler_signals._pending == []
+    assert not scheduler_signals._pending
 
     class Closed:
         closed = True
