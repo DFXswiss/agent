@@ -10,13 +10,20 @@ E-93). A pass reads at most `PER_PASS` due rows of `hub.pull_record_pull` of the
 hub reads with (`github_access.Scope.org_id`), the oldest read first (`DUE`), and never more than `HOUR_MAX` rows in any
 hour (`Budget`, the bound of H-97 in docs/platform/github-request-inventory/hub.md).
 
-The read budget (#2549): a row is due when it is open or not read yet and the time its last read named
-(`read_due_at`) has come (partial index `pull_record_pull_due`), or when it changed after its last read - a new head, a
-review record, a Ready or a start of the light checks marked on it, or the writer's outcome (`updated_at > read_at` or
-`head_at > read_at`, partial index `pull_record_pull_changed`) - and that read is older than `READ_SECONDS`. Each read
-names the next one: `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, or its
-head, its records or the facts the hub read changed within `RECENT_SECONDS` -, else `QUIET_SECONDS` (`WRITE`). So an
-open pull request nobody works on is read twice an hour, not sixty times.
+The read budget (#2549): a row is due when it is not merged and the time its last read named (`read_due_at`) has come
+(partial index `pull_record_pull_due`), or when it changed after its last read - a new head, a review record, a Ready or
+a start of the light checks marked on it, or the writer's outcome (`updated_at > read_at` or `head_at > read_at`,
+partial index `pull_record_pull_changed`) - and that read is older than `READ_SECONDS`. Each read names the next one
+(`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, or its head, its
+records or the facts the hub read changed within `RECENT_SECONDS` -, `PENDING_SECONDS` while the checks of its head are
+pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
+refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
+`READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
+
+A closed row and one `OUT_OF_SCOPE` are read again every `QUIET_SECONDS` (the review findings of #2549), so a pull
+request that reopens or a repository the installation reaches since is seen within half an hour, and never sooner: such
+a row is never busy. Once it has not changed for `RECHECK_SECONDS` its next read is never (`infinity`), so the closed
+rows of the past do not eat the hour's budget; a change - a new head, a mark, a refused Ready - makes it due again.
 
 Each row is read with one GraphQL query (`QUERY`) through the reader's client bound to what the installation reaches
 (`github_access.client_for` with `outside`, `Scope.reaches`): only a repository the installation reaches and the
@@ -29,8 +36,8 @@ repository itself (null for a fork's) and the paths of the trusted file's `lifec
 `LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A refusal of
 GitHub other than a rate limit and an answer without the pull request write the row's read time with no facts, so such
 a row never holds the others up. A repository outside the installation and one the organization lists are not read:
-the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` no longer takes until the row changes (a new head), so
-such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's own reads do
+the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
+changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's own reads do
 (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
 
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
@@ -70,6 +77,11 @@ QUIET_SECONDS = 1800.0
 """How often the hub reads an open pull request outside the core repositories that is not busy."""
 RECENT_SECONDS = 1800.0
 """How long a change of the head, the records or the facts keeps a row busy."""
+PENDING_SECONDS = 300.0
+"""How often the hub reads a row that is not busy while the checks of its head are pending, so green checks are seen
+within five minutes, not half an hour."""
+RECHECK_SECONDS = 7 * 86400.0
+"""How long the hub reads a closed row or one `OUT_OF_SCOPE` again every `QUIET_SECONDS` after its last change."""
 PER_PASS = 5
 """The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
 HOUR_MAX = 360
@@ -80,7 +92,7 @@ EVENTS_MAX = 30
 """The most draft events the read takes; a timeline with more does not read (`facts_unavailable` for Ready)."""
 OUT_OF_SCOPE = "out_of_scope"
 """The state of a row the hub does not read here (module docstring): its repository is outside the installation or
-listed by the organization. `DUE` takes it again only at a new head."""
+listed by the organization. `DUE` takes it again every `QUIET_SECONDS` within `RECHECK_SECONDS`, or at a new head."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 """The refusals that end the reader's pass (`agent_hub.pulls.reader.HOLDING`)."""
 QUERY = (
@@ -106,29 +118,44 @@ _DUE_COLUMNS: LiteralString = (
 )
 DUE: LiteralString = (
     "SELECT id, repo, number, ready_operation, ready_outcome FROM ("
-    "(" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND (state IS NULL OR state = 'open')"
+    "(" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND state IS DISTINCT FROM 'merged'"
     " AND (read_due_at IS NULL OR read_due_at <= %(now)s) ORDER BY read_due_at NULLS FIRST, id LIMIT %(limit)s)"
     " UNION (" + _DUE_COLUMNS + " WHERE org_id = %(org)s AND (updated_at > read_at OR head_at > read_at)"
     " AND read_at < %(busy)s"
     " ORDER BY read_at, id LIMIT %(limit)s)) d ORDER BY read_at NULLS FIRST, id LIMIT %(limit)s"
 )
 """The rows due for a read of one organization (module docstring, "The read budget"), the oldest read first: one range
-of `pull_record_pull_due` (open or unread, its time come) and one of `pull_record_pull_changed` (changed since its last
-read, which is older than `READ_SECONDS`); a row of the state `OUT_OF_SCOPE` only once it changed."""
+of `pull_record_pull_due` (not merged, its time come, migration `20261224133446_pull_record_pull_recheck`) and one of
+`pull_record_pull_changed` (changed since its last read, which is older than `READ_SECONDS`)."""
+_SETTLED: LiteralString = (
+    "state IS NOT DISTINCT FROM COALESCE(%(state)s, state) AND facts IS NOT DISTINCT FROM %(facts)s"
+    " AND updated_at < %(settled)s AND head_at < %(settled)s"
+)
+"""A closed row or one `OUT_OF_SCOPE` this read finds unchanged, and unchanged for `RECHECK_SECONDS` before it."""
+_BUSY: LiteralString = (
+    "state IS DISTINCT FROM COALESCE(%(state)s, state)"
+    " OR facts IS DISTINCT FROM %(facts)s OR updated_at > %(recent)s OR head_at > %(recent)s"
+    " OR (ready_head IS NOT NULL AND (ready_outcome IS NULL"
+    " OR ready_outcome IN ('claimed', 'unconfirmed', 'compare', 'reverting')))"
+    " OR (light_head IS NOT NULL AND (light_outcome IS NULL OR light_outcome = 'claimed'))"
+)
+"""A row a Ready or a start of the light checks waits for, or whose head, records or facts changed within
+`RECENT_SECONDS` (module docstring, "The read budget")."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
-    " read_due_at = %(now)s + CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state)"
-    " OR facts IS DISTINCT FROM %(facts)s OR updated_at > %(recent)s OR head_at > %(recent)s"
-    " OR (ready_head IS NOT NULL AND (ready_outcome IS NULL OR ready_outcome IN ('claimed', 'unconfirmed', 'compare')))"
-    " OR (light_head IS NOT NULL AND (light_outcome IS NULL OR light_outcome = 'claimed'))"
-    " THEN %(fast)s::interval ELSE %(slow)s::interval END,"
+    " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
+    " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
+    " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
+    " ELSE %(now)s + %(slow)s::interval END,"
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
     " THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
-the time of the next read (module docstring, "The read budget", the old values of the row); `updated_at` moves only
+the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
+`OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
 with a change. A Ready `UNCONFIRMED` before the read started (`asked`, its operation as `DUE` named it) becomes
 `COMPARE` when the read named facts."""
 
@@ -320,7 +347,9 @@ def write_params(row: Any, state: str | None, facts: dict[str, Any] | None, now:
         "now": now,
         "recent": now - timedelta(seconds=RECENT_SECONDS),
         "fast": timedelta(seconds=READ_SECONDS),
+        "pending": timedelta(seconds=PENDING_SECONDS),
         "slow": timedelta(seconds=QUIET_SECONDS),
+        "settled": now - timedelta(seconds=RECHECK_SECONDS),
         "asked": row[3] if row[4] == UNCONFIRMED else None,
     }
 

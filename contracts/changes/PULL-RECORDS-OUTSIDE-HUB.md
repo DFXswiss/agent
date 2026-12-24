@@ -20,8 +20,14 @@ No body, code or field of an existing answer changes while the switch is off.
 
 - Migration `20261224101011_pull_record_pull_hub` adds to `hub.pull_record_pull` the hub's read (`state`, `facts`, `read_at`) and the accepted Ready with its outcome (`ready_head`, `ready_operation`, `ready_actor`, `ready_at`, `ready_outcome`), all NULL without a default, with two partial indexes and the history trigger recreated so a change of `read_at` alone keeps no version.
 - The reader pass `pulls.read` reads at most five due rows per pass (`agent_hub.records.outside_read`), and the job `records.outside_write` marks an accepted Ready ready with the Ready-only writer the hub's start registers (`agent_hub.prflow.ready_writer`).
-- Migration `20261224111500_pull_record_pull_light` (#2549) adds `light_head`, `light_at` and `light_outcome`, all NULL without a default, with one partial index.
+- Migration `20261224111500_pull_record_pull_light` (#2549) adds `light_head`, `light_at` and `light_outcome`, all NULL without a default, with the partial index `pull_record_pull_light_due`.
   A clean Review 1 record of the row's head marks the start of its light checks, and the job `records.outside_light` dispatches the light workflows of the trusted `.github/pr-guard.json` through `actions.dispatch`; no answer of the API changes for it.
+  The same migration adds `read_due_at`, NULL without a default, the time the hub's last read named for the next one (the read budget, `agent_hub.records.outside_read`).
+  It makes `pull_record_pull_due` anew on `read_due_at`, and adds `pull_record_pull_changed` (the rows changed after their last read) and `pull_record_pull_compare` (the Readies GitHub answered without their head, waiting for their comparison with a later read).
+  It makes the history trigger anew, so a change of `read_due_at` alone keeps no version.
+- Migration `20261224133446_pull_record_pull_recheck` (the review findings of #2549) makes `pull_record_pull_due` anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour for a week.
+  It adds `pull_record_pull_ready_claimed` and `pull_record_pull_light_claimed`, from which the jobs settle a claim a stopped hub left behind; no column is added and nothing is deleted.
+  A refusal of Ready that a newer read may change now makes the row due for the reader's next pass; the answer of the API does not change for it.
 - The provider's text of the Ready mutation now equals what `prflow.live` sends (`pullRequest { headRefOid isDraft }`), so the provider admits the hub's own Ready of the core repositories as well.
 
 ## Roll-out

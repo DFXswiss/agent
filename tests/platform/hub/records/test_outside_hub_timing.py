@@ -10,9 +10,11 @@ a Ready that waits for the writer and as many with one that waits for its compar
 two review records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
 
 Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
-outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), and the statements
-of the jobs - the reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
-`outside_write.COMPARED`, `outside_ready.HELD` and `outside_write.OUTCOME`. Every request and every statement must hold
+outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), the same Ready
+refused on pending checks (`outside_ready.DUE_NOW`, the review findings of #2549), and the statements of the jobs - the
+reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
+`outside_write.COMPARED`, `outside_ready.HELD`, `outside_write.OUTCOME` and `outside_write.SETTLE` (of the claims every
+`PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`. Every request and every statement must hold
 the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
 coverage tracing."""
@@ -79,10 +81,10 @@ SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n
   CASE WHEN n %% {OUT_EVERY} = 0 THEN NULL ELSE %(facts)s END,
   %(now)s - CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '10 minutes' ELSE interval '10 seconds' END,
   %(now)s + CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '-1 minute' ELSE interval '20 minutes' END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN lpad(to_hex(n), 40, '0') END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN gen_random_uuid() END,
-  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN %(now)s - make_interval(secs => n %% 600) END,
-  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' END
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN lpad(to_hex(n), 40, '0') END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN gen_random_uuid() END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25, 40, 45) THEN %(now)s - make_interval(secs => n %% 600) END,
+  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' WHEN n %% {PENDING_EVERY} IN (40, 45) THEN 'claimed' END
 FROM generate_series(1, %(pulls)s) n;
 INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
@@ -98,6 +100,11 @@ LIGHT_SEED = (
     f" AND number %% {PENDING_EVERY} = 1"
 )
 """Some of the other pull requests with a start of their light checks that waits."""
+LIGHT_CLAIMED = (
+    "UPDATE hub.pull_record_pull SET light_head = head_sha, light_outcome = 'claimed',"
+    f" light_at = %(now)s - interval '1 day' WHERE org_id = %(org)s AND number %% {PENDING_EVERY} IN (2, 3)"
+)
+"""Twice as many with a start a stopped hub left claimed (`outside_light.SETTLE`), enough for every round's 20."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
@@ -175,7 +182,25 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
         assert answer.json() == {"state": "accepted", "ready_target": {"accepted": True}}
         took.setdefault("ready", []).append(ms)
         _jobs(ops, took)
-    _report(figures, took)
+    _refused(ops, owner, session, took)
+    _report(figures, took, (outside.LISTED, outside_ready.READY, outside_ready.MARK, outside_ready.DUE_NOW))
+
+
+def _refused(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
+    """`ROUNDS` Readies of the measured pull request whose fresh read names pending checks: refused
+    `checks_not_green`, each making the row due for the reader's next pass (`outside_ready.DUE_NOW`)."""
+    pending, later = Jsonb({**FACTS, "checks": "pending"}), ops.hub.clock() + timedelta(minutes=20)
+    owner.execute(
+        "UPDATE hub.pull_record_pull SET facts = %s, read_at = %s, read_due_at = %s WHERE repo = %s",
+        (pending, ops.hub.clock(), later, REPO),
+    )
+    refused = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "checks_not_green"}}
+    for _round in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        request = ops.request(session, "github.update_pull_request", ready_target=_target())
+        answer, ms = _timed(partial(ops.register, request))
+        assert answer.json() == refused
+        took.setdefault("refused", []).append(ms)
 
 
 def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
@@ -205,6 +230,10 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("outcome", []).append(ms)
         _cursor, ms = _timed(partial(outside.listed, connection, ops.desk.org, REPO))
         took.setdefault("listed", []).append(ms)
+        stuck = {"now": now, "before": now - outside_write.STUCK, "limit": outside_write.LIMIT}
+        settled, ms = _timed(partial(connection.execute, outside_write.SETTLE, stuck))
+        assert len(settled.fetchall()) == outside_write.LIMIT
+        took.setdefault("settle", []).append(ms)
 
 
 @pytest.mark.timing
@@ -220,6 +249,7 @@ def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     owner.execute(LIGHT_SEED, {"org": ops.desk.org, "now": now})
+    owner.execute(LIGHT_CLAIMED, {"org": ops.desk.org, "now": now})
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(migrated_db, *SEEDED)
     figures = timing.Timings()
@@ -252,6 +282,10 @@ def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("light held", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_light.OUTCOME, ("done", now, row[0], row[8])))
         took.setdefault("light outcome", []).append(ms)
+        stuck = {"now": now, "before": now - outside_write.STUCK, "limit": outside_light.LIMIT}
+        settled, ms = _timed(partial(connection.execute, outside_light.SETTLE, stuck))
+        assert len(settled.fetchall()) == outside_light.LIMIT
+        took.setdefault("light settle", []).append(ms)
 
 
 def _report(

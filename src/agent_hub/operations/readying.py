@@ -718,6 +718,8 @@ def outside_decision(
     if row is None or now is None:
         return Decision(code=CODE, reason="not_coordinated")
     found = outside_ready.reason(row, head_sha=head_sha, task=task_id, own=facts.own(), now=now)
+    # a refusal a newer read may change makes the row due for the reader's next pass (`outside_ready.DUE_NOW`)
+    outside_ready.due_now(connection, row, found, now)
     if found is None and not writes_for(org):
         found = "hub_writer_unavailable"
     if found is not None:
