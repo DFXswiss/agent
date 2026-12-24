@@ -227,41 +227,59 @@ def test_the_plan_fails_for_a_test_file_without_measured_seconds(
     assert "timing_count=1\n" in capsys.readouterr().out
 
 
-def test_a_storage_comparison_runs_the_named_timing_files_on_both_storages_and_nothing_else(
+def test_a_storage_comparison_runs_the_named_files_on_both_storages_and_nothing_else(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    hub = tmp_path / "tests/platform/hub"
-    hub.mkdir(parents=True)
-    for name in ("test_a.py", "test_b.py"):
-        (hub / name).write_text("@pytest.mark.timing\ndef test_x(): ...\n")
-    (hub / "test_plain.py").write_text("def test_y(): ...\n")
-    files = "tests/platform/hub/test_b.py tests/platform/hub/test_a.py"
-    env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": f" {files} "}
-    assert PLAN.main(["platform"], env, tmp_path) == 0
-    out, err = capsys.readouterr()
-    found = dict(line.split("=", 1) for line in out.splitlines())
-    assert err == ""
-    assert set(found) == set(PLAN.outputs(FULL, True, tmp_path))  # every output the workflow reads
-    assert json.loads(found["timing_parts"]) == [
-        {"part": "disk", "targets": files, "pgdata": "/mnt/pgdata"},
-        {"part": "tmpfs", "targets": files, "pgdata": "/dev/shm/pgdata"},
-    ]
-    assert found["timing_count"] == "2"
-    assert (found["shards"], found["shard_list"], found["realhub_count"], found["guest_linux"]) == (
-        "0",
-        "[]",
-        "0",
-        "false",
+    tests = tmp_path / "tests/platform"
+    (tests / "hub").mkdir(parents=True)
+    (tests / "tool/realhub").mkdir(parents=True)
+    for name in ("hub/test_a.py", "hub/test_b.py"):
+        (tests / name).write_text("@pytest.mark.timing\ndef test_x(): ...\n")
+    for name in ("hub/test_plain.py", "hub/test_other.py", "tool/realhub/test_served.py"):
+        (tests / name).write_text("def test_y(): ...\n")
+    a, b, plain, other, served = (
+        f"tests/platform/{name}"
+        for name in (
+            "hub/test_a.py",
+            "hub/test_b.py",
+            "hub/test_plain.py",
+            "hub/test_other.py",
+            "tool/realhub/test_served.py",
+        )
     )
-    # a file without a timing test, an unknown one and an option of pytest are refused, before anything is planned
-    for wrong in ("tests/platform/hub/test_plain.py", "tests/platform/hub/test_no.py", "--maxfail=1"):
-        assert PLAN.main(["platform"], {**env, "STORAGE_COMPARISON": f"{files} {wrong}"}, tmp_path) == 1
+
+    def planned(files: str) -> dict[str, str]:
+        env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": files}
+        assert PLAN.main(["platform"], env, tmp_path) == 0
         out, err = capsys.readouterr()
-        assert (out, err) == ("", f"{wrong!r}: no test file with a test marked timing\n")
+        assert err == ""
+        return dict(line.split("=", 1) for line in out.splitlines())
+
+    def pair(group: str, targets: str) -> list[dict[str, str]]:
+        return [
+            {"part": f"{group}-disk", "targets": targets, "pgdata": "/mnt/pgdata"},
+            {"part": f"{group}-tmpfs", "targets": targets, "pgdata": "/dev/shm/pgdata"},
+        ]
+
+    found = planned(f" {b} {plain}  {served} {a} {other} {b} ")
+    assert set(found) == set(PLAN.outputs(FULL, True, tmp_path))  # every output the workflow reads
+    # a timing file has parts of its own; the files of a shard run together, as do those of the job `realhub`
+    assert json.loads(found["timing_parts"]) == [*pair("1", b), *pair("2", a)]
+    assert json.loads(found["realhub_parts"]) == [*pair("realhub", served), *pair("shard", f"{plain} {other}")]
+    assert (found["timing_count"], found["realhub_count"]) == ("4", "4")
+    assert (found["shards"], found["shard_list"], found["guest_linux"]) == ("0", "[]", "false")
+    alone = planned(a)
+    assert (alone["timing_count"], alone["realhub_count"], alone["realhub_parts"]) == ("2", "0", "[]")
+    # an unknown file, a directory and an option of pytest are refused, before anything is planned
+    for wrong in ("tests/platform/hub/test_no.py", "tests/platform/hub", "--maxfail=1"):
+        env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": f"{a} {wrong}"}
+        assert PLAN.main(["platform"], env, tmp_path) == 1
+        out, err = capsys.readouterr()
+        assert (out, err) == ("", f"{wrong!r}: no test file of tests/platform\n")
 
 
 def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> None:
-    """The workflow's side: every other run keeps the timing tests' database on `/mnt`, no caller can set the input, and
+    """The workflow's side: every other run keeps the test database on `/mnt`, no caller can set the input, and
     a comparison never passes as the suite, because `combine` fails without the shards."""
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8"))
     on, jobs = workflow[True], workflow["jobs"]  # YAML 1.1 reads the key `on` as True
@@ -273,12 +291,10 @@ def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> No
     disk = PLAN.COMPARED["disk"]
     data = "/var/lib/postgresql/data"
     volumes = {name: jobs[name]["services"]["postgres"]["volumes"] for name in ("runner", "realhub", "timing")}
-    assert volumes == {
-        "runner": [f"{disk}:{data}"],
-        "realhub": [f"{disk}:{data}"],
-        "timing": [f"${{{{ matrix.pgdata || '{disk}' }}}}:{data}"],
-    }
-    assert "pgdata" not in PLAN.outputs(FULL, True, REPO_ROOT)["timing_parts"]
+    named = [f"${{{{ matrix.pgdata || '{disk}' }}}}:{data}"]
+    assert volumes == {"runner": [f"{disk}:{data}"], "realhub": named, "timing": named}
+    whole = PLAN.outputs(FULL, True, REPO_ROOT)
+    assert "pgdata" not in whole["timing_parts"] + whole["realhub_parts"]
     assert jobs["runner"]["if"] == "${{ needs.plan.outputs.shards != '0' }}"
     assert "needs.runner.result != 'success'" in jobs["combine"]["steps"][0]["if"]
     assert jobs["combine"]["steps"][0]["run"].rstrip().endswith("exit 1")

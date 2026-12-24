@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import gc
 import json
 import logging
 import logging.config
@@ -487,6 +488,47 @@ def test_every_slow_statement_names_the_pressure_of_the_machine(
         "cpu_some_avg10=n/a io_some_avg10=n/a io_full_avg10=n/a load1="
     )
     assert statement_budget.Origin(None, (), "x").text() == "[hub none; test none; machine x]"
+
+
+def test_every_slow_statement_names_the_collections_that_stopped_its_process(
+    slow_statements: statement_budget.SlowStatements, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line of a slow statement carries the time of the garbage collections inside it, and its end; it decides
+    nothing (the statement fails as before)."""
+    assert statement_budget.collecting in gc.callbacks
+    monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 0.0)
+    before = len(statement_budget.COLLECTIONS)
+    gc.collect()  # a real one, timed by the callback, inside the 176 ms the next statement is said to have taken
+    assert len(statement_budget.COLLECTIONS) > before or before == statement_budget.COLLECTIONS.maxlen
+    _slow("SELECT collected")
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    named = re.fullmatch(r"gc=(\d+\.\d)ms/(\d+) ended=\d\d:\d\d:\d\d\.\d{3}", found.process or "")
+    assert named, found
+    assert int(named[2]) >= 1
+    with pytest.raises(pytest.fail.Exception, match=r"load1=\S+; process gc=\d+\.\dms/\d+ ended="):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT collected"))
+
+
+def test_only_the_part_of_a_collection_inside_the_statement_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 60.0)  # no collection of this process joins the list
+    monkeypatch.setattr(
+        statement_budget,
+        "COLLECTIONS",
+        # over before it, reaching 20 ms into it, 50 ms inside it, and after it
+        [(9.0, 9.5), (9.8, 9.92), (9.93, 9.98), (10.0, 10.5)],
+    )
+    record = _record("hub.statement owner=%s ms=%.1f statement=%s sql=%s")
+    record.args, record.created = ('"x"', 100.0, "0", '"COMMIT"'), 0.0625
+    assert statement_budget.collected(record, 10.0) == "gc=70.0ms/2 ended=00:00:00.062"
+    record.args = None  # no duration to read
+    assert statement_budget.collected(record, 10.0) == "gc=n/a ended=00:00:00.062"
+    # an end without its start (the callback was installed during a collection) and one under the bound are not kept
+    statement_budget.collecting("stop", {})
+    statement_budget.collecting("start", {})
+    statement_budget.collecting("stop", {})
+    assert len(statement_budget.COLLECTIONS) == 4
 
 
 def test_the_pressure_of_the_machine_is_n_a_for_what_cannot_be_read(

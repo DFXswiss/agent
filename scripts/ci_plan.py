@@ -19,9 +19,11 @@ alone holds more than `SHARD_SECONDS` (`PYTEST_SHARD_SPLIT`), and a run that nee
 entry in `tests/platform/shard_seconds/` or a file with a test marked `timing` none in `tests/platform/timing_seconds/`
 (`affected_tests.unmeasured`). The web client runs by the path filter of `platform-web.yml`.
 
-`STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files with a test marked `timing`,
-separated by spaces: then `platform` plans only two parts of the job `timing`, both with exactly these files, one per
-storage of the test database (`COMPARED`), and no shard, realhub part or guest test. It fails for any other name.
+`STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files, separated by spaces: then
+`platform` plans only these, each in two parts, one per storage of the test database (`COMPARED`), and no shard or guest
+test. A file with a test marked `timing` has two parts of the job `timing` of its own; the files of
+`tests/platform/tool/realhub` together have two parts of the job `realhub`, and so have all others together (that job
+runs the command of a shard with as many workers). It fails for a name that is no test file.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
@@ -102,20 +104,35 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
     }
 
 
-def comparison(files: Sequence[str]) -> dict[str, str]:
-    """The outputs of a storage comparison of the timing test files `files` (module docstring)."""
-    targets = " ".join(files)
-    parts = [{"part": name, "targets": targets, "pgdata": pgdata} for name, pgdata in COMPARED.items()]
+def comparison(files: Sequence[str], root: Path = REPO_ROOT) -> dict[str, str]:
+    """The outputs of a storage comparison of the test files `files` (module docstring)."""
+    tests = affected_tests.TESTS
+    marked = {f"{tests}/{name}" for name in affected_tests.timing_files(root, list(files))}
+    timing = [name for name in files if name in marked]
+    others = [name for name in files if name not in timing]
+    realhub = [name for name in others if name.startswith(f"{tests}/{affected_tests.SHARD_PLUGIN.REALHUB}")]
+    shard = [name for name in others if name not in realhub]
+
+    def parts(groups: Mapping[str, Sequence[str]]) -> list[dict[str, str]]:
+        return [
+            {"part": f"{group}-{storage}", "targets": " ".join(names), "pgdata": pgdata}
+            for group, names in groups.items()
+            if names
+            for storage, pgdata in COMPARED.items()
+        ]
+
+    timing_parts = parts({str(index): [name] for index, name in enumerate(timing, 1)})
+    realhub_parts = parts({"realhub": realhub, "shard": shard})
     return {
-        "targets": targets,
+        "targets": " ".join(files),
         "shards": "0",
         "shard_list": "[]",
         "cover": "",
         "guest_linux": "false",
-        "timing_count": str(len(parts)),
-        "timing_parts": json.dumps(parts, separators=(",", ":")),
-        "realhub_count": "0",
-        "realhub_parts": "[]",
+        "timing_count": str(len(timing_parts)),
+        "timing_parts": json.dumps(timing_parts, separators=(",", ":")),
+        "realhub_count": str(len(realhub_parts)),
+        "realhub_parts": json.dumps(realhub_parts, separators=(",", ":")),
     }
 
 
@@ -149,16 +166,16 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     if args != ["platform"]:
         sys.stderr.write("usage: ci_plan.py platform|measured\n")
         return 2
-    compared = env.get("STORAGE_COMPARISON", "").split()
+    compared = list(dict.fromkeys(env.get("STORAGE_COMPARISON", "").split()))
     if compared:
         tests = affected_tests.TESTS
-        timing = {f"{tests}/{name}" for name in affected_tests.timing_files(root, [tests])}
-        unknown = [name for name in compared if name not in timing]
+        known = {f"{tests}/{name}" for name in affected_tests._test_files(root, [tests])}
+        unknown = [name for name in compared if name not in known]
         for name in unknown:
-            sys.stderr.write(f"{name!r}: no test file with a test marked timing\n")
+            sys.stderr.write(f"{name!r}: no test file of {tests}\n")
         if unknown:
             return 1
-        for name, value in comparison(compared).items():
+        for name, value in comparison(compared, root).items():
             print(f"{name}={value}")
         return 0
     paths = changed_paths(env, root)

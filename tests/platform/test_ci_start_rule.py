@@ -673,7 +673,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     },
     # by hand only (default CI budget, ADR-1065 section 11)
     RELEASE_SUITES_FILE: {"workflow_dispatch": {}},
-    # by hand also with the timing test files of a storage comparison
+    # by hand also with the test files of a storage comparison
     "platform-runner.yml": HEAVY_TRIGGER_SET | {"workflow_dispatch": {"inputs": ["storage_comparison"]}},
     "platform-static.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
