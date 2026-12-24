@@ -31,10 +31,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the responsible part of each organisation the user belongs to that names the pull request, and its section ' +
-      '"Merge through the hub" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
+      '"Merge through the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,

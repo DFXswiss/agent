@@ -15,6 +15,10 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_hub/jobs/runner.py": {
+   "JOB_WORKERS_MAX": "rate",
+   "OFFSET_MAX_SECONDS": "time"
+  },
   "src/agent_hub/tasks/hub_outcomes.py": {
    "MAX_PAGES": "page"
   },
@@ -2081,6 +2085,9 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/store.py": {
+   "MOVED_MAX": "page"
+  },
   "src/agent_hub/ghmirror/checks.py": {
    "RUN_ID_MAX": "integer"
   },
@@ -2763,6 +2770,18 @@
    "NAME_MAX": "size",
    "REPO_MAX": "size",
    "STARTS_MAX": "answer"
+  },
+  "src/agent_hub/subscriptions/shared.py": {
+   "ADMIN_PRIVATE_LIMIT": "rate"
+  },
+  "src/agent_hub/deliveryledger/askstore.py": {
+   "MAX_ASKS": "retry"
+  },
+  "src/agent_hub/deliveryledger/listing.py": {
+   "MAX_ATTEMPT_ID": "integer"
+  },
+  "src/agent_hub/deliveryledger/redelivery.py": {
+   "MAX_HOLD_SECONDS": "time"
   }
  },
  "slices": {
@@ -3140,10 +3159,6 @@
   },
   "contracts/api/device-operations.request.json": {
    "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
-   "/oneOf/0/properties/review_once/properties/defects/anyOf/0/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/comment_id/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
-   "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
@@ -3152,7 +3167,17 @@
    "/oneOf/0/properties/review_record/properties/models/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
-   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer"
+   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
+   "/$defs/review_once_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_once_count/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_once_flag/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_once_flag/properties/posted/anyOf/0/maxItems": "answer",
+   "/$defs/review_posted_count/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_count/properties/defects/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_count/properties/merge_blockers/anyOf/0/maximum": "integer",
+   "/$defs/review_posted_flag/properties/comment_id/maximum": "integer",
+   "/$defs/review_posted_flag/properties/defects/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
@@ -3278,6 +3303,8 @@
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/review2_fallbacks/maxProperties": "answer",
    "/oneOf/1/properties/review2_models/maxProperties": "answer",
+   "/oneOf/1/properties/review2_task_models/additionalProperties/maxProperties": "answer",
+   "/oneOf/1/properties/review2_task_models/maxProperties": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/finalize_seconds/maximum": "time",
    "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/limit_seconds/maximum": "time",
@@ -3555,6 +3582,7 @@
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",
+   "/$defs/pull_record_pull/properties/number/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",
@@ -4832,6 +4860,7 @@
   "contracts/api/platform-github-mirror.response.json": {
    "/$defs/differences/items/properties/count/maximum": "integer",
    "/$defs/differences/maxItems": "answer",
+   "/properties/budgets/maxItems": "answer",
    "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",
@@ -5297,7 +5326,8 @@
    "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
-   "/properties/records/maxItems": "page"
+   "/properties/records/maxItems": "page",
+   "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-record-findings.response.json": {
    "/properties/findings/maxItems": "answer"

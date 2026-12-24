@@ -142,8 +142,10 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    # ADR-344 (personal_rules), ADR-433 (skills)
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
+    # ADR-344 (personal_rules), ADR-433 (skills), pull-request-records.md (rule_switches, guest change RECORDS-RULES)
+    ("guest/sessions-create.request.json", "/properties/harness"): (
+        "context_markdown personal_rules skills rule_switches"
+    ),
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4);
@@ -888,7 +890,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence record",
-        "verdict_id repo number head_sha outcome profile",
+        "verdict_id repo number head_sha outcome profile review_record",
         "repo number head_sha session",
         2592000,
     ),

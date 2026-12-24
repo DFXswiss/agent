@@ -78,20 +78,27 @@ def _bounds(prefix: str) -> tuple[str, str]:
     return f"{prefix}-0000-0000-0000-000000000000", f"{prefix}-ffff-ffff-ffff-ffffffffffff"
 
 
-def device_list(connection: Connection, view: DeviceView, core_org: str | None) -> dict[str, Any]:
+def device_list(
+    connection: Connection, view: DeviceView, core_org: str | None, *, all_repositories: bool = False
+) -> dict[str, Any]:
     """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
     repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
     request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
-    or a hub without that organization. An alias without its mapping is no entry (no name to compare)."""
+    or a hub without that organization. An alias without its mapping is no entry (no name to compare).
+    `all_repositories` (switch `pull_records_all_repositories` with `pull_records`, `agent_hub.records.outside`): the
+    answer adds `all_repositories: true` for every device, so the device names `pull {repo, number, head_sha}` also for
+    the creation of and the push to a pull request outside that list; without it the field is absent, as an older hub
+    answers."""
+    extra: dict[str, Any] = {"all_repositories": True} if all_repositories else {}
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
-        return {"org_id": None, "repositories": []}
+        return {"org_id": None, "repositories": [], **extra}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
         " AND coordinated ORDER BY full_name",
         (core_org,),
     ).fetchall()
-    return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
+    return {"org_id": core_org, "repositories": [str(row[0]) for row in rows], **extra}
 
 
 def check_pull(core_org: str | None, org_id: UUID) -> None:

@@ -499,8 +499,8 @@ def test_read_status(tmp_path: Path) -> None:
 
 
 def test_read_status_refuses_a_fifo(tmp_path: Path) -> None:
-    """A FIFO without a writer would block a plain `open` for ever, and with it the job's worker thread of the event
-    loop's shared default executor: it is opened without waiting and refused as no regular file."""
+    """A FIFO without a writer would block a plain `open` for ever, and with it the job's thread of the job runner's
+    pool: it is opened without waiting and refused as no regular file."""
     os.mkfifo(tmp_path / STATUS_FILE)
     assert read_status(tmp_path) is None
 
@@ -689,7 +689,15 @@ def test_job_an_error_of_the_read_is_unknown(
     clock = MovingClock()
     context = job_context(tmp_path, clock)
     job = health_jobs.JOBS[0]
-    assert asyncio.run(JobRunner([job], context).run_once(job)) is True
+
+    async def once() -> bool:
+        runner = JobRunner([job], context)
+        try:
+            return await runner.run_once(job)
+        finally:
+            await runner.stop()  # ends the runner's threads
+
+    assert asyncio.run(once()) is True
     assert states.served(tmp_path, clock()) == Served(UNKNOWN_STATE, 60)
 
 

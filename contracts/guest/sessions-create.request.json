@@ -55,6 +55,21 @@
           },
           "minItems": 1,
           "maxItems": 64
+        },
+        "rule_switches": {
+          "type": "array",
+          "description": "the hub's switches of the review records that are on (docs/platform/pull-request-records.md; guests with the change RECORDS-RULES): the guest renders the rules file with the blocks of these switches (agent_guest.harness.switched); absent: every switch is off and the session reads the rules as before the records",
+          "items": {
+            "type": "string",
+            "enum": [
+              "finding_classes",
+              "pull_records",
+              "records_decide",
+              "task_todos"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "required": [

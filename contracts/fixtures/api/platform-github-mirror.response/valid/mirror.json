@@ -4,6 +4,14 @@
   "hooks": [],
   "gaps": [],
   "truncated": false,
+  "budgets": [
+    {
+      "identity": "app:6080269",
+      "hour": "2026-12-23T09:00:00.000Z",
+      "this_hour": 3,
+      "last_hour": 0
+    }
+  ],
   "mirror": {
     "position": 159900,
     "behind": 100,

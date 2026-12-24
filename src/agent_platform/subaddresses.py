@@ -167,7 +167,7 @@ class Opener:
         ring = self.rings[org]
         return None if ring is None else ring.get((ORG, org, epoch))
 
-    def open(self, record_id: str, sealed: dict[str, Any]) -> str | None | bool:
+    def open(self, record_id: str, sealed: dict[str, Any]) -> str | bool | None:
         """The address, False when it does not open with the key, None without the key."""
         key = self.key(str(sealed["org_id"]), int(sealed["epoch"]))
         if key is None:
@@ -229,7 +229,7 @@ def own_program(account: Any) -> tuple[str, str | None] | str | None:
     from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
     try:
-        found = orgsubs._own_program(account)  # noqa: SLF001 - the one opening of the program login
+        found = orgsubs._own_program(account)  # the one opening of the program login
     except (subscriptions.Unverifiable, PlatformError):
         return "unopened"
     if found is None:
@@ -326,13 +326,13 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], dict[str,
         emails[record_id] = email if is_address(email) else None
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
-    for item in orgsubs._program_rows(answer):  # noqa: SLF001 - the one reading of the program rows
+    for item in orgsubs._program_rows(answer):  # the one reading of the program rows
         record = item.get("record")
         header = record.get("header") if isinstance(record, dict) else None
         if not isinstance(header, dict) or header.get("owner") != org:
             continue
         try:
-            _version, body = orgsubs._opened_org_record(log, readers, keys, record)  # noqa: SLF001
+            _version, body = orgsubs._opened_org_record(log, readers, keys, record)
         except subscriptions.Unverifiable:
             continue
         emails[str(header.get("id"))] = token_address(body.get("token"))

@@ -25,7 +25,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator.store import handed_back
 from agent_hub.errors import HubError
-from agent_hub.features import OPEN_PULL_GUARD, Switches
+from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
 
 KIND = "pull"
 AUDIT = "pr.unattended"
@@ -78,10 +78,11 @@ _HANDED_LOCKED = _HANDED + " FOR UPDATE OF o"
 same order waits for the first and then finds it delivered."""
 
 
-def _work(review2_model: str | None) -> str:
+def _work(review2_model: str | None, *, records: bool = False) -> str:
     """What the session does now: continue the pull request to its finished state, or, for an order of a head whose
     Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8), run Review 2 again
-    with the model the hub decides for the base."""
+    with the model the hub decides for the base - its comment posted, or with `records` (the switch `records_decide`,
+    docs/platform/pull-request-records.md, "When the comments end") its record given with `review.verdict`."""
     if review2_model is None:
         return (
             "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
@@ -92,15 +93,22 @@ def _work(review2_model: str | None) -> str:
         "Its Review 2 of this head names another model than the one the platform now requires for Review 2 into its"
         f" base, `{review2_model}`, so the merge refuses it, also when this task finished its reviews (ADR-1882).\n"
         f"Run Review 2 again for exactly this head now: a review subagent started with the model_id `{review2_model}`"
-        " and the profile `review`, its comment posted for this head as the repository's rules say; then leave the"
+        f" and the profile `review`, {RECORD_GIVEN if records else COMMENT_POSTED}; then leave the"
         " pull request ready for the merge. When it is no longer wanted, close it on GitHub with a comment that says"
         " why.\n"
     )
 
 
-def text(kind: str, repo: str, number: int, head_sha: str, review2_model: str | None = None) -> str:
-    """The prompt of an order (module docstring): what is open, what the session does (`_work`), and how a
-    person-wait is recorded so the platform leaves the pull request alone."""
+COMMENT_POSTED = "its comment posted for this head as the repository's rules say"
+RECORD_GIVEN = "its review record given with review.verdict for this head and no review comment posted"
+"""How the new Review 2 of an order is given (`_work`): as a comment, or while the record decides as its record."""
+
+
+def text(
+    kind: str, repo: str, number: int, head_sha: str, review2_model: str | None = None, *, records: bool = False
+) -> str:
+    """The prompt of an order (module docstring): what is open, what the session does (`_work`; with `records` the
+    review is a record), and how a person-wait is recorded so the platform leaves the pull request alone."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
@@ -110,7 +118,7 @@ def text(kind: str, repo: str, number: int, head_sha: str, review2_model: str | 
     )
     return (
         f"{opened}{restarted}\n"
-        f"{_work(review2_model)}"
+        f"{_work(review2_model, records=records)}"
         f"If it truly waits for a person, add the label `{LABEL}` to it: `github.update_pull_request` with `labels` set"
         " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); say in a"
         " comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
@@ -126,13 +134,16 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
     if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
         return []
     rows = connection.execute(_OPEN, (device, limit)).fetchall()
+    records = switches.enabled(RECORDS_DECIDE)
     return [
         {
             "id": str(order),
             "kind": KIND,
             "session_id": str(session),
             "prompt_id": str(prompt_id(order, session)),
-            "text": text(kind, str(repo), int(number), str(head), None if model is None else str(model)),
+            "text": text(
+                kind, str(repo), int(number), str(head), None if model is None else str(model), records=records
+            ),
             "line": LINE,
             "covers": [str(order)],
         }
