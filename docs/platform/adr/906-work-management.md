@@ -293,8 +293,9 @@ the contract changes `contracts/changes/WM-02.md`).
   forward for every status its tasks still hold, through their final status under the old configuration; the
   request's own move of an archive takes only the tasks of topics that use the workflow.
   Every move - the
-  request's, the job's (which takes the organization's lock of the configuration, the first lock of every
-  configuration write, and after it only task rows, no workflow or topic row) - moves a task to its final status, and
+  request's, the job's (which took the organization's lock of the configuration, the first lock of every
+  configuration write, and after it only task rows, no workflow or topic row; since the amendment below it holds its
+  topic's configuration rows instead) - moves a task to its final status, and
   a status change and the answer of the moves a task may take start from it.
   Such a move tells no watcher, on
   purpose: it is no change a person made to the task; the notification of WM-16a is called only by the write of a
@@ -307,6 +308,179 @@ the contract changes `contracts/changes/WM-02.md`).
   A seeded
   property test compares random sequences of these changes and of single steps of the job with a model that moves
   at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **Amendment of 2026-12-23: the request moves no task** (pull request #2190, under the owner's standing rule: every
+  request stays within 100 ms, longer work leaves the request path and its state is answered through the Agent API).
+  The request's share of 2,000 tasks took a change of a topic's workflow about 1.3 s and an archive of a status about
+  1.5 s at 100,000 tasks of the topic (the violation V-PR2182).
+  The repair brings both requests to the figures of hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md);
+  at 100,000 tasks on the work VM of one core the cells named in point 6 still went over 100 ms through commits that
+  waited for the disk.
+  By REVIEW.md that stays open until a volume-gate run on the CI's hardware, which a person starts, measures them
+  within the bound; the pull request is not merged as the repair before that.
+  The steps of 5 tasks (kept against steps of 1 by the measurement of point 6), the count capped at 100 and the
+  violations recorded until that run are the coordinator's decisions under the standing rule, not decisions of the
+  owner.
+  1. **The request records, the job moves.**
+     Both requests store where the tasks go as before (`move_to`, the topic's `mapping`) and record, in their own
+     transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223205700_topic_move`): the
+     statuses whose tasks of the topic are still to move.
+     An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
+     topic's workflow for every live status of its old workflow its tasks hold and every status of the topic's move
+     (`moves.held_of`: one probe of the index `task_topic_status` by organization, topic and status per status,
+     migration `20261223205701_task_topic_status`, built concurrently), never a skip scan over the topic's tasks, which
+     steps over the dead entries a move leaves and which a request cannot bound; a change back to a workflow a status of
+     the topic's move belongs to is refused `409 moving` while a task of the topic still holds it.
+     The stored mapping also keeps the successor of every status the old mapping names and every archived status of the
+     old workflow: a status no move names yet (point 2) so ends where a move in one go had taken it once the
+     reconciliation recorded its move.
+     Going back to the workflow such an unnamed status belongs to is taken, and its
+     tasks keep the status, live again: the limit of the rollout, as for every write of the previous code the
+     reconciliation has not looked at.
+     Taking an archive back probes only the topics whose move names the status.
+     The index entries of the tasks a move took away stay until the table is vacuumed; the job's read ahead of each step
+     reads those of the tasks the step before moved (`moves.warm`, from the move's `swept` to its cursor), so the index
+     marks them dead and no probe reads their rows again: a probe that had to read 100,000 of them first took 402.0 to
+     420.3 ms with a cold cache, 60.0 ms when every step's tasks were read so (inventory M-PR2190).
+     A move the previous hub code made during the rollout is not read so: the first probe of its topic can take that long
+     once with a cold cache, until the table is vacuumed.
+     A status that is live for a topic again (it goes back to the workflow, an archive is taken back) leaves the move's
+     list with a cursor on it and its skipped tasks (`moves.forget_live`), so no probe skips a task a person gives it
+     and the read counts none of them as pending.
+     The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, its topic's row of
+     `hub.topic_workflow` and the row of the workflow it uses `FOR SHARE NOWAIT` - the rows every change of where the
+     topic's tasks go holds `FOR UPDATE`, never the organization's lock of the configuration, so no configuration
+     request of another topic or workflow waits for these rows, and a row a change holds gives the move back at once;
+     a change of the moving topic or of its workflow takes them under the organization's lock and waits for the step's
+     commit, and every later configuration change of the organization waits behind it (measured in inventory
+     M-PR2190: such a change beside the running job 11.3 to 13.5 ms in the median and at most 18.8 ms, against 6.0 ms
+     with the job not running; a step holds the rows 2.0 to 2.2 ms in the median, and as long as its commit waits for
+     the disk) -, the
+     move's row, then at most 5 tasks of its first status above the move's cursor (the highest task ID
+     it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to
+     their final status with one append of their audit rows, commits, then reads their frames outside every lock, and
+     pauses; a status without a task leaves the list, an empty list ends the move `done`.
+     Before its transaction a step reads, without a lock, the pages its update and append will touch (the next tasks'
+     rows, the places of their audit rows in the audit's indexes by task, and the leaves of the index of the hash where
+     the rows it will append go if no other row comes first, built from the same reads and the same time,
+     `moves.warm` and `audit.chain.touch`), so the time it holds its topic's configuration rows, the task rows and the
+     audit lock is not spent reading the disk.
+     The audit append stays in the step's transaction, as its last statement: only so every moved task has exactly one
+     audit row after a crash and its row comes in the chain before the row of a later change of the task (a person's
+     change waits for the task's row lock until the step commits); an append in a later transaction would need a record
+     of the rows still to append and would let such a change commit its row first, and a change of the topic's
+     configuration that committed before the step's tasks are visible to it would miss them in its probes (a row lock
+     lasts to the commit, so the configuration rows cannot go before the append).
+     From its append to its commit a step holds the global audit lock, as every audited write of the hub holds it from
+     its append to its commit (`agent_hub.audit.chain`): meanwhile every audited write of any organization, the refusal
+     of a change included, waits for it, also while the commit waits for the disk's flush of the write-ahead log.
+     That exposure is the audit chain's, shared by every audited write; this job cannot remove it alone.
+     Removing it needs a decision at the level of the chain (where the audit lock is released: not at the commit of the
+     writing transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
+     The global scan of the job before (every task of every topic in one pass) is gone: the job reads the recorded
+     moves and, a few topics per pass, the distinct statuses each topic's tasks hold (below).
+     The job's reconciliation keeps what develop's scan gave for free (invariant 6): it goes round every topic of every
+     organization for good, 20 per pass (`moves.reconcile`, `SCAN_TOPICS`), reads the statuses each topic's tasks hold
+     outside every lock, one probe per status of the organization that is no live one of the topic's workflow, each its
+     own statement (`moves.held`: a skip scan would read the dead index entries of every status the tasks left in one
+     statement, which ADR-1191 does not allow beyond 100 ms), and records, in a transaction of its own that holds the
+     topic's configuration rows `FOR SHARE` as a step does and waits at most 50 ms for a lock, the move of every one of
+     them the tasks still hold that is no live status of its workflow and that no running or failed move names - so it
+     decides by the configuration as committed, and no write of it commits beside the record; its place is kept in
+     `hub.topic_move_scan` and moves on only past a topic it looked at, so a failed pass or a restart loses no topic,
+     and after the last topic it starts again.
+     So the job finds a change the previous hub code makes during a rolling deploy (it writes no move), a task written
+     under the previous trigger that committed after the backfill of `20261223205700_topic_move`, and tasks the
+     previous code moved back into a status below a move's cursor, which the move passed and which the next round
+     records again.
+     The round notes when it began (by the database's clock, no later than the oldest open transaction of the hub) and,
+     once it went over every topic, keeps that time as the last settled round (`hub.topic_move_scan.settled_at`): a move
+     whose statuses were last added before it is `reconciled` in the move's read (the tool's outcome is `reconciling`
+     until then), and an archive of the previous code - which the trigger `workflow_status_archive_noted` notes, because
+     it records no move - is taken back only after such a round (`409 moving` before; the round records the move of its
+     tasks, which the take-back then waits for like any other).
+     A topic whose pass fails three times in a row (`moves.FAILURES_MAX`, a defect of its data) is passed over by the
+     next pass, which logs its IDs and goes on, so one topic never stops the round for every other; a round that passed
+     over a topic does not settle, and the next round looks at the topic again.
+     No trigger records the previous code's changes: the round finds them, and a change of the topic keeps their
+     successors in its stored mapping, so a trigger would only shorten the time until the job finds them (the tests of
+     `test_topic_move_reconcile` show each such change finished by the round with the end state the triggers gave).
+  2. **What readers see.**
+     A task holds a status its topic's workflow does not have as a live one while a move of its topic that names that
+     status runs or failed - the request writes the move in the transaction of the change, and the trigger
+     `task_workflow_status` keeps every other write valid; the property test checks it after every operation - or,
+     after a write of the previous hub code or of a task under the previous trigger, until the job's round records its
+     move (point 1); meanwhile it reads and moves from its final status like every waiting task.
+     A write that gives a task a status it keeps - an insert, another topic, another status: the follow job of a
+     parent's sub-tasks, a change of fields, an import, the previous code - holds the row of that status's workflow
+     `FOR SHARE` in that trigger until its commit, as a status change does; every change of where the topic's tasks go
+     takes it `FOR UPDATE`, so the change waits for the task's commit and records its status, or the task's write
+     waits and finds its status no live one any more.
+     Without it a task that came in uncommitted kept a status no move named until the job's round came to its topic.
+     The task's category never changes, its moves and its board column start from its final status as before, and the
+     topic's read says that the move runs (`move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`); the move's own
+     read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, its times, its failed
+     steps in a row, its reason and the tasks moved and still to move (counted up to 100, `pending_more` beyond,
+     because every task counted is one index entry and one row).
+     Both answer the move only to an admin of the organization, and null to every other member, as for a topic that
+     never had a move (invariant 2: a move exists only when a change left a task to move, so its existence, its state
+     and its times tell of the topic's tasks as much as a count).
+     An admin alone changes a workflow or retries a move (`org:admin`) and reads every workgroup (ADR-058), so the
+     check is one statement and tells of no task the admin cannot read.
+     It is a plain read without a lock, which never waits for the job; `move_state` of the topic's read carries no
+     figure.
+     A step of the job commits as every commit of the hub, waiting for the disk flush: whether a commit may skip it is
+     the owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it.
+     The job is fair: a pass goes in rounds of one step of every due move, and a step that moved tasks puts its move
+     behind the others, so a small move of another organization is not held behind a large one.
+     After it took its topic's configuration rows a step waits for no task's row: a task another transaction holds is
+     passed over (`SKIP LOCKED`) and remembered below the cursor (`skipped`, at most 100; with the list full the tasks
+     are taken `NOWAIT`), the other tasks move, and the passed-over ones are taken by their keys once no task is left
+     above the cursor, at most 5 per step as every step's tasks, the others and those still held kept for the
+     next step, so a person's long transaction on one task never holds a configuration write of the topic for its
+     length, and no task is lost - the status stays in the move's list, and the read and the probes count it, until none
+     of them holds it; a step that finds nothing but held tasks gives the move back for a second, counting no failure.
+     For the move's row and the audit lock it waits at most 50 ms (`lock_timeout`), then the same.
+  3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
+     next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
+     in one go ends.
+     The two changes that had no clean rule stay refused with `moving`.
+  4. **Failures and the retry.**
+     Every failed step is rolled back; after five in a row (backoff 1, 2, 4, 8 s) the move ends `failed`
+     (`attempts_exhausted`), its tasks where they are.
+     A new change or `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry` (`org:admin`, audit `topic.move_retry`)
+     takes it up again under a new generation; a failure counts only against the generation it was a step of.
+  5. **Rules and audit** (section 8).
+     The job's audit rows are those the request wrote before - `task.fields` with `status_id`, `from_status_id` and
+     `cause` `status_archived` or `workflow_change`, under the admin of the change - so no rule runs on them, and a
+     status a person or a rule gives a waiting task meanwhile is kept: the task holds a live status then and is no
+     task of the move.
+  6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic, every tenth with a session and its rows
+     and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
+     the move's read and its retry (also of a member who reads one of 400 workgroups), configuration requests of the
+     moving topic, of another topic and of another workflow beside the running job, a plain audited request and steps
+     beside checkpoints, a whole round of the reconciliation over 2,004 topics, and every step of the job (5 tasks)
+     with its wait to acquire the audit lock and the time from its acquisition to its commit, against one audited write
+     of one row; M-PR2190 names the figures and the cells over 100 ms.
+     Every request of the moves stayed within 100 ms there (head 67492c13); every pass of the reconciliation did too
+     (at most 37.2 ms), but that was the reconciliation before bd04b560, which read a topic in one statement, and the
+     head's read of one status per statement is measured only in one topic's read (302 probes, about 17 ms warm; at
+     most 65.6 ms per statement cold), so the volume-gate run measures the round again; 17 of 47,755 steps did not
+     stay within 100 ms, the slowest two at 5,329.2 and 5,336.1 ms, `COMMIT`s that waited for the disk
+     while the whole work VM stalled on I/O (a read outside every lock and a statement of another job of the hub took
+     5,168.4 and 3,155.2 ms in the same seconds).
+     A step waited at most 4.8 ms to acquire the audit lock and held it 0.6 to 0.7 ms in the median to its commit, a
+     plain audited write of one row 0.4 to 0.5 ms; the audited requests beside the running job waited at most 2.5 ms
+     for it.
+     A write of another workflow beside the job took 154.1 ms once (its own cold reads, an audit lock wait of 2.5 ms),
+     and beside checkpoints a plain audited request of a workflow no move concerns took 147.1 ms (its own `COMMIT`).
+     Steps of 1 task do not avoid it: in the same scene they had 16 steps and 15 holds over 100 ms against 12 and 2
+     with steps of 5, their longest hold 671.3 ms against 1,075.0 ms in that run (a stall of the disk), and the job took
+     4.3 to 4.6 times as long (the change's move 2,674.5 s against 615.7 s, the archive's 5,387.4 s against
+     1,161.8 s, with the job's pauses), so the steps stay at 5 tasks.
+     That is open (priority 1): the archive, the change and the move's read are violations
+     ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
+     [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
+     measures them within the bound (REVIEW.md).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
@@ -894,6 +1068,38 @@ the contract changes `contracts/changes/WM-05.md`).
 - **Not built here, with the package that owns it:** the board page and the label of the situation board (WM-20), the
   configuration page with the quick filters (WM-19), the card and drag and drop (WM-06), sprints, the backlog, the unit
   a board counts in and the refusal to archive a board with an active sprint (WM-07).
+
+**Built by WM-20: the status board of a topic and its sub-pages** (the specification is 06-web.md §12.1h).
+
+- *What it is.*
+  The view `board` of a topic, `/o/:org/topics/:topic/board` (`web/src/ui/screens/board/topic-views.ts`, the extension point of section 10, "Built by WM-18"), the first view after the summary, with the full list of one column `/o/:org/topics/:topic/board/columns/:column` and the list of the lanes `/o/:org/topics/:topic/board/lanes`.
+  The client reads WM-05's routes `GET /v1/orgs/{org}/topics/{topic}/boards`, `GET …/boards/{board}/view`, `GET …/columns/{column}/cards` and `GET …/lanes`, the sealed `board.profile` of the organization (`GET /v1/scopes/{org}/events`) and WM-02's moves of a task (`GET /v1/tasks/{task}/transitions`).
+  For a lane of an epic whose row the store does not hold it reads the epic (`GET /v1/tasks/{task}`), for a quick filter that names a task by its key the query module resolves the key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`), and it writes with `PUT /v1/tasks/{task}/fields` and `POST /v1/tasks/rank`.
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`): the boards of the topic carry it.
+  It adds no hub route, table, migration, event kind, audit action, notification kind or command (agent-parity.md, rows `boards` and `task-rank`).
+  The third mode of the task overview is named "Situation board" while the feature is on, so that "Board" names one thing; its mode and its code in saved views stay `board`.
+- *Settled here because the design left it open.*
+  1. A drop on a column writes the column's first status, in the column's order, that one of the task's moves leads to, else the column's first status, which the hub judges and refuses in its own words; the client judges no transition.
+     The card's place is before the column's first card, in the same request (`rank` of the fields route, one request as this section asks).
+     A move within a column is the rank alone, with the arrows "Move up" and "Move down" before or after the neighbour (`POST /v1/tasks/rank`).
+  2. The WIP mark shows the column's limit and, when the hub marks it, "Over its limit of {n}"; the hub's `wip_count` is never shown, because it counts tasks a reader may not read (invariant 7).
+  3. The quick filters switched on are one query, each in parentheses and joined by `AND`, through the query module of WM-11; only its hub part goes to the hub, and a filter with a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the page says so and reads the board without it.
+     The filters switched on are kept in `?qf=`, so a filtered board is a link; such a link reads nothing until the board's profile with its filters is read, and a list whose query changes starts again from its first page.
+  4. A board with a swimlane shows the heads of its columns and its first ten lanes, each closed until asked for (C6) and then read with `lane=`; `?lane=` shows one lane as the board, and "Show all {n} lanes" leads to their list.
+  5. On a phone one column at a time with the column switch; from `md` the columns side by side, as wide as each other, never scrolled sideways (C12).
+  6. After a move every part of the board shown (the board and each open lane) is read again; only the newest read of a part writes its answer.
+     Each open lane has its own drag and drop, so two moves in two lanes may run side by side: each write's answer reads every part again and a part takes only its newest read, so the figures shown at the end are those of a read made after the last answer.
+  7. The name of an epic's lane is the epic's key and title from the store; where the store does not hold its row, the epic is read once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then says "An epic you cannot open" and nothing of it (invariant 2).
+     The hub's lanes name an epic only by its ID; an epic's row in the lanes' answer would spare these reads and is the hub's to add (WM-05).
+  8. "Move down" of the last card shown in a column with more cards stays off and says why: the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
+  9. A quick filter that is on and not applied stays pressed, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by the notice, which the board and both of its lists show.
+  10. On a phone, which shows one column, the column switch follows a moved card to the column it waits in and stays there, and after a refusal shows its old column, so the card, its pending mark or its refusal is in sight and its handle keeps the focus.
+  11. A card holds its handle, its link, the arrows and "Move to …" (its face three dots, its name the shared menu's) in one line where the column is wide enough, else the controls stand below the link: ten cards of a column keep the page within the height of a calm page on the desktop (C2, 1,385 px at 1470 × 923).
+- *Not built here, with the package that owns it:* the configuration page of a board with its quick filters (WM-19), so the board links no configuration yet; the sprint's name, its choice and its health on a Scrum board (WM-21).
+- *100 ms (ADR-1191), reported and not hidden:* the view is the violation `V21` at 500,000 tasks of a topic (a median of 221.7 ms; within the limit at 100,000), the cards and the lanes are `V32` (not measured in CI), and the fields route of a drop is `V39`.
+  The read of an epic of a lane is `V60` (at most once per sign-in and epic, for the lanes shown), and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=board.profile`) is not measured: the route is open in the inventory (section 5), and its measurement `M-PR2241` holds only the reads of `rule.profile`.
+  The reads of a topic's boards, of a task's moves and of a task by its key, and the rank route `POST /v1/tasks/rank` are not measured; this package raises no limit and records no violation.
+- *Design acceptance.* [design-acceptance/WM-20](../design-acceptance/WM-20/README.md).
 
 ### 4. Sprints, the backlog and story points
 
@@ -3279,7 +3485,7 @@ of work management").
 - *Settled here because the design left it open.*
   1. **No write over 100 ms is offered.**
      The change of a topic's workflow (with the mapping of the statuses that go) and the start of its key numbers are
-     over 100 ms at volume (hub-call inventory [V-PR2182](../hub-call-inventory/V-PR2182.md): 1,300.6 ms warm median at
+     over 100 ms at volume (hub-call inventory V-PR2182: 1,300.6 ms warm median at
      100,000 tasks; [V-PR2182-b](../hub-call-inventory/V-PR2182-b.md): 519.4 ms at 100,000 tasks, over 100 ms from about
      21,000), because each moves or numbers the topic's tasks inside its request.
      The page shows both states and offers neither; they stay the agent tool's (`topic workflow`, `topic keys-start`)
@@ -3287,6 +3493,11 @@ of work management").
      since V39.
      The archive of a status in the workflow editor moves tasks the same way, which is why WM-19c waits for the same
      repair.
+     Repaired for the change of a topic's workflow and the archive of a status by #2190 (section 1, "Amendment of
+     2026-12-23"; [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md), which replaces V-PR2182, and
+     [V-PR2190](../hub-call-inventory/V-PR2190.md)): the requests move no task, and WM-19c may offer both with the move's
+     state once a volume-gate run on the CI's hardware measures them within the bound.
+     The start of the key numbers (V-PR2182-b) waits for its own repair.
   2. **The topic's list starts from the default one.**
      A topic without a list of its own offers the five built-in types and every live own type; its first change stores
      that list, in that order, with the change applied, so nothing a topic offered silently goes.
@@ -3334,6 +3545,55 @@ of work management").
   own; no route changes.
 - *Design acceptance.* [design-acceptance/WM-19b](../design-acceptance/WM-19b/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-19b".
+- *Exceptions to the invariants:* none.
+
+**Built by WM-19d: the boards of a topic in its settings** (pull request #2551; the specification is 06-web.md §12.1f).
+
+- *What it is.*
+  The third part of WM-19: the section "Boards" of a topic's view "Settings" of WM-19b, with no address of its own.
+  It lists the topic's live boards - the computed default board while the topic has none of its own - and lets an admin add a board, change its name, mode, swimlanes and the unit it counts in, its columns with their names, WIP limits and statuses, and its quick filters (section 3, section 4 for the unit).
+  The parts are `web/src/ui/screens/topic-settings/BoardsSection.tsx` and `web/src/core/work/boards.ts`; the form of a board and of its sealed `board.profile` there is the one read of a board for every part of the web client, the status board of WM-20 included.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls `GET /v1/orgs/{org}/topics/{topic}/boards` and `PUT /v1/orgs/{org}/boards/{board}` of WM-05 and WM-07, and writes the sealed `board.profile` through `POST /v1/events` (agent-parity.md, row `boards`).
+- *What WM-19 still holds* (from the same package row, behind the switch):
+  WM-19c, the workflow editor, which waits for the repair of `V-PR2182` (pull request #2190, not merged);
+  and the two writes of a topic's settings WM-19b leaves out (its point 1).
+- *Settled here because the design left it open.*
+  1. **A new board is named before its row; every other write is the hub's row first, then the name.**
+     The agent tool's `board save` and the pages of WM-19a write the row first; for a new board that would leave a stored board without a readable name for every other reader whenever the name's write fails or the tab is closed in between, without bound (invariant 16: the hub cannot name it).
+     So the section seals the new board's `board.profile` first and stores its row after it: until the row is stored no reader is shown the board, and from then on its name is there; a name whose row never comes names no board anyone is shown, and the hub deletes nothing.
+     A new board takes an ID the client chose once, so a save repeated after a lost answer is the same board: the hub's `409 version_conflict` for its version 0 then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+     When a repeat names other settings than an unanswered `PUT` sent, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+     A change of a stored board writes its row first and then its name, as the agent tool does; the board keeps its earlier name in between.
+     When the row is stored and the name or the column names fail, the dialog says that the settings or the columns are saved and the names are not, and closes; the section is read again, so no later save sends the version read before or drops a change, and the names follow with the next save.
+  2. **A change sends the version the section read.**
+     The hub's `PUT` takes `expected_version` and refuses a board that changed since with `409 version_conflict` - a board archived since as well, because its archive raises its version -; a write at an archived board's own version is refused with `409 conflict` (`archived`), which the dialog says in words of its own.
+     Either way the dialog says that nothing was saved and reads the section again on "Reload", and nothing is overwritten.
+     The body names every stored column (the hub refuses one that leaves a stored column out, `400` at `/columns`), and the hub raises the version with every change of a board's row, its columns, their limits and its map, so a column or a limit another writer added since the read refuses the change instead of being lost.
+     A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog cannot tell its own first change from another writer's, so it says that the earlier save may have arrived, never that nothing was saved.
+     The sealed profile is written over its newest event read first (`changeOrgEvent`), and one this browser cannot open is never replaced.
+  3. **The statuses come from the hub's answers.**
+     A new board starts with one column per status the topic's boards show - the computed default board's columns, or a live stored board's columns and its unmapped statuses -, the first ten; the section reads no workflow for them and orders nothing of its own.
+  4. **No write over 100 ms is offered.**
+     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/V40.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
+     The section offers neither and says that they stay the agent tool's (`board save --mode`, `board archive`, `board unarchive`); the change of a Kanban board to Scrum, measured at 21.9 ms at most in run 8 of V31, is offered.
+  5. **Column names and quick filters belong to the board's name.**
+     The contract of `board.profile` requires a name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, its column names and its filters unchanged.
+     A quick filter is checked with the client's query parser (WM-11) and refused with an order, which the board's view does not take.
+  6. **A section with a read of its own**: a failure of the boards' read is said in the section with "Reload", and the workflow, the key and the types of the view stay.
+- *The switch* (invariants 10 and 11).
+  The section is part of the view of WM-19b: with `work_management` off (`src/agent_hub/features.json`) and on a hub from before it nothing of it is offered or read; a reader without the organization's scope reads nothing (invariant 16).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; at most ten live boards are listed (`OverviewList`), and the dialogs' lists are bounded by the hub (ten live columns, 30 live statuses, ten quick filters), entered into the list-markup check with their bounds.
+- *ADR-1191.*
+  `GET /v1/orgs/{org}/topics/{topic}/boards` is not measured as a request (its store function 0.4 ms at most in-process, hub-call inventory `M-PR2332`).
+  `PUT /v1/orgs/{org}/boards/{board}` is the violation `V40`, whose cases of columns, swimlane and unit are not measured.
+  `GET /v1/scopes/{scope_id}/events` (the profiles read to the start, and the newest profile before a write) and `POST /v1/events` are open (section 5, `M-PR2241`).
+  This part records no measurement of its own and raises no limit; the gaps stay named in the inventory.
+- *Design acceptance* (rule 8 of the package list): `docs/platform/design-acceptance/WM-19d/`, nine screens, each light and dark on the desktop and the phone, taken by `web/e2e/topic-settings.spec.ts` against the hub test server.
+  They are the section with the computed default board and with two boards, a new board, a board's name and mode, a change refused for a board changed meanwhile, the columns, the quick filters, a refused filter and the quick filters of a board without a name.
+  Its README names the decision of section 10 each shows.
+  A board whose name this browser cannot open is not pictured: the suite cannot make one (the hub signs its answers and takes an event only in the current epoch), so that state is shown and tested by the web client's tests; the README says so.
+- *Reused and added:* section 13, "Reused and added by WM-19d".
 - *Exceptions to the invariants:* none.
 
 **Built by WM-15a: the automation rules in the web client** (pull request #2241; the specification is 06-web.md
@@ -4092,6 +4352,33 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
 
+**Reused and added by WM-19d** (pull request #2551; places as on its branch).
+
+- Reused: WM-19a's page parts `useConfigPage`, `readView` (`web/src/ui/screens/work-config/hooks.ts:41`, `:84`), `NoticeLine`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`) and `checkedName` (`web/src/core/work/config.ts:179`), unchanged
+  - For: the section's read with the names to the start at every visit and after every write, the line that says what a save did, a refused and a locked name in words
+- Reused: the sealed events `changeOrgEvent`, `refEntries`, `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:379`, `:273`), `SendError` (`web/src/core/tasks/send.ts:80`), `selectWorkNames` (`web/src/core/work/names.ts:95`), `isCategory` (`web/src/core/work/codes.ts:64`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
+  - For: the profile written over its newest event, the names of the statuses, the ID of a new board, column and quick filter
+- Reused: the query parser `parse`, `QueryError` (`web/src/core/query/parse.ts:460`, `:101`) of WM-11, unchanged
+  - For: a quick filter checked as the board's view takes it, without an order
+- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `ReadState` (`web/src/ui/calm/ReadState.tsx:37`), `RowMenu` with `flipUp` (`web/src/ui/calm/RowMenu.tsx:25`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`)
+- Reused: `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `HubError` (`web/src/core/net/signedFetch.ts:59`), `isRecord` (`web/src/core/registry.ts:50`)
+- Reused: the end-to-end suite's `setUp`, `picture`, `checks` and `calmCheck` of WM-19b (`web/e2e/topic-settings.spec.ts`, `web/e2e/volume/calm.ts`) and `writeOrgEvent` (`web/e2e/helpers/work.ts:43`)
+  - For: the flow of the section against the hub test server and the pictures of its design acceptance
+- Added: `BOARD_KIND` (`web/src/core/work/names.ts:26`), the one name of the kind `board.profile` beside the lists of all kinds
+- Added: `MODES`, `SWIMLANES`, `UNITS`, `LIVE_BOARDS`, `LIVE_COLUMNS`, `STORED_COLUMNS`, `WIP_MAX`, `QUICK_FILTERS_MAX`, `QUERY_MAX` (`web/src/core/work/boards.ts:35`, `:36`, `:37`, `:44`, `:45`, `:46`, `:47`, `:49`, `:50`)
+- Added: `BoardColumn`, `Board`, `boardOf`, `TopicBoards`, `boardsOf`, `readTopicBoards`, `BoardBody`, `putBoard` (`web/src/core/work/boards.ts:66`, `:73`, `:97`, `:123`, `:129`, `:145`, `:163`, `:174`)
+  - For: one form of a board's answer for the settings and the status board of WM-20
+- Added: `liveKeys`, `templateKeys`, `BoardSettings`, `newBoardBody`, `settingsBody` (`web/src/core/work/boards.ts:187`, `:192`, `:198`, `:206`, `:228`)
+- Added: `ColumnsDraft`, `columnsDraft`, `withColumnMoved`, `withPlacement`, `withColumnAdded`, `withColumnArchived`, `checkedWip`, `columnsBody` (`web/src/core/work/boards.ts:250`, `:257`, `:275`, `:285`, `:292`, `:300`, `:312`, `:325`)
+  - For: the columns of a board edited and sent whole, every stored column named, an archived one never restored
+- Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:360`, `:367`, `:385`, `:407`, `:412`, `:424`, `:438`, `:453`)
+  - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:178`, `:402`, `:622`, `:852`, `:319`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `ADDED_UNSURE`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:83`, `:87`, `:89`, `:93`, `:101`, `:109`, `:114`)
+  - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, and a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them
+- Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
+  - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
+
 **Reused and added by WM-15a** (pull request #2241; places as on its branch).
 
 - Reused: WM-19a's page parts `readView`, `ConfigPage` (`web/src/ui/screens/work-config/hooks.ts:84`, `:27`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`)
@@ -4145,6 +4432,36 @@ reused element of the web client a file of the package imports it and uses it be
 
 - Changed: the statement of the runs of a rule, now `rule_runs_sql` (`src/agent_hub/automation/store.py:358`), used by `rule_runs`, ordered by the columns of the index `automation_run_rule`
   - For: the runs of a workgroup whose runs are older than most read as one range of the index (V-PR2285); the route, its answer and its pages are unchanged
+
+**Reused and added by WM-20** (pull request #2541; places as on its branch).
+
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal` and `Announcer` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:410`, `:600`, `:738`, `:781`, `:733`) with `isPending` (`web/src/core/work/dnd.ts:81`)
+  - For: a card moved to another column or in its column by pointer, touch, keyboard or its menu, the pending mark, the refusal in words and the announcement; no second behaviour
+- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:298`) and the rank of a task `rankTask` (`web/src/core/work/children.ts:93`)
+  - For: a drop on a column (status and rank in one request) and a move in its column (`POST /v1/tasks/rank`)
+- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:185`) gains the write-only `rank`
+  - For: the place of a dropped card sent with its status, so the hub decides both at once
+- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` and `selectTaskLabel` (`web/src/core/work/label.ts:32`, `:13`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
+  `useOrgView`, `useDirectory`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`, `:44`, `:127`), `personName` (`web/src/ui/names/names.tsx:16`), `useWorkNames` (`web/src/ui/work/hooks.ts:44`), `isCategory` and `isUrgencyCode` (`web/src/core/work/codes.ts:64`, `:69`)
+  - For: a card and a row of the full lists (key, title, ticket parts, person), the writer's right, the names of a status and of a lane
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) and its words of a problem `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`)
+  - For: the quick filters switched on resolved and split as the query field does it, only the hub part sent, a filter that cannot be applied said in the query field's words
+- Changed: the epic of a task read once per sign-in, moved out of `EpicBadge` (`web/src/ui/work/EpicBadge.tsx:20`) into the added `useEpic` with `EpicRead` (`web/src/ui/work/useEpic.ts:28`, `:15`), which `EpicBadge` now uses unchanged in what it shows
+  - For: the name of an epic lane and the epic of a card read in one place, from the store first, once per sign-in and epic, a failed read never repeated
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the board, its failed reads, the column switch on a phone and the two full lists
+- Reused: the extension point of a topic's views `topicViews` and `TopicView` (`web/src/ui/work/topicViews.tsx:51`, `:22`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:56`, `:33`),
+  `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `sendErrorCode` (`web/src/core/tasks/send.ts:91`), `formatDuration` (`web/src/core/work/worklogs.ts:378`)
+  - For: the view `board` in the topic's navigation, the sub-pages behind the switch, the pages as lazy chunks, a failure by its code, the remaining time of a board
+- Changed: `ViewSwitch` (`web/src/ui/screens/tasks/OverviewScreen.tsx:1040`) names the overview's third mode "Situation board" while the switch is on (`mode.situation`, `web/src/core/i18n/lazy/ticketing.en.json:195`, `web/src/core/i18n/lazy/ticketing.de.json:195`); its mode and code stay `board`
+- Added: the board's reads and writes `boardOf`, `boardsOf`, `boardViewOf`, `cardsOf`, `lanesOf`, `boardsPath`, `viewPath`, `cardsPath`, `lanesPath`, `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:99`, `:127`, `:208`, `:248`, `:262`, `:298`, `:300`, `:303`, `:306`, `:325`, `:332`, `:356`, `:376`)
+- Added: the sealed names and quick filters `BOARD_KIND`, `parseBoardProfile`, `selectBoardProfiles`, `readBoardProfiles`, `columnName`, `shownFilters`, `quickFilterText`, and a drop's fields `rankTarget`, `isRankTarget`, `rankOf`, `dropFields`, `dropOnColumn` (`web/src/core/work/board.ts:37`, `:409`, `:447`, `:456`, `:461`, `:471`, `:478`, `:488`, `:489`, `:490`, `:501`, `:513`)
+- Added: the board `BoardScreen`, `useBoardRead`, `QuickFilters`, `Lanes`, `LaneSection`, `ColumnGrid` and `Card` (`web/src/ui/screens/board/BoardScreen.tsx:142`, `:101`, `:324`, `:446`, `:517`, `:590`, `:816`),
+  the face of a card's "Move to …" `MOVE_FACE` (`:800`), its full lists `BoardColumnScreen` and `BoardLanesScreen` (`web/src/ui/screens/board/BoardColumnScreen.tsx:94`, `web/src/ui/screens/board/BoardLanesScreen.tsx:65`)
+- Added: the parts of the three pages `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `useColumnName`, `LaneName`, `laneCount`, `useQuickFilters`, `noticed`, `FilterNotice`, `filterQuery`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:47`, `:71`, `:80`, `:105`, `:121`, `:129`, `:171`, `:189`, `:227`, `:231`, `:256`, `:262`)
+- Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/board/routes.tsx:15`, `web/src/ui/screens/board/topic-views.ts:7`), the lazy text area `board` (`web/src/core/i18n/lazy/board.ts`, `web/src/core/i18n/lazy/board.en.json:2`, `web/src/core/i18n/lazy/board.de.json:2`) and `view.board` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:4`)
+- Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
+- Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
 
 ## 14. Open decisions of the owner
 

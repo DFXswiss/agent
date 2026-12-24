@@ -183,6 +183,9 @@ from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+KEY_MISSING = "org_key_missing"
+"""An organization's record under an epoch above every epoch of its key the caller holds (`open_own` with `org`;
+`agent_platform.orgsubs`, module docstring)."""
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
@@ -478,6 +481,14 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     return key
 
 
+def _left_above(account: Account, org: str, header: dict[str, Any], record: Any, keys: dict[int, bytes]) -> bool:
+    """An organization's record whose author left (no reader now) under an epoch above every one in `keys`: the key
+    case of `agent_platform.orgsubs` (`orgsubs.above_held`), not a foreign author."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs imports this module
+
+    return orgsubs.above_held(account.org_log(org), org, header.get("author"), record, keys)
+
+
 def open_own(
     account: Account,
     record_id: str,
@@ -489,7 +500,9 @@ def open_own(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
-    `resigner`."""
+    `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
+    (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
+    caller lacks is `epoch_stale`, every other author `author_not_writer`."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -499,10 +512,18 @@ def open_own(
         or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, KIND)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header, resigner, org)
+    try:
+        key = _author_key(account, header, resigner, org)
+    except Unverifiable as error:
+        if org is not None and error.code == "author_not_writer" and _left_above(account, org, header, record, keys):
+            raise Unverifiable(KEY_MISSING) from None
+        raise
     try:
         checked = verify_credential(record, key)
-        ck = keys.get(int(str(checked["epoch"])))
+        epoch = int(str(checked["epoch"]))
+        if org is not None and epoch > max(keys, default=0):
+            raise Unverifiable(KEY_MISSING)
+        ck = keys.get(epoch)
         if ck is None:
             raise Unverifiable("epoch_stale")
         body = parse_json(open_credential(ck, record, key))
@@ -1228,6 +1249,8 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         return kas_mailbox.from_kas(account, args, context)
     if args.all_missing or args.dry_run:
         raise PlatformError("invalid_argument", reason="kas_target")
+    if getattr(args, "org", None) is not None:
+        raise PlatformError("invalid_argument", reason="kas_org_option")
     if args.id is None:
         raise PlatformError("invalid_argument", reason="mailbox")
     found = _mailbox_option(args, context)
@@ -1259,15 +1282,26 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 # --- changes by the owner ---
 
 
-def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
+PINNED_ANY = object()
+"""`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
+
+
+def change(
+    account: Account, record_id: str, edit: Any, resigner: Resigner | None = None, *, owner: object = PINNED_ANY
+) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
-    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
+    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
+    the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
+    owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         if answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
+        # the pinned owner is compared before any key of the record's owner is read
+        if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
+            raise PlatformError("hub_refused", reason="owner_changed")
         org, keys = owner_keys(account, answer)
         try:
             header, body = open_own(account, record_id, answer, keys, resigner, org=org)
@@ -1995,6 +2029,11 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--all-missing", action="store_true", help="with --from-kas: every subscription without one")
     sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
+    sub.add_argument(
+        "--org",
+        help="with --from-kas: the organization whose KAS login and subscriptions it takes (default: your only team "
+        "organization; only on a hub with org_kas)",
+    )
     sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
 

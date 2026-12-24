@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["org_id", "uuid"],
+    ["topic_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["round_at", "timestamp with time zone"],
+    ["settled_at", "timestamp with time zone"],
+    ["failures", "smallint"],
+    ["passed_over", "boolean"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the place of the round of the job workflows.moves over every topic, one row (inventory V-PR2190-b,",
+      "migration 20261223205700_topic_move)"
+    ]
+  }
+}

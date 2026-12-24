@@ -117,7 +117,7 @@ from agent_hub.errors import HubError
 from agent_hub.github_budgets import defects
 from agent_hub.models import access, dfx, limits, pending, quotas
 from agent_hub.notifications import rules
-from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
+from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts, session_on_device
 from agent_hub.outbox.bodies import (
     AccessObservationBody,
     AccessRefusedBody,
@@ -408,10 +408,9 @@ def key_cost(item: ItemContext, body: UsageBody) -> None:
     """The weight of an org device's session on its key (module docstring)."""
     if body.access_origin != dfx.PLATFORM or body.delta.cost_micro_usd == 0:
         return
-    if dfx.platform_device(item.connection, item.device):
+    if item.push.platform_device():  # the device's row, read once per push
         return
-    row = item.connection.execute("SELECT org_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
-    org = cast(tuple[UUID], row)[0]  # the base handler checked that the session runs on this device
+    org = session_facts(item, body.session_id).org_id  # the row the base handler read for this item
     dfx.record_cost(item.connection, org, item.device, UUID(body.session_id), body.delta.cost_micro_usd)
 
 

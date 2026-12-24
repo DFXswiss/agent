@@ -3,5 +3,5 @@
   "reason": "wait",
   "need_mib": 122880,
   "max_mib": 192512,
-  "message": "A work VM of 8 cores waited 300 s for 120 GiB of disk and no device this session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later."
+  "message": "A VM of 8 cores waited 300 s for 120 GiB of disk and no device this session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later."
 }

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names no release commit on its connection, so a production rollout cannot prove which release the device runs"}

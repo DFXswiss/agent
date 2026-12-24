@@ -52,7 +52,8 @@ CATEGORIES: dict[str, str] = {
     "the mode of a pairing and its nonce (ADR-067)",
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
     "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
-    "for new sessions, which operator, and the reason the operator wrote",
+    "for new sessions, which operator, and the reason the operator wrote; or for which release request the platform "
+    "closed it (addendum 12)",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -164,7 +165,8 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
-  load_score:number@metrics load_measured_at:time@metrics
+  load_score:number@metrics load_measured_at:time@metrics placement_paused_release:code@placement
+  runner_commit:code@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time

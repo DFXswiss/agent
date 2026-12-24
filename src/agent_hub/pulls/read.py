@@ -45,7 +45,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import review_source, tasks
+from agent_hub.pulls import overview, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED
 
 PULLS_MAX = 1000
@@ -54,6 +54,13 @@ CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release")
 BLOCKING = ("develop", "staging")
 """A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
+NO_JIT: LiteralString = overview.NO_JIT
+"""Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
+`SET LOCAL` ends with it): the planner's estimate of the tests of `review_source.hidden` (up to four probes of
+`core_review_number` per pull request, over every open one for the summary's `merge_ready` and over a page of
+`PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
+repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
+`overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
 
 _SHOWN = review_source.SHOWN
 """The review columns, `merge_ready` and the class as a page answers them (`review_source.SHOWN` over the join
@@ -307,6 +314,7 @@ def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
 def summary(connection: Any, org: UUID, user: UUID, *, records: bool = False) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores;
     `records` is the switch `records_decide` (`review_source.params`)."""
+    connection.execute(NO_JIT)
     rows = connection.execute(SUMMARY, {"org": org, "user": user, **review_source.params(records)}).fetchall()
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
@@ -412,6 +420,7 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
         + TASK_JOIN
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
+    connection.execute(NO_JIT)
     rows = connection.execute(query, params).fetchall()
     page = rows[:PULLS_MAX]
     items = [

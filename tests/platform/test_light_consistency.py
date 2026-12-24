@@ -152,6 +152,7 @@ LISTED = {
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_pytest_shard.py::test_the_committed_table",
         "tests/platform/test_release_ancestry.py",
+        "tests/platform/test_results_workflow.py",
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
@@ -334,7 +335,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Every feature gets both suites in check. A push runs no web or UI command (ADR-1998): the release head gets them
+    """Every feature gets the platform suite in check, and the web suite when it changes what the web checks read
+    (ADR-2546). A push runs no web or UI command (ADR-1998): the release head gets them
     in the job `vitest` of platform-web.yml, which the release gate requires before main."""
     steps = check_job()["steps"]
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
@@ -542,6 +544,12 @@ LAUNCHER_OUTPUT = LAUNCHER_MAKE + "python3 -I scripts/light_consistency.py launc
 `git` fails, so the comparison with develop skips nothing. A push does not run the part (ADR-1998)."""
 LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
 """What the launcher part of a feature dispatch prints when nothing its check reads differs from develop."""
+WEB_EQUAL = (
+    "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
+    "nice -n 19\n"
+    "make --output-sync=target PYTHON=python3 platform-static-e2e-py\n"
+)
+"""What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
 BUILD_EQUAL = "the web client and what its release build reads equal develop: no release build check needed\n"
 """What the release build part of a feature dispatch prints in the same case."""
 GIT_EQUAL = "#!/bin/sh\nexit 0\n"
@@ -655,14 +663,15 @@ def test_only_a_feature_dispatch_that_equals_develop_skips_the_launcher_check(
     """The launcher part decides as the release build part does: with a `git` that finds no difference from
     develop, only a dispatch on a feature branch skips the launcher check, says so in one line and passes - also
     with a launcher check that would fail. The merge queue and a dispatch on develop or main never compare and run
-    it. (The stand-in `git` of the other tests fails: a comparison that is impossible runs the check.)"""
+    it. The web part of such a dispatch runs only the Python checks of the E2E harness. (The stand-in `git` of the
+    other tests fails: a comparison that is impossible runs the check.)"""
     proc, output = start_parts(tmp_path, event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
     done = end_parts(proc, output)
     assert done.returncode == 0, done.stdout
     groups = groups_of(done.stdout)
     assert groups[TITLES["launcher"]] == ("0", LAUNCHER_EQUAL if skipped else LAUNCHER_OUTPUT)
     assert groups[TITLES["build"]] == ("0", BUILD_EQUAL if skipped else BUILD_OUTPUT)
-    assert groups[TITLES["web"]] == ("0", WEB_OUTPUT)
+    assert groups[TITLES["web"]] == ("0", WEB_EQUAL if skipped else WEB_OUTPUT)
     proc, output = start_parts(
         tmp_path / "red", event=event, ref=ref, env={"FAIL": "launcher-check"}, stand_ins={"git": GIT_EQUAL}
     )
@@ -1047,13 +1056,150 @@ def test_the_part_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, ne
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+# What the web part of the job reads outside `web/` and `e2e/platform` (ADR-2546). The part leaves the web checks out
+# when the branch changes none of its `web_paths`, so a read the list lacks would go unchecked. This guard is a light
+# test: it runs for the pull request that adds the read.
+
+TS_TEXT = r"""(?:'[^'\n]*'|"[^"\n]*"|`[^`\n]*`)"""
+"""A string of a TypeScript or JavaScript file, on one line."""
+TS_UP = re.compile(r"""['"`]((?:\.\./)*\.\.(?:/[^'"`\n]*)?)['"`]""")
+"""A string that is a path out of its own directory (`'../../../contracts/common.json'`)."""
+TS_OWN = r"dirname\(fileURLToPath\(import\.meta\.url\)\)|import\.meta\.dirname|__dirname"
+"""The directory of the file itself."""
+TS_JOINED = re.compile(rf"({TS_OWN}|[\w$.]+(?:\(\))?|[)\]])\s*,\s*({TS_TEXT}(?:\s*,\s*{TS_TEXT})*)")
+"""A base and the strings after it, as in `join(HERE, '..', '..', 'contracts', 'common.json')`."""
+TS_STEP_UP = re.compile(r""",\s*['"`]\.\.""")
+"""What a file with a joined path out of its base holds; the search for `TS_JOINED` is slower."""
+WEB_BASES = {"WEB", "WEB_DIR", "process.cwd()"}
+"""The bases that are `web/`. Any other name is unknown: its path counts from `web/` and from the file's directory."""
+WEB_NOT_READ = {
+    ".": {
+        "web/e2e/fixtures/env.ts",
+        "web/scripts/build-check.mjs",
+        "web/tests/build/e2e-fixtures.test.ts",
+        "web/tests/core/notifications/work-kinds.test.ts",
+        "web/tests/ui/subscriptions-parity.test.tsx",
+    },
+    ".github/workflows/platform-web-e2e.yml": {"web/tests/scripts/e2e-shards.test.ts"},
+    "docs/platform/adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md": {
+        "web/tests/core/pulls/address.test.ts"
+    },
+    "docs/platform/billing/price-list-2026-11-24.json": {
+        "e2e/platform/specs/e2e-46-billing.spec.ts",
+        "e2e/platform/specs/e2e-61-no-approval.spec.ts",
+    },
+    "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
+    "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
+    "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
+}
+"""The paths outside `web_paths` that a file of `web/` or `e2e/platform` names, with these files (`.`: the root of the
+repository). The web part reads none of them: they are read while a test runs that `check` does not run (the heavy
+suites run it), `web/scripts/build-check.mjs` looks for the root's name in the build's output, and
+`src/agent_hub/static` is where the build writes. A new entry belongs here only for such a file."""
+OWN_PARENT = {"web/tests/scripts/volume-completeness.test.ts": "join(full, '..')"}
+"""A listed test that names the parent of a file it writes into a temporary directory, no path of the repository."""
+
+
+def ts_reads(name: str, text: str) -> set[str]:
+    """The paths of the repository outside `web/` and `e2e/platform` that the file `name` with the content `text`
+    names: as one string, or joined from separate strings to a base."""
+    own = Path(name).parent.as_posix()
+    targets = [f"{own}/{up}" for up in TS_UP.findall(text)]
+    if TS_STEP_UP.search(text):
+        for base, strings in TS_JOINED.findall(text):
+            parts = [string[1:-1] for string in re.findall(TS_TEXT, strings)]
+            if any(part == ".." or part.startswith("../") for part in parts):
+                bases = ["web"] if base in WEB_BASES else [own] if re.fullmatch(TS_OWN, base) else ["web", own]
+                targets += ["/".join([start, *parts]) for start in bases]
+    found = set()
+    for target in targets:
+        # a template is a path up to its first value (`../contracts/fixtures/${name}.json`)
+        path = os.path.normpath(target.split("${")[0])
+        if path != ".." and not path.startswith("../") and not below(path, ("web", "e2e/platform")):
+            found.add(path)
+    return found
+
+
+def below(path: str, entries: tuple[str, ...]) -> bool:
+    """Whether `path` is one of `entries` or lies below one."""
+    return any(path == entry or path.startswith(f"{entry}/") for entry in entries)
+
+
+def web_reads() -> dict[str, set[str]]:
+    """What `ts_reads` finds in the tracked files of `web/` and `e2e/platform`: each path with the files."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "web", "e2e/platform"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    found: dict[str, set[str]] = {}
+    for name in listed.split("\0"):
+        if name.endswith((".ts", ".tsx", ".mjs", ".js", ".json")):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            if name in OWN_PARENT:
+                assert OWN_PARENT[name] in text, name
+                text = text.replace(OWN_PARENT[name], "")
+            for path in ts_reads(name, text):
+                found.setdefault(path, set()).add(name)
+    return found
+
+
+def test_the_web_paths_cover_what_the_web_checks_read() -> None:
+    """Every path outside `web/` and `e2e/platform` that one of their files names is one of the part's `web_paths` or
+    lies below one, or is read only by a test the job does not run (`WEB_NOT_READ`): a test of the light list that
+    starts to read another file, or an import tsc follows, fails this test."""
+    paths = tuple(parts_run().partition("web_paths=(")[2].partition(")")[0].split())
+    assert {"web", "e2e/platform", "contracts"} <= set(paths)
+    for entry in paths:
+        assert (ROOT / entry).exists(), entry
+    reads = web_reads()
+
+    def outside(entries: tuple[str, ...]) -> dict[str, set[str]]:
+        return {path: files for path, files in reads.items() if not below(path, entries)}
+
+    assert outside(paths) == WEB_NOT_READ
+    for entry in ("contracts", "src/agent_platform/guide.md", "docs/platform/calm-pages-work-packages.md"):
+        assert outside(tuple(other for other in paths if other != entry)) != WEB_NOT_READ, entry
+    run = {f"web/{test}" for test in (*TOOL.listed()["web"], *TOOL.UI_TESTS)}
+    for path, files in WEB_NOT_READ.items():
+        assert files & run == set(), path
+        # tsc follows an import whatever test runs, so an imported file is always a listed path
+        for file in files:
+            text = (ROOT / file).read_text(encoding="utf-8")
+            assert not re.search(rf"""\b(?:from|import)\b\s*\(?\s*['"][./]*{re.escape(path)}['"]""", text), file
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("import a from '../../../docs/a.json';", {"docs/a.json"}),
+        ("readFileSync(new URL(`../../../docs/${name}.md`, import.meta.url))", {"docs"}),
+        ("join(WEB_DIR, '..', 'docs', 'a.md')", {"docs/a.md"}),
+        ("resolve(process.cwd(), '../docs/a.md')", {"docs/a.md"}),
+        # separate parts on any other base, also over several lines
+        ("join(import.meta.dirname, '..', '..', '..', 'docs', 'a.md')", {"docs/a.md"}),
+        ("join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs')", {"docs"}),
+        ("join(\n  HERE,\n  '..',\n  '..',\n  '..',\n  'docs/a.md',\n)", {"docs/a.md"}),
+        ('path.join(CLIENT, "..", "docs", "a.md")', {"docs/a.md"}),
+        ("join(base(), 'x', '..', '..', 'docs')", {"docs"}),
+        # the root alone, from which a file may name anything
+        ("const ROOT = join(HERE, '..', '..', '..');", {"."}),
+        # paths that stay inside `web/`, or name nothing of the repository
+        ("import a from '../helpers';", set()),
+        ("join(WEB_DIR, 'src', '..', 'tests')", set()),
+        ("join(WEB_DIR, '..', 'e2e', 'platform')", set()),
+        ("expect(names).toEqual(['a', 'b'])", set()),
+    ],
+)
+def test_the_guard_of_the_web_paths_sees_each_form_of_a_path(text: str, found: set[str]) -> None:
+    assert ts_reads("web/tests/core/a.test.ts", text) == found
+
+
 def test_the_light_job_stays_light() -> None:
     """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
     heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
     job = check_job()
     assert job["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
-        "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}"
     )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
     # `scripts/launcher` is no call: the launcher part names it among the paths it compares with develop

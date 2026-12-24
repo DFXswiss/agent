@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-move.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/workflow/move response",
+  "description": "The move of a topic's tasks that a change of the topic's workflow or the archive of a status of it left to the hub's job workflows.moves (ADR-906 section 1; inventory V-PR2190-b): the request records the move and answers, and the job moves each task to its final status in small steps. While a move runs or failed, a task of the topic may hold a status that is no live status of the topic's workflow; its category never changes. move is null when the topic never had one, and null for a caller who is no admin of the organization (an admin alone changes a workflow or retries a move, and reads every workgroup, ADR-058): a move exists only when a change left a task to move, so its existence tells of the topic's tasks in every workgroup (invariant 2 of ADR-906 section 12: nothing tells of a task a person cannot read).",
+  "type": "object",
+  "properties": {
+    "topic_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "move": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/move"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "topic_id",
+    "move"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "move": {
+      "type": "object",
+      "description": "The topic's move: running until no task of the topic holds a status the move names (done), or failed with its reason; a change while it runs adds its statuses to it, and a change or a retry takes a failed one up again.",
+      "properties": {
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ]
+        },
+        "requested_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the time of the last change or retry"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the move ended; null while it runs"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "the failed steps of the job in a row (0 again after a step that moved tasks, and once the move is done); at five the move ends failed (attempts_exhausted)"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "attempts_exhausted"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "why the move ended failed: attempts_exhausted, the job's step failed five times in a row; null unless failed"
+        },
+        "moved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the tasks the job moved since the move was last taken up again (a retry, or a change after it ended)"
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "the tasks of the topic still to move, in every workgroup, counted up to 100: a number, never a task"
+        },
+        "pending_more": {
+          "type": "boolean",
+          "description": "more than 100 tasks of the topic are still to move (pending is 100 then)"
+        },
+        "reconciled": {
+          "type": "boolean",
+          "description": "a round of the job's reconciliation that began after the move's statuses were last added has gone over every topic; before that a task of the topic may still hold a status no move names (a write of the previous hub code during a rollout), which the round adds to the move"
+        }
+      },
+      "required": [
+        "state",
+        "requested_at",
+        "finished_at",
+        "attempts",
+        "reason",
+        "moved",
+        "pending",
+        "pending_more",
+        "reconciled"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -78,6 +78,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.
 - That adds no actor: every account that can push a branch can already add a workflow with `statuses: write` that runs before any review, the residual the owner accepted with the choice "c" of ADR-1065 section 8.
 - The residual also covers the light checks a task in the working mode `coordinator` dispatches on push before Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md)): there the token runs next to an agent's code that no review has seen yet, which the owner decides knowingly with this ADR.
+  Since the amendment of 2026-12-24 to ADR-1478 the light checks of such a task start only after Review 1; this residual exists only while the switch `coordinator_light_on_push` is on.
 - The transition: a branch cut after ADR-902 but before this decision declares the input `head` and posts no status, so the gate dispatches its light checks without a status, and its pull request shows them only once the branch takes `develop`.
 - The result step runs before GitHub's post-job steps (the cache save of `setup-python` and `setup-node`, the cleanup of the checkout).
   A post step that fails after `success` was posted can fail the job with a green status on the head; this is rare, and a failed cache save only warns.
@@ -114,3 +115,36 @@ Decision:
 4. A newer run of the same group starts only after the cancelled run ended, its job `cancelled` included, so it never overwrites the newer run's `pending`.
 5. The job holds exactly `contents: read` and `statuses: write`, checks out nothing and runs no code of the commit.
    `tests/platform/dispatch_status.py` pins it (`cancelled_job`, `heavy_step`, `not_run_condition`, `HEAVY_STEPS`), and `tests/platform/test_dispatch_status.py` checks it in each suite.
+
+## Amendment (2026-12-24): the light statuses say what runs
+
+The owner saw on #2501 that a running light check was only the word `pending` with a cut-off name.
+This amendment changes decision 2 and decision 5 for the two light jobs only; the heavy suites and the gate keep their fixed words.
+
+### The check run, tried again on a real pull request
+
+The owner asked first whether a dispatched run can report itself as a real check run (`in_progress` with `started_at` and `details_url`, then `completed`).
+#2526 tried it at head 00b6a912 with two temporary steps in each light job that created and completed such a check run with the workflow token.
+
+- GitHub listed both, `static (dispatched trial)` and `check (dispatched trial)`, among the head's check runs, but in the check suite of the push run of `ci cancel` (run 51566923268), not in the dispatched run's.
+- So the pull request showed them under the wrong workflow, beside the commit status of the same run: a double row.
+- Their link pointed at the check run, not at the dispatched run, as for every check run of GitHub Actions.
+
+That is the case of the first alternative above, now seen on a real pull request.
+The light jobs keep the commit status, and the trial steps were removed before review.
+
+### Decision
+
+1. The two light jobs keep their contexts, so the hub, the branch rules and the guard read them unchanged.
+2. The description says what is happening instead of a fixed word:
+   - `pending`: `running since HH:MM UTC, usually about N min`, the start of its own job and the median of the last ten successful dispatched runs of the workflow;
+   - `success`: `passed in M:SS`, from the start of its own job;
+   - `failure`: `failed: <step>`, the name of the first failed step of its own job;
+   - a cancelled job: `cancelled by a newer commit` when the branch's tip is no longer the head, `cancelled by the time limit` when its job carries GitHub's annotation of the exceeded time limit, else `cancelled`.
+3. Each part comes from a read of the run through the API; a failed read only shortens the text to the word before it, and the description is cut at 140 characters.
+   Without a read start the description is only `running` or `passed`, never a time the step could not read.
+   No read decides the state, and the head, the context and the link are as in decision 2.
+   Values of the event still reach the script only through `env`; text read from the API goes only into `jq` filters and `-f` fields.
+4. For these reads each light job holds `actions: read` and `checks: read` besides `contents: read` and `statuses: write`.
+   It reads no time limit itself, so a change of `timeout-minutes` needs no change of the step.
+5. `tests/platform/dispatch_status.py` pins the light script (`LIGHT_RUN`) and the permissions (`LIGHT_PERMISSIONS`), and `tests/platform/test_dispatch_status.py` runs it with a fake `gh` for every description.
