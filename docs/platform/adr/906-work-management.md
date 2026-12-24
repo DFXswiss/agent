@@ -293,8 +293,9 @@ the contract changes `contracts/changes/WM-02.md`).
   forward for every status its tasks still hold, through their final status under the old configuration; the
   request's own move of an archive takes only the tasks of topics that use the workflow.
   Every move - the
-  request's, the job's (which takes the organization's lock of the configuration, the first lock of every
-  configuration write, and after it only task rows, no workflow or topic row) - moves a task to its final status, and
+  request's, the job's (which took the organization's lock of the configuration, the first lock of every
+  configuration write, and after it only task rows, no workflow or topic row; since the amendment below it holds its
+  topic's configuration rows instead) - moves a task to its final status, and
   a status change and the answer of the moves a task may take start from it.
   Such a move tells no watcher, on
   purpose: it is no change a person made to the task; the notification of WM-16a is called only by the write of a
@@ -307,6 +308,179 @@ the contract changes `contracts/changes/WM-02.md`).
   A seeded
   property test compares random sequences of these changes and of single steps of the job with a model that moves
   at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **Amendment of 2026-12-23: the request moves no task** (pull request #2190, under the owner's standing rule: every
+  request stays within 100 ms, longer work leaves the request path and its state is answered through the Agent API).
+  The request's share of 2,000 tasks took a change of a topic's workflow about 1.3 s and an archive of a status about
+  1.5 s at 100,000 tasks of the topic (the violation V-PR2182).
+  The repair brings both requests to the figures of hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md);
+  at 100,000 tasks on the work VM of one core the cells named in point 6 still went over 100 ms through commits that
+  waited for the disk.
+  By REVIEW.md that stays open until a volume-gate run on the CI's hardware, which a person starts, measures them
+  within the bound; the pull request is not merged as the repair before that.
+  The steps of 5 tasks (kept against steps of 1 by the measurement of point 6), the count capped at 100 and the
+  violations recorded until that run are the coordinator's decisions under the standing rule, not decisions of the
+  owner.
+  1. **The request records, the job moves.**
+     Both requests store where the tasks go as before (`move_to`, the topic's `mapping`) and record, in their own
+     transaction, one running move per topic concerned (`hub.topic_move`, migration `20261223205700_topic_move`): the
+     statuses whose tasks of the topic are still to move.
+     An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
+     topic's workflow for every live status of its old workflow its tasks hold and every status of the topic's move
+     (`moves.held_of`: one probe of the index `task_topic_status` by organization, topic and status per status,
+     migration `20261223205701_task_topic_status`, built concurrently), never a skip scan over the topic's tasks, which
+     steps over the dead entries a move leaves and which a request cannot bound; a change back to a workflow a status of
+     the topic's move belongs to is refused `409 moving` while a task of the topic still holds it.
+     The stored mapping also keeps the successor of every status the old mapping names and every archived status of the
+     old workflow: a status no move names yet (point 2) so ends where a move in one go had taken it once the
+     reconciliation recorded its move.
+     Going back to the workflow such an unnamed status belongs to is taken, and its
+     tasks keep the status, live again: the limit of the rollout, as for every write of the previous code the
+     reconciliation has not looked at.
+     Taking an archive back probes only the topics whose move names the status.
+     The index entries of the tasks a move took away stay until the table is vacuumed; the job's read ahead of each step
+     reads those of the tasks the step before moved (`moves.warm`, from the move's `swept` to its cursor), so the index
+     marks them dead and no probe reads their rows again: a probe that had to read 100,000 of them first took 402.0 to
+     420.3 ms with a cold cache, 60.0 ms when every step's tasks were read so (inventory M-PR2190).
+     A move the previous hub code made during the rollout is not read so: the first probe of its topic can take that long
+     once with a cold cache, until the table is vacuumed.
+     A status that is live for a topic again (it goes back to the workflow, an archive is taken back) leaves the move's
+     list with a cursor on it and its skipped tasks (`moves.forget_live`), so no probe skips a task a person gives it
+     and the read counts none of them as pending.
+     The job `workflows.moves` (`agent_hub.workflows.moves`) takes the due move, its topic's row of
+     `hub.topic_workflow` and the row of the workflow it uses `FOR SHARE NOWAIT` - the rows every change of where the
+     topic's tasks go holds `FOR UPDATE`, never the organization's lock of the configuration, so no configuration
+     request of another topic or workflow waits for these rows, and a row a change holds gives the move back at once;
+     a change of the moving topic or of its workflow takes them under the organization's lock and waits for the step's
+     commit, and every later configuration change of the organization waits behind it (measured in inventory
+     M-PR2190: such a change beside the running job 11.3 to 13.5 ms in the median and at most 18.8 ms, against 6.0 ms
+     with the job not running; a step holds the rows 2.0 to 2.2 ms in the median, and as long as its commit waits for
+     the disk) -, the
+     move's row, then at most 5 tasks of its first status above the move's cursor (the highest task ID
+     it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to
+     their final status with one append of their audit rows, commits, then reads their frames outside every lock, and
+     pauses; a status without a task leaves the list, an empty list ends the move `done`.
+     Before its transaction a step reads, without a lock, the pages its update and append will touch (the next tasks'
+     rows, the places of their audit rows in the audit's indexes by task, and the leaves of the index of the hash where
+     the rows it will append go if no other row comes first, built from the same reads and the same time,
+     `moves.warm` and `audit.chain.touch`), so the time it holds its topic's configuration rows, the task rows and the
+     audit lock is not spent reading the disk.
+     The audit append stays in the step's transaction, as its last statement: only so every moved task has exactly one
+     audit row after a crash and its row comes in the chain before the row of a later change of the task (a person's
+     change waits for the task's row lock until the step commits); an append in a later transaction would need a record
+     of the rows still to append and would let such a change commit its row first, and a change of the topic's
+     configuration that committed before the step's tasks are visible to it would miss them in its probes (a row lock
+     lasts to the commit, so the configuration rows cannot go before the append).
+     From its append to its commit a step holds the global audit lock, as every audited write of the hub holds it from
+     its append to its commit (`agent_hub.audit.chain`): meanwhile every audited write of any organization, the refusal
+     of a change included, waits for it, also while the commit waits for the disk's flush of the write-ahead log.
+     That exposure is the audit chain's, shared by every audited write; this job cannot remove it alone.
+     Removing it needs a decision at the level of the chain (where the audit lock is released: not at the commit of the
+     writing transaction) and the owner's pending decision on commits and the disk flush (ADR-063 section 3).
+     The global scan of the job before (every task of every topic in one pass) is gone: the job reads the recorded
+     moves and, a few topics per pass, the distinct statuses each topic's tasks hold (below).
+     The job's reconciliation keeps what develop's scan gave for free (invariant 6): it goes round every topic of every
+     organization for good, 20 per pass (`moves.reconcile`, `SCAN_TOPICS`), reads the statuses each topic's tasks hold
+     outside every lock, one probe per status of the organization that is no live one of the topic's workflow, each its
+     own statement (`moves.held`: a skip scan would read the dead index entries of every status the tasks left in one
+     statement, which ADR-1191 does not allow beyond 100 ms), and records, in a transaction of its own that holds the
+     topic's configuration rows `FOR SHARE` as a step does and waits at most 50 ms for a lock, the move of every one of
+     them the tasks still hold that is no live status of its workflow and that no running or failed move names - so it
+     decides by the configuration as committed, and no write of it commits beside the record; its place is kept in
+     `hub.topic_move_scan` and moves on only past a topic it looked at, so a failed pass or a restart loses no topic,
+     and after the last topic it starts again.
+     So the job finds a change the previous hub code makes during a rolling deploy (it writes no move), a task written
+     under the previous trigger that committed after the backfill of `20261223205700_topic_move`, and tasks the
+     previous code moved back into a status below a move's cursor, which the move passed and which the next round
+     records again.
+     The round notes when it began (by the database's clock, no later than the oldest open transaction of the hub) and,
+     once it went over every topic, keeps that time as the last settled round (`hub.topic_move_scan.settled_at`): a move
+     whose statuses were last added before it is `reconciled` in the move's read (the tool's outcome is `reconciling`
+     until then), and an archive of the previous code - which the trigger `workflow_status_archive_noted` notes, because
+     it records no move - is taken back only after such a round (`409 moving` before; the round records the move of its
+     tasks, which the take-back then waits for like any other).
+     A topic whose pass fails three times in a row (`moves.FAILURES_MAX`, a defect of its data) is passed over by the
+     next pass, which logs its IDs and goes on, so one topic never stops the round for every other; a round that passed
+     over a topic does not settle, and the next round looks at the topic again.
+     No trigger records the previous code's changes: the round finds them, and a change of the topic keeps their
+     successors in its stored mapping, so a trigger would only shorten the time until the job finds them (the tests of
+     `test_topic_move_reconcile` show each such change finished by the round with the end state the triggers gave).
+  2. **What readers see.**
+     A task holds a status its topic's workflow does not have as a live one while a move of its topic that names that
+     status runs or failed - the request writes the move in the transaction of the change, and the trigger
+     `task_workflow_status` keeps every other write valid; the property test checks it after every operation - or,
+     after a write of the previous hub code or of a task under the previous trigger, until the job's round records its
+     move (point 1); meanwhile it reads and moves from its final status like every waiting task.
+     A write that gives a task a status it keeps - an insert, another topic, another status: the follow job of a
+     parent's sub-tasks, a change of fields, an import, the previous code - holds the row of that status's workflow
+     `FOR SHARE` in that trigger until its commit, as a status change does; every change of where the topic's tasks go
+     takes it `FOR UPDATE`, so the change waits for the task's commit and records its status, or the task's write
+     waits and finds its status no live one any more.
+     Without it a task that came in uncommitted kept a status no move named until the job's round came to its topic.
+     The task's category never changes, its moves and its board column start from its final status as before, and the
+     topic's read says that the move runs (`move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`); the move's own
+     read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, its times, its failed
+     steps in a row, its reason and the tasks moved and still to move (counted up to 100, `pending_more` beyond,
+     because every task counted is one index entry and one row).
+     Both answer the move only to an admin of the organization, and null to every other member, as for a topic that
+     never had a move (invariant 2: a move exists only when a change left a task to move, so its existence, its state
+     and its times tell of the topic's tasks as much as a count).
+     An admin alone changes a workflow or retries a move (`org:admin`) and reads every workgroup (ADR-058), so the
+     check is one statement and tells of no task the admin cannot read.
+     It is a plain read without a lock, which never waits for the job; `move_state` of the topic's read carries no
+     figure.
+     A step of the job commits as every commit of the hub, waiting for the disk flush: whether a commit may skip it is
+     the owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it.
+     The job is fair: a pass goes in rounds of one step of every due move, and a step that moved tasks puts its move
+     behind the others, so a small move of another organization is not held behind a large one.
+     After it took its topic's configuration rows a step waits for no task's row: a task another transaction holds is
+     passed over (`SKIP LOCKED`) and remembered below the cursor (`skipped`, at most 100; with the list full the tasks
+     are taken `NOWAIT`), the other tasks move, and the passed-over ones are taken by their keys once no task is left
+     above the cursor, at most 5 per step as every step's tasks, the others and those still held kept for the
+     next step, so a person's long transaction on one task never holds a configuration write of the topic for its
+     length, and no task is lost - the status stays in the move's list, and the read and the probes count it, until none
+     of them holds it; a step that finds nothing but held tasks gives the move back for a second, counting no failure.
+     For the move's row and the audit lock it waits at most 50 ms (`lock_timeout`), then the same.
+  3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
+     next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
+     in one go ends.
+     The two changes that had no clean rule stay refused with `moving`.
+  4. **Failures and the retry.**
+     Every failed step is rolled back; after five in a row (backoff 1, 2, 4, 8 s) the move ends `failed`
+     (`attempts_exhausted`), its tasks where they are.
+     A new change or `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry` (`org:admin`, audit `topic.move_retry`)
+     takes it up again under a new generation; a failure counts only against the generation it was a step of.
+  5. **Rules and audit** (section 8).
+     The job's audit rows are those the request wrote before - `task.fields` with `status_id`, `from_status_id` and
+     `cause` `status_archived` or `workflow_change`, under the admin of the change - so no rule runs on them, and a
+     status a person or a rule gives a waiting task meanwhile is kept: the task holds a live status then and is no
+     task of the move.
+  6. **Measured** through the served hub at 5,000 and 100,000 tasks of a topic, every tenth with a session and its rows
+     and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
+     the move's read and its retry (also of a member who reads one of 400 workgroups), configuration requests of the
+     moving topic, of another topic and of another workflow beside the running job, a plain audited request and steps
+     beside checkpoints, a whole round of the reconciliation over 2,004 topics, and every step of the job (5 tasks)
+     with its wait to acquire the audit lock and the time from its acquisition to its commit, against one audited write
+     of one row; M-PR2190 names the figures and the cells over 100 ms.
+     Every request of the moves stayed within 100 ms there (head 67492c13); every pass of the reconciliation did too
+     (at most 37.2 ms), but that was the reconciliation before bd04b560, which read a topic in one statement, and the
+     head's read of one status per statement is measured only in one topic's read (302 probes, about 17 ms warm; at
+     most 65.6 ms per statement cold), so the volume-gate run measures the round again; 17 of 47,755 steps did not
+     stay within 100 ms, the slowest two at 5,329.2 and 5,336.1 ms, `COMMIT`s that waited for the disk
+     while the whole work VM stalled on I/O (a read outside every lock and a statement of another job of the hub took
+     5,168.4 and 3,155.2 ms in the same seconds).
+     A step waited at most 4.8 ms to acquire the audit lock and held it 0.6 to 0.7 ms in the median to its commit, a
+     plain audited write of one row 0.4 to 0.5 ms; the audited requests beside the running job waited at most 2.5 ms
+     for it.
+     A write of another workflow beside the job took 154.1 ms once (its own cold reads, an audit lock wait of 2.5 ms),
+     and beside checkpoints a plain audited request of a workflow no move concerns took 147.1 ms (its own `COMMIT`).
+     Steps of 1 task do not avoid it: in the same scene they had 16 steps and 15 holds over 100 ms against 12 and 2
+     with steps of 5, their longest hold 671.3 ms against 1,075.0 ms in that run (a stall of the disk), and the job took
+     4.3 to 4.6 times as long (the change's move 2,674.5 s against 615.7 s, the archive's 5,387.4 s against
+     1,161.8 s, with the job's pauses), so the steps stay at 5 tasks.
+     That is open (priority 1): the archive, the change and the move's read are violations
+     ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
+     [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
+     measures them within the bound (REVIEW.md).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
@@ -3311,7 +3485,7 @@ of work management").
 - *Settled here because the design left it open.*
   1. **No write over 100 ms is offered.**
      The change of a topic's workflow (with the mapping of the statuses that go) and the start of its key numbers are
-     over 100 ms at volume (hub-call inventory [V-PR2182](../hub-call-inventory/V-PR2182.md): 1,300.6 ms warm median at
+     over 100 ms at volume (hub-call inventory V-PR2182: 1,300.6 ms warm median at
      100,000 tasks; [V-PR2182-b](../hub-call-inventory/V-PR2182-b.md): 519.4 ms at 100,000 tasks, over 100 ms from about
      21,000), because each moves or numbers the topic's tasks inside its request.
      The page shows both states and offers neither; they stay the agent tool's (`topic workflow`, `topic keys-start`)
@@ -3319,6 +3493,11 @@ of work management").
      since V39.
      The archive of a status in the workflow editor moves tasks the same way, which is why WM-19c waits for the same
      repair.
+     Repaired for the change of a topic's workflow and the archive of a status by #2190 (section 1, "Amendment of
+     2026-12-23"; [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md), which replaces V-PR2182, and
+     [V-PR2190](../hub-call-inventory/V-PR2190.md)): the requests move no task, and WM-19c may offer both with the move's
+     state once a volume-gate run on the CI's hardware measures them within the bound.
+     The start of the key numbers (V-PR2182-b) waits for its own repair.
   2. **The topic's list starts from the default one.**
      A topic without a list of its own offers the five built-in types and every live own type; its first change stores
      that list, in that order, with the change applied, so nothing a topic offered silently goes.

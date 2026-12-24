@@ -684,6 +684,13 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
 # job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
 # failed keys_exhausted fails again until the topic has key numbers for them
+agent-platform topic move --org <org_id> --topic <topic_id> [--wait 60]   # after topic workflow or an archived status:
+# the hub's job moves the topic's tasks to their new statuses - running (moved and pending), done, or failed with its
+# reason (a new change takes it up again); outcome reconciling: nothing it names is left, but the job's round over
+# every topic has not looked at the topic since the change (reconciled false); --wait asks again every second while
+# it runs (at most 600 s); only an admin of the organization reads a move, a member gets none
+agent-platform topic move-retry --org <org_id> --topic <topic_id> [--wait 60]   # a failed move taken up again by the
+# hub's job, under you (admins); refused move_not_failed while it runs or once it is done
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -738,7 +745,8 @@ agent-platform topic work --org <org_id> --topic <topic_id>           # the work
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
-# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; `topic move --wait`
+# shows when that move is done (measured: 5,000 tasks in 26-47 s, 100,000 in 9-18 minutes), then run it again
 ```
 
 Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch).

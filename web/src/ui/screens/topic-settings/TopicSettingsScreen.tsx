@@ -4,8 +4,9 @@
 // `/o/:org/topics/:topic/settings/types` (calm pages C3 and C4), and its boards (WM-19d, `BoardsSection`, with a read of
 // its own) -, and that full list. An admin of the organization
 // sets the prefix, adds a type, offers or hides one and moves it; a member reads. The change of the workflow and the
-// start of the numbers are shown, not offered: the hub answers both over 100 ms (hub-call inventory `V-PR2182`), so they
-// wait for its repair.
+// start of the numbers are shown, not offered: the change of the workflow moves no task in its request since #2190
+// (hub-call inventory `V-PR2190-b` until a run of CI measures it within 100 ms) and is offered by the later work
+// package WM-19c; the start of the numbers is over 100 ms (`V-PR2182-b`) and waits for the hub's repair.
 //
 // Every read of this visit is the hub's and the organization's sealed names read to the start (`useConfigPage` of
 // WM-19a with the topic's key as its kind, `readTopicSettings`); every write is followed by a read of the page, and the

@@ -237,7 +237,6 @@
    "VERSION_MAX": "integer"
   },
   "src/agent_hub/workflows/store.py": {
-   "MOVE_MAX": "answer",
    "POSITION_MAX": "integer",
    "TOPICS_MAX": "page"
   },
@@ -2356,6 +2355,13 @@
   "src/agent_hub/workitems/follow.py": {
    "ATTEMPTS_MAX": "retry"
   },
+  "src/agent_hub/workflows/moves.py": {
+   "ATTEMPTS_MAX": "retry",
+   "FAILURES_MAX": "retry",
+   "PENDING_MAX": "page",
+   "PROBES_MAX": "answer",
+   "SKIPPED_MAX": "answer"
+  },
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
@@ -3201,6 +3207,10 @@
    "/$defs/follow/properties/attempts/maximum": "retry",
    "/$defs/follow/properties/pending/maximum": "open",
    "/$defs/follow/properties/subtasks/maximum": "open"
+  },
+  "contracts/api/org-topic-move.response.json": {
+   "/$defs/move/properties/attempts/maximum": "retry",
+   "/$defs/move/properties/pending/maximum": "page"
   },
   "contracts/api/workgroup-logs.response.json": {
    "/properties/queries/items/properties/attempt/maximum": "retry",

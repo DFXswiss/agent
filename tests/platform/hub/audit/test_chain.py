@@ -528,3 +528,43 @@ def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) 
         with pytest.raises(AuditRowInvalid):
             chain.append_audits(writer, [replace(ROW_1, result="maybe")])
     assert [stored.hash for stored in read_audit(writer)] == [HASH_1]  # the refused append left the held row kept
+
+
+# ------------------------------------------------------------------------------- the leaves read before the lock
+
+
+def _sent(writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every statement the connection sends from now on."""
+    sent: list[str] = []
+    original = writer.execute
+
+    def recorded(query: Any, *args: Any, **kwargs: Any) -> Any:
+        sent.append(str(query))
+        return original(query, *args, **kwargs)
+
+    monkeypatch.setattr(writer, "execute", recorded)
+    return sent
+
+
+def test_touch_of_no_rows_sends_nothing(writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`touch` without rows answers no hash and sends no statement: no read of the chain's head, no read of a leaf."""
+    append_audit(writer, ROW_1)
+    sent = _sent(writer, monkeypatch)
+    assert chain.touch(writer, []) == []
+    assert sent == []
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1]
+
+
+def test_touch_on_an_empty_chain_predicts_the_first_append_and_writes_nothing(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a chain without a head (no audit row yet) `touch` answers the hashes of rows 1 and 2 as the first append
+    gives them - the hand-computed vectors -, takes no audit lock and writes nothing; the append then stores exactly
+    those hashes."""
+    sent = _sent(writer, monkeypatch)
+    assert chain.touch(writer, [ROW_1, ROW_2]) == [HASH_1, HASH_2]
+    assert not [query for query in sent if "advisory" in query or "INSERT" in query.upper()]
+    assert writer.execute("SELECT count(*) FROM hub.audit").fetchone() == (0,)
+    stored = chain.append_audits(writer, [ROW_1, ROW_2])
+    assert [(found.seq, found.hash) for found in stored] == [(1, HASH_1), (2, HASH_2)]
+    assert verify_chain(writer).ok

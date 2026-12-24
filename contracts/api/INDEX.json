@@ -8777,6 +8777,46 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move",
+      "name": "org-topic-move",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-move.request.json",
+      "response": "api/org-topic-move.response.json",
+      "read_resource": "org.topic.move",
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move/retry",
+      "name": "org-topic-move-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-move-retry.request.json",
+      "response": "api/org-topic-move-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/transitions",
       "name": "task-transitions",
       "section": "4.6",

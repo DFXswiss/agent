@@ -372,6 +372,9 @@ RULES: tuple[TableRule, ...] = (
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
+    # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b): after the topic's workflow
+    # it names (foreign key); a restored running move is finished by the job of the restored hub
+    TableRule("topic_move", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -890,6 +893,11 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
+    ),
+    "topic_move_scan": (
+        "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
+        " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
+        " goes round every topic again"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"

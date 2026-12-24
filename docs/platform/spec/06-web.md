@@ -5674,8 +5674,10 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
-  The change of the workflow and the start of the numbers are not offered: the hub answers both over 100 ms
-  (hub-call inventory `V-PR2182`, `V-PR2182-b`), so they stay the agent tool's until its repair.
+  The change of the workflow and the start of the numbers are not offered and stay the agent tool's: the change of the
+  workflow moves no task in its request since #2190 (hub-call inventory `V-PR2190-b`, which replaced `V-PR2182`, until
+  a run of CI measures it within 100 ms) and is offered by the later work package WM-19c; the start of the numbers is
+  over 100 ms (`V-PR2182-b`) until its repair.
   A member reads the view and is told that only an admin changes a topic's settings.
 - **The writes.**
   The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
