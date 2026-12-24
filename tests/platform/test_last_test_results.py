@@ -3,9 +3,12 @@ heavy test run, the newest run wins, and a run without all of its tests and case
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
+import os
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -479,13 +482,19 @@ def test_a_row_folds_its_cases(first: str, second: str, result: str) -> None:
     assert results.rows_of([report, listed]) == {"t": Run(AT, "1.750", "1", result)}
 
 
+def test_a_row_is_as_old_as_its_oldest_case() -> None:
+    listed = {("t", "[1]"): NEVER, ("t", "[2]"): NEVER}
+    report = {("t", "[1]"): Run(LATER, "1.000", "1", "pass"), ("t", "[2]"): Run(AT, "1.000", "1", "pass")}
+    assert results.rows_of([report, listed]) == {"t": Run(AT, "2.000", "1", "pass")}
+
+
 def test_the_repeat_of_a_case_replaces_that_case_unless_it_failed() -> None:
     listed = {("t", "[1]"): NEVER, ("t", "[2]"): NEVER}
     report = {("t", "[1]"): Run(AT, "1.000", "1", "pass"), ("t", "[2]"): Run(AT, "9.000", "1", "fail")}
     repeat = {("t", "[2]"): Run(LATER, "2.000", "4", "pass")}
-    assert results.rows_of([listed, repeat, report]) == {"t": Run(LATER, "3.000", "4", "fail")}
+    assert results.rows_of([listed, repeat, report]) == {"t": Run(AT, "3.000", "4", "fail")}
     report["t", "[2]"] = Run(AT, "9.000", "1", "")
-    assert results.rows_of([listed, repeat, report]) == {"t": Run(LATER, "3.000", "4", "pass")}
+    assert results.rows_of([listed, repeat, report]) == {"t": Run(AT, "3.000", "4", "pass")}
     assert results.rows_of([listed, repeat]) == {"t": Run(LATER, "2.000", "4", "")}
     with pytest.raises(results.ReportError, match="t: has cases"):
         results.rows_of([repeat])
@@ -687,6 +696,59 @@ def test_a_refused_report_ends_the_call_or_is_left_out(root: Path, capsys: pytes
     assert results.main(["--leave-out", *options], root, NOW) == 0
     assert capsys.readouterr().out.startswith(f"left out {bad}: no report or list")
     assert held(root) == {OLD: Run(AT, "1.000", "4", "pass")}
+
+
+def test_with_leave_out_a_report_of_the_future_and_a_missing_list_hold_back_no_other(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    texts = {
+        "future.xml": case().replace("2026-12-24", "2026-12-25"),
+        "cases.xml": case("test_c[1]", file="hub.test_a"),
+        "good.xml": case(),
+    }
+    for name, text in texts.items():
+        (root / name).write_text(text, encoding="utf-8")
+    options = ["--cores", "4", "--file", str(root / "results.csv"), *(str(root / name) for name in texts)]
+    assert results.main(options, root, NOW) == 1
+    capsys.readouterr()
+    assert results.main(["--leave-out", *options], root, NOW) == 0
+    out = capsys.readouterr().out
+    assert "future.xml: tests/test_old.py::test_c: ran at 2026-12-25T09:00:00Z, in the future" in out
+    assert "left out tests/platform/hub/test_a.py::test_c: has cases, so the report needs the list" in out
+    assert held(root) == {OLD: Run(AT, "1.000", "4", "pass")}
+
+
+def test_two_calls_at_the_same_time_keep_both_rows(root: Path) -> None:
+    """The second call waits from its reading on until the first one wrote."""
+    file = root / "results.csv"
+    loaded = results.heavy_tests.load(root)
+    run = Run(AT, "1.000", "4", "pass")
+    results.enter(file, {}, loaded, NOW)
+    second = threading.Thread(target=results.enter, args=(file, {HUB: run}, loaded, NOW))
+    directory = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        second.start()
+        second.join(0.2)
+        assert second.is_alive()
+        rows = results.merged(results.held(file), {OLD: run}, [run.name for run in loaded.runs], NOW)
+        file.write_text(results.text_of(rows), encoding="utf-8")
+    finally:
+        os.close(directory)
+    second.join(10)
+    assert held(root) == {HUB: run, OLD: run}
+
+
+def test_a_file_of_which_a_run_has_a_part_holds_that_run_back_while_it_cannot_be_read(root: Path) -> None:
+    data = definition()
+    data["runs"].append({"name": "part", "kind": "legacy", "paths": ["tests/test_old.py::test_part"]})
+    (root / DEFINITION).write_text(json.dumps(data), encoding="utf-8")
+    (root / "tests/test_old.py").write_text("def test_(:\n", encoding="utf-8")
+    loaded = results.heavy_tests.load(root)
+    run = Run(AT, "1.000", "4", "pass")
+    inventory = results.heavy_tests.tests_of(root, loaded)
+    found, held_back = results.runs_of({"tests/test_old.py::test_part": run}, loaded, inventory)
+    assert (found, held_back) == ({}, {"part": "tests/test_old.py"})
 
 
 def test_a_call_without_a_report_writes_one_row_per_run(root: Path) -> None:
