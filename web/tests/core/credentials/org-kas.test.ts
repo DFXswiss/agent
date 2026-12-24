@@ -805,12 +805,29 @@ describe('a failed read of the hub is no unreadable record', () => {
 
 describe('a malformed answer of the key read is an error, never a missing key', () => {
   // the signed client answers `null` for a body that is no JSON; `wraps` that is no list is malformed as well
+  // an element that is no object is malformed too, as the agent tool's `Account.wraps` requires (`response_invalid`)
   const MALFORMED: [string, unknown][] = [
     ['no JSON body', null],
     ['wraps that are no list', { wraps: 'no' }],
+    ['a wrap that is null', { wraps: [null] }],
+    ['a wrap that is a text', { wraps: ['wrap'] }],
+    ['a wrap that is a number', { wraps: [1] }],
+    ['a wrap that is a list', { wraps: [[]] }],
   ];
 
-  async function reserved(answer: unknown) {
+  /** The hub's real answer with one malformed element beside its valid wraps. */
+  const BESIDE: [string, (real: unknown) => unknown][] = [
+    ['null after the valid wraps', (real) => ({ wraps: [...(real as { wraps: unknown[] }).wraps, null] })],
+    ['a text before the valid wraps', (real) => ({ wraps: ['wrap', ...(real as { wraps: unknown[] }).wraps] })],
+  ];
+
+  /** Every malformed answer, made from the hub's real one. */
+  const ANSWERS: [string, (real: unknown) => unknown][] = [
+    ...MALFORMED.map(([name, answer]): [string, (real: unknown) => unknown] => [name, () => answer]),
+    ...BESIDE,
+  ];
+
+  async function reserved(make: (real: unknown) => unknown) {
     const w = await kasWorld();
     const live = {
       by: w.cara.id,
@@ -824,7 +841,7 @@ describe('a malformed answer of the key read is an error, never a missing key', 
     w.t.client.on('GET /v1/wraps', (body, target) => {
       if (malformed > 0 && target.includes(`scope_id=${w.t.org}`)) {
         malformed -= 1;
-        return answer;
+        return make(wraps(body, target));
       }
       return wraps(body, target);
     });
@@ -853,13 +870,31 @@ describe('a malformed answer of the key read is an error, never a missing key', 
     },
   );
 
-  it.each(MALFORMED)('load: %s throws instead of showing an unreadable record', async (_, answer) => {
-    const { w } = await reserved(answer);
+  it.each(BESIDE)(
+    'the strict reader throws for %s, and the reader of the other callers keeps the valid ones',
+    async (_, make) => {
+      const w = await kasWorld();
+      const wraps = w.t.client.routes.get('GET /v1/wraps')!;
+      w.t.client.on('GET /v1/wraps', (body, target) => make(wraps(body, target)));
+      unavailable(await failure(orgKeysStrict(w.t.context, w.t.org)));
+      unavailable(await failure(ensureOrgKey(w.t.context, w.t.org)));
+      expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/credentials/rotate`)).toEqual([]);
+      // `orgKeys` filters as on develop: the valid wrap still opens
+      expect((await orgKeys(w.t.context, w.t.org)).map((item) => item.epoch)).toEqual([1]);
+    },
+  );
+
+  it.each(ANSWERS)('load: %s throws instead of showing an unreadable record', async (_, make) => {
+    const { w, live } = await reserved(make);
     unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    // the next read shows the same reserved record, which nothing changed
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+    expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.cara)).toEqual({ ...KAS, takeover: live });
   });
 
-  it.each(MALFORMED)('store: %s sends nothing and keeps the reservation', async (_, answer) => {
+  it.each(ANSWERS)('store: %s sends nothing and keeps the reservation', async (_, answer) => {
     const { w, live } = await reserved(answer);
     unavailable(await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS)));
     expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]);
@@ -869,7 +904,7 @@ describe('a malformed answer of the key read is an error, never a missing key', 
     expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
   });
 
-  it.each(MALFORMED)('delete: %s sends nothing, and the next delete sees the reservation', async (_, answer) => {
+  it.each(ANSWERS)('delete: %s sends nothing, and the next delete sees the reservation', async (_, answer) => {
     const { w } = await reserved(answer);
     const shown = { recordId: ORG_RECORD_ID, version: 1 };
     unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
