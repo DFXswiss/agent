@@ -600,7 +600,7 @@ TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
         "capacity/rebalance.py",
         'task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()',
     ): "`_locked`: `try_audit_lock` first, the job never waits",
-    ("capacity/starts.py", _SKIPPED): "`_lock_owner`: the work start holds the audit lock before (\"Lock order\")",
+    ("capacity/starts.py", _SKIPPED): "`_lock_owner`: the work start holds the audit lock before (its lock order)",
     (
         "capacity/stuck.py",
         'row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED",'
