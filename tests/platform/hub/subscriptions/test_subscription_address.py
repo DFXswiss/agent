@@ -29,6 +29,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import open_address, seal_address
+from agent_hub.errors import HubError
 from agent_hub.http.timing import TIMINGS
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.sessions import SERVED_MAX
@@ -192,7 +193,8 @@ def test_a_write_names_only_target_organizations_once_under_their_current_epoch(
     refused(_write(scene.admin, ours, {**item, "org_id": str(uuid7())}), "/addresses/0/org_id")
     refused(_write(scene.admin, ours, item, item), "/addresses/1/org_id")
     refused(_write(scene.admin, ours, {**item, "epoch": item["epoch"] + 1}), "/addresses/0/epoch")
-    # a text of the sealed length that is no b64u (sent past the harness's own check of the body)
+    # a text of the sealed length that is no b64u (sent past the harness's own check of the body): the route's body
+    # pattern (`AddressBody`) refuses it before the write runs; the write's own check is the direct test below
     bad = {**item, "sealed": "=" * 496}
     assert _write(scene.admin, ours, bad, extensions=UNCHECKED).status_code == 400
     # a body without the opened version
@@ -205,6 +207,37 @@ def test_a_write_names_only_target_organizations_once_under_their_current_epoch(
     # (the caller's own `mailbox` record: an organization owns no record of that kind, `credential_org_check`)
     assert _write(scene.admin, _record(studio, str(scene.admin.id), "user", "mailbox"), item).status_code == 404
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(0,)]
+
+
+@pytest.mark.parametrize(
+    "sealed",
+    ["=" * 496, "A" * 495, "A" * 500, "\u00e9" * 496],
+    ids=["no-b64u", "short", "long", "not-ascii"],
+)
+def test_the_write_itself_refuses_a_sealed_text_that_does_not_decode_to_the_sealed_length(
+    desk: Any, sealed: str
+) -> None:
+    # Review 2 of #2355 at 5311fe6: the route's pattern refuses such a text first, so the write's own check
+    # (`addresses._sealed_valid`, defence in depth) is called directly: an admin of the organization, the version and
+    # signature of the stored record and the current epoch - only the sealed text is wrong
+    studio = Studio(desk)
+    ours = _record(studio, studio.org, "org")
+    item = _sealed(studio, ours)
+    admin = UUID(str(studio.scene.admin.id))
+    opened = addresses.Opened(1, bytes(64))
+
+    def write(text: str) -> int:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            items = [(item["org_id"], item["epoch"], text)]
+            return addresses.write(connection, UUID(ours), admin, opened, items, now=studio.hub.clock())
+
+    with pytest.raises(HubError) as refused:
+        write(sealed)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/addresses/0/sealed"]})
+    assert _reasons(studio, ours) == []
+    # the same write with the sealed text of the address is stored: nothing else of it was wrong
+    assert write(item["sealed"]) == 1
+    assert _reasons(studio, ours) == [("written",)]
 
 
 def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> None:
