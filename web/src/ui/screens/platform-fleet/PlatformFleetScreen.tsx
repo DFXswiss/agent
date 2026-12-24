@@ -1210,8 +1210,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   return (
     <>
       <Truncated fleet={fleet} />
+      {/* from `lg` every tile in one row (as many columns as the hub sends figures): six tiles of 180 px did not fit the
+          card and broke into a second row, which made the page higher than ADR-796 C2 allows */}
       <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           <Tile id="devices" label={t('platform-fleet.figure.devices')} value={counts.devices} />
           {/* the paused devices beside the presence: a paused device may well be online, it only takes no new
               sessions; an older hub sends no figure of them */}
@@ -1305,8 +1307,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           />
         </div>
       </Card>
-      <Card testId="platform-fleet.filters">
-        <div className="flex min-w-0 flex-wrap items-end gap-4 p-4">
+      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
+          hub's total is the tile "Devices". The filters stand in the card of the table they filter, below its head (a
+          card of their own above it made the page higher than ADR-796 C2 allows) */}
+      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+        <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
             <input
@@ -1410,10 +1415,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </button>
           )}
         </div>
-      </Card>
-      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
-          hub's total is the tile "Devices" */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
         <div className="px-4 pb-2">
           <HostSource />
         </div>
@@ -1434,23 +1435,36 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* the hub's sums of the listed devices: no row of the prototype's table, a quiet line below it */}
-        {footer !== undefined && (
+        {/* the hub's sums of the listed devices (no row of the prototype's table, a quiet line below it) and "Show all"
+            share one line where both fit, so the card keeps the page within its height (ADR-796 C2). "Show all" once a
+            phone shows fewer rows than there are (`PHONE_ROWS`), from `md` once the table does (`OVERVIEW_LIMIT`):
+            every device stays reachable. Without the sums the line holds only "Show all", so it is hidden from `md` as
+            long as the table shows every row: no empty strip below the table */}
+        {(footer !== undefined || rows.length > PHONE_ROWS) && (
           <div
-            className="border-t border-gray-200 px-4 py-2 text-sm text-gray-600"
-            aria-label={footer.label}
-            data-testid="platform-fleet.total"
+            className={`flex min-w-0 flex-wrap items-center justify-between gap-x-6 border-t border-gray-200 px-4 py-2${
+              footer === undefined && rows.length <= OVERVIEW_LIMIT ? ' md:hidden' : ''
+            }`}
+            data-testid="platform-fleet.devices.footer"
           >
-            {footer.cells.name}
-          </div>
-        )}
-        {/* "Show all" once a phone shows fewer rows than there are (`PHONE_ROWS`), from `md` once the table does
-            (`OVERVIEW_LIMIT`): every device stays reachable */}
-        {rows.length > PHONE_ROWS && (
-          <div className={`px-4 py-2${rows.length > OVERVIEW_LIMIT ? '' : ' md:hidden'}`}>
-            <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
-              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
-            </Link>
+            {footer !== undefined && (
+              <div
+                className="min-w-0 text-sm text-gray-600"
+                aria-label={footer.label}
+                data-testid="platform-fleet.total"
+              >
+                {footer.cells.name}
+              </div>
+            )}
+            {rows.length > PHONE_ROWS && (
+              <Link
+                className={`${LINK}${rows.length > OVERVIEW_LIMIT ? '' : ' md:hidden'}`}
+                to={`${FLEET}/all`}
+                data-testid="platform-fleet.show-all"
+              >
+                {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
+              </Link>
+            )}
           </div>
         )}
       </Card>
@@ -2021,7 +2035,7 @@ function Group(props: {
   const attention = groupNeedsAttention(entry);
   return (
     <div
-      className="rounded-lg border border-gray-200 bg-white px-4"
+      className="min-w-0 rounded-lg border border-gray-200 bg-white px-4 lg:has-[[data-open=true]]:col-span-2"
       data-testid="platform-fleet.group"
       data-group={entry.group}
       data-count={entry.count}
@@ -2436,7 +2450,10 @@ function DeviceDetail({
         onReset={reset}
         testId="platform-fleet.vms.filter"
       />
-      <div className="flex min-w-0 flex-col gap-2" data-testid="platform-fleet.groups">
+      {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
+          of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
+          groups made the page higher than ADR-796 C2 allows */}
+      <div className="grid min-w-0 gap-2 lg:grid-cols-2 lg:items-start" data-testid="platform-fleet.groups">
         {groups.map((entry) => (
           <Group
             key={entry.group}
