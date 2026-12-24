@@ -722,7 +722,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # time alone keeps nothing (`release_approval` is append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
-        # the GitHub approval a release approval ordered (20261224093006_release_review): its outcome is set once
+        # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once
         "release_review": (Kept(WG, ("release_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
@@ -1130,6 +1130,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
+        ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
         ),
         "audit_verify": (
             "cursor",

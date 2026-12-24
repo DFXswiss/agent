@@ -17,10 +17,10 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the GitHub approval a release approval orders (ADR-1821 section 7, migration 20261224093006_release_review)"
+      "the GitHub approval a release approval orders (ADR-1821 section 7, migration 20261224102037_release_review)"
     ],
     "writer": [
-      "its outcome set once, never deleted (E-66, migration 20261224093006_release_review)"
+      "its outcome set once, never deleted (E-66, migration 20261224102037_release_review)"
     ]
   }
 }

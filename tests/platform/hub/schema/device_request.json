@@ -38,7 +38,7 @@
       "migration 0099_telegram_bot (ADR-706)",
       "20261212104023_central_credential (ADR-1027): central executors only",
       "20261214065326_second_program_credentials: the second program's login",
-      "20261224093006_release_review (ADR-1821 section 7): the GitHub approval of a release"
+      "20261224102037_release_review (ADR-1821 section 7): the GitHub approval of a release"
     ]
   }
 }

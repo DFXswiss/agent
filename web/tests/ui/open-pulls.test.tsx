@@ -37,6 +37,10 @@ import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { withoutLazyScreens } from './lazy-screens';
+
+// the screens are imported and mounted directly (`PAGES`), and the routes read here are redirects: no lazy screen
+withoutLazyScreens();
 
 const COUNTS = {
   repos: [

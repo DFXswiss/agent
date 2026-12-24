@@ -307,10 +307,10 @@
     },
     "run_vm_lifetime": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "warm_vm_pool": {
@@ -579,10 +579,10 @@
     },
     "pull_records_all_repositories": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "work_through": {

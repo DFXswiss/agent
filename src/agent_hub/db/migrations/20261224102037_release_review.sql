@@ -1,4 +1,4 @@
--- 20261224093006_release_review: the GitHub approval a release approval orders (ADR-1821 section 7)
+-- 20261224102037_release_review: the GitHub approval a release approval orders (ADR-1821 section 7)
 -- requires: 20261219170459_release_approvals
 -- requires: 20261214065326_second_program_credentials
 --

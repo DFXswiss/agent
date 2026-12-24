@@ -16,6 +16,10 @@ import { ReleaseCard } from '../../src/ui/release/ReleaseCard';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { HubFailure, ORIGIN } from '../core/account/hub';
 import { makeApp } from './harness';
+import { withoutLazyScreens } from './lazy-screens';
+
+// the key steps and the card are rendered directly: no route, so no lazy screen
+withoutLazyScreens();
 
 const LIST = 'GET /v1/me/approval-passkeys';
 const BEGIN = 'POST /v1/me/approval-passkeys/register/begin';

@@ -158,6 +158,7 @@ FEATURES = (
     "ready.hub",
     "review.ended",
     "github.release_review",
+    "wait.self_pull",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -225,7 +226,10 @@ version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy
 the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
 session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
 `github.release_review` - it gives the GitHub approval of a release for the person who approved it (`github.
-release_review`, ADR-1821 section 7), so the hub releases that request only to such a device."""
+release_review`, ADR-1821 section 7), so the hub releases that request only to such a device;
+`wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
+ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
+(`agent_hub.device.features.SELF_PULL`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
