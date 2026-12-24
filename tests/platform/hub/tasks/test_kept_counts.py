@@ -26,6 +26,7 @@ from agent_hub.http import limits
 from agent_hub.tasks import days, kept, people, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
@@ -1369,7 +1370,7 @@ def _rows_of_marks(plan: dict[str, Any]) -> int:
 
 
 def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+    scene: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
     """Review 2 of #2239 at 3168418, finding 1: the reads of a request took every task marked since the watermark in
     the whole database, de-duplicated them, and only then kept the reader's workgroups and applied `READ_PENDING_MAX`
@@ -1381,10 +1382,14 @@ def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
     other = scene.scene.world.public_org()
     (foreign_wg,) = scene.rows("SELECT id FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", other.id)[0]
     ids = [new_id() for _ in range(FOREIGN_MARKS)]
-    with statement_budget.fixture_setup("foreign marks"):
-        scene.execute(_FOREIGN_TASKS, other.id, foreign_wg, ids, [900000 + n for n in range(FOREIGN_MARKS)], scene.wg)
-        scene.execute("ANALYZE hub.task")
-        scene.execute("ANALYZE hub.task_attention")
+    # the test's own bulk SQL, as the superuser beside the hub: no statement of the hub (the volume tests seed alike)
+    with migrated_db.admin() as admin:
+        admin.execute(
+            _FOREIGN_TASKS,
+            (other.id, foreign_wg, ids, [900000 + n for n in range(FOREIGN_MARKS)], scene.wg),
+        )
+        admin.execute("ANALYZE hub.task")
+        admin.execute("ANALYZE hub.task_attention")
     scene.execute(
         "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'normal' WHEN 'normal' THEN 'high'"
         " WHEN 'high' THEN 'urgent' ELSE 'low' END"
