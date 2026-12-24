@@ -198,6 +198,26 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: jobs (CK re-wrap)
   - Command: `credentials rotate`
   - State: done
+- Action: org-kas-store
+  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials set-kas --login --org`
+  - State: done
+- Action: org-kas-show
+  - Screen: settings/credentials, the organization's KAS login: login, version, last change - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials show-kas --org`
+  - State: done
+- Action: org-kas-reveal
+  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited; "Hide password" hides it again, `useReveal`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials reveal-kas --org`
+  - State: done
+- Action: org-kas-move
+  - Screen: settings/credentials, "Move to the organization" of an own KAS login from before
+  - Command: `credentials move-kas --org`
+  - State: done
+- Action: org-kas-delete
+  - Screen: settings/credentials, removing the organization's KAS login - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials delete-kas --org`
+  - State: done
 - Action: model-credential-list
   - Screen: settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027)
   - Command: `credentials provider list`
@@ -484,6 +504,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
   - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
+  - State: done
+- Action: release-rollout-show
+  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the device's newest signed status, ADR-1821 section 11)
+  - Command: `release rollout --wg --pull` (the same records from the same signed status, checked as the client checks them)
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
@@ -1287,10 +1311,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
     added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
     screens/topic-settings for the workflow a topic uses (WM-19b: shown on the topic's view Settings with its name and the hub's numbers of its statuses and transitions, `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}` and the sealed `workflow.profile`;
-    its change stays the agent tool's `topic workflow` until the hub answers it within 100 ms, hub-call inventory V-PR2182);
-    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e
+    its change is still the agent tool's `topic workflow`, which the hub answers within 100 ms since #2190 (inventory M-PR2190), until a page offers it);
+    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e;
+    the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2190-b, M-PR2190: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
-    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
+    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`, `topic move --org --topic --wait`, `topic move-retry --org --topic --wait`
   - State: done
 - Action: task-status
   - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`),
@@ -1328,8 +1353,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/board (the status board of a topic, WM-20: `/o/:org/topics/:topic/board` with `?board=`, `?lane=` and `?qf=`, the full list of a column `/o/:org/topics/:topic/board/columns/:column` and the full list of the lanes `/o/:org/topics/:topic/board/lanes`;
     the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes (`GET /v1/orgs/{org}/topics/{topic}/boards`, `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`,
     the sealed names through `GET /v1/scopes/{scope}/events`, an epic of a lane not in the store through `GET /v1/tasks/{task}`), its quick filters applied as the hub part of a query (a key they name resolved through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`),
-    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`;
-    the configuration of a board with its columns, status map, WIP limits, swimlane and quick filters stays agent only until the configuration page of WM-19; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3, 06-web.md §12.1h)
+    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`; 06-web.md §12.1h)
+    and screens/topic-settings for the configuration of a topic's boards (WM-19d: the section Boards of the topic's view Settings with the computed default board and the live boards,
+    a board added, named, given its mode, swimlane and unit, its columns with their names, WIP limits and status map, and its quick filters, by an admin through `GET /v1/orgs/{org}/topics/{topic}/boards`, `PUT /v1/orgs/{org}/boards/{board}` with the version read and the sealed `board.profile`;
+    the archive and restore of a board and the change of a Scrum board to Kanban stay the agent tool's `board archive`, `board unarchive` and `board save --mode`, hub-call inventory V31, V40; 06-web.md §12.1f);
+    sealed `board.profile`; behind the feature `work_management`; ADR-906 §3
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1564,6 +1592,18 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
   - Actions: subscriptions-org
+- Route: `GET /v1/orgs/{org}/kas`
+  - Actions: org-kas-show, org-kas-reveal
+- Route: `PUT /v1/orgs/{org}/kas`
+  - Actions: org-kas-store
+- Route: `DELETE /v1/orgs/{org}/kas`
+  - Actions: org-kas-delete
+- Route: `POST /v1/orgs/{org}/kas/reveal`
+  - Actions: org-kas-reveal
+- Route: `POST /v1/orgs/{org}/kas/move`
+  - Actions: org-kas-move
+- Route: `POST /v1/orgs/{org}/credentials/rotate`
+  - Actions: org-kas-store, org-kas-move
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -1623,11 +1663,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/deploy-targets/{id}/retire`
   - Actions: deploy-target-retire
 - Route: `GET /v1/deploy-targets/{id}/entries`
-  - Actions: release-request-show, deploy-request-show
+  - Actions: release-request-show, release-rollout-show, deploy-request-show
 - Route: `POST /v1/deploy-targets/{id}/signatures`
   - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
-  - Actions: release-request-show
+  - Actions: release-request-show, release-rollout-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
   - Actions: release-approve
 - Route: `DELETE /v1/me/registration`
@@ -1756,6 +1796,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/follow/retry`
   - Actions: task-subtasks-follow
+- Route: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
+  - Actions: workflows
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1765,6 +1809,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
 - Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `PUT /v1/orgs/{org}/boards/{board}`
   - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/view`
   - Actions: boards
@@ -2178,6 +2224,9 @@ Every request is audited with its agent for its user.
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
+- Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while `org_kas` is on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
+  - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
+  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1)
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys

@@ -111,7 +111,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`;
     ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra";
     migration 0049), `placement_paused_at` timestamptz NULL, `placement_paused_by` uuid NULL, `placement_pause_reason` text NULL (a platform operator closed the device for new sessions: since when, which user with the platform role `operator`, and the operator's reason of 1-200 characters; all three set together or all three NULL;
-    migration `0091_device_placement_pause`, ADR-075 addendum 11), `load_score` smallint NULL CHECK 0-100 and `load_measured_at` timestamptz NULL (the device's current load score and the hub's time of its measurement: a copy of the newest row of `device_load`, written with it in the heartbeat's transaction and never moved back to an older time;
+    migration `0091_device_placement_pause`, ADR-075 addendum 11),
+    `placement_paused_release` text NULL CHECK 64 lower-case hex (the ID of the release request the platform closed the device for; a closed device names either this request or `placement_paused_by`, never both; migration `20261224111851_device_release_pause`, ADR-075 addendum 12),
+    `runner_commit` text NULL CHECK 40 lower-case hex (the release commit its runner named on its newest live-channel connection, header `Agent-Runner-Commit`; NULL for a runner that named none; same migration; the history triggers `device_history` and `device_history_platform` keep the overwritten values of both columns, §2.10),
+    `load_score` smallint NULL CHECK 0-100 and `load_measured_at` timestamptz NULL (the device's current load score and the hub's time of its measurement: a copy of the newest row of `device_load`, written with it in the heartbeat's transaction and never moved back to an older time;
     both NULL for a device that never reported a measurement, both set otherwise; migration `20261210092700_device_load`, ADR-819 §3),
     `free_milli` smallint NULL CHECK 0-1000 and `free_binding` text NULL (`cpu`, `memory`, `disk`; both NULL or both set) (the free figure of that same newest row, written with the two columns before; NULL for a measurement without disk figures or container size; migration `20261222145000_device_free_figure`, ADR-2020 D-2020-15),
     `retired_at` timestamptz NULL, `retired_by` uuid NULL, `retire_reason` text NULL (1-200 characters) (a platform operator retired the device for good: when, which user with the platform role `operator`, why;
@@ -1299,6 +1302,43 @@ overwritten value is kept by `task_follow_history` (§2.10).
     An automation rule's action that moves a parent records the hub as the requester with the rule and the run (ADR-906 section 8: a rule is no person); the job writes the sub-tasks' rows under that requester, the hub's with `rule_id` and `run_id` in their detail as the engine's own rows.
     The trigger `task_follow_requester_kind` (BEFORE INSERT OR UPDATE) makes a row that names a person a person's (`user`, no rule, no run), so the previous hub code, which knows none of the new columns, can insert a follow and overwrite a rule's follow during a rollout (ADR-906 section 12, invariant 6).
 
+The move of a topic's tasks after a change of its workflow or an archive of a status (inventory V-PR2190-b; ADR-906 §1;
+migration `20261223205700_topic_move`) is recorded in `topic_move`, one row per topic.
+IDs, codes, numbers and times only; nothing is deleted: the writer role has `SELECT`, `INSERT` and `UPDATE`, and every
+overwritten value is kept by `topic_move_history` (§2.10).
+
+- Table: `topic_move`
+  - Columns: `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, PRIMARY KEY (`org_id`, `topic_id`), FOREIGN KEY (`org_id`, `topic_id`) REFERENCES `topic_workflow` (`org_id`, `topic_id`), that table's primary key (a topic ref is unique only within its organization, migration `20261223193552_topic_per_org`),
+    `statuses` uuid[] NOT NULL DEFAULT '{}' CHECK at most 20,000, `requested_by` uuid NOT NULL, `requested_at` timestamptz NOT NULL, `state` text NOT NULL CHECK IN (`running`, `done`, `failed`)
+  - Columns (continued): `attempts` integer NOT NULL DEFAULT 0 CHECK 0 to 5, `next_at` timestamptz NOT NULL, `finished_at` timestamptz NULL, `reason` text NULL CHECK IN (`attempts_exhausted`), `moved` bigint NOT NULL DEFAULT 0, `generation` bigint NOT NULL DEFAULT 1 CHECK at least 1
+  - Columns (continued): `cursor_status` uuid NULL and `cursor` uuid NULL, both set or both null (CHECK `topic_move_cursor`): the status the job works on and the highest task ID it moved of it, where its next step and the count of the read start
+  - Columns (continued): `skipped` uuid[] NOT NULL DEFAULT '{}' CHECK at most 100: the tasks of `cursor_status` below the cursor a step passed over because another transaction held their rows (`SKIP LOCKED`), taken by their keys later and counted by the read and the probes; empty without a cursor (CHECK `topic_move_skipped`)
+  - Columns (continued): `swept` uuid NULL: the cursor before the job's last step, set only with a cursor (CHECK `topic_move_swept`); the read ahead of the next step reads the index entries of the tasks between the two, so the index marks them dead
+  - Columns (continued): `noted_at` timestamptz NOT NULL DEFAULT `now()`: the start of the transaction that last added statuses to the move (a change, an archive, the reconciliation, a retry), by the database's clock; the move is reconciled once a round of the reconciliation that began later went over every topic (`topic_move_scan.settled_at`, the read's `reconciled`)
+  - Constraints: CHECK `topic_move_end` (`finished_at` set exactly when not `running`), CHECK `topic_move_reason` (`reason` set exactly when `failed`), CHECK `topic_move_done` (a `done` move holds no status); index `topic_move_due` (`next_at`, `topic_id`) WHERE `state` = 'running'
+  - Notes: written by `PUT /v1/orgs/{org}/topics/{topic}/workflow` and `PUT /v1/orgs/{org}/workflows/{workflow}` in the transaction of the change (the statuses whose tasks of the topic are to move, added to a running or failed move, under the next `generation`).
+    Written by the job `workflows.moves` (`agent_hub.workflows.moves`): a step moves tasks and raises `moved`, a status without a task leaves `statuses`, an empty list ends the move `done`, a failed step raises `attempts` and `next_at`, the fifth in a row ends it `failed`.
+    Written by the retry `POST …/workflow/move/retry`.
+    The migration records a running move for every topic whose tasks hold a status that is no live status of the topic's workflow.
+    The job's round over every topic records the move of every such status no running or failed move names (`moves.reconcile`; a change of the previous hub code during a rolling deploy, ADR-906 section 12, invariant 6).
+
+- Table: `topic_move_scan`
+  - Columns: `id` smallint PRIMARY KEY CHECK `id` = 1, `org_id` uuid NULL, `topic_id` uuid NULL, both set or both null (CHECK `topic_move_scan_place`), `at` timestamptz NOT NULL, `round_at` timestamptz NULL, `settled_at` timestamptz NULL, `failures` smallint NOT NULL DEFAULT 0, `passed_over` boolean NOT NULL DEFAULT false
+  - Notes: the place of the round of the job `workflows.moves` over every topic (`moves.reconcile`): the topic it looked at last (none: the next pass starts at the first topic) and the time of that pass, the start of the round it is in (`round_at`) and of the last round that went over every topic (`settled_at`),
+    by the database's clock and no later than the oldest open transaction of the hub at the round's start; a move whose `noted_at` is earlier than `settled_at` is reconciled; `failures` counts the passes in a row that failed at the topic after the place, and after three (`moves.FAILURES_MAX`) the next pass passes over that topic, logs its IDs and goes on,
+    marking the round (`passed_over`), which then does not settle; written by the job alone (class `cursor`, migration `20261223205700_topic_move`), not exported, so a restored hub starts the round again.
+
+`workflow_status` gains `archive_noted_at` timestamptz NULL (migration `20261223205700_topic_move`): the start of the
+transaction that archived the status when that writer recorded no move (the previous hub code), null otherwise; written
+only by the trigger `workflow_status_archive_noted` whenever `archived_at` changes (not during a restore).
+A take-back
+of such an archive waits until a round of the reconciliation that began later went over every topic.
+
+`task` gains the index `task_topic_status` (`org_id`, `topic_id`, `status_id`, `id`) WHERE `status_id` IS NOT NULL,
+built concurrently (migration `20261223205701_task_topic_status`): the next tasks of a step of the move and the probe
+whether a topic's tasks hold a status, each by organization and topic (a topic ref is unique only within its
+organization).
+
 `task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
 `task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound
 of the fields route, the contract `work_day`, the query language and the agent tool; a test compares them), and
@@ -1457,15 +1497,18 @@ audit row.
 ### 2.7 Credentials and device requests
 
 - Table: `credential`
-  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, or its subscription of the second agent program, ADR-1882 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47)
+  - Columns: `id` PK, `owner_id` (a user, or an organization for a company GitHub account, a subscription it owns, ADR-1892, its subscription of the second agent program, ADR-1882 as amended, or its KAS login, ADR-418 as amended), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47)
   - Notes: at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `mailbox`, `personal_rules` and an organization's `openai_subscription` primary;
     several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration `0033_subscriptions`, ADR-090: further ones never primary;
     40 until 2026-12-04), up to 200 `mailbox` records per user (100 until 2026-12-04) (KOR-74, hub migration `0040_mailboxes`, ADR-099: the first one primary, further ones never) and up to 200 `personal_rules` records per user (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3:
-    the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration `0046_dfx_debug`, ADR-110), one `kas` record per user (the KAS login of `subscriptions mailbox --from-kas`, hub migration `0061_kas_credential`), one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`,
+    the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration `0046_dfx_debug`, ADR-110),
+    one `kas` record per user from before the owner decision of 2026-12-23 (the KAS login of `subscriptions mailbox --from-kas`, hub migration `0061_kas_credential`; with the switch `org_kas` on no user stores a new one, and its owner moves it to the organization, ADR-418 as amended),
+    one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`,
     ADR-524), one `telegram_bot` record per user (the user's Telegram bot of the hosted orchestrator, hub migration `0099_telegram_bot`, which also admits the kind in `credential_notice`; ADR-706);
     the records of an organization by the check `credential_org_check`: its company `github` records and its `claude_subscription` records never primary (hub migration `20261221110000_subscription_transfer`, ADR-1892),
     and its `openai_subscription` records, its subscriptions of the second agent program: at most one primary (hub migration `20261221215857_org_program_subscription`, ADR-1882 as amended on 2026-12-21),
-    and further ones never primary (hub migration `20261224093007_org_program_subscriptions`, ADR-1882 as amended on 2026-12-24; no route creates one);
+    and further ones never primary (hub migration `20261224093007_org_program_subscriptions`, ADR-1882 as amended on 2026-12-24; no route creates one),
+    and at most one primary `kas` record, its KAS login of the mail provider (hub migration `20261224120548_org_kas`, ADR-418 and ADR-1892 as amended on 2026-12-23; a user's record moved there keeps its row and ID);
     a person's `openai_subscription` record is always primary (`credential_primary_check`);
     on disconnect the live row is deleted (only mutable content table);
     its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable
@@ -2153,6 +2196,10 @@ audit row.
   - Notes: the key, device, session and state of the newest `metric_sample` of every sampled device, VM, session and work VM (hub migration `20261219175412_metric_latest`), kept by the outbox handler of `metrics` in the transaction of the samples (`agent_hub.outbox.handlers_metrics.LATEST`); an older sample never replaces it;
     with the six figures of that sample the density order of the device state reads (`handlers_metrics.LATEST_VALUES`, hub migration `20261223013000_metric_latest_values`), so that request reads no raw sample (`agent_hub.placement.density.STATEMENT`, V1 of the hub call inventory); NULL where the sample had none;
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
+- Table: `workvm_assignment`
+  - Columns: (`vm_id`,`session_id`) PK, `device_id` uuid, `ts`, `role` CHECK in (`task`,`session`,`run`,`ci`,`browser`,`login`), `image` text NULL, `executing` boolean, `check_id` text NULL, `check_name` text NULL, `head_sha` text NULL (a check only on a VM of role `ci`)
+  - Notes: what each work VM carries now as the `assignment` of its newest `metric_sample` that named one (hub migration `20261221090000_workvm_assignment`, contracts/changes/FLEET-ASSIGNMENT.md), kept by the outbox handler of `metrics` (`agent_hub.outbox.handlers_metrics.ASSIGNMENT`); an older sample never replaces it; never deleted (E-66), a change of what it carries kept in `row_history`;
+    read only by its key for the work VMs `GET /v1/platform/fleet` lists; exported with the device's samples
 - Table: `usage_counter`
   - Columns: `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at`
 - Table: `usage_model_counter`
@@ -2441,7 +2488,8 @@ may only read and insert; 08-monitoring.md section 4.1).
 log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `session.<state>`, `session.control`,
 `operation.<state>`, `credential.put`, `credential.delete`, `device_request.<state>`, `device.enroll`,
 `device.certify`, `device.connect`, `device.disconnect`, `device.pause` and `device.resume {since}` (a platform operator
-closed a device for new sessions or opened it again, ADR-075 addendum 11; the reason stays on the device row),
+closed a device for new sessions or opened it again, ADR-075 addendum 11; the reason stays on the device row;
+with the actor `hub` and `release` and `commit` in the detail: the platform did so for a production release, addendum 12),
 `whiteboard.notify`, `ping.delivered`,
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
 `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`;

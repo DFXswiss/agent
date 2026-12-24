@@ -419,7 +419,7 @@ def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int,
 def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org: str, record: Any) -> Opened:
     """The version, signature and address of the organization's login of the second program `record`: only one whose
     signed header names the organization and the kind, whose author the verified log names a reader of the key
-    (`orgsubs._opened_org_record`) and whose body passes `contracts/credentials/openai_subscription.json`
+    (`orgsubs.opened_org_record`) and whose body passes `contracts/credentials/openai_subscription.json`
     (`valid_program_subscription`); none otherwise."""
     from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
     from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
@@ -428,7 +428,7 @@ def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org:
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, PROGRAM_KIND):
         return {}
     try:
-        version, body = orgsubs._opened_org_record(log, readers, keys, record)
+        version, body = orgsubs.opened_org_record(log, readers, keys, record)
     except subscriptions.Unverifiable:
         return {}
     try:

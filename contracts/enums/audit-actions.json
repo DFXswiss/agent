@@ -298,6 +298,10 @@
       "group": "credential"
     },
     {
+      "action": "credential.reveal",
+      "group": "credential"
+    },
+    {
       "action": "subscription.transfer_start",
       "group": "credential"
     },
@@ -827,6 +831,10 @@
     },
     {
       "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.kas",
       "group": "read"
     },
     {
@@ -2268,6 +2276,14 @@
     {
       "action": "task.follow_retry",
       "group": "task"
+    },
+    {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
     },
     {
       "action": "board.put",

@@ -5998,6 +5998,101 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-get.request.json",
+      "response": "api/org-kas-get.response.json",
+      "read_resource": "org.kas",
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-put.request.json",
+      "response": "api/org-kas-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-delete.request.json",
+      "response": "api/org-kas-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/reveal",
+      "name": "org-kas-reveal",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-reveal.request.json",
+      "response": "api/org-kas-reveal.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/move",
+      "name": "org-kas-move",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-move.request.json",
+      "response": "api/org-kas-move.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/mailboxes",
       "name": "mailboxes-list",
       "section": "4.8",
@@ -8793,6 +8888,46 @@
       "read_resource": null,
       "streaming": false,
       "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move",
+      "name": "org-topic-move",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-move.request.json",
+      "response": "api/org-topic-move.response.json",
+      "read_resource": "org.topic.move",
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move/retry",
+      "name": "org-topic-move-retry",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-move-retry.request.json",
+      "response": "api/org-topic-move-retry.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TOPIC-MOVE"
     },
     {
       "method": "GET",
