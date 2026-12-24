@@ -698,6 +698,9 @@ ADR1914_AUDIT = "github.quota_wait"
 contracts/changes/ADR-1914.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ORG_KAS_AUDIT = "credential.reveal"
+"""An active admin's client showed the person the password of the organization's KAS login (ADR-418 as amended on
+2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
