@@ -210,6 +210,11 @@ class Inputs:
     """The merge blockers of the review records of Review 1 and Review 2 at exactly the assessed head, counted in the
     assessment's own statement (`engine.HEAD_BLOCKERS`); None when the hub did not read it or no review record of that
     head exists, both unknown."""
+    profile: Profile | None = None
+    """The profile the caller judges the head on in place of the one `profile_of` reads from `config`; None (every
+    caller but one) reads it as before. Only the hub's own merge outside the core list names one, for a repository
+    without a trusted `.github/pr-guard.json` whose review records stand in for the guard
+    (`agent_hub.records.outside_merge.stand_in`)."""
 
 
 def _outcome(code: str, facts: Facts, missing: bool) -> str:
@@ -405,7 +410,9 @@ def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[s
 
 def assess(inputs: Inputs) -> Assessment:
     """The assessment of the head (module docstring)."""
-    profile = profile_of(inputs.config, inputs.default_branch, guard_removed=_guard_removed(inputs))
+    profile = inputs.profile
+    if profile is None:
+        profile = profile_of(inputs.config, inputs.default_branch, guard_removed=_guard_removed(inputs))
     facts = inputs.facts
     same_repo = facts is None or facts.fork is False
     stage = stage_of(profile, inputs.head_ref, inputs.base_ref, same_repo=same_repo)
