@@ -130,7 +130,16 @@ def _relative(path: Path) -> str:
 
 def compares(source: str) -> Iterator[tuple[int, str]]:
     """`(line, comparison)` of every `==`/`!=`/`is`/`is not` between a signed author and a person without mapping."""
-    for node in ast.walk(ast.parse(source)):
+    return _compares(_nodes(source))
+
+
+def _nodes(source: str) -> tuple[ast.AST, ...]:
+    """Every node of `source`; the scan of the repository parses and walks a module once for both of its rules."""
+    return tuple(ast.walk(ast.parse(source)))
+
+
+def _compares(nodes: tuple[ast.AST, ...]) -> Iterator[tuple[int, str]]:
+    for node in nodes:
         if not isinstance(node, ast.Compare):
             continue
         operands = [node.left, *node.comparators]
@@ -150,7 +159,11 @@ _OPS: dict[type[ast.cmpop], str] = {ast.Eq: "==", ast.NotEq: "!=", ast.Is: "is",
 
 def statements(source: str) -> Iterator[tuple[int, str]]:
     """`(line, SQL)` of every string constant (and f-string part) that compares `author_id` directly."""
-    for node in ast.walk(ast.parse(source)):
+    return _statements(_nodes(source))
+
+
+def _statements(nodes: tuple[ast.AST, ...]) -> Iterator[tuple[int, str]]:
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             text = node.value
         elif isinstance(node, ast.JoinedStr):
@@ -166,10 +179,10 @@ def findings() -> tuple[Finding, ...]:
     found: list[Finding] = []
     for root in SCANNED:
         for path in sorted(root.rglob("*.py")):
-            source = path.read_text(encoding="utf-8")
+            nodes = _nodes(path.read_text(encoding="utf-8"))
             relative = _relative(path)
-            found += [Finding(relative, line, text) for line, text in compares(source)]
-            found += [Finding(relative, line, f"SQL: {text}") for line, text in statements(source)]
+            found += [Finding(relative, line, text) for line, text in _compares(nodes)]
+            found += [Finding(relative, line, f"SQL: {text}") for line, text in _statements(nodes)]
     return tuple(sorted(set(found), key=lambda item: (item.path, item.line, item.text)))
 
 
