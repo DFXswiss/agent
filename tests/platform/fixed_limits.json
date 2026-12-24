@@ -4038,7 +4038,9 @@
    "/$defs/variant/properties/subscriptions/maxItems": "open",
    "/$defs/preview/properties/lines/items/properties/held/maxItems": "answer",
    "/$defs/preview/properties/lines/items/properties/held/items/properties/subscriptions/maxItems": "answer",
-   "/properties/owner_requests/properties/subscriptions/maxItems": "answer"
+   "/properties/owner_requests/properties/subscriptions/maxItems": "answer",
+   "/properties/history_page/properties/counted/maximum": "integer",
+   "/properties/history_page/properties/total/maximum": "integer"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
    "/$defs/line/properties/tokens/maxItems": "page",

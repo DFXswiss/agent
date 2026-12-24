@@ -29,6 +29,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
+from agent_hub.subscriptions import coursepages
 from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
@@ -506,8 +507,9 @@ def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys
     general = _summary(writer, **query, variant="general").json()
     fable = _summary(writer, **query, variant="fable").json()
     requests = both["owner_requests"]
-    # the holds by urgency (ADR-1148) belong to no variant either: every answer names them, the same
-    holds = {"urgency_holds": both["urgency_holds"]}
+    # the holds by urgency (ADR-1148) belong to no variant either: every answer names them, the same; so does the page
+    # of the course (SUB-COURSE-PAGED: one page here, every subscription)
+    holds = {"urgency_holds": both["urgency_holds"], "history_page": both["history_page"]}
     assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None, **holds}
     assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"], **holds}
     refused = writer.browser.get(
@@ -597,15 +599,27 @@ def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(
     """2026-12-04 (the limit of 200 subscriptions per user): 200 subscriptions measured for 90 days, read with the
     longest range of the page (6-hour steps, the newest sample before the span and 360 in it) - the raw samples alone
     would be far more than the 8 MiB a signed client accepts; the summary sends figures only, so its one answer stays
-    below that, with every subscription and every step of the course."""
+    below that, with every subscription and every step of the course. The course comes in pages of subscriptions
+    (SUB-COURSE-PAGED, ADR-2469): every page is such an answer, and the last one holds the course of all 200."""
     writer = keys.bill.meter.scene.writer
     ids, until = ninety_days
     step = NINETY_DAYS_STEP
     since = until - timedelta(days=90)
-    response = _summary(writer, since=format_time(since), until=format_time(until), step=str(step))
-    assert response.status_code == 200, response.text
-    assert len(response.content) < MAX_RESPONSE_BYTES
-    general = response.json()["general"]
-    assert sorted(item["key"] for item in general["subscriptions"]) == sorted(ids)
-    [line] = general["history"]["lines"]
-    assert len(line["values"]) == 360
+    span = {"since": format_time(since), "until": format_time(until), "step": str(step)}
+    response = _summary(writer, **span)
+    pages = 1
+    while True:
+        assert response.status_code == 200, response.text
+        assert len(response.content) < MAX_RESPONSE_BYTES
+        general = response.json()["general"]
+        assert sorted(item["key"] for item in general["subscriptions"]) == sorted(ids)
+        [line] = general["history"]["lines"]
+        assert len(line["values"]) == 360
+        page = response.json()["history_page"]
+        assert page["restarted"] is False
+        if page["next"] is None:
+            break
+        response = _summary(writer, **span, cursor=page["next"])
+        pages += 1
+    assert page["counted"] == page["total"] == 200
+    assert pages == -(-200 // coursepages.PAGE)

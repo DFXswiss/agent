@@ -32,16 +32,19 @@ earlier than the oldest step that length keeps now (`steps.kept_from`), and only
 before the write path is done (`hub.subscription_step_fill`, the job `subscriptions.fill_steps`). Every other span is
 computed from the samples as before (`summary.course_charts`); the contract of the answer is the same.
 
-The reads (`read`, in the request's transaction): one statement per table for the rows of every subscription of the
-answer, each an index-only scan of the covering primary key over the steps of the span; the probes, one lookup of at
+The reads (`read`, in the request's transaction): one statement per table for the rows of every subscription it is
+given, each an index-only scan of the covering primary key over the steps of the span; the probes, one lookup of at
 most two index rows per subscription (per device and file); a gap's sample by its key. The rows come as arrays per
-subscription aligned to the steps, so the computation outside the transaction (`charts`) touches a step of a row only
-where the rows leave it to a probe, and per line and step takes the mean of the figures in the order of the rows, as
-`course_charts` does.
+subscription aligned to the steps, so the computation outside the transaction (`Sums`) touches a step of a
+row only where the rows leave it to a probe, and per line and step takes the mean of the figures in the order of the
+rows, as `course_charts` does. The route gives `read` the subscriptions of one page of the course
+(`agent_hub.subscriptions.coursepages`, ADR-2469) and adds their figures to the sums of the pages before (`Sums`).
 """
 
 from __future__ import annotations
 
+import math
+import sys
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -317,11 +320,16 @@ def read(
     now: datetime,
 ) -> Read:
     """The rows and probes of the course of `rows` (module docstring), in the caller's transaction; nothing computed
-    yet (`charts`)."""
+    yet (`Sums`). Of the token files only those `rows` need: the ones they list, and the ones named like a record of
+    them (`summary.Source`), so a page of the course (`agent_hub.subscriptions.coursepages`) reads the files of its
+    rows alone."""
     found = grid(span, now)
     params = _params(span, found)
-    own = [row.key for row in rows if row.source in ("record", "program") and not summary.unverifiable(row)]
-    shared = [row.key for row in rows if row.source == "shared" and not summary.unverifiable(row)]
+    counted = [row for row in rows if not summary.unverifiable(row)]
+    own = [row.key for row in counted if row.source in ("record", "program")]
+    shared = [row.key for row in counted if row.source == "shared"]
+    listed_labels = {row.key.removeprefix("operator:") for row in counted if row.source == "operator"}
+    named = {row.name for row in counted if row.source != "operator" and row.name is not None}
     ids = [UUID(key) for key in [*own, *shared]]
     owners: list[UUID | None] = [user] * len(own) + [None] * len(shared)
     records: dict[str, RecordPart] = {}
@@ -349,7 +357,12 @@ def read(
             records[key] = RecordPart(runs.get(index), probes.get(index), foreign.get(index))
         _record_gaps(connection, records, found)
     listed = [
-        [(UUID(str(row[0])), str(row[1])) for row in connection.execute(CURRENT_FILES, {"org": org})] for org in orgs
+        [
+            (UUID(str(row[0])), str(row[1]))
+            for row in connection.execute(CURRENT_FILES, {"org": org})
+            if str(row[1]) in listed_labels or summary.name_key(str(row[1])) in named
+        ]
+        for org in orgs
     ]
     pairs = list(dict.fromkeys(pair for found_in_org in listed for pair in found_in_org))
     parts: dict[tuple[UUID, str], FilePart] = {}
@@ -475,8 +488,6 @@ def _measures(sample: summary.Sample) -> bool:
 def _put(cells: Cells, indexes: Sequence[int], sample: summary.Sample, found: Grid) -> None:
     """`sample` as the newest sample before the end of each of the steps `indexes` (ascending): its time, figures at
     each step's time and freshness, as `course_charts` takes them."""
-    if not indexes:
-        return
     ends = [found.evaluated(index) for index in indexes]
     general, fable = _spread(sample, ends, False), _spread(sample, ends, True)
     measures = _measures(sample)
@@ -495,7 +506,8 @@ def _filled(cells: Cells, newest: summary.Sample | None, gaps: dict[int, summary
     row before it, or the newest sample when that one is newer and before the step's end; the cut step the newest
     sample at its time."""
     previous: int | None = None
-    pending: dict[int, list[int]] = {}
+    # per sample (the newest one by -1, a gap's by the time of the row before) the steps it fills
+    pending: dict[int, tuple[summary.Sample, list[int]]] = {}
     for index in range(found.full):
         at = cells.at[index]
         if at is not None:
@@ -503,13 +515,11 @@ def _filled(cells: Cells, newest: summary.Sample | None, gaps: dict[int, summary
             continue
         end = found.end(index)
         if newest is not None and newest.at < end and (previous is None or newest.at >= previous):
-            pending.setdefault(-1, []).append(index)
+            pending.setdefault(-1, (newest, []))[1].append(index)
         elif previous is not None and previous in gaps:
-            pending.setdefault(previous, []).append(index)
-    for source, indexes in pending.items():
-        sample = newest if source == -1 else gaps[source]
-        if sample is not None:
-            _put(cells, indexes, sample, found)
+            pending.setdefault(previous, (gaps[previous], []))[1].append(index)
+    for sample, indexes in pending.values():
+        _put(cells, indexes, sample, found)
     if found.cut is not None and newest is not None:
         _put(cells, [found.cut], newest, found)
 
@@ -548,7 +558,8 @@ def file_cells(parts: Sequence[FilePart], found: Grid, until: datetime) -> Cells
         each.append(cells)
     if len(each) == 1:
         return each[0]
-    merged = _empty(found.count, True)
+    merged = _empty(found.count)
+    reads = [False] * found.count
     for index in range(found.count):
         best: tuple[bool, int, Cells] | None = None
         for cells in each:
@@ -564,8 +575,8 @@ def file_cells(parts: Sequence[FilePart], found: Grid, until: datetime) -> Cells
             merged.general[index] = chosen.general[index]
             merged.fable[index] = chosen.fable[index]
             merged.fresh[index] = chosen.fresh[index]
-            if merged.read is not None and chosen.read is not None:
-                merged.read[index] = chosen.read[index]
+            reads[index] = best[0]
+    merged.read = reads
     return merged
 
 
@@ -580,16 +591,8 @@ def _named(own: Cells, file: Cells) -> Cells:
     return own
 
 
-def charts(
-    found: Read,
-    rows: Sequence[summary.Row],
-    lines: Sequence[tuple[str, str]],
-    *,
-    variants: tuple[bool, ...] = (False, True),
-) -> dict[bool, dict[str, Any]]:
-    """`summary.course_charts` from what `read` read: per line and step the mean of its rows' figures in the order of
-    the rows, null where no row of the line has a fresh measurement and for a step that starts after now; `rows`
-    without the ones that do not verify."""
+def row_cells(found: Read, rows: Sequence[summary.Row]) -> list[Cells]:
+    """The course of each of `rows` (rows that verify) from what `read` read for them."""
     grid_, span = found.grid, found.span
     files = {label: file_cells(found.labels[label], grid_, span.until) for label in found.label_order}
     by_key: dict[str, Cells] = {}
@@ -605,38 +608,120 @@ def charts(
         own = _empty(grid_.count) if part is None else record_cells(part, grid_)
         named = None if row.name is None else by_key.get(row.name)
         cells.append(own if named is None else _named(own, named))
-    members: dict[tuple[str, str], list[int]] = {}
-    for index, row in enumerate(rows):
-        members.setdefault((row.category, row.provider), []).append(index)
-    live = sum(1 for index in range(grid_.count) if grid_.start(index) <= grid_.now)
-    x = [summary.when(grid_.start(index)) for index in range(grid_.count)]
-    values: dict[bool, list[list[float | None]]] = {fable: [] for fable in variants}
-    for line in lines:
-        indexes = members.get(line, [])
-        measuring = [any(column) for column in zip(*(cells[index].fresh[:live] for index in indexes), strict=True)]
-        if not indexes:
-            measuring = [False] * live
-        for fable, made in values.items():
-            figures = [cells[index].fable if fable else cells[index].general for index in indexes]
-            line_values: list[float | None] = []
-            for step, column in enumerate(zip(*(figure[:live] for figure in figures), strict=True)):
-                if not measuring[step]:
-                    line_values.append(None)
-                    continue
-                counted = [part for part in column if part is not None]
-                line_values.append(sum(counted) / len(counted) if counted else None)
-            if not indexes:
-                line_values = [None] * live
-            made.append(line_values + [None] * (grid_.count - live))
-    return {
-        fable: {
-            "since": format_time(span.since),
-            "until": format_time(span.until),
-            "step": span.step,
-            "x": x,
-            "lines": [
-                {"category": line[0], "provider": line[1], "values": made[index]} for index, line in enumerate(lines)
-            ],
+    return cells
+
+
+COMPENSATED = sys.version_info >= (3, 12)
+"""The interpreter's `sum` of floats compensates its rounding (Neumaier, from Python 3.12)."""
+
+
+class Running:
+    """`sum(values)` of figures given one at a time (`add`), with the interpreter's own arithmetic of `sum` - ints
+    summed exactly until the first float, then floats with the compensation of Neumaier from Python 3.12 (as
+    `builtin_sum` of CPython does it), so a sum over the figures of several pages is the `sum` of one list of all of
+    them (`value`), the mean `summary.course_charts` and `summary.totals` take."""
+
+    __slots__ = ("compensation", "exact", "total")
+
+    def __init__(self) -> None:
+        self.exact: int | None = 0
+        self.total = 0.0
+        self.compensation = 0.0
+
+    def add(self, value: float) -> None:
+        if self.exact is not None:
+            if isinstance(value, int):
+                self.exact += value
+                return
+            self.total, self.exact = self.exact + value, None
+            return
+        if not COMPENSATED or not isinstance(value, float):
+            self.total += value
+            return
+        added = self.total + value
+        if abs(self.total) >= abs(value):
+            self.compensation += (self.total - added) + value
+        else:
+            self.compensation += (value - added) + self.total
+        self.total = added
+
+    def value(self) -> float:
+        if self.exact is not None:
+            return self.exact
+        if self.compensation and math.isfinite(self.compensation):
+            return self.total + self.compensation
+        return self.total
+
+
+@dataclass
+class Sums:
+    """Per line and step what the rows added so far give (`add`): per variant the sum of their figures in the order of
+    the rows (`Running`) and how many there are, and whether one of them is a fresh measurement at the step's end;
+    `charts` the course of them (`summary.course_charts` of the rows added). The pages of
+    `agent_hub.subscriptions.coursepages` add their rows one page after the other, in the order of the rows, so the
+    sums - and the means - after the last page are those of all rows added at once."""
+
+    lines: list[tuple[str, str]]
+    live: int
+    sums: dict[bool, list[list[Running]]]
+    counts: dict[bool, list[list[int]]]
+    measured: list[list[bool]]
+
+    @classmethod
+    def of(cls, found: Grid, lines: Sequence[tuple[str, str]], variants: tuple[bool, ...]) -> Sums:
+        live = sum(1 for index in range(found.count) if found.start(index) <= found.now)
+        return cls(
+            list(lines),
+            live,
+            {fable: [[Running() for _ in range(live)] for _ in lines] for fable in variants},
+            {fable: [[0] * live for _ in lines] for fable in variants},
+            [[False] * live for _ in lines],
+        )
+
+    def add(self, found: Read, rows: Sequence[summary.Row]) -> None:
+        """The figures of `rows` (rows that verify, in their order) at every step up to now."""
+        position = {line: index for index, line in enumerate(self.lines)}
+        live = self.live
+        for row, cells in zip(rows, row_cells(found, rows), strict=True):
+            line = position.get((row.category, row.provider))
+            if line is None:
+                continue
+            measured = self.measured[line]
+            for step, fresh in enumerate(cells.fresh[:live]):
+                if fresh:
+                    measured[step] = True
+            for fable, sums in self.sums.items():
+                total, count = sums[line], self.counts[fable][line]
+                for step, value in enumerate((cells.fable if fable else cells.general)[:live]):
+                    if value is not None:
+                        total[step].add(value)
+                        count[step] += 1
+
+    def charts(self, found: Grid, span: history.Query) -> dict[bool, dict[str, Any]]:
+        """`summary.course_charts` of the rows added: per line and step the mean of their figures, null where none of
+        them has a fresh measurement or a figure and for a step that starts after now."""
+        x = [summary.when(found.start(index)) for index in range(found.count)]
+        after = [None] * (found.count - self.live)
+        return {
+            fable: {
+                "since": format_time(span.since),
+                "until": format_time(span.until),
+                "step": span.step,
+                "x": x,
+                "lines": [
+                    {
+                        "category": line[0],
+                        "provider": line[1],
+                        "values": [
+                            total.value() / count if measured and count else None
+                            for total, count, measured in zip(
+                                sums[index], self.counts[fable][index], self.measured[index], strict=True
+                            )
+                        ]
+                        + after,
+                    }
+                    for index, line in enumerate(self.lines)
+                ],
+            }
+            for fable, sums in self.sums.items()
         }
-        for fable, made in values.items()
-    }

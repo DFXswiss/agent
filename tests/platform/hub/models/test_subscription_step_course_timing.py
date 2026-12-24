@@ -1,7 +1,8 @@
 """U-HUB-subscriptions (timing, ADR-1191; slice 3 of 3 of the step tables): `GET /v1/me/subscriptions/summary` with
 the course of each range of the page - 24 hours, 7, 30 and 90 days, with the page's lead step - answers within 100 ms
 on every single request, and every statement of it within 100 ms, for 80 and for 200 subscriptions of another owner
-shared with the caller's organization, each measured every 15 minutes over the retention of 90 days.
+shared with the caller's organization, each measured every 15 minutes over the retention of 90 days. The course comes
+in pages (SUB-COURSE-PAGED, ADR-2469): every page of it is a request of its own, timed and bounded on its own.
 
 The volume: the records of the reader (`hub.credential`, signed as the hub stores them) shared with the organization
 (`hub.subscription_use`), their samples (`hub.subscription_sample`, 8,640 each: 1.7 million rows for 200), and the steps
@@ -27,6 +28,7 @@ catalog caches of the backend, no data page)."""
 
 from __future__ import annotations
 
+import math
 import os
 import random
 import subprocess
@@ -42,7 +44,7 @@ from agent_hub.db import pool as db_pool
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.monitoring.rollup import bucket_start
-from agent_hub.subscriptions import history, stepcourse, steps, summary
+from agent_hub.subscriptions import coursepages, history, stepcourse, steps, summary
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
@@ -138,17 +140,18 @@ def _seed(keys: Keys, migrated_db: HubDatabase, count: int) -> list[str]:
             "windows": [window("five_hour", 40, format_time(now + timedelta(hours=2))), window("seven_day", 30)],
         }
         state = {"usable": True, "binding": "seven_day", "release": None}
+        samples = DAYS * 86_400 // EVERY
         values = {
             "ids": [UUID(record) for record in ids],
             "reading": Jsonb(reading),
             "state": Jsonb(state),
             "newest": newest,
             "every": EVERY,
-            "count": DAYS * 86_400 // EVERY,
+            "count": samples,
         }
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(_SAMPLES, values)
-        oldest = newest - timedelta(seconds=EVERY * (values["count"] - 1))
+        oldest = newest - timedelta(seconds=EVERY * (samples - 1))
         lengths = list(steps.STEPS)
         froms = [max(steps.kept_from(length, now), _floor(oldest, length)) for length in lengths]
         tos = [_floor(newest, length) for length in lengths]
@@ -235,35 +238,51 @@ def test_the_course_of_every_range_answers_within_100_ms_for_shared_subscription
     over: list[str] = []
 
     def timed(turn: int, seconds: int | None, step: int | None, cold: bool) -> None:
+        """Every page of the course one after the other (SUB-COURSE-PAGED), each request timed on its own."""
         params = {} if seconds is None or step is None else _window(keys.hub.clock(), seconds, step)
-        if cold:
-            _cold(keys)
-        captured["requests"].clear()
-        captured["statements"].clear()
-        answer = writer.browser.get(SUMMARY, params=params)
-        assert answer.status_code == 200, answer.text
-        general = answer.json()["general"]
-        assert len(general["subscriptions"]) == count
-        if seconds is not None and step is not None:
-            [line] = general["history"]["lines"]
-            assert len(line["values"]) == seconds // step + 1
-            assert line["values"][-2] is not None
-        [(route, took)] = [item for item in captured["requests"] if item[0].endswith("/summary")]
-        ranked = sorted(captured["statements"], key=lambda item: -item[1])
-        text = (
-            f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s"
-            f" {'cold' if cold and COLD else 'warm'}: {route} {took * 1000:.1f} ms,"
-            f" header {answer.headers.get('server-timing')}, statements {len(ranked)}"
-            f" ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
-            + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
-        )
-        lines.append(text)
-        if took >= BOUND or ranked[0][1] >= BOUND:
-            over.append(text)
+        cursor: str | None = None
+        pages = 0
+        while True:
+            if cold:
+                _cold(keys)
+            captured["requests"].clear()
+            captured["statements"].clear()
+            answer = writer.browser.get(SUMMARY, params=params if cursor is None else {**params, "cursor": cursor})
+            assert answer.status_code == 200, answer.text
+            body = answer.json()
+            general = body["general"]
+            assert len(general["subscriptions"]) == count
+            page = body.get("history_page")
+            pages += 1
+            if seconds is not None and step is not None:
+                [line] = general["history"]["lines"]
+                assert len(line["values"]) == seconds // step + 1
+                assert line["values"][-2] is not None
+                assert page is not None
+                assert not page["restarted"]
+                assert page["counted"] == min(pages * coursepages.PAGE, count)
+            [(route, took)] = [item for item in captured["requests"] if item[0].endswith("/summary")]
+            ranked = sorted(captured["statements"], key=lambda item: -item[1])
+            counted = "" if page is None else f" page={pages} counted={page['counted']}/{page['total']}"
+            text = (
+                f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s{counted}"
+                f" {'cold' if cold and COLD else 'warm'}: {route} {took * 1000:.1f} ms,"
+                f" header {answer.headers.get('server-timing')}, statements {len(ranked)}"
+                f" ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
+                + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
+            )
+            lines.append(text)
+            if took >= BOUND or ranked[0][1] >= BOUND:
+                over.append(text)
+            if page is None or page["next"] is None:
+                break
+            cursor = page["next"]
+        if seconds is not None:
+            assert pages == math.ceil(count / coursepages.PAGE)
 
     for turn in range(ROUNDS):
         _arrive(keys, ids, rng)
-        # each request cold (`_cold`), then the same request again on what the first one read
+        # each page cold (`_cold`), then the same course again, page by page, on what the first pass read
         timed(turn, None, None, cold=True)
         timed(turn, None, None, cold=False)
         for seconds, step in RANGES:
@@ -290,8 +309,10 @@ def _plans(keys: Keys, database: HubDatabase, ids: list[str]) -> None:
         span = summary.checked(_window(now, seconds, step), now).span
         assert span is not None
         params = stepcourse._params(span, stepcourse.grid(span, now))
-        values = {**params, "ids": [UUID(record) for record in ids], "owners": [None] * len(ids)}
-        values["times"] = [False] * len(ids)
+        # the rows of one page (`coursepages.PAGE`), as each request of the course reads them
+        page = ids[: coursepages.PAGE]
+        values = {**params, "ids": [UUID(record) for record in page], "owners": [None] * len(page)}
+        values["times"] = [False] * len(page)
         _cold(keys)
         with database.admin() as admin:
             found = admin.execute(f"EXPLAIN (ANALYZE, BUFFERS) {stepcourse.RECORD_ROWS}", values).fetchall()

@@ -55,11 +55,12 @@ def _rows(connection: Any, query: str, *params: Any) -> list[tuple[Any, ...]]:
     return list(connection.execute(query, params).fetchall())
 
 
-def _reference(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]:
+def _reference(keys: Keys, user: str, params: dict[str, str], count: int | None = None) -> dict[bool, Any]:
     """The course of `params` from every sample (module docstring): per own record the caller's samples as owner and
     the newest sample before the span of any owner (develop's `history.own_rows`), per record of another owner every
     sample of any owner (`history.shared_rows`), per token file every sample of the devices whose current snapshot
-    lists it (`summary.FileSeries` over all of them), through `summary.course_charts`."""
+    lists it (`summary.FileSeries` over all of them), through `summary.course_charts`; with `count` the course of the
+    first `count` rows that verify only (the pages of the course so far, `test_subscription_course_pages.py`)."""
     now = keys.hub.clock()
     query = summary.checked(params, now)
     span = query.span
@@ -68,7 +69,7 @@ def _reference(keys: Keys, user: str, params: dict[str, str]) -> dict[bool, Any]
         platform = platform_state(connection, keys.hub.config.platform_root_key)
         rows = summary.read(connection, UUID(user), summary.Query(query.names, None), platform, now).rows
         orgs = summary._granted(connection, UUID(user), platform)
-        countable = [row for row in rows if not summary.unverifiable(row)]
+        countable = [row for row in rows if not summary.unverifiable(row)][:count]
         records: dict[str, list[summary.RecordSample]] = {}
         payload = "SELECT at, reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
         for row in countable:

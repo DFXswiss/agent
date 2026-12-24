@@ -608,6 +608,41 @@ describe('the course of "net free"', () => {
     await waitFor(() => expect(lastQuery(t).get('step')).toBe('21600'));
   });
 
+  it('draws the pages of the course as they come, named incomplete until the last one (SUB-COURSE-PAGED)', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    let release: () => void = () => undefined;
+    let held = new Promise<void>((done) => (release = done));
+    // the first page counts none of the one subscription; the next one, held, counts it
+    t.client.on(SUMMARY, async (body, target) => {
+      const last = queryOf(target).has('cursor');
+      if (last) await held;
+      const found = (await served(body, target)) as Record<string, unknown>;
+      const next = last ? null : 'Qm9vdGgtY3Vyc29yLXRlc3.1';
+      return { ...found, history_page: { next, counted: last ? 1 : 0, total: 1, restarted: false } };
+    });
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('subscriptions.history.incomplete')).toHaveTextContent(
+      'Still loading: the course counts 0 of 1 subscriptions so far, the rest follows.',
+    );
+    expect(section_).toHaveAttribute('data-complete', 'false');
+    expect(within(section_).getByTestId('uplot')).toBeVisible();
+    await act(async () => release());
+    await waitFor(() => expect(section_).toHaveAttribute('data-complete', 'true'));
+    expect(within(section_).queryByTestId('subscriptions.history.incomplete')).toBeNull();
+    // a new read of the same range keeps the complete course shown until its own last page is there
+    held = new Promise<void>((done) => (release = done));
+    const before = t.client.of(SUMMARY).length;
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    await waitFor(() => expect(t.client.of(SUMMARY).length).toBeGreaterThan(before + 1));
+    expect(screen.getByTestId('subscriptions.history')).toHaveAttribute('data-complete', 'true');
+    expect(screen.queryByTestId('subscriptions.history.incomplete')).toBeNull();
+    await act(async () => release());
+    expect(await screen.findByTestId('uplot')).toHaveTextContent('Net free for Fable over time');
+    expect(screen.getByTestId('subscriptions.history')).toHaveAttribute('data-complete', 'true');
+  });
+
   it('drops answers that arrive after the page was left', async () => {
     const t = await world();
     page(t);
