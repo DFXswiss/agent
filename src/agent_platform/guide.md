@@ -3009,6 +3009,7 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 `counts` is null while no single request
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
+`counts` is `{"counting": {"reason": "building" | "marked"}}` while the hub counts those tasks again (contracts/changes/KEPT-COUNTS.md): say that they are being counted, never give a figure for them.
 
 Answer or approve only what your user decided; never decide a business decision for them.
 What follows plainly from

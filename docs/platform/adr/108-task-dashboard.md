@@ -100,6 +100,12 @@ Instead:
 3. **Read:** A request reads the kept counts of its workgroups, and the tasks marked at or above the watermark (at most `READ_PENDING_MAX`; within a second of their write, the job's interval, there are few), with the key each has now and the key last counted for it, and corrects the counts by their difference.
    So the answer is the count of the request's own snapshot, exactly as the present read counts it, not the count of the job's last round.
    With more marked tasks than `READ_PENDING_MAX` (the job stalls, or a transaction holds the oldest snapshot back) the request takes the present read and the log says so (`tasks.counts_pending`).
+4. **No present read over the budget** (Review 2 of #2239 at b4948d6, finding 1): the present read of a request the kept counts would answer runs only while the counted workgroups hold at most `PRESENT_MAX` (5,000) tasks; it took up to 185.1 ms over 100,000 tasks (V67), against the rule that every request answers within 100 ms and longer work leaves the request path.
+   Over that the request answers `{counting: {reason}}` without a figure (`kept.counting`): `building` while a counted workgroup's counts or its people counts are built or start again, `marked` while more tasks are marked than `READ_PENDING_MAX`.
+   Which tasks it holds is a bounded count (`LIMIT PRESENT_MAX + 1`, within 16 ms at 100,000 tasks); the state comes from the kept tables, and the job's progress stays on `GET .../tasks/counts/status`.
+   The web client shows that the tasks are being counted and asks again after `COUNTING_RETRY_MS`, never a figure of an earlier read; the tool passes the state on.
+   Part 1 (#2196) answered these states with the present read; the reviewer's decision was one contract for both parts, so the counters of part 1 answer by the same rule.
+   A request with `query`, `group` or two selections keeps the present read (below): the kept counts never answer it, so there is no state of theirs to report, and it stays the violation V67 names.
 
 **Backfill and repair:** Each workgroup has its row in `hub.task_count_wg`: `building` or `ready`, its `generation`, the cursor of its backfill and the times of its last check.
 The migration enters every existing workgroup as `building`; the job enters a new workgroup itself.
@@ -113,7 +119,7 @@ A round is a finite set (Review 2 of #2239 at b4948d6, finding 2): its first ste
 The round walks the marks in the order of the task IDs, and new tasks get ever higher IDs: without the upper mark a round took the tasks created after each of its steps too and never ended while more than one step's worth kept coming, so it counted no round and gave no other building workgroup its turn.
 A task marked at or above the upper mark during the round carries a mark at or above the round's `catch_xmin`, so the next round takes it and no mark is lost.
 The backfill's last step did that before in one transaction, unbounded (20,000 marks took 597.4 ms in one step at 100,000 tasks, inventory V67).
-Until then every request of the workgroup takes the present read, so no request ever reads a half-built count.
+Until then no request of the workgroup reads its kept counts: it takes the present read within `PRESENT_MAX` tasks and answers `counting` above (point 4), so no request ever reads a half-built count.
 The catch-up ends once the tasks the workgroup's writes mark during one round fit one step; writes that mark more in every round keep it `building`, and it ends with the first round after they ease.
 Making it `ready` earlier and leaving the rest to the fold would be wrong: the watermark has passed marks of the workgroup that the fold skipped while the workgroup was `building`.
 That state is exposed, not hidden: each round that ends without `ready` is counted in `catch_rounds` (the state route) and logged (`tasks.counts catch_up`).
@@ -131,7 +137,7 @@ A step that fails is rolled back whole; the job counts the failed steps in a row
 A step that fails on a check of the kept tables - a count that would fall below zero, which only a drift leaves - would fail again on every pass, and the drift check would never run after it: the job then starts the counts again (`tasks.counts_negative`, Review 1 of #2239).
 The job's own row (`hub.task_count_job`) is entered at its first pass, with the watermark at that snapshot: before it no workgroup is `ready`.
 **Drift detection:** Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one snapshot (`REPEATABLE READ`), with what a request reads at that snapshot.
-A difference is logged (`tasks.counts_drift`, the workgroup and how many keys differ), counted in the workgroup's row, and starts a new backfill under the next `generation`: the counts are set to zero (in steps, above) and counted again, and requests take the present read until it is ready.
+A difference is logged (`tasks.counts_drift`, the workgroup and how many keys differ), counted in the workgroup's row, and starts a new backfill under the next `generation`: the counts are set to zero (in steps, above) and counted again, and requests take the present read, or answer `counting` (point 4 of "Read"), until it is ready.
 No row is ever deleted (rule E-66): a count that falls to zero stays a row with zero.
 The state of the job and of each workgroup of the organization the reader reads is `GET /v1/orgs/{org}/tasks/counts/status` (03-api.md section 4.6).
 
@@ -178,13 +184,13 @@ What the request reads:
 Every count per person and per topic is read only over the workgroups the caller reads, the same `wgs` the present read takes ([ADR-906](906-work-management.md) invariant 2): a person's tasks of another workgroup are neither counted nor named.
 Part 2 adds no check of rights or scope of its own: the routes take `wgs` as before, from `agent_hub.attention.read.readable_workgroups`, one set-based statement per organization (`READABLE`, with no per-workgroup check of rights), and every read of part 2 restricts its rows with `wg_id = ANY(wgs)` in the same statement that counts them; a person's name comes only from those rows.
 The statements of a request do not grow with the workgroups it counts; #2239 measured it for a member who reads 1 of 400 workgroups and one who reads all 400 ([V67](../hub-call-inventory/V67.md)).
-The migration starts every workgroup again under its next generation (`building`): its requests take the present read until the job has counted it with the new dimensions.
+The migration starts every workgroup again under its next generation (`building`): its requests take the present read, or answer `counting` over `PRESENT_MAX` tasks, until the job has counted it with the new dimensions.
 
 **The writer (Review 2 of #2239, finding 1):** The previous release's job keeps the counts of part 1 only.
 On this schema it would set a workgroup `ready` without its counts per person and topic, and after a rollback its fold moves the watermark past changes of a person or topic it never counts per dimension; the new reader would then trust empty or stale counts, also after an upgrade again.
 So this release's job names itself in every transaction that writes the state of the kept counts (`set_config('agent_hub.task_counts', 'by', true)`, `agent_hub.tasks.kept.WRITER_SQL`).
 The trigger `task_count_writer` sets `hub.task_count_job.by_stale` when other code inserts the job's or a workgroup's row, moves the fold (`watermark`, `round_xmin`, `round_cursor`) or moves a backfill (`state`, `generation`, `cursor_at`, `cursor_id`, `since_xmin`, `built`).
-While it is set, every read of the counts per person and topic and the drift check answer None in the statement that reads them (`_BY_TRUSTED`, in the read's own snapshot), so the present read answers; the next step of this release's job starts every workgroup again under its next generation (`tasks.counts_writer`) and clears it.
+While it is set, every read of the counts per person and topic and the drift check answer None in the statement that reads them (`_BY_TRUSTED`, in the read's own snapshot), so the present read answers, or `counting` over `PRESENT_MAX` tasks; the next step of this release's job starts every workgroup again under its next generation (`tasks.counts_writer`) and clears it.
 The counts of part 1 stay read meanwhile, because the previous release's job can take over this one's state at every commit point and keep them exact (Review 2 of #2239 at 609154f, finding 1).
 That takeover is what the handover has to make safe, and it does: the previous job knows no zeroing in steps and no catch-up.
 During a zeroing (`since_xmin` NULL) it sets the counts of part 1 to zero itself and counts from the start.
@@ -200,7 +206,9 @@ The runbook covers a release of its timer, not a hub started by hand, a rollback
 And [ADR-906](906-work-management.md) invariant 6 holds that the previous release's code writes into the new schema during a rollout and after a rollback.
 A `ready` without the counts per person and topic would serve wrong figures without any sign, so the guard is kept, and it costs one comparison per read.
 This holds for a rollout with both releases running, a rollback (also in the middle of a backfill's zeroing, counting or catch-up) and an upgrade again; the tests run the previous release's own module (`tests/platform/hub/tasks/kept_previous.py`) against this schema and compare its counts of part 1 with a fresh full count before this release's job repairs anything.
-Until this release's job has counted every workgroup again, the requests per person and topic take the present read, the violation [V67](../hub-call-inventory/V67.md) names at 100,000 tasks; at 100,000 tasks the job counted the workgroup again in 202 steps, 7.6 s of steps, and since the zeroing goes in steps (above) in 228 steps, 7.6 to 8.1 s of steps (V67, sections of #2239).
+Until this release's job has counted every workgroup again, the requests per person and topic answer `counting` over `PRESENT_MAX` tasks (point 4 of "Read").
+Before Review 2 at b4948d6 they took the present read, the violation [V67](../hub-call-inventory/V67.md) named at 100,000 tasks.
+At 100,000 tasks the job counted the workgroup again in 202 steps, 7.6 s of steps, and since the zeroing goes in steps (above) in 228 steps, 7.6 to 8.1 s of steps (V67, sections of #2239).
 The guard against kept counts of another cluster covers the new tables: they are read only through the watermark of `hub.task_count_job`, a restart starts every workgroup again and the first steps of its backfill set them to zero with the counts of part 1, and no export carries them.
 The rebuild of projections neither locks nor digests any of the kept tables (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder reads or writes them, and a lock would stop the job's steps for the time of a rebuild, and with them every request of a workgroup whose marks pass `READ_PENDING_MAX` meanwhile.
 The drift check reads the kept rows of the new tables in pages of its `REPEATABLE READ` transaction, so no statement of it reads every row of a large workgroup at once.

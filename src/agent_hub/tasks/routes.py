@@ -415,12 +415,18 @@ def _with_people(
 ) -> dict[str, Any]:
     """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`): from the
     counts the hub keeps without a query, a person, a topic and "My tasks" (ADR-108 section 1b, part 2), else, or while
-    they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both."""
+    they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both. While they
+    cannot answer exactly and the workgroups hold more than `kept.PRESENT_MAX` tasks, the answer is `counting` alone,
+    as the counters' own (`read.count_tasks`; Review 2 of #2239 at b4948d6, finding 1)."""
+    if "counting" in body:
+        return body
     where = more.get("where", read.NO_CONDITION)
     alone = not where[0] and ticket.assignee is None and ticket.topic is None and ticket.mine is None
     rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
     if rows is not None:
         return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
+    if alone and not kept.present_fits(connection, wgs):
+        return {"counting": kept.counting(connection, wgs, by=True)}
     found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
     return {**body, "people": found}
 

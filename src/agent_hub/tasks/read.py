@@ -482,7 +482,10 @@ def count_tasks(
     of the design DFX Work (`work_state_of`; the closed tasks under `done`, filter `work_state`) the same tasks,
     `done_today` the part of `done` closed at or after `today` (the start of the reader's day,
     `agent_hub.tasks.days.start_of`; a closed task's `since` is its close), and `total`
-    the tasks that match all of them - so a click on a counter gives that many. `where` is the condition of a query's
+    the tasks that match all of them - so a click on a counter gives that many. A request the kept counts serve but
+    cannot answer exactly yet - a workgroup's counts being built, more tasks marked than a request corrects - over
+    workgroups of more than `kept.PRESENT_MAX` tasks answers `{"counting": {"reason": ...}}` instead of every figure
+    (`kept.counting`). `where` is the condition of a query's
     hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query
     language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`).
     `joined` is the same condition with its derived sources as joins of the statement
@@ -502,6 +505,10 @@ def count_tasks(
     plain = not clauses_of and not joins and group is None and (not more or by is not None)
     found = kept.counted_rows(connection, wgs, state=state, today=today, by=by) if plain else None
     grouped: list[tuple[str | None, int]] = []
+    if found is None and plain and kept.on_slot(today) and not kept.present_fits(connection, wgs):
+        # the kept counts cannot answer exactly yet, and the present read of so many tasks would take longer than a
+        # request may (Review 2 of #2239 at b4948d6, finding 1): no figure, the state instead (`kept.counting`)
+        return {"counting": kept.counting(connection, wgs, by=by is not None)}
     if found is None:
         found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today, joins=joins)
     by_status = dict.fromkeys(STATUS_KEYS, 0)

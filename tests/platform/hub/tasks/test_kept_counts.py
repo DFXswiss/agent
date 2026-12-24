@@ -927,9 +927,10 @@ def test_a_request_over_many_tasks_answers_counting_while_the_kept_counts_cannot
 ) -> None:
     """Review 2 of #2239 at b4948d6, finding 1: while a workgroup's counts are being built, or more tasks were written
     since the job's last round than a request corrects, a request the kept counts serve fell back to the present read
-    of every task - over 100 ms at 100,000 tasks (inventory V67). Over workgroups of more tasks than the hub reads within
-    a request (`kept.PRESENT_MAX`, here 100) it now reads no task: it answers `counting` with the state the state route
-    shows, `building` or `marked`, and no figure. Once the job has counted, every answer is the figures again, exact."""
+    of every task - over 100 ms at 100,000 tasks (inventory V67). Over workgroups of more tasks than the hub reads
+    within a request (`kept.PRESENT_MAX`, here 100) it now reads no task: it answers `counting` with the state the state
+    route shows, `building` or `marked`, and no figure. Once the job has counted, every answer is the figures again,
+    exact."""
     monkeypatch.setattr(kept, "PRESENT_MAX", 100, raising=False)
     made = _read_every_task(monkeypatch)
     for route in ("org", "me"):

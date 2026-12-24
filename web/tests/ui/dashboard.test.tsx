@@ -474,6 +474,17 @@ describe('task dashboard', () => {
     expect(count('status.todo')).not.toBe('2');
   });
 
+  it('says calmly that the tasks are being counted while the hub answers counting, never a figure (KEPT-COUNTS)', async () => {
+    const { t } = await world();
+    t.client.on('GET /v1/me/tasks/counts', () => ({ counting: { reason: 'building' } }));
+    mount(t);
+    expect(await screen.findByTestId('dashboard.counts.counting')).toHaveTextContent(
+      'The tasks are being counted. The figures appear shortly.',
+    );
+    expect(screen.queryByTestId('dashboard.counts.error')).toBeNull();
+    expect(screen.getByTestId('dashboard.count.status.todo')).toHaveTextContent('–');
+  });
+
   it('loads the counters again when a task changes its situation only in its attention record', async () => {
     const { t } = await world();
     mount(t);

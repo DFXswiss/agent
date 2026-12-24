@@ -27,7 +27,8 @@ the status route, and (part 2, inventory V67) with `assignee=<person>`, `assigne
 `mine=1`, `people=1`, `people=1&status=todo`, and `GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
 the known limit of a long transaction (`_pinned`): the status route and the drift check while `PINNED` tasks stay
 marked, asserted the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
-`topic`, `mine` and `people`) and a counter request past `READ_PENDING_MAX` marked tasks are the violation V67, which
+`topic`, `mine` and `people`) is the violation V67 (a counter request past `READ_PENDING_MAX` marked tasks answers
+`counting` instead, the third test), which
 the statement budget of the suite counts in every test (`tests/platform/hub/statement_budget.py`); their figures are
 in inventories M-PR2196 and V67.
 
@@ -35,6 +36,10 @@ in inventories M-PR2196 and V67.
 over new workgroups until the reader reads `kept.WORKGROUPS_MAX` (`_spread`), counts them all, then lets the scene's
 workgroup count again while its tasks are written before every step, until rounds of its catch-up ended without
 `ready` (`_catching`), and asserts the status route of the reader and of the writer through the served hub.
+
+**While the kept counts cannot answer** (Review 2 of #2239 at b4948d6, findings 1 and 3): the third test measures the
+requests the kept counts serve before the job's first pass and while a long transaction keeps more tasks marked than
+`READ_PENDING_MAX`; each answers `counting` without reading a task. Then `mine=1` of a reader with 1,000 agents.
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_COUNTS_TASKS` and
 `AGENT_HUB_COUNTS_WARM` change the scene and the cells for a shorter local run.
@@ -352,7 +357,7 @@ PINNED = int(os.environ.get("AGENT_HUB_COUNTS_PINNED", "20000"))
 def _pinned(desk: Desk, database: HubDatabase, client: httpx.Client, monkeypatch: Any) -> Cell:
     """The known limit of a long transaction (ADR-108 section 1b): while one runs anywhere in the cluster the job's
     round cannot end past it, so the tasks written meanwhile stay marked. With more than `READ_PENDING_MAX` of them a
-    counter request takes the present read, after reading the marks (the violation V67, not measured here); the status
+    counter request answers `counting`, not the present read (the third test measures it); the status
     route counts them up to its bound; the drift check of a due workgroup gives up and is tried again on the next pass.
     The status route's cell, asserted with the others."""
     context = desk.hub.app.state.hub
@@ -450,6 +455,107 @@ def test_the_kept_counters_answer_within_100_ms(
     broken = [cell.line() for cell in found if cell.broken]
     assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
     assert not slow_steps, f"steps of the job over {STEP_MS:.0f} ms: {slow_steps}"
+
+
+COUNTING_CELLS = (
+    ("counts", "", COUNTS),
+    ("counts assignee=person", f"?assignee={PERSON}", COUNTS),
+    ("counts mine=1", "?mine=1", COUNTS),
+    ("counts people=1", "?people=1", COUNTS),
+    ("me counts", "", ME),
+    ("me counts people=1", "?people=1", ME),
+)
+"""The requests the kept counts serve, measured while they cannot answer exactly (`_counting_cells`)."""
+MARKED = 3000
+"""The tasks written while a long transaction holds the watermark back, more than `kept.READ_PENDING_MAX`."""
+AGENTS = 1000
+"""The agents of the reader in the cell of a caller with many (Review 2 of #2239 at b4948d6, finding 3)."""
+
+
+def _counting_cells(desk: Desk, client: httpx.Client, monkeypatch: Any, reason: str) -> list[Cell]:
+    """Each of `COUNTING_CELLS` answers `counting` with `reason` and no figure; its cell of `FIRST` and `WARM_FIGURES`
+    requests."""
+    found: list[Cell] = []
+    for name, query, route in COUNTING_CELLS:
+        path = route.replace("{org}", desk.org) + query
+        answer = client.get(path).json()
+        assert answer == {"counting": {"reason": reason}}, f"{name}: {answer}"
+        cell = _measure(client, path, route, warm=WARM_FIGURES, monkeypatch=monkeypatch, name=f"{reason}: {name}")
+        print(cell.line(), flush=True)
+        found.append(cell)
+    return found
+
+
+def _many_agents(database: HubDatabase, desk: Desk) -> None:
+    """`AGENTS` agents of the reader in all, copies of its first one (`_people`), written as the superuser."""
+    reader = desk.scene.reader.id
+    with database.admin() as admin:
+        admin.execute(
+            "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
+            " expires_at, confirmed_at, claimed_at, revoked_at) SELECT gen_random_uuid(), a.user_id,"
+            " sha256(('k' || n)::bytea || uuid_send(gen_random_uuid())), sha256(('s' || n)::bytea"
+            " || uuid_send(gen_random_uuid())), a.state, a.bundle_ct, a.label_ct, a.claim_hash, a.created_at,"
+            " a.expires_at, a.confirmed_at, a.claimed_at, a.revoked_at FROM hub.agent a, generate_series(1, %s) n"
+            " WHERE a.id = (SELECT id FROM hub.agent WHERE user_id = %s ORDER BY id LIMIT 1)",
+            (AGENTS - 1, reader),
+        )
+        found = admin.execute("SELECT count(*) FROM hub.agent WHERE user_id = %s", (reader,)).fetchone()
+    assert found is not None
+    assert found[0] >= AGENTS, found
+
+
+def test_the_counters_answer_counting_within_100_ms_while_the_kept_counts_cannot_answer(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2239 at b4948d6, finding 1: the requests the kept counts serve, through the served hub, while the
+    kept counts cannot answer them exactly - before the job's first pass (`building`), and while a long transaction
+    holds the watermark back and `MARKED` tasks stay marked (`marked`). Each answers `counting` and no figure, and
+    reads no task (the present read of the scene took up to 185.1 ms, V67). Then, the job having folded them, the
+    finding 3 cell: `mine=1` of a reader with `AGENTS` agents. Every request and statement within 100 ms, asserted."""
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+    _scene(desk, migrated_db)
+    context = desk.hub.app.state.hub
+    auth = desk.scene.reader.browser.auth
+    found: list[Cell] = []
+    with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
+        found += _counting_cells(desk, client, monkeypatch, "building")
+        for _ in range(10_000):
+            kept.run(context)
+            if desk.rows("SELECT state FROM hub.task_count_wg WHERE wg_id = %s", desk.wg) == [(kept.READY,)]:
+                break
+        else:
+            raise AssertionError("the job did not count the workgroup")
+        with psycopg.connect(migrated_db.writer_url) as holder:
+            holder.execute("SELECT pg_current_xact_id()")  # a transaction with a number, left open
+            with psycopg.connect(migrated_db.writer_url, autocommit=True) as writer:
+                writer.execute(
+                    "UPDATE hub.task SET urgency = CASE urgency WHEN 'urgent' THEN 'low' ELSE 'urgent' END"
+                    " WHERE id IN (SELECT id FROM hub.task WHERE number > %s ORDER BY number LIMIT %s)",
+                    (large.FIRST_NUMBER, MARKED),
+                )
+            for _ in range(3):
+                kept.run(context)
+            found += _counting_cells(desk, client, monkeypatch, "marked")
+            holder.rollback()
+        org = COUNTS.replace("{org}", desk.org)
+        for _ in range(1000):
+            kept.run(context)
+            if "by_status" in client.get(org).json():
+                break
+        else:
+            raise AssertionError("the job did not fold the marked tasks")
+        _many_agents(migrated_db, desk)
+        for name, path, route in (
+            ("many agents: counts mine=1", f"{org}?mine=1", COUNTS),
+            ("many agents: me counts mine=1", f"{ME}?mine=1", ME),
+        ):
+            # served from the kept counts: the present read would answer `counting` over these tasks
+            assert "by_status" in client.get(path).json(), name
+            cell = _measure(client, path, route, warm=WARM_FIGURES, monkeypatch=monkeypatch, name=name)
+            print(cell.line(), flush=True)
+            found.append(cell)
+    broken = [cell.line() for cell in found if cell.broken]
+    assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
 
 
 def _spread(database: HubDatabase, desk: Desk) -> list[str]:

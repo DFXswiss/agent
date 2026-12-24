@@ -574,6 +574,44 @@ def counted_rows(
     return rows
 
 
+PRESENT_MAX = 5000
+"""The tasks of a request's workgroups up to which a counter request takes the present read while the kept counts
+cannot answer it exactly (Review 2 of #2239 at b4948d6, finding 1). Over it the request answers `counting` instead
+(`counting`): the present read of 100,000 tasks took up to 185.1 ms, 203 of 203 requests of
+`/v1/me/tasks/counts?people=1` over 100 ms in the scene of 400 workgroups, and no bound of its statement or index keeps
+it within 100 ms (inventory V67, which also holds the figures of both answers)."""
+_PRESENT_FITS_SQL = "SELECT count(*) FROM (SELECT 1 FROM hub.task t WHERE t.wg_id = ANY(%s) LIMIT %s) n"
+"""At most `PRESENT_MAX + 1` tasks of the workgroups, along the index of the tasks of a workgroup."""
+BUILDING_REASON, MARKED_REASON = "building", "marked"
+
+
+def present_fits(connection: Connection, wgs: Sequence[UUID]) -> bool:
+    """Whether the present read of `wgs` stays within the bound of a request: at most `PRESENT_MAX` tasks."""
+    found = connection.execute(_PRESENT_FITS_SQL, (sorted(set(wgs)), PRESENT_MAX + 1)).fetchone()
+    return int(cast(tuple[int], found)[0]) <= PRESENT_MAX
+
+
+def counting(connection: Connection, wgs: Sequence[UUID], *, by: bool) -> dict[str, str]:
+    """`counting` of a counter request the kept counts cannot answer exactly and whose workgroups hold more than
+    `PRESENT_MAX` tasks (contracts/changes/KEPT-COUNTS.md): the request answers no figure - none it could not count
+    exactly, none counted before as if it were current - but the state the state route shows (`status`):
+    `building` while the counts of one of `wgs` are being built or start again (also without the job's row, with the
+    counts of another cluster, and - `by`, for the counts per person and topic - with counts another release set
+    `ready`), else `marked`: more tasks were written since the job's last round than a request corrects
+    (`READ_PENDING_MAX`). The job's next steps end either; nothing of it runs in the request."""
+    wanted = sorted(set(wgs))
+    watermark = _watermark(connection)
+    if watermark is None or watermark == NO_JOB:
+        return {"reason": BUILDING_REASON}
+    ready = _BY_READY if by else "g.state = 'ready'"
+    trusted = f" AND {_BY_TRUSTED}" if by else ""
+    found = connection.execute(
+        f"SELECT count(*) FILTER (WHERE {ready}) FROM hub.task_count_wg g WHERE g.wg_id = ANY(%s){trusted}", (wanted,)
+    ).fetchone()
+    every = int(cast(tuple[int], found)[0]) == len(wanted)
+    return {"reason": MARKED_REASON if every else BUILDING_REASON}
+
+
 _PERSON = "coalesce((SELECT ag.user_id FROM hub.agent ag WHERE ag.id = {s}), {s})"
 """The person of a subject `{s}` (`agent_hub.tasks.people.PERSON_SQL`): an agent read as its user, once per subject."""
 _PEOPLE_PENDING = (
