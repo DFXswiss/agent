@@ -978,6 +978,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
+        "task_count_by": (
+            "3c",
+            "the kept counts per dimension, value and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "3c",
+            "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
+            "tasks.counts (20261223162335_task_counts_by)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -1121,9 +1131,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "cursor",
-            "one row, the cursor of the one-time backfill of the step tables, written by the job's first pass and moved"
-            " by each step (subscriptions.fill_steps, 20261224091003_subscription_step_fill); no row: the backfill has"
-            " not started; not exported, so a restore starts without a row and the hub fills again",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
         ),
         "audit_verify": (
             "cursor",

@@ -261,6 +261,21 @@
         "app": "example-builds",
         "branch": "develop",
         "cpus": 4,
+        "image": "example-org/example-api",
+        "max_bytes": 8589934592,
+        "registry": "registry-1.docker.io",
+        "repo": "example-org/example-api",
+        "tag": "beta",
+        "task": "01a27e33-0000-7000-8000-0000000000e1",
+        "timeout_seconds": 5281
+      }
+    },
+    {
+      "code": "build_rule_invalid",
+      "rule": {
+        "app": "example-builds",
+        "branch": "develop",
+        "cpus": 4,
         "image": "Example/Api",
         "max_bytes": 8589934592,
         "registry": "registry-1.docker.io",

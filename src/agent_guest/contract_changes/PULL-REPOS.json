@@ -1,0 +1,6 @@
+{
+  "summary": "The start of a session takes pull_repos, the repositories in which the hub knows an open pull request of the session's task; the guest adds them to the task's known pull requests, so a session on a new VM is not told to open a pull request its task has and is not journaled session.pr_missing for it.",
+  "parts": [
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

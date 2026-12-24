@@ -100,7 +100,8 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
 
 @pytest.mark.parametrize("branch", ["develop", "staging", "main"])
 def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
-    # A dispatch runs the full check and the same light static targets as every other run of `static`.
+    # A dispatch on develop or main runs the full check; one on staging runs what its push run runs (ADR-1998,
+    # amendment of 2026-12-24) and keeps the same limit. `static` runs the same light targets as on every other run.
     assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
     assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 3
 

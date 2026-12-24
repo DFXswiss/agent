@@ -283,7 +283,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224091003_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -329,6 +329,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_count_job": (
             "latest",
             "one row: the job tasks.counts (20261223094944_task_counts_kept)",
+        ),
+        "task_count_by": (
+            "latest",
+            "one row per workgroup, dimension, value and key that ever held a task; a count that falls to zero stays "
+            "(20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "latest",
+            "one row per workgroup, dimension, value, quarter hour with a close and key; the request reads only "
+            "today's (20261223162335_task_counts_by)",
         ),
         "session_open_count": (
             "latest",

@@ -1,4 +1,4 @@
-"""U-HUB-subscriptions (backfill of the steps of the course, migration 20261224091003_subscription_step_fill): the job
+"""U-HUB-subscriptions (backfill of the steps of the course, migration 20261224093006_subscription_step_fill): the job
 `subscriptions.fill_steps` writes the steps of the samples kept before the write path existed
 (`agent_hub.subscriptions.steps.fill`), with the write path's own function, in bounded steps that move a cursor in
 their own transaction. Every test compares with what the write path writes for the same samples, and with the
@@ -16,6 +16,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.auth import jobs as auth_jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
@@ -191,6 +192,51 @@ def test_a_live_sample_written_during_the_backfill_wins_or_is_equal(keys: Keys) 
     assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), now)
 
 
+def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> None:
+    """A step that read the samples of a record's former owner commits its rows before that owner's deletion
+    (`auth.jobs.USER_ROWS`, an orphaned registration) deletes the owner's steps: the deletion takes the backfill's
+    cursor row first, so it waits for the step, then sees and deletes the step's rows; nothing of the deleted owner is
+    left (no foreign key on `owner_id` would remove it)."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)  # the writer's now, transferred from the reader
+    rng = random.Random(53)
+    now = meter.hub.clock()
+    start = bucket_start(now) - timedelta(hours=6)
+    for minutes in (3, 70, 160, 250):
+        moment = start + timedelta(minutes=minutes, seconds=rng.randint(0, 200))
+        _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
+    _start(meter)
+    meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
+    deletion = [s for s in auth_jobs.USER_ROWS if "subscription_step" in s or "subscription_sample" in s]
+    errors: list[BaseException] = []
+
+    def delete() -> None:
+        try:
+            with transaction(keys.hub.pool) as connection:
+                for statement in deletion:
+                    connection.execute(statement, {"user": reader.id})
+        except BaseException as error:  # handed to the test's thread
+            errors.append(error)
+
+    thread = threading.Thread(target=delete)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill(connection, now)  # the former owner's samples and their steps, not yet committed
+        thread.start()
+        for _ in range(200):  # until the deletion waits for the step (or, without the cursor's lock, is done)
+            if not thread.is_alive() or meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
+                break
+            time.sleep(0.05)
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert errors == []
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _table(meter, record, reader.id) == {}
+    # a later step finds none of the deleted owner's samples
+    _fill(keys, now, samples=100)
+    assert _table(meter, record, reader.id) == {}
+
+
 def test_the_backfill_goes_on_after_an_interruption(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
@@ -240,6 +286,79 @@ def test_the_backfill_goes_on_after_an_interruption(keys: Keys) -> None:
     _start(meter)
     _fill(keys, now, samples=7)
     assert {record: _xmins(meter, record) for record in records} == written
+
+
+def test_a_pass_of_the_job_runs_at_most_its_steps_each_with_a_pause(keys: Keys) -> None:
+    """The job itself while steps are left: a pass enters a missing cursor row, runs `FILL_STEPS` steps with the pause
+    after each and stops there; the next passes go on from the cursor until a step finds nothing left, which ends its
+    pass early; then a pass reads only the cursor. The rows are those of the reference."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(67)
+    now = meter.hub.clock()
+    start = bucket_start(now) - timedelta(hours=3)
+    records = [_further(meter, writer) for _ in range(12)]  # two steps each (its samples, then the move on): over 20
+    for record in records:
+        for minutes in (5, 70, 130):
+            moment = start + timedelta(minutes=minutes, seconds=rng.randint(0, 250))
+            _raw(meter, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+    meter.execute("DELETE FROM hub.subscription_step_fill")  # a lost cursor row: the job enters it again
+    pauses: list[float] = []
+    assert jobs.fill_steps(keys.hub, sleep=pauses.append) > 0
+    assert pauses == [jobs.FILL_PAUSE_SECONDS] * jobs.FILL_STEPS
+    assert _cursor(meter)[6] is False
+    for _ in range(10):
+        pauses.clear()
+        jobs.fill_steps(keys.hub, sleep=pauses.append)
+        if len(pauses) < jobs.FILL_STEPS:
+            break
+    assert len(pauses) < jobs.FILL_STEPS  # the pass whose step found nothing left
+    assert _cursor(meter)[6] is True
+    pauses.clear()
+    assert jobs.fill_steps(keys.hub, sleep=pauses.append) == 0
+    assert pauses == []
+    for record in records:
+        assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), now)
+
+
+def test_the_backfill_finds_the_read_sample_before_a_token_file_sample_never_read(keys: Keys) -> None:
+    """A token file whose sample before the oldest kept step was never read (the first step looks up the read one
+    before it, `FILE_BEFORE_READ`) and whose steps end after a sample never read (the next step reads the read one by
+    the bucket the cursor keeps, `FILE_SAMPLE`): the steps are those of the reference."""
+    meter = keys.bill.meter
+    rng = random.Random(71)
+    now = meter.hub.clock()
+    oldest = steps.kept_from(steps.STEPS[-1], now)  # where the backfill starts
+    device = new_id()
+    moments = [(oldest - timedelta(hours=2, seconds=11), True), (oldest - timedelta(hours=1, seconds=23), False)]
+    for index, read in enumerate((True, False, False, True, False, True)):
+        moments.append((bucket_start(now) - timedelta(hours=6 - index) + timedelta(seconds=rng.randint(0, 250)), read))
+    for moment, read in moments:
+        meter.execute(INSERT_FILE, device, "seat-a", bucket_start(moment), moment, Jsonb(_entry(rng, moment, read)))
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    meter.execute("INSERT INTO hub.subscription_step_fill (id, records_done) VALUES (1, true)")
+    assert _fill(keys, now, samples=2) > 3
+    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
+
+
+def test_the_backfill_of_a_hub_without_samples_is_done_at_once(keys: Keys) -> None:
+    """A fresh or restored hub without any sample: the first step finds no record and marks the records done, the
+    second finds no token file and marks the backfill done; then a step finds nothing."""
+    meter = keys.bill.meter
+    now = meter.hub.clock()
+    meter.execute("DELETE FROM hub.subscription_sample")
+    meter.execute("DELETE FROM hub.operator_sample")
+    meter.execute("DELETE FROM hub.subscription_step_fill")
+    _start(meter)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill(connection, now) == 0
+    assert _cursor(meter) == (None, None, True, None, None, None, False)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill(connection, now) == 0
+    assert _cursor(meter) == (None, None, True, None, None, None, True)
+    with transaction(keys.hub.pool) as connection:
+        assert steps.fill(connection, now) is None
+    assert jobs.fill_steps(keys.hub) == 0
 
 
 def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_lock(keys: Keys) -> None:

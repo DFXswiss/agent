@@ -63,7 +63,7 @@ def test_the_orders_carry_the_stored_version_and_the_recorded_channel(
     then the operator stores version 2; both orders carry the stored signed item of version 1, the device's with the
     channel the executor recorded."""
     first = signed()
-    second = signed({**RULE, "cpus": 8, "timeout_seconds": 7200}, version=2, created_at="2026-12-16T10:05:00.000Z")
+    second = signed({**RULE, "cpus": 8, "timeout_seconds": 5280}, version=2, created_at="2026-12-16T10:05:00.000Z")
     assert _store(desk, first)["result"] == "stored"
     monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed, **_: runner.id)
     kinds = (("registry_token", str(RULE["registry"])), ("github_app", str(RULE["app"])))
