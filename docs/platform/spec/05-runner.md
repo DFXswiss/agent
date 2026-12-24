@@ -6566,7 +6566,7 @@ never restores the state of the claim's time.
 The row never leaves the device.
 **Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
 `orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
-`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+`work.TAKEOVER_SECONDS` (30 days) after the session's `ended_at`; later it is forgotten as before.
 A hub `restore` for a new main session that has no row here is `moves.adopt`.
 The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
 one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new

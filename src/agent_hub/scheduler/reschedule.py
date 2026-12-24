@@ -375,7 +375,8 @@ def _one(
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
         return 0
-    pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
+    pin = load.preference(connection, task_id, load.task_pin(connection, task_id), task.owner_id, now)
+    pick, preferred = load.pinned(running, pin)
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)

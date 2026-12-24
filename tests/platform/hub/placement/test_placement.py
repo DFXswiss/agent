@@ -12,10 +12,11 @@ from typing import Any
 
 import pytest
 
+from agent_hub.agents import orchestrator
 from agent_hub.device.features import LOG_POLICY
 from agent_hub.placement import service
 from agent_hub.scheduler import jobs, load, settings
-from agent_hub.scheduler.core import NoPlacement
+from agent_hub.scheduler.core import NoPlacement, Placement
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -120,6 +121,41 @@ def test_only_a_platform_operator_chooses_a_device(desk: Desk, fleet: Fleet) -> 
     ]
     with desk.hub.pool.connection() as connection:
         assert not service.is_candidate(connection, desk.wg, new_id())
+
+
+def test_a_start_of_a_task_prefers_the_device_that_keeps_its_parked_orchestrator(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-940 section 7 (amendment of 2026-12-24): every placement of a task's session prefers the device that keeps
+    the sealed state of its parked orchestrator, whichever it is; it is never the only candidate (rule E-78 point 6),
+    and a start without a task asks nothing."""
+    task, _ = desk.started()
+    devices = [desk.scene.device, desk.scene.other_device]
+    for device in devices:
+        desk.online(device, {**CAPACITY, "vm_slots_free": 16, "pool_ready": 4})
+    owner, kept = desk.scene.writer.id, [devices[0].id]
+    asked: list[tuple[str, str]] = []
+
+    def parked(_connection: Any, of: Any, by: Any, _now: Any) -> str:
+        asked.append((str(of), str(by)))
+        return kept[0]
+
+    monkeypatch.setattr(orchestrator, "parked_device", parked)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        now = desk.hub.clock()
+        for device in devices:
+            kept[0] = device.id
+            decision = load.decide(connection, desk.wg, now, 60, owner=owner, task=task)
+            assert isinstance(decision, Placement)
+            assert decision.device_id == device.id
+        assert set(asked) == {(task, owner)}
+        asked.clear()
+        assert isinstance(load.decide(connection, desk.wg, now, 60, owner=owner), Placement)
+        assert asked == []
+        desk.execute("UPDATE hub.device SET placement_paused_at = now() WHERE id = %s", devices[1].id)
+        decision = load.decide(connection, desk.wg, now, 60, owner=owner, task=task)
+        assert isinstance(decision, Placement)
+        assert decision.device_id == devices[0].id  # the device with the state takes nothing: the other one
 
 
 def test_a_chosen_vm_is_checked_and_named(operator: Desk) -> None:

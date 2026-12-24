@@ -379,7 +379,7 @@ def test_the_next_main_session_takes_over_the_parked_orchestrator_of_its_task(st
         old = await _claimed(k)
         pairing = k.guest.pairing_id
         assert await moves.step(k.env) == ["saved"]
-        await _ended(k, old)
+        await _ended(k, old, ago=40 * 3600.0)  # the starts in between failed for 40 hours
         assert await _forgotten(k) == [old]  # parked: the sweep keeps the row and its state
         new = await k.add_session(2, state="working", vm_id=OTHER_VM)
         await _reconcile(k, _restore_order(new, pairing))

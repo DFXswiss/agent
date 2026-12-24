@@ -71,7 +71,7 @@ HUB_KEY_ID = "pinned"
 REGISTER = "/v1/device/orchestrator-pairings"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FAILURES = (GuestError, HubRefusal, HubTransportError, RunnerError)
-TAKEOVER_SECONDS = 86400
+TAKEOVER_SECONDS = 30 * 86400
 """How long the row and the kept state of a main session that ended stay for the next main session of its task
 (`moves.adopt`; the hub's `agent_hub.agents.orchestrator.TAKEOVER_BOUND_SECONDS`, ADR-940 section 7)."""
 

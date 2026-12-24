@@ -46,8 +46,10 @@ agents, none is replaced). The flow at the hub:
    (`take_over`, at its first `working`/`idle`): the agent is rebound to it, and the restore of step 6 puts the state
    into its VM - without a new browser approval, as a VM switch does. Never another task or owner, never a revoked
    or replaced pairing, never one the owner paired anew (`drop_parked` at the registration of new keys), never on
-   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks_sent`); a parked one
-   nobody takes over within `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Each step is audited
+   another device (its state is not there: the orchestrator stays parked for a later main session on its device),
+   never after its task was closed (`drop_parked_of_tasks_sent`); a parked one nobody takes over within
+   `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Every placement of the task's next main session prefers
+   the device that keeps the state (`parked_device`, `agent_hub.scheduler.load.preference`). Each step is audited
    `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
@@ -642,10 +644,12 @@ def end_session(
     return revoked
 
 
-TAKEOVER_BOUND_SECONDS = 86400
+TAKEOVER_BOUND_SECONDS = 30 * 86400
 """How long a parked orchestrator waits for the next main session of its task (step 7 of the module docstring; the
 runner keeps the sealed state of the ended session as long, `agent_runner.orchestrator.work.TAKEOVER_SECONDS`): after
-it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew."""
+it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew.
+30 days, not one (ADR-940 section 7, amendment of 2026-12-24): with one day an outage of the model access of 40 hours
+ended the connection the platform itself had interrupted, and the hosted orchestrator never ends by time (ADR-320)."""
 TAKEOVER = "agent.takeover"
 """The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""
 _PARKED = (
@@ -701,18 +705,22 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
     decision of 2026-12-22) when it has no pairing of its own and runs on the device that keeps the parked state - the
     agent is rebound to it with its claim `missing`, so `pending` orders the device's restore into the new VM, and the
     session inherits the ended session's request (`orchestrator_at`, so no new keys are asked). On another device the
-    state is not there: the parked orchestrator is revoked (`session_ended`, `dropped`) and the page "Orchestrator"
-    connects the session anew. `(taken, (user, agent) pairs revoked now)`; the caller hints the device of a rebind."""
+    state is not there: the orchestrator stays parked within its bound for a later main session on its device, and
+    this session waits for the page "Orchestrator", whose new keys end the parked one (`drop_parked`). One beside the
+    taken one is revoked (`dropped`). `(taken, (user, agent) pairs revoked now)`; the caller hints the device of a
+    rebind."""
     found = facts(connection, session_id)
     if found.depth != 0 or found.device is None:
         return False, []
     if connection.execute("SELECT 1 FROM hub.agent WHERE session_id = %s LIMIT 1", (session_id,)).fetchone():
         return False, []  # a pairing of its own (or a takeover done already)
     parked = connection.execute(_PARKED, _parked_of(found.task, session_id, found.owner, now)).fetchall()
+    here = next((agent_id for agent_id, _user, device, _ended in parked if device == found.device), None)
+    if here is None:
+        return False, []  # nothing of it on this device: what another device keeps stays parked there
     revoked: list[tuple[UUID, UUID]] = []
-    taken = False
-    for agent_id, user, device, ended in parked:
-        if not taken and device == found.device:
+    for agent_id, user, _device, ended in parked:
+        if agent_id == here:
             connection.execute(
                 "UPDATE hub.agent SET session_id = %s, vm_claim_missing_since = %s WHERE id = %s",
                 (session_id, now, agent_id),
@@ -723,13 +731,12 @@ def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[
                 (ended, session_id),
             )
             _takeover_audit(connection, agent_id, "taken", session_id, other=ended, now=now)
-            taken = True
             continue
-        # on another device (its state is not there), or an older one beside the taken one: never served again
+        # another one beside the taken one: never served again
         store.revoke(connection, user, agent_id, now, reason="session_ended")
         _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
         revoked.append((user, agent_id))
-    return taken, revoked
+    return True, revoked
 
 
 def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict[str, Any]:
@@ -740,9 +747,10 @@ def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict
 
 
 def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
-    """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: the monitor
-    sweep prefers it for the next main session (`agent_hub.monitorops.orchestrator.place`), so the takeover finds the
-    state there. Read without a lock (`_PARKED` without `FOR UPDATE`)."""
+    """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: every
+    placement of the task's next main session prefers it (`agent_hub.scheduler.load.preference`,
+    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock (`_PARKED`
+    without `FOR UPDATE`)."""
     sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
     row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
     return None if row is None or row[2] is None else cast(UUID, row[2])

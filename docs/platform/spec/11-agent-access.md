@@ -1505,8 +1505,10 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    `missing`).
    The next main session of the same task and owner on the same device takes it over without a new approval
    (`agent.takeover`).
-   A parked one that is not taken over within 24 hours (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one on another
-   device, one the owner paired anew, and one whose task is closed after the park.
+   A parked one that is not taken over within 30 days (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one the owner
+   paired anew, and one whose task is closed after the park.
+   Every placement of the next main session prefers the device that keeps the state; a session on another device
+   leaves the orchestrator parked there.
    The
    same revocation follows, in the transaction of the change, when the session stops fitting while it runs: another
    user becomes a member of the private organization (an org log append) or the device is decertified (a
