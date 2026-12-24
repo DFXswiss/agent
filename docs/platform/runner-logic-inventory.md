@@ -1845,7 +1845,7 @@ covers that.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
     The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
     With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
-    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so every such end wakes it.
+    The hub sends no turn rules for a coordinator task for which the machine drives no open pull request with a change (ADR-1417, "The hand-back" and "An early stop no job continues"), so every such end wakes it.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium

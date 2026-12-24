@@ -24,7 +24,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.features import FINDING_CLASSES, Switches
+from agent_hub.features import FINDING_CLASSES, WORK_THROUGH, Switches
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
@@ -96,6 +96,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
         LIST_MAX - len(found),
         classes=switches.enabled(FINDING_CLASSES),
         outside=outside.on(switches),
+        continued=now if switches.enabled(WORK_THROUGH) else None,
     )
     found += pull.listed(connection, device, LIST_MAX - len(found), switches)
     found += supervision.listed(connection, device, LIST_MAX - len(found), now)

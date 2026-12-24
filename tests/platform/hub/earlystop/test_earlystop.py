@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.coordinator import machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -35,6 +36,7 @@ from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.earlystop import device_state, jobs, routes, rule, store, texts
 from agent_hub.errors import HubError, busy
 from agent_hub.http.routing import served_routes
+from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices import early_stop
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.outbox import bodies
@@ -1137,7 +1139,8 @@ def test_a_changed_draft_without_an_instruction_of_a_person_is_left_to_the_hub(o
 
 def _pending(ops: Ops, session: str, now: datetime) -> bool:
     with transaction(ops.hub.pool) as connection:
-        return store.pending(connection, UUID(session), now)
+        assert store.pending(connection, [], now) == set()
+        return store.pending(connection, [uuid7(), UUID(session)], now) == {UUID(session)}
 
 
 def test_a_case_is_pending_until_its_end_its_next_turn_or_the_bound(ops: Ops) -> None:
@@ -1177,6 +1180,40 @@ def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops)
     _continued(ops, session, now)
     assert coordinated._sweep(ops, now + timedelta(minutes=1)) == 1
     assert len(coordinated._jobs(ops)) == 1
+
+
+@pytest.mark.parametrize("kind", ["hand_back", "conflict", "review_2", "quick_checks"])
+@pytest.mark.parametrize("other", [False, True], ids=["own-pull", "other-pull"])
+def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: Ops, kind: str, other: bool) -> None:
+    """Review 1 of #2683: a hand-back, an urgent job and a job ordered before the person's instruction do not wait for
+    the end of the turn, and the device takes a job first. The hub lists none of them while the session's early stop may
+    still be continued, and lists them again after the continuation's turn or with the switch off."""
+    task, session, ended = _case(ops)
+    _mode(ops, task, "coordinator")
+    run = 2 if kind == "review_2" else None
+    at = ended - timedelta(hours=1)
+    order = machine.Order(id=UUID(str(uuid7())), kind=kind, head=coordinated.HEAD, at=at, run=run)
+    state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=coordinated.HEAD, order=order)
+    kept = state.json(_now(ops))
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
+        Jsonb({"others": {"other": kept}} if other else kept),
+        task,
+    )
+    device = UUID(str(ops.device.id))
+
+    def kinds() -> list[str]:
+        answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert answer.status_code == 200, answer.text
+        return [item["kind"] for item in answer.json()["notices"]]
+
+    assert kinds() == []  # not decided yet
+    with transaction(ops.hub.pool) as connection:
+        assert len(coordinator_notices.listed(connection, device, 10)) == 1  # the switch off: as before
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert kinds() == ["early_stop"]
+    _continued(ops, session, _now(ops))
+    assert kinds() == ["coordinator"]
 
 
 def test_only_a_resting_session_under_the_switch_holds_the_next_job(ops: Ops) -> None:

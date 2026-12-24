@@ -314,7 +314,8 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
     assert tasks >= TASKS + REQUESTED, tasks
     print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
     quiet(database, *_SEEDED)
-    return {"device": device, "session": session, "task": task, "case": case, "asking": asking, "org": org}
+    found = {"device": device, "session": session, "task": task, "case": case, "asking": asking, "org": org}
+    return {**found, "sessions": measured}
 
 
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
@@ -355,7 +356,8 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             store._HANDED_JOB,
             (ids["org"], str(task), store.JOB_SCAN_LIMIT, now - timedelta(minutes=10), turns.MODE),
         ),
-        "store._PENDING": (store._PENDING, {"session": session, "since": now - store.PENDING_MAX}),
+        # every main session of the measured device, as the listing of the coordinator's jobs reads them at most
+        "store._PENDING": (store._PENDING, (ids["sessions"], now - store.PENDING_MAX)),
     }
 
 
@@ -448,6 +450,8 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
             if name == "notices._LISTED":
                 assert answered == LISTED, answered
                 assert any(index in plan for index in DEVICE_INDEXES), plan
+            if name == "store._PENDING":
+                assert answered == LISTED, answered  # each one's continuation is ordered and its turn has not begun
             if name == "store._REQUESTED asking":
                 assert answered == 1, answered  # md5('t3') asked `md5('pr2')`, which captured the open md5('rt2')
             if name == "store._UNDECIDED":

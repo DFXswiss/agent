@@ -557,6 +557,7 @@ That held for a task without a pull request, and for a draft with changes whose 
 - **The next job waits for the continuation.**
   While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended (`store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
   A device takes a job before a continuation, so without this wait the review of an unfinished head came first.
+  A hand-back, an urgent job (a conflict, Review 2) and a job ordered before the person's instruction do not wait for the end of a turn; for the same time the hub lists the device none of them (`agent_hub.notices.coordinator.listed`).
 - No new switch: the continuation and the wait are behind `work_through`, as the early-stop check is.
 - Rejected: continuing every early stop of a driven draft.
   After a job the hub's next job is the continuation, and a second prompt would only hold it back.

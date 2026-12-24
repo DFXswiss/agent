@@ -60,7 +60,8 @@ Every decision is audited `session.early_stop {case_id, step, reason, answers}` 
 see each case's outcome and the effect can be counted per reason.
 
 While a case of a resting session may still be continued, the coordinator's machine orders its task no next job
-(`pending`, read by `agent_hub.coordinator.store.continuing`).
+(`pending`, read by `agent_hub.coordinator.store.continuing`), and a job ordered already or whatever the turn is not
+listed to the device (the same read, by `agent_hub.notices.coordinator.listed`).
 
 Every statement reads by an index - the case's session and task, the session's transitions from its newest backwards,
 the session's operations from its newest backwards - and takes no row lock; the decision is one insert that the unique
@@ -314,14 +315,15 @@ _HANDED_JOB = (
 `delivered`) since a time: read among the task's newest rows of that action, in the order `(- seq)` of the index
 `audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
 _PENDING = (
-    "SELECT 1 FROM hub.early_stop_event f WHERE f.session_id = %(session)s AND f.event = 'found'"
-    " AND f.turn_seq > COALESCE((SELECT t.seq FROM hub.session_transition t WHERE t.session_id = %(session)s"
-    " AND t.state = 'working' ORDER BY t.seq DESC LIMIT 1), 0) AND f.at > %(since)s AND NOT EXISTS (SELECT 1"
-    " FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered') AND d.event = 'final')"
-    " LIMIT 1"
+    "SELECT s.id FROM unnest(%s::uuid[]) AS s(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.early_stop_event f"
+    " WHERE f.session_id = s.id AND f.event = 'found' AND f.turn_seq > COALESCE((SELECT t.seq"
+    " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working' ORDER BY t.seq DESC LIMIT 1), 0)"
+    " AND f.at > %s AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
+    " AND d.event IN ('final', 'ordered') AND d.event = 'final') LIMIT 1) p"
 )
-"""A case of the turn end the session rests at (above its newest `working` transition) that may still be continued: not
-decided, or ordered (`pending`); by the unique indexes `early_stop_event_turn` and `early_stop_event_decided`."""
+"""Those of the sessions that have a case of the turn end they rest at (above their newest `working` transition) that may
+still be continued: not decided, or ordered (`pending`). One lookup per session (`LATERAL` kept by its `LIMIT`) by the
+unique indexes `early_stop_event_turn` and `early_stop_event_decided`."""
 
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
@@ -510,13 +512,14 @@ def handed_job(connection: Connection, case: Case) -> bool:
     return connection.execute(_HANDED_JOB, params).fetchone() is not None
 
 
-def pending(connection: Connection, session_id: UUID, now: datetime) -> bool:
-    """Whether the session rests at a turn end this check may still continue: its case is undecided, or its
+def pending(connection: Connection, sessions: list[UUID], now: datetime) -> set[UUID]:
+    """Those of `sessions` that rest at a turn end this check may still continue: its case is undecided, or its
     continuation is ordered and no turn of the session began since (`_PENDING`). At most `PENDING_MAX` after the
     report, so a case nobody decides or a continuation that starts no turn holds the coordinator's next job no
-    longer."""
-    params = {"session": session_id, "since": now - PENDING_MAX}
-    return connection.execute(_PENDING, params).fetchone() is not None
+    longer. No session, no statement."""
+    if not sessions:
+        return set()
+    return {row[0] for row in connection.execute(_PENDING, (sessions, now - PENDING_MAX)).fetchall()}
 
 
 def legitimate(connection: Connection, case: Case, now: datetime, person: datetime | None = None) -> bool:

@@ -426,7 +426,7 @@ def continuing(connection: Connection, newest: Newest, switches: Switches | None
 
     if newest is None or newest[1] != "idle" or switches is None or not switches.enabled(WORK_THROUGH):
         return False
-    return earlystop.pending(connection, cast(UUID, newest[0]), now)
+    return bool(earlystop.pending(connection, [cast(UUID, newest[0])], now))
 
 
 def leads(switches: Switches | None) -> bool:
