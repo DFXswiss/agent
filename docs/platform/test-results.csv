@@ -1,17 +1,17 @@
 test,last_run,duration_seconds,cpu_cores,result
-doubles/github and mail,0,0,,
-doubles/model and login,0,0,,
+doubles/github and mail,2026-12-24T20:42:12Z,45.601,1,pass
+doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass
 guest/basics,0,0,,
-guest/gateway and capture,0,0,,
-guest/hooks and tools,0,0,,
+guest/gateway and capture,2026-12-24T20:45:06Z,54.417,1,pass
+guest/hooks and tools,2026-12-24T20:45:47Z,130.083,1,pass
 guest/sessions,0,0,,
-hostchrome/actions,0,0,,
-hostchrome/isolation,0,0,,
+hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass
+hostchrome/isolation,2026-12-24T20:50:39Z,217.695,1,pass
 hub volume/automation and boards,0,0,,
 hub volume/calls,0,0,,
 hub volume/tasks and topics,0,0,,
 hub/agents,0,0,,
-hub/analysis and attachments,0,0,,
+hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 hub/attention,0,0,,
 hub/audit,0,0,,
 hub/auth,0,0,,
