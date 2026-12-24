@@ -383,6 +383,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
     ),
+    ("hub_refused", "course_changing"): (
+        "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
+        "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
+        "Run `agent-platform subscriptions history` again shortly."
+    ),
     ("hub_refused", "tz_invalid"): (
         "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
         "(`Asia/Calcutta`, `Europe/Kiev`) or a zone newer than the hub's zone database. Nothing was changed. Run the "

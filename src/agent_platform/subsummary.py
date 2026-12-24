@@ -155,6 +155,35 @@ def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] |
     return answer
 
 
+RESTARTS = 3
+"""How often the course may start again (`history_page.restarted`: the subscriptions changed between two pages) before
+the tool reports it instead of the course."""
+
+
+def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str, str]) -> dict[str, Any]:
+    """The answer of `read` with the span whose course is complete (SUB-COURSE-PAGED, ADR-2469): the pages one after
+    the other (`history_page.next` as `cursor`), each the course of the subscriptions of the pages so far, summed by the
+    hub; the last one's is the course of all of them. A course that keeps starting again is `hub_refused`
+    (`course_changing`), never printed as complete."""
+    answer = read(account, entries, span)
+    restarts = 0
+    while True:
+        page = answer.get("history_page")
+        if page is None:
+            return answer  # an older hub: one answer holds the whole course
+        if not isinstance(page, dict) or not isinstance(page.get("restarted"), bool):
+            raise unverified("response_invalid")
+        restarts += page["restarted"]
+        if restarts > RESTARTS:
+            raise PlatformError("hub_refused", reason="course_changing")
+        following = page.get("next")
+        if following is None:
+            return answer
+        if not isinstance(following, str):
+            raise unverified("response_invalid")
+        answer = read(account, entries, {**span, "cursor": following})
+
+
 def percent(value: float) -> str:
     """A share as the page writes it: one decimal, rounded half up (`percent` of `web/src/ui/subscriptions`)."""
     rounded = math.floor(value * 10 + 0.5) / 10
@@ -589,7 +618,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
     entries, titles = _listed(account)
-    answer = read(account, entries, span)
+    answer = whole_course(account, entries, span)
     variant = _variant(answer, fable)
     titles = program_titles(account, answer, titles)
     course = variant.get("history")

@@ -374,6 +374,26 @@ describe('the start page of net free', () => {
     expect(reads).toContain(counts);
   });
 
+  it('draws the past of the trend only once every page of the course is read (SUB-COURSE-PAGED)', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    t.client.on(SUMMARY, async (body, target) => {
+      const last = new URLSearchParams(target.split('?')[1]).has('cursor');
+      if (last) await held;
+      const found = (await served(body, target)) as Record<string, unknown>;
+      const next = last ? null : 'Qm9vdGgtY3Vyc29yLXRlc3.1';
+      return { ...found, history_page: { next, counted: last ? 1 : 0, total: 1, restarted: false } };
+    });
+    start(t);
+    const card = await screen.findByTestId('home.availability');
+    await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('cursor='))).toBe(true));
+    expect(within(card).queryAllByTestId('home.availability.trend.line')).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(within(card).getAllByTestId('home.availability.trend.line')).toHaveLength(1));
+  });
+
   it('says that no workspace quota is read yet without a headline of DFX Workspace', async () => {
     const t = await world({ headline: false });
     start(t);

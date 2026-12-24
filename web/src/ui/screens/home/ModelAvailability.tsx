@@ -100,7 +100,9 @@ export function ModelAvailability({
   const timeZone = localTimeZone();
   const workspace = page === null ? null : overviewCounts(page.entries, page.variant, page.asking).workspace;
   const headline = workspace?.headline ?? null;
-  const history = page !== null && state.read.range === TREND_RANGE ? page.variant.history : null;
+  // the course of only some of its pages (SUB-COURSE-PAGED) is no trend yet: the card draws the past once it is complete
+  const complete = page !== null && (page.variant.historyPage === null || page.variant.historyPage.next === null);
+  const history = page !== null && complete && state.read.range === TREND_RANGE ? page.variant.history : null;
   const lines = workspaceLines(history);
   // with the hub's preview the past takes the left half of the box and the preview the right half, "Now" in the
   // middle (the prototype's `quotaCourse(…, preview)`); without it the past takes the whole width
