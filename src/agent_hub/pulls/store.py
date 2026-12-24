@@ -23,8 +23,10 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `blocks_merge_of`).
 - `write_merge_state`: GitHub's merge state of open pull requests from the batched read of ADR-2032 S6a
   (`agent_hub.pulls.merge_state`), through the same `_merge_state` and `changed_files_of` as `write_pull`: only the
-  merge columns, the changed files of the same answer, `class` and `merge_ready` (derived from the merge state), the
-  read time and its change rows; never a review row, a review column, a record, a check or a task link.
+  merge columns, the changed files of the same answer, `class` and `merge_ready` (derived from the merge state) and
+  its change rows; never a review row, a review column, a record, a check or a task link. `read_at` and `written_by`
+  stay as they are, since the batched read reads no other field of the row; `changed_at` moves to the hub's time as a
+  check or review comment moves it (`MERGE_CHANGED`), so the facts of the pull request are built again.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -842,14 +844,34 @@ the listed branches of one repository (`core_repos.json`)."""
 MERGE_WRITE = (
     "UPDATE hub.core_pull SET mergeable = %s, mergeable_head_sha = %s, mergeable_base_sha = %s,"
     " mergeable_current = %s, mergeable_pending_since = %s, changed_files = %s, changed_files_head = %s, class = %s,"
-    " merge_ready = %s, read_at = %s, written_by = 'read' WHERE repo_id = %s AND number = %s"
+    " merge_ready = %s WHERE repo_id = %s AND number = %s"
 )
-"""One pull request's merge columns, by the unique index `(repo_id, number)`."""
+"""One pull request's merge columns, by the unique index `(repo_id, number)`; `read_at` and `written_by` stay, so no
+reader takes the title, draft, labels, CI or comments of the row for read at this time."""
+MERGE_CHANGED = (
+    "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
+    " AND (changed_at IS NULL OR changed_at < %s)"
+)
+"""The change of one pull request's merge state, by the unique index `(repo_id, number)`: only `changed_at` changes,
+so the trigger `core_pull_changed` keeps the later of both times, as for the change of a check or review comment
+(`hub.core_pull_changed_by()`, migration `20261218195431_core_pull_changed_own_status`); the facts build sees it
+(`automerge.hubfacts`, `source_read_at < changed_at`)."""
+_MOVES = (
+    "mergeable",
+    "mergeable_head_sha",
+    "mergeable_base_sha",
+    "mergeable_current",
+    "mergeable_pending_since",
+    "changed_files",
+    "changed_files_head",
+)
+"""The columns of `MERGE_WRITE` whose change moves `changed_at`; `class` and `merge_ready` alone move it for no writer
+(`hub.core_pull_changed()`, migration `20261222190503_core_pull_responsible_task`)."""
 MERGE_CHANGE = (
     "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'read')"
 )
-MERGE_STATEMENTS = (MERGE_ROWS, BRANCH_TIPS, MERGE_WRITE, MERGE_CHANGE)
+MERGE_STATEMENTS = (MERGE_ROWS, BRANCH_TIPS, MERGE_WRITE, MERGE_CHANGED, MERGE_CHANGE)
 """Every statement of `write_merge_state`."""
 
 
@@ -940,7 +962,9 @@ def _write_merge(
     }
     if all(before[name] == value for name, value in after.items()):
         return False
-    connection.execute(MERGE_WRITE, (*after.values(), now, repo.id, before["number"]))
+    connection.execute(MERGE_WRITE, (*after.values(), repo.id, before["number"]))
+    if any(before[name] != after[name] for name in _MOVES):
+        connection.execute(MERGE_CHANGED, (now, repo.id, before["number"], now))
     for kind in ("mergeable", "class"):
         if before[kind] != after[kind]:
             values = (kind, _value(before[kind]), _value(after[kind]))

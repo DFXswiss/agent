@@ -18,16 +18,19 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.automerge import hubfacts
 from agent_hub.features import PULL_MERGE_STATE_BATCHED, Switches
-from agent_hub.pulls import merge_state, reader, store
+from agent_hub.pulls import device_pull, merge_state, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.queue import Item, Key
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision import facts as supervision_facts
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.pulls.github_double import FakeBranch, FakePull
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the reader tests' fixtures
     HEAD,
     NAME,
+    ORG,
     Scene,
     entries,
     frames,
@@ -118,6 +121,8 @@ def test_a_base_push_is_answered_by_one_query_and_writes_only_the_merge_columns(
     before = untouched(scene)
     scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
     base_moved(scene, 11, 12, 13)
+    read = scene.pull(11, "read_at, written_by")
+    assert scene.pull(11, "changed_at")[0] < FIXED_NOW + timedelta(seconds=3)
 
     def refused(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("the merge-only write never runs through write_pull")
@@ -134,7 +139,10 @@ def test_a_base_push_is_answered_by_one_query_and_writes_only_the_merge_columns(
         HEAD,
         BASE,
     )
-    assert scene.pull(11, "class, merge_ready, read_at, written_by") == ("conflict", False, at, "read")
+    assert scene.pull(11, "class, merge_ready, changed_at") == ("conflict", False, at)
+    # the batched read read no title, draft, label, CI or comment: the row's read time and writer stay as they were
+    assert scene.pull(11, "read_at, written_by") == read
+    assert read[0] < at
     assert scene.pull(12, "mergeable, mergeable_current, class") == ("conflict", True, "draft")
     assert scene.pull(13, "mergeable, mergeable_current") == ("clean", True)
     assert ("mergeable", "clean", "conflict", "read") in scene.changes(11)
@@ -148,6 +156,67 @@ def test_no_statement_of_the_merge_only_write_names_a_review_or_check_table() ->
         for table in ("core_review", "gh_a38_review", "core_check", "core_pull_check"):
             assert table not in statement
     assert store.MERGE_WRITE.startswith("UPDATE hub.core_pull SET mergeable = %s")
+    for column in ("read_at", "written_by", "delivery_seq", "changed_at"):
+        assert column not in store.MERGE_WRITE
+    assert store.MERGE_CHANGED.startswith("UPDATE hub.core_pull SET changed_at = %s WHERE")
+
+
+def merge_only_write(scene: Scene) -> None:
+    """A base push of #11 at GitHub that the batched read answers `CONFLICTING`, three seconds after the first pass."""
+    switch_on(scene)
+    scene.run()
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+    base_moved(scene, 11)
+
+
+def test_a_merge_only_write_makes_no_device_answer_fresher(scene: Scene) -> None:
+    """The device's freshness (`device_pull`, `as_of` = the newer of `read_at` and the last complete reconciliation)
+    does not move with a merge-only write: the merge state is answered, but the rest of the row is as old as before."""
+    merge_only_write(scene)
+    before = scene.writer.execute(device_pull._PULL, (11, ORG, NAME)).fetchone()
+    assert before is not None
+    scene.run(3)
+    after = scene.writer.execute(device_pull._PULL, (11, ORG, NAME)).fetchone()
+    assert after is not None
+    assert (after[9], after[12]) == ("conflict", True)
+    as_of = before[14]
+    assert after[14] == as_of < FIXED_NOW + timedelta(seconds=3)
+    # `_written` looks for a write after this same `as_of`; past `FRESH_S` from it the device reads GitHub
+    assert device_pull._why(after, as_of + timedelta(seconds=device_pull.FRESH_S + 1)) == "stale"
+    assert device_pull._why(after, as_of + timedelta(seconds=device_pull.FRESH_S)) is None
+
+
+def test_a_merge_only_write_marks_no_pull_request_read_for_the_supervision(scene: Scene) -> None:
+    """The supervision counts a pull request read after a turn end by `GREATEST(p.read_at, r.reconciled_at)`
+    (`supervision.facts._PULLS`); a merge-only write moves neither."""
+    assert "GREATEST(p.read_at, CASE WHEN r.read_error IS NULL" in supervision_facts._PULLS
+    merge_only_write(scene)
+    marks = "SELECT p.read_at, r.reconciled_at FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    before = scene.one(marks + " WHERE p.number = %s", 11)
+    scene.run(3)
+    assert scene.pull(11, "mergeable") == ("conflict",)
+    assert scene.one(marks + " WHERE p.number = %s", 11) == before
+
+
+def test_the_facts_of_a_pull_request_are_built_again_after_a_merge_only_write(scene: Scene) -> None:
+    """`changed_at` moves past the kept facts' `source_read_at`, so the facts build takes the pull request again
+    (`automerge.hubfacts._CHANGED`)."""
+    merge_only_write(scene)
+    repo = scene.repo().id
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT repo_id, number, org_id, head_sha, base, '{}'::jsonb, true, %s,"
+            " GREATEST(read_at, changed_at) FROM hub.core_pull WHERE repo_id = %s AND number = 11",
+            (FIXED_NOW + timedelta(seconds=1), repo),
+        )
+    changed = (
+        f"SELECT {hubfacts._CHANGED} FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
+        " ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.repo_id = %s AND p.number = 11"
+    )
+    assert scene.one(changed, repo) == (False,)
+    scene.run(3)
+    assert scene.one(changed, repo) == (True,)
 
 
 def test_with_the_switch_off_every_base_push_is_read_in_full(scene: Scene) -> None:

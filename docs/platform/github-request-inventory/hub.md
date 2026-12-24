@@ -339,6 +339,8 @@ What each queued read fetches:
   H-97 asks per pull `number state mergeable headRefOid baseRefName baseRefOid changedFiles`, `baseRef.target.oid` and the parents of `potentialMergeCommit`, and `rateLimit` once.
   An answer is written only for the stored head and base branch, and for the stored tip of a listed base branch; `MERGEABLE` counts only when the test merge commit's parents are exactly the head and that tip (ADR-1417).
   It writes only the merge columns, the changed files, `class` and `merge_ready` (`store.write_merge_state`), never `store.write_pull`, the review rows or the checks.
+  It leaves `read_at` and `written_by` as they are, because it read nothing else of the pull request, so no reader takes the row as fresher than its last full read, delivery or reconciliation.
+  When a merge column or the changed files changed, it moves `changed_at` to the hub's time like a check or review comment does, so the facts build takes the pull request again (note 7).
   A missing, failed or differing node, an error outside the asked nodes and an answer that cannot be read run H-11 for that key in the same pass; a rate limit ends the pass and keeps the keys with their reasons.
   `UNKNOWN` is written as not answered yet and retried by `MERGEABLE_DELAYS`, as after H-11.
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
@@ -394,6 +396,8 @@ Notes to the formulas:
     With H-97 on, a pass of k merge-only keys in a repository sends at most ⌈k / 100⌉ queries of H-97 instead of k of H-11, each key still at most once per 3 s.
     `TAKE` 100 keys per pass make that at most one H-97 query per repository and pass, at most 3,600 per repository and hour at `PASS_SECONDS` 1.0.
     In the worst case every answer falls back, and the pass sends its k queries of H-11 plus that one of H-97.
+    A device answers a pull request from the hub only while the newer of `read_at` and the repository's last reconciliation is at most `FRESH_S` 120 s old (`device_pull`), and H-97 moves neither.
+    At the reconciliation interval of 60 s that changes nothing for the devices; in slow mode (300 s) a device may read a pull request at GitHub itself for at most 180 s per interval when no full read or delivery fell into it, and only for the sessions asking that pull request.
     These are bounds by construction, not measurements.
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
