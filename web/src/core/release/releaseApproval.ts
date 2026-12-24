@@ -331,6 +331,7 @@ export const RENEWABLE: readonly string[] = [
   'review_stale',
   'review_invalid',
   'review_unreachable',
+  'review_facts_missing',
   'review_unanswered',
   'approvals_missing',
 ];

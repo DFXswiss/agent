@@ -9,11 +9,13 @@ build keeps beside it, under `KEY` and only for `BASES`, what the merge executor
 
 - `REVIEW`: GitHub computed a merge without a conflict and answers `blocked`, every rule of the base is of a type
   this module knows (`KNOWN_RULES`), and fewer approvals of the head count than the rules require.
+- `RULE` and the type: a rule of the base is of a type this module does not know, so nobody knows what it asks: the
+  release is refused, with this value as the reason, and never waits for its review.
 - `SETTLING`: GitHub has not computed the merge yet (`mergeable` null), or an approval of the head is younger than
   `SETTLE_SECONDS` and GitHub still answers `blocked`: it may not have taken the approval into account yet.
 
 Nothing else is kept, so everything else refuses as before: a conflict (`dirty`, `mergeable` false), `behind`,
-`unstable`, a rule of another type, rules that do not read, and a head that stays `blocked` although its approvals count
+`unstable`, rules that do not read, and a head that stays `blocked` although its approvals count
 (an unresolved conversation, for example). The state of the required checks is no part of this fact: a missing, pending
 or red one fails the assessment's own rules `checks` and `release_gate`.
 
@@ -22,6 +24,7 @@ request of origin `release` reads it."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -36,12 +39,25 @@ BASES = frozenset({("dfxswiss/agent", "main")})
 """The bases a release approval merges into (`agent_hub.release.text`), by repository (lower case) and base."""
 REVIEW = "review"
 SETTLING = "settling"
+OWN = frozenset({REVIEW, SETTLING})
+"""The values that say the review alone holds the merge."""
+RULE = "rule_"
+"""The prefix of the value that names a rule type the hub does not know; the value is the reason of the refused merge
+request (`hub.merge_request.reason`: lower-case letters and `_`, at most 40)."""
 SETTLE_SECONDS = 120
 """How long after an approval GitHub may still answer `blocked` without another protection holding the merge."""
 REVIEW_RULE = "pull_request"
 KNOWN_RULES = frozenset({"creation", "deletion", "non_fast_forward", REVIEW_RULE, "required_status_checks"})
 """The rule types whose effect on this merge the hub knows: the first three hold no merge of a pull request, the last
 one is judged by `release_gate`. A rule of any other type may be what blocks the merge."""
+
+
+def unknown_rule(rules: list[Any]) -> str | None:
+    """The first rule type of the base, by name, that the hub does not know, as `RULE` and the type; None without one
+    (a rule that names no type is out of form, `required_approvals`)."""
+    kinds = {rule.get("type") for rule in rules if isinstance(rule, dict)}
+    unknown = sorted(kind for kind in kinds - KNOWN_RULES if isinstance(kind, str))
+    return (RULE + re.sub(r"[^a-z_]", "_", unknown[0].lower()))[:40] if unknown else None
 
 
 def required_approvals(rules: list[Any]) -> int | None:
@@ -92,7 +108,11 @@ async def _blocked(
 ) -> str | None:
     """What holds a merge without a conflict that GitHub answers `blocked` for (`hold`)."""
     try:
-        required = required_approvals(await read.items(f"/repos/{repo}/rules/branches/{base}", max_pages=RULE_PAGES))
+        rules = await read.items(f"/repos/{repo}/rules/branches/{base}", max_pages=RULE_PAGES)
+        unknown = unknown_rule(rules)
+        if unknown is not None:
+            return unknown
+        required = required_approvals(rules)
         if required is None:
             return None
         if approvals < required:

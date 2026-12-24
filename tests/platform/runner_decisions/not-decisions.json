@@ -217,8 +217,10 @@
       "ResponseCache.fallback": "format"
     },
     "agent_runner.github.release_review": {
-      "DELAYS": "transport",
-      "_with_retries": "transport"
+      "GRANT_S": "transport",
+      "LIMIT_S": "transport",
+      "PAUSE_S": "transport",
+      "WRITE_S": "transport"
     },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"

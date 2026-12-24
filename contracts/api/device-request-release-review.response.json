@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-release-review.response.json",
+  "title": "POST /v1/device/requests/{id}/release-review response",
+  "description": "What the central executor may do now for its github.release_review (03-api.md section 6.1, ADR-1821 section 7, rule E-93), judged from the hub's database alone. state write: one write of the review, recorded before this answer; wait: nothing now, reason facts_missing (no facts, or older than 180 seconds) or unconfirmed (an earlier write for the same commit, and no facts read later than 60 seconds after it), ask again; ended: no review any more, reason expired, not_open, stale_head, stale_base or replaced. approved holds the GitHub account IDs whose newest opinion approves exactly the released commit, no_access those among them that may not push to the repository, whose approval GitHub does not count.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "write",
+        "wait",
+        "ended"
+      ]
+    },
+    "reason": {
+      "enum": [
+        null,
+        "facts_missing",
+        "unconfirmed",
+        "expired",
+        "not_open",
+        "stale_head",
+        "stale_base",
+        "replaced"
+      ]
+    },
+    "approved": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "description": "the accounts that may push to the repository"
+    },
+    "no_access": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "description": "the accounts that may not"
+    }
+  },
+  "required": [
+    "state",
+    "reason",
+    "approved",
+    "no_access"
+  ],
+  "additionalProperties": false
+}

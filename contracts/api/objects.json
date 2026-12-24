@@ -12994,7 +12994,7 @@
           ]
         },
         "github_approval": {
-          "description": "the GitHub approval that the approval which ordered the present merge request released (ADR-1821 section 7), null or absent when it released none: waiting until the central executor answered; given with the time of its answer; refused with the reason - an outcome of release_review_outcome, or review_unanswered once its request ended without one (at is null)",
+          "description": "the GitHub approval that the approval which ordered the present merge request released (ADR-1821 section 7), null or absent when it released none: waiting until the central executor answered; given with the time of its answer, once the hub's facts or GitHub's answer named the review; refused with the reason - an outcome of release_review_outcome, or review_unanswered once its request ended without one (at is null)",
           "anyOf": [
             {
               "type": "object",

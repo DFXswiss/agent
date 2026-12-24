@@ -230,6 +230,7 @@ def test_what_is_not_the_missing_review_refuses_at_once(
     assert state == "refused", reason
     assert "not_mergeable" in scene.blockers()
     assert ("release_gate" in scene.blockers()) == (held in (_red, _missing, _unread))
+    assert (reason == "rule_required_signatures") == (held is _other_rule)  # red before: the reason named no rule
     assert scene.writer.calls == []
 
 

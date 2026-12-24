@@ -331,6 +331,18 @@ describe('the release action', () => {
   const noticeKind = (kind: string) =>
     waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', kind));
 
+  it('offers the same request again after the facts came too late', async () => {
+    await refusedMerge('review_facts_missing');
+    expect(again()).not.toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('approve this release again');
+  });
+
+  it('names a protection rule the hub does not know and offers nothing', async () => {
+    await refusedMerge('rule_required_signatures');
+    expect(again()).toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('(required_signatures)');
+  });
+
   it('offers the same request again after a merge refused for want of the GitHub approval', async () => {
     const made = await refusedMerge('review_not_connected');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent('it can be approved again');

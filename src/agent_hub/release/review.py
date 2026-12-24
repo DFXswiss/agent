@@ -13,6 +13,7 @@ platform nor of an organization (`requests.store.CENTRAL_ONLY`).
   (`requests.store.APPROVAL_ONLY`), so no other route creates one. A refused approval stores nothing. The request is
   created before the first audit row of the approval: every other path locks request rows before the audit chain.
 - `keep`: ties the request to the release and the merge request it belongs to (`hub.release_review`).
+- `ask`: whether the executor may write now (`POST /v1/device/requests/{id}/release-review`), below.
 - `record`: the executor's outcome, a plain code beside its sealed answer, before the answer's audit row. `given` moves
   the pull request's `changed_at`, so the reader builds its facts anew (a live merge request makes them due first).
 - `of_merge`: what the merge waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
@@ -20,6 +21,22 @@ platform nor of an organization (`requests.store.CENTRAL_ONLY`).
 A request that ended or expired without an outcome is `review_unanswered`: nobody knows whether a review was written,
 and the person may still approve at GitHub by hand, so the bounded wait of the merge goes on. The same holds when the
 approval ordered no review (an older browser, no central executor online).
+
+**The executor reads nothing at GitHub** (rule E-93, points 3 and 8). The hub judges from its own database
+alone, kept by the job `release.facts`, and answers one of three states, always with the accounts whose approval of
+exactly the released commit it keeps (`approved`, and `no_access` for those GitHub does not count):
+
+- `ended`: the text expired (`expired`), the pull request is not open from `staging` into `main` (`not_open`), its
+  head (`stale_head`) or `main` (`stale_base`) is not the approved one or was another since the approval, or another
+  approval of the release took the request's place (`replaced`): no review is written any more;
+- `wait`: the facts are missing or older than `facts.MAX_AGE` (`facts_missing`), or an earlier write for this commit
+  is not confirmed (`unconfirmed`): the facts kept so far were not read later than `SETTLE` after it;
+- `write`: one write, recorded as `written_at` in the same transaction, before the executor sends anything.
+
+So a write whose answer was lost, also by a restart of the executor or before a renewed approval, is followed by
+another one only once facts read after it show that no review came of it. The hub never learns which account is the
+person's: the executor compares the lists with the account of the person's record. The merge tree is not judged
+here: it follows from the head and the base, and the merge checks it again (`gate.check_merge`).
 
 **Again after a failure.** A merge request that was refused for want of the review (`RENEWABLE`) does not use the
 release request up: while the text is valid and nothing moved, the person fixes the cause and approves the same text
@@ -30,7 +47,7 @@ the place of the last one; the row history keeps the earlier one.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -40,12 +57,20 @@ from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.merging.policy import APPROVALS_MISSING
-from agent_hub.release.text import REPO
+from agent_hub.release import facts
+from agent_hub.release.text import REPO, parse
 from agent_hub.requests import store
 
 Connection = psycopg.Connection[Any]
 KIND = store.RELEASE_REVIEW
 GIVEN = "given"
+FACTS_MISSING = "review_facts_missing"
+"""The hub had no fresh facts of the pull request while the review, or the merge after it, waited for them; also the
+reason of a merge request that ran out of time so (`agent_hub.merging.executor`)."""
+SETTLE = timedelta(seconds=60)
+"""How much later than a write the facts must have been read to show that no review came of it: the executor ends its
+write at most 40 seconds after it asked (`agent_runner.github.release_review`, `GRANT_S` and `WRITE_S`), and GitHub
+may still finish what it received."""
 FAILURES = frozenset(
     {
         "review_not_connected",
@@ -54,9 +79,10 @@ FAILURES = frozenset(
         "review_stale",
         "review_invalid",
         "review_unreachable",
+        FACTS_MISSING,
     }
 )
-"""Why the central executor wrote no review, definitely (`hub.release_review.outcome`)."""
+"""Why the central executor reports no review (`hub.release_review.outcome`)."""
 OUTCOMES = FAILURES | {GIVEN}
 UNANSWERED = "review_unanswered"
 """The request ended or expired without an outcome (module docstring); never stored."""
@@ -82,6 +108,25 @@ RECORD = (
     "UPDATE hub.release_review v SET outcome = %s, outcome_at = %s FROM hub.release_request q"
     " WHERE v.request_id = %s AND v.outcome IS NULL AND q.id = v.release_id RETURNING q.org_id, q.number"
 )
+ASKED = (
+    "SELECT q.org_id, q.text, q.created_at, f.head_sha, f.approved_by, f.approved_no_access, f.read_at,"
+    " (SELECT max(w.written_at) FROM hub.release_request s JOIN hub.release_review w ON w.release_id = s.id"
+    " WHERE s.wg_id = q.wg_id AND s.number = q.number AND s.head = q.head)"
+    " FROM hub.release_review v JOIN hub.release_request q ON q.id = v.release_id"
+    " LEFT JOIN hub.release_fact f ON f.org_id = q.org_id AND f.number = q.number"
+    " WHERE v.request_id = %s AND v.outcome IS NULL"
+)
+"""What `ask` judges beside `facts.check`: the approved text, the kept approvals and the newest write for the same
+commit, also one of an earlier release request (the unique keys, and `release_request_number` for the few requests of
+the pull request)."""
+ONE_BY_ONE = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(q.wg_id::text || ':' || q.number || ':' || q.head, 1821))"
+    " FROM hub.release_review v JOIN hub.release_request q ON q.id = v.release_id WHERE v.request_id = %s"
+)
+"""Two requests for the same commit (an earlier release text whose request still runs) are answered one after the
+other, so the second sees the first one's write. Only `ask` takes this lock, after its request row, so it closes no
+circle with another one."""
+WRITES = "UPDATE hub.release_review SET written_at = %s WHERE request_id = %s"
 MOVED = (
     "UPDATE hub.core_pull p SET changed_at = %(at)s FROM hub.core_repo r WHERE r.org_id = %(org)s"
     " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND p.repo_id = r.id AND p.number = %(number)s"
@@ -128,7 +173,8 @@ def release(
 
 def keep(connection: Connection, row: tuple[Any, ...], request: store.RequestRow, now: datetime) -> None:
     """The review of the ordered release request `row` (`approvals._COLUMNS`), in the place of the one of a merge
-    request that was refused for want of its review (module docstring)."""
+    request that was refused for want of its review (module docstring); `written_at` stays, so the last write is
+    confirmed before another one."""
     connection.execute(
         "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id, device_id,"
         " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id) DO UPDATE SET"
@@ -137,6 +183,41 @@ def keep(connection: Connection, row: tuple[Any, ...], request: store.RequestRow
         " created_at = EXCLUDED.created_at",
         (row[0], row[2], row[3], request.id, row[7], request.user_id, request.device_id, now),
     )
+
+
+def _judged(connection: Connection, row: tuple[Any, ...], now: datetime) -> tuple[str, str | None]:
+    """The state and its reason (module docstring) for the row of `ASKED`."""
+    org, text, created, _head, approved, _no_access, read_at, written = row
+    release = parse(text)
+    if now >= release.not_after:
+        return "ended", "expired"
+    moved = facts.moved_since(connection, org, release, created) or facts.check(connection, org, release, now)
+    if moved in ("not_open", "stale_head", "stale_base"):
+        return "ended", moved
+    if moved == "facts_missing" or approved is None:
+        return "wait", "facts_missing"
+    if written is not None and read_at <= written + SETTLE:
+        return "wait", "unconfirmed"
+    return "write", None
+
+
+def ask(connection: Connection, request: UUID, now: datetime) -> dict[str, Any]:
+    """`POST /v1/device/requests/{id}/release-review`: what the central executor may do now for the locked, active
+    request (module docstring); `write` is recorded before it is answered."""
+    connection.execute(ONE_BY_ONE, (request,))
+    row = connection.execute(ASKED, (request,)).fetchone()
+    if row is None:
+        return {"state": "ended", "reason": "replaced", "approved": [], "no_access": []}
+    state, reason = _judged(connection, row, now)
+    if state == "write":
+        connection.execute(WRITES, (now, request))
+    ours = row[3] == parse(row[1]).head  # approvals of another head say nothing about this one
+    return {
+        "state": state,
+        "reason": reason,
+        "approved": list(row[4] or []) if ours else [],
+        "no_access": list(row[5] or []) if ours else [],
+    }
 
 
 def record(connection: Connection, request: UUID, outcome: str, now: datetime) -> None:

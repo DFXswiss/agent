@@ -135,6 +135,7 @@ PLACES: Mapping[str, str] = {
     "review_stale": "last_attempt",
     "review_invalid": "last_attempt",
     "review_unreachable": "last_attempt",
+    "review_facts_missing": "last_attempt",
     "review_unanswered": "last_attempt",
 }
 """The entry (`Node.kind`) of every code that can hold a merge (module docstring)."""
@@ -155,10 +156,13 @@ ATTEMPT_REASONS = frozenset(
         "review_stale",
         "review_invalid",
         "review_unreachable",
+        "review_facts_missing",
         "review_unanswered",
     }
 )
 """The reasons of an ended merge request that say something no other entry says."""
+RULE_REASON = "rule_"
+"""The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})
 """The reasons a queued merge request waits for that no other entry says."""
 GROUPS = frozenset(
@@ -807,7 +811,8 @@ class Tree:
         attempt = self.source.attempt
         if attempt is not None and attempt.head_sha == self.source.head_sha:
             reason = "cancelled" if attempt.state == "cancelled" else attempt.reason
-            if attempt.state in ("refused", "failed", "cancelled") and reason in ATTEMPT_REASONS:
+            named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
+            if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
             if attempt.state == "queued" and reason in WAIT_REASONS:
                 return Node("last_attempt", RUNNING, "attempt_waits", values={"reason": reason}, read_at=attempt.at)

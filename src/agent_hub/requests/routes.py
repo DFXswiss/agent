@@ -8,6 +8,7 @@
 | `GET /v1/device/requests/{id}` | `device_addressed` |
 | `POST /v1/device/requests/{id}/responses` | `device_addressed` |
 | `POST /v1/device/requests/{id}/picture` | `device_addressed` |
+| `POST /v1/device/requests/{id}/release-review` | `device_addressed` |
 
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
@@ -79,9 +80,16 @@ class ResponseBody(EnvelopeBody):
             "review_stale",
             "review_invalid",
             "review_unreachable",
+            "review_facts_missing",
         ]
         | None
     ) = None
+
+
+class EmptyBody(BaseModel):
+    """A body without fields."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class RequestBody(EnvelopeBody):
@@ -289,3 +297,17 @@ async def post_picture(context: Context, principal: ActiveDevice, id: str, body:
         context, lambda c: store.post_picture(c, device, request_id, body.envelope, now, root_key=root)
     )
     return {}
+
+
+@router.post("/v1/device/requests/{id}/release-review", auth="device", right="device_addressed")
+async def ask_release_review(context: Context, principal: ActiveDevice, id: str, body: EmptyBody) -> dict[str, Any]:
+    """Whether the central executor may write the GitHub approval of a `github.release_review` now, judged from the
+    hub's database alone (`agent_hub.release.review.ask`, ADR-1821 section 7)."""
+    device, request_id, now = device_id(principal), _path_id(id), context.clock()
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        row = store.asked_review(connection, device, request_id, now, root_key=root)
+        return review.ask(connection, row.id, now)
+
+    return await _in_transaction(context, work)

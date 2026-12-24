@@ -369,6 +369,8 @@
   "reason.review_stale": "The pull request or main moved before the GitHub approval: approve the target's next release request, or this one again while it is still valid.",
   "reason.review_invalid": "The platform's central executor could not verify the release approval; approve this release again.",
   "reason.review_unreachable": "GitHub did not answer; approve this release again.",
+  "reason.review_facts_missing": "The hub had no fresh facts of the pull request in time; approve this release again.",
+  "reason.unknown_rule": "The base has a protection rule the hub does not know ({rule}); the hub does not merge past it.",
   "reason.review_unanswered": "The platform's central executor did not give the GitHub approval in time; approve this release again.",
   "reason.writer_unavailable": "The hub got no GitHub token to merge with; the hub tries again in a minute.",
   "reason.read_failed": "GitHub did not tell the hub whether it merged the pull request; the hub asks again in a minute.",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -19,7 +20,7 @@ from agent_core.signing import b64url_encode
 from agent_hub.central import store as central_store
 from agent_hub.device.features import RELEASE_REVIEW as FEATURE
 from agent_hub.merging import executor, policy
-from agent_hub.release import gate, review
+from agent_hub.release import approvals, gate, review, text
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import VERSION, Engine, Writer, grant
@@ -28,6 +29,7 @@ from tests.platform.hub.model_credentials.test_store import runner
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.release.support import (
     HEAD,
+    NUMBER,
     approve,
     configure_mailbox,
     enroll,
@@ -122,6 +124,12 @@ class Release:
         if outcome is not None:
             body["outcome"] = outcome
         return error(client.post(f"/v1/device/requests/{request_id}/responses", json=body))
+
+    def ask(self, envelope: Any, device: Actor | None = None) -> tuple[int, Any]:
+        """The central executor's question whether it may write (`POST .../release-review`)."""
+        ident = envelope["header"]["id"]
+        client = self.checkpoints.client(device or self.device)
+        return error(client.post(f"/v1/device/requests/{ident}/release-review", json={}))
 
     def shown(self) -> Any:
         params = {"repo": "DFXswiss/agent", "number": 1830}
@@ -457,13 +465,17 @@ def test_after_a_failure_the_same_release_is_approved_again(
     stored = release.desk.rows("SELECT id, signature FROM hub.release_approval ORDER BY id")
     [(credential,)] = release.desk.rows("SELECT credential_id FROM hub.release_approval ORDER BY id LIMIT 1")
     key = next(item for item in release.keys if item.credential_id == b64url_encode(credential))
-    envelope = release.sealed()
-    status, body = release.approve(envelope, key=key)
+    envelope, signature = release.sealed(), key.approve(release.text)
+    status, body = release.approve(envelope, key=key, signature=signature)
     assert (status, body["state"], body["count"]) == (200, "ordered", required), body
     assert body["github_approval"] == {"state": "waiting", "reason": None, "at": None}
     assert body["merge_request"]["state"] == "queued"
     assert release.desk.rows("SELECT id, signature FROM hub.release_approval ORDER BY id") == stored
     assert [row[0] for row in release.requests()] == [first["header"]["id"], envelope["header"]["id"]]
+    # the same call again after a lost reply, also with a newly sealed review: the stored state, no `key_used`
+    for again in (envelope, release.sealed()):
+        assert release.approve(again, key=key, signature=signature) == (200, body)
+    assert release.desk.rows("SELECT signature FROM hub.release_approval_again") == [(signature,)]
     # the order runs: a further approval is refused as for every ordered request
     assert release.approve(release.sealed(), key=key)[1]["detail"] == {"reason": "key_used"}
     assert release.approve(release.sealed())[1]["detail"] == {"reason": "request_ordered"}
@@ -564,3 +576,191 @@ def test_another_failing_criterion_is_refused_at_once(checkpoints: Checkpoints, 
     release.ordered(required)
     state, reason, _attempts = release.run(Engine(refuse=("approvals_missing", "checks_not_green")), Writer())
     assert (state, reason) == ("refused", "approvals_missing")
+
+
+def says(state: str, reason: str | None = None, approved: Any = (), no_access: Any = ()) -> tuple[int, Any]:
+    return 200, {"state": state, "reason": reason, "approved": list(approved), "no_access": list(no_access)}
+
+
+SETTLED = review.SETTLE.total_seconds() + 1
+
+
+def test_the_hub_lets_one_write_happen_and_judges_from_its_own_facts(checkpoints: Checkpoints, required: int) -> None:
+    """Rule E-93, points 3 and 8: one write, then none until facts read after it show that no review came of it. Red on
+    the old state: the route did not exist, the executor read GitHub itself."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    assert release.ask(envelope) == says("write")
+    assert release.ask(envelope) == says(
+        "wait", "unconfirmed"
+    )  # a lost answer to the question lets no second one through
+    release.hub.clock.advance(SETTLED)
+    assert release.ask(envelope) == says("wait", "unconfirmed")  # the facts are older than the write
+    facts(checkpoints, approved=[102], no_access=[103])
+    assert release.ask(envelope) == says("write", None, [102], [103])
+    release.hub.clock.advance(5)
+    facts(checkpoints, approved=[101, 102])  # read before the write settled, and they name the review already
+    assert release.ask(envelope) == says("wait", "unconfirmed", [101, 102])
+    assert release.answer(envelope, "given") == (200, {})
+    assert release.ask(envelope) == (403, {"error": "forbidden"})
+
+
+def test_facts_read_too_early_do_not_show_that_a_write_failed(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    assert release.ask(envelope) == says("write")
+    release.hub.clock.advance(review.SETTLE.total_seconds())
+    facts(checkpoints)
+    assert release.ask(envelope) == says("wait", "unconfirmed")
+    release.hub.clock.advance(1)
+    facts(checkpoints)
+    assert release.ask(envelope) == says("write")
+
+
+def test_missing_and_old_facts_let_nothing_be_written(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    release.hub.clock.advance(181)
+    assert release.ask(envelope) == says("wait", "facts_missing")
+    facts(checkpoints)
+    release.desk.execute("UPDATE hub.release_fact SET approved_by = NULL")  # written by the previous hub code
+    assert release.ask(envelope) == says("wait", "facts_missing")
+    assert release.desk.rows("SELECT written_at FROM hub.release_review") == [(None,)]
+
+
+@pytest.mark.parametrize(
+    ("moved", "reason"),
+    [
+        ({"main": "1" * 40}, "stale_base"),
+        ({"head": "1" * 40}, "stale_head"),
+        ("UPDATE hub.core_pull SET head_sha = repeat('1', 40) WHERE number = 1830", "stale_head"),
+        ("UPDATE hub.core_pull SET state = 'closed' WHERE number = 1830", "not_open"),
+        ("UPDATE hub.core_pull SET base = 'develop' WHERE number = 1830", "not_open"),
+    ],
+)
+def test_a_release_that_moved_gets_no_review(checkpoints: Checkpoints, required: int, moved: Any, reason: str) -> None:
+    """Another head's approvals are not named either."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    if isinstance(moved, str):
+        release.desk.execute(moved)
+    else:
+        facts(checkpoints, approved=[101], **moved)
+    named = [101] if moved == {"main": "1" * 40} else []
+    assert release.ask(envelope) == says("ended", reason, named)
+    assert release.desk.rows("SELECT written_at FROM hub.release_review") == [(None,)]
+
+
+def test_an_expired_release_gets_no_review(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    release.hub.clock.advance(text.parse(release.text).not_after.timestamp() - release.hub.clock().timestamp())
+    release.desk.execute("UPDATE hub.device_request SET expires_at = %s", release.hub.clock() + timedelta(minutes=1))
+    facts(checkpoints)
+    assert release.ask(envelope) == says("ended", "expired")
+
+
+def test_an_approval_given_again_waits_for_the_last_write(checkpoints: Checkpoints, required: int) -> None:
+    """The first executor wrote and never told: the renewed request writes only once the facts show no review, and the
+    replaced one writes nothing any more."""
+    release = Release(checkpoints)
+    first = release.ordered(required)
+    assert release.ask(first) == says("write")
+    release.desk.execute(
+        "UPDATE hub.merge_request SET state = 'refused', reason = 'review_unreachable', ended_at = now()"
+    )
+    second = release.sealed()
+    assert release.approve(second)[0] == 200
+    assert release.ask(second) == says("wait", "unconfirmed")
+    assert release.ask(first) in ((403, {"error": "forbidden"}), says("ended", "replaced"))
+    release.hub.clock.advance(SETTLED)
+    facts(checkpoints)
+    assert release.ask(second) == says("write")
+
+
+def test_a_write_for_another_release_text_of_the_same_commit_counts(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    assert release.ask(release.ordered(required)) == says("write")
+    release.desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now()")
+    release.text = release_text(release.hub.clock())
+    release.seq, release.signed = release.target.propose(release.text)
+    assert release.ask(release.ordered(required)) == says("wait", "unconfirmed")
+
+
+def test_only_the_addressed_central_executor_asks(
+    checkpoints: Checkpoints, required: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    for device in _others(release):
+        assert release.ask(envelope, device)[0] == 404
+    with monkeypatch.context() as patched:
+        patched.setattr(central_store, "is_executor", lambda *_arguments: False)
+        assert release.ask(envelope)[0] == 404
+    connect = release.sealed("github.connect")
+    assert release.writer.browser.post("/v1/device-requests", json={"envelope": connect}).status_code == 200
+    assert release.ask(connect) == (403, {"error": "forbidden"})
+    assert release.desk.rows("SELECT written_at FROM hub.release_review") == [(None,)]
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_an_approval_at_the_very_end_has_its_grace_while_the_facts_are_rebuilt(
+    checkpoints: Checkpoints, required: int, given: bool
+) -> None:
+    """Red on the old state: `facts_pending` ended the request `assessment_failed` at 30 minutes, although the approval
+    given just before makes the reader build the facts anew, and that end could not be approved again."""
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    waits, unbuilt, writer = Engine(refuse=MISSING), Engine(refuse=(policy.FACTS_PENDING,)), Writer()
+    assert release.run(waits, writer) == ("queued", policy.REVIEW_PENDING, 0)
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS - 2)
+    if given:
+        release.desk.execute(
+            "UPDATE hub.device_request SET expires_at = %s", release.hub.clock() + timedelta(minutes=1)
+        )
+        assert release.answer(envelope, "given") == (200, {})
+    facts(checkpoints)
+    release.hub.clock.advance(3)
+    if given:
+        github_facts(checkpoints, {})
+        assert release.run(unbuilt, writer, after=STEP) == ("queued", policy.FACTS_PENDING, 0)
+        release.hub.clock.advance(executor.REVIEW_GRACE_SECONDS)
+        facts(checkpoints)
+    assert release.run(unbuilt, writer, after=STEP) == ("refused", review.FACTS_MISSING, 0)
+    assert release.approve(release.sealed())[1]["state"] == "ordered"  # the page offers it, `review.RENEWABLE`
+    assert writer.calls == []
+
+
+def test_a_repeated_approval_writes_nothing(checkpoints: Checkpoints, required: int) -> None:
+    """The transaction of the repeat gets no transaction ID of PostgreSQL, so it wrote and locked no row. Red on the old
+    state: it locked the release request, which is a write with a commit of its own."""
+    release = Release(checkpoints)
+    release.ordered(required)
+    key = release.keys[-1]
+    [(signature,)] = release.desk.rows(
+        "SELECT signature FROM hub.release_approval WHERE credential_id = %s", key.credential
+    )
+    body = approvals.Approval(
+        target=release.target.target,
+        seq=release.seq,
+        text=release.text,
+        proposal_sig=release.signed,
+        credential_id=key.credential_id,
+        signature=signature,
+        review=None,
+    )
+    hub = release.hub
+    with hub.pool.connection() as connection, connection.transaction():
+        answered = approvals.approve(
+            connection,
+            UUID(release.writer.id),
+            UUID(str(checkpoints.scene.wg)),
+            body,
+            now=hub.clock(),
+            rp=gate.relying_of(hub.config),
+            root_key=hub.config.platform_root_key,
+        )
+        written = connection.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()::text").fetchone()
+    assert answered.answer is not None
+    assert (answered.answer["pull"], answered.answer["state"]) == (NUMBER, "ordered")
+    assert written == (None,)

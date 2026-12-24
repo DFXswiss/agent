@@ -497,6 +497,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_fact", "org_id = %(org)s"),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),

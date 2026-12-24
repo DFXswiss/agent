@@ -204,6 +204,12 @@ def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: st
     assert path_of(found, "last_attempt")[-1]["found"] == {"code": "attempt_failed", "values": {"reason": reason}}
 
 
+def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> None:
+    refused = tree.Attempt(HEAD, "release", "refused", "rule_required_signatures", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=refused)), "last_attempt")[-1]
+    assert found["found"] == {"code": "attempt_failed", "values": {"reason": "rule_required_signatures"}}
+
+
 def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_every_point_met() -> None:
     waits = tree.Attempt(HEAD, "release", "queued", REVIEW_PENDING, NOW)
     found = answer(source(tree.MAIN, attempt=waits))

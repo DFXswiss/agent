@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
-import { isLive, reasonKey } from '../../core/merges/model';
+import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
@@ -437,7 +437,7 @@ function ReasonWords({ code }: { readonly code: string }) {
   const { t } = useI18n();
   if (REASONS.includes(code)) return <>{t(`release.approve.reason.${code}`)}</>;
   const key = reasonKey(code);
-  return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key)}</>;
+  return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key, reasonValues(code))}</>;
 }
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {

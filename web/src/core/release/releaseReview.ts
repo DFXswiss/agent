@@ -22,6 +22,7 @@ export const REVIEW_OUTCOMES = [
   'review_stale',
   'review_invalid',
   'review_unreachable',
+  'review_facts_missing',
 ] as const;
 
 registerKind(RELEASE_REVIEW, {

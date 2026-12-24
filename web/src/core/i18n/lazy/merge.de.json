@@ -369,6 +369,8 @@
   "reason.review_stale": "Der Pull Request oder main hat sich vor der GitHub-Freigabe geändert: Gib den nächsten Release-Antrag des Ziels frei oder diesen erneut, solange er noch gültig ist.",
   "reason.review_invalid": "Der zentrale Ausführer der Plattform konnte die Release-Freigabe nicht prüfen; gib dieses Release erneut frei.",
   "reason.review_unreachable": "GitHub hat nicht geantwortet; gib dieses Release erneut frei.",
+  "reason.review_facts_missing": "Der Hub hatte nicht rechtzeitig frische Fakten des Pull Requests; gib dieses Release erneut frei.",
+  "reason.unknown_rule": "Die Basis hat eine Schutzregel, die der Hub nicht kennt ({rule}); der Hub mergt nicht an ihr vorbei.",
   "reason.review_unanswered": "Der zentrale Ausführer der Plattform hat die GitHub-Freigabe nicht rechtzeitig gegeben; gib dieses Release erneut frei.",
   "reason.writer_unavailable": "Der Hub hat kein GitHub-Token zum Mergen erhalten; der Hub versucht es in einer Minute erneut.",
   "reason.read_failed": "GitHub hat dem Hub nicht gesagt, ob es den Pull Request gemergt hat; der Hub fragt in einer Minute erneut.",

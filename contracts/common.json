@@ -1207,7 +1207,7 @@
       ]
     },
     "release_review_outcome": {
-      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit stands; else why the central executor wrote none",
+      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit was made; else why the central executor reports none (review_facts_missing: the hub had no fresh facts of the pull request in time)",
       "type": "string",
       "enum": [
         "given",
@@ -1216,7 +1216,8 @@
         "review_refused",
         "review_stale",
         "review_invalid",
-        "review_unreachable"
+        "review_unreachable",
+        "review_facts_missing"
       ]
     },
     "stored_request_kind": {

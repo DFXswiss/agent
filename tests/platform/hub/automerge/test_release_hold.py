@@ -5,6 +5,7 @@ other pull request and no decision of auto-merge. The executor's use of it is `h
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -82,7 +83,7 @@ def test_what_github_says_of_the_merge(mergeable: Any, state: str, wanted: str |
     [
         [],
         [{**REVIEW_RULE, "parameters": {"required_approving_review_count": 0}}],
-        [REVIEW_RULE, {"type": "required_deployments"}],
+        [REVIEW_RULE, {"parameters": {}}],
         [{"type": "pull_request"}],
         [{"type": "pull_request", "parameters": {"required_approving_review_count": "1"}}],
         ["rule"],
@@ -91,6 +92,23 @@ def test_what_github_says_of_the_merge(mergeable: Any, state: str, wanted: str |
 )
 def test_rules_that_do_not_ask_for_the_review_alone_hold_nothing(rules: Any) -> None:
     assert hold(Read(rules=rules)) is None
+
+
+@pytest.mark.parametrize(
+    ("kinds", "wanted"),
+    [
+        (["required_deployments"], "rule_required_deployments"),
+        (["workflows", "code_scanning"], "rule_code_scanning"),
+        (["Later-Rule 2"], "rule_later_rule__"),
+        (["a" * 80], "rule_" + "a" * 35),
+    ],
+)
+@pytest.mark.parametrize("approvals", [0, 1])
+def test_an_unknown_rule_is_named(kinds: list[str], wanted: str, approvals: int) -> None:
+    """Red on the old state: no value, so the refusal named nothing. The value fits the reason of a merge request."""
+    read = Read(rules=[REVIEW_RULE, *({"type": kind} for kind in kinds)])
+    assert hold(read, approvals=approvals) == wanted
+    assert re.fullmatch(r"[a-z_]{1,40}", wanted)
 
 
 def test_the_strictest_rule_counts() -> None:

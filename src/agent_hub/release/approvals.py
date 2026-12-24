@@ -37,7 +37,10 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
 
 A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
 same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
-ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture.
+ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture. The same holds
+for an approval given again (`hub.release_approval_again`). Such a repeat only reads: it takes no lock and its
+transaction writes nothing (`agent_hub.audit.recorder.unchanged`); the one write left is the request pipeline's own
+audit row `request.write` (ADR-063 section 1).
 
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in the background as soon as the
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
@@ -55,8 +58,9 @@ An approval that does not order the merge releases nothing, and a `review` the h
 
 When that GitHub approval could not be given, the merge request ends refused, and the person approves the same request
 again after fixing the cause, with a new gesture and while the text is valid and nothing moved: every check above runs
-again, the stored approvals still count, a key that approved already adds none, and a new merge request is ordered in
-the place of the refused one (`review`, "Again after a failure"), so nobody waits for another proposal of the device.
+again, the stored approvals still count, a key that approved already adds none - its new gesture is kept in the
+append-only `hub.release_approval_again`, which nothing counts -, and a new merge request is ordered in the place of
+the refused one (`review`, "Again after a failure"), so nobody waits for another proposal of the device.
 
 Every write is one `pr.release_approval` audit row with no text, signature or key.
 
@@ -97,6 +101,8 @@ SHOWN = 20
 VOIDING = frozenset({"not_open", "stale_head", "stale_base", "stale_tree", "expired"})
 """The refusals that void an open request: its facts moved or it expired (ADR-1821 section 6)."""
 _COLUMNS = "id, request_id, org_id, wg_id, number, state, reason, merge_request_id, created_at"
+_READ_BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s"
+"""The request of a text in a workgroup, for a repeat that changes nothing (`_repeat`)."""
 _BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 """The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
 _APPROVALS = (
@@ -110,11 +116,18 @@ _LIST = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _REPEATED = (
-    "SELECT 1 FROM hub.release_approval WHERE release_id = %s AND person_id = %s AND credential_id = %s"
-    " AND signature = %s"
+    "SELECT 1 FROM hub.release_approval WHERE release_id = %(release)s AND person_id = %(user)s"
+    " AND credential_id = %(credential)s AND signature = %(signature)s UNION ALL"
+    " SELECT 1 FROM hub.release_approval_again WHERE release_id = %(release)s AND person_id = %(user)s"
+    " AND credential_id = %(credential)s AND signature = %(signature)s LIMIT 1"
 )
-"""The stored approval of a retry (`_stored`): the unique index `(release_id, fingerprint)` finds the request's few
-rows."""
+"""The stored approval of a retry (`_stored`), the first one of its key or one given again: the unique index
+`(release_id, fingerprint)` and the index `release_approval_again_release` find the request's few rows."""
+_AGAIN = (
+    "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
+    " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+"""The gesture of an approval given again with a key that approved before: recognized in a retry, never counted."""
 _PASSKEY = (
     "SELECT public_key FROM hub.approval_passkey WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
 )
@@ -344,8 +357,33 @@ def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Appr
     raw = b64url_decode(body.credential_id)
     if raw is None:
         return False
-    found = connection.execute(_REPEATED, (row[0], user, raw, body.signature)).fetchone()
-    return found is not None
+    params = {"release": row[0], "user": user, "credential": raw, "signature": body.signature}
+    return connection.execute(_REPEATED, params).fetchone() is not None
+
+
+def _keep(connection: Connection, gesture: tuple[Any, ...]) -> None:
+    """Store a verified approval; given again with a key that approved before, the stored one stays and still counts,
+    and the new gesture goes to `hub.release_approval_again`, where it adds none."""
+    added = connection.execute(
+        "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
+        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING"
+        " RETURNING id",
+        gesture,
+    ).fetchone()
+    if added is None:
+        connection.execute(_AGAIN, gesture)
+
+
+def _repeat(
+    connection: Connection, statement: str, *, user: UUID, wg: UUID, release: Release, body: Approval, now: datetime
+) -> tuple[tuple[Any, ...] | None, Approved | None]:
+    """The request of the text (`statement`: read or locked) and, for a retry of a stored approval, its answer: the
+    stored state, no second count, no new gesture, nothing written."""
+    row = connection.execute(statement, (wg, release.request_id)).fetchone()
+    if row is None or not _stored(connection, row, user, body):
+        return row, None
+    unchanged()
+    return row, Approved(_views(connection, [row], now)[0])
 
 
 def _point(connection: Connection, user: UUID, credential: str) -> bytes:
@@ -438,11 +476,13 @@ def approve(
     grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
     if grant is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
+    _, repeated = _repeat(connection, _READ_BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
+    if repeated is not None:  # before any lock: a row lock alone would make the transaction write
+        return repeated
     requests.lock_pull(connection, org, REPO, release.pull)
-    row = connection.execute(_BY_TEXT, (wg, release.request_id)).fetchone()
-    if row is not None and _stored(connection, row, user, body):
-        unchanged()  # a retry after a lost reply: the stored state, no second count, no new gesture
-        return Approved(_views(connection, [row], now)[0])
+    row, repeated = _repeat(connection, _BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
+    if repeated is not None:  # the same call, stored while this one waited for the lock
+        return repeated
     if row is not None and row[5] == "void":
         raise HubError("conflict", detail={"reason": "request_void"})
     _proposal(connection, wg, body, release)
@@ -469,21 +509,18 @@ def approve(
         if body.review is None or not orders
         else review.release(connection, user, body.review, now, slot=row[0], root_key=root_key)
     )
-    connection.execute(  # an approval given again with the same key adds none: the stored one stays and still counts
-        "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
-        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING",
-        (
-            UUID(uuid7(int(now.timestamp() * 1000))),
-            row[0],
-            org,
-            wg,
-            user,
-            b64url_decode(body.credential_id),
-            fingerprint,
-            body.signature,
-            now,
-        ),
+    gesture = (
+        UUID(uuid7(int(now.timestamp() * 1000))),
+        row[0],
+        org,
+        wg,
+        user,
+        b64url_decode(body.credential_id),
+        fingerprint,
+        body.signature,
+        now,
     )
+    _keep(connection, gesture)
     _audit(connection, row, "approved", user=user, now=now, count=count)
     if orders:
         row = _order(connection, row, release, grant=grant, user=user, now=now)

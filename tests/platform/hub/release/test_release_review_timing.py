@@ -1,7 +1,7 @@
 """U-HUB-release (timing, ADR-1821 section 7, ADR-1191): what the GitHub approval of a release adds stays within 100 ms
 on every single call in the hub's process on a real PostgreSQL: the approval that orders the merge and stores the sealed
-review, the page's read with the review's state, the device's answer with its outcome, and the executor's read of the
-review a merge request waits for.
+review, the repeat of an approval, the page's read with the review's state, the central executor's question whether it
+may write, its answer with the outcome, and the merge executor's read of the review a merge request waits for.
 
 Volume: `ROWS` ended release requests of the scene's workgroup, each with its answered device request and its review,
 and the kept requests of the approving person among them. Each kind of call is measured `CALLS` times after `WARM`; the
@@ -10,6 +10,7 @@ request, its review and its merge request are reset outside the timer."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -23,7 +24,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.release.support import NUMBER, enroll, fingerprint_of, path
+from tests.platform.hub.release.support import NUMBER, enroll, facts, fingerprint_of, path
 from tests.platform.hub.release.test_release_review import KIND, Release
 from tests.platform.hub.release.test_release_timing import CALLS, _measure
 
@@ -69,18 +70,7 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
     current: dict[str, Any] = {}
 
     def reset() -> None:
-        owner.execute(
-            "DELETE FROM hub.release_review WHERE release_id IN (SELECT id FROM hub.release_request"
-            " WHERE request_id = %s)",
-            (ident,),
-        )
-        owner.execute("ALTER TABLE hub.release_approval DISABLE TRIGGER release_approval_no_change")
-        owner.execute(
-            "DELETE FROM hub.release_approval WHERE release_id IN (SELECT id FROM hub.release_request"
-            " WHERE request_id = %s)",
-            (ident,),
-        )
-        owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        _cleared(owner, ident)
         owner.execute(
             "UPDATE hub.release_request SET state = 'open', merge_request_id = NULL WHERE request_id = %s", (ident,)
         )
@@ -128,11 +118,18 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
         request = current["review"]["header"]["id"]
         ok(client.post(f"/v1/device/requests/{request}/responses", json=current["answer"], extensions=NOT_CONTRACT))
 
+    def fresh() -> None:
+        facts(checkpoints)
+        ordered()
+
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     measured = {
         "POST release-approvals (orders, with the review)": _measure(timer, order, reset),
         "POST release-approvals (orders again after a refused review)": _measure(timer, order, refused),
+        "POST release-approvals (the same call again)": _measure(timer, order),
+        "POST release-review (lets the write happen)": _measure(timer, _asks(client, current, "write"), fresh),
+        "POST release-review (waits)": _measure(timer, _asks(client, current, "wait")),
         "POST device response with the outcome": _measure(timer, answer, ordered),
     }
     params = {"repo": "DFXswiss/agent", "number": NUMBER}
@@ -143,6 +140,26 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
     [(merge,)] = owner.execute("SELECT id FROM hub.merge_request WHERE state = 'queued'").fetchall()
     measured["executor read of the review"] = _reads(hub, UUID(str(merge)))
     _within(measured)
+
+
+def _asks(client: Any, current: dict[str, Any], state: str) -> Callable[[], None]:
+    """The central executor's question for the present review, answered `state`."""
+
+    def asked() -> None:
+        target = f"/v1/device/requests/{current['review']['header']['id']}/release-review"
+        assert ok(client.post(target, json={}, extensions=NOT_CONTRACT))["state"] == state
+
+    return asked
+
+
+def _cleared(owner: psycopg.Connection[Any], ident: str) -> None:
+    """The release request `ident` as the device proposed it: no approval, no review."""
+    owned = "WHERE release_id IN (SELECT id FROM hub.release_request WHERE request_id = %s)"
+    owner.execute(f"DELETE FROM hub.release_review {owned}", (ident,))
+    for table in ("release_approval", "release_approval_again"):
+        owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {table}_no_change")
+        owner.execute(f"DELETE FROM hub.{table} {owned}", (ident,))
+        owner.execute(f"ALTER TABLE hub.{table} ENABLE TRIGGER {table}_no_change")
 
 
 def _reads(hub: Any, merge: UUID) -> list[float]:

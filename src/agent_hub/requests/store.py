@@ -896,6 +896,17 @@ def post_picture(
     return stored is not None
 
 
+def asked_review(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+) -> RequestRow:
+    """The active `github.release_review` the central executor asks about, locked, so no answer of the request and no
+    second question runs beside it (`agent_hub.release.review.ask`)."""
+    row = _addressed(connection, device_id, request_id, root_key)
+    if row.kind != RELEASE_REVIEW or not row.active(now):
+        raise HubError("forbidden")
+    return row
+
+
 def add_response(
     connection: Connection,
     device_id: UUID,

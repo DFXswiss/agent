@@ -759,10 +759,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "step_confirmation": (Kept(_user(), ("id",)),),
         # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
         # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
-        # time alone keeps nothing (`release_approval` is append-only)
+        # time alone keeps nothing (`release_approval` and `release_approval_again` are append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
-        # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once
+        # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
+        # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted

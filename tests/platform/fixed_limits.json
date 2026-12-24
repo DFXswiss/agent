@@ -1388,6 +1388,9 @@
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
   },
+  "src/agent_runner/github/release_review.py": {
+   "LIMIT_S": "time"
+  },
   "src/agent_runner/github/release_text.py": {
    "MAX_BYTES": "size",
    "MAX_VALIDITY": "time",
@@ -2954,6 +2957,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/automerge/release_hold.py": {
+   "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
+  },
   "src/agent_hub/prflow/dispatch.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
@@ -5804,6 +5810,12 @@
   "contracts/api/deploy-targets-list.response.json": {
    "/$defs/target/properties/ask/maxItems": "open",
    "/properties/targets/maxItems": "page"
+  },
+  "contracts/api/device-request-release-review.response.json": {
+   "/properties/approved/items/maximum": "integer",
+   "/properties/approved/maxItems": "answer",
+   "/properties/no_access/items/maximum": "integer",
+   "/properties/no_access/maxItems": "answer"
   },
   "contracts/api/workgroup-release-approvals-post.request.json": {
    "/properties/seq/maximum": "integer"

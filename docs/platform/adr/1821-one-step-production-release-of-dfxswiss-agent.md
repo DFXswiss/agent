@@ -138,24 +138,37 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
 - The hub stores it, and thereby releases it, only in the transaction in which that approval was verified and ordered the merge; a refused approval and an approval that does not order the merge release nothing, and no other route takes the kind.
 - The central executor trusts nothing of the hub or the body.
   It refuses a request that the person's own identity did not sign (an agent, a session), parses the text strictly, verifies the passkey signature over exactly this text for the RP ID and origin of its own configured hub, and checks the expiry.
-  It then reads at GitHub that the person's connected account may write the repository and that the pull request is open from `staging` into `main` at exactly the text's head, and that `main` still is the text's base.
+  It then asks the hub whether it may write (`POST /v1/device/requests/{id}/release-review`).
+- The hub judges that question from its own database alone, which the background job of section 9 fills (rule E-93, point 3).
+  It lets a write happen only while the request is the release's present one, the text has not expired, the pull request is open from `staging` into `main` at exactly the text's head, `main` still is the text's base and none of it moved since the approval.
+  Facts that are missing or older than 180 seconds let nothing happen: the central executor asks again every 10 seconds for at most 10 minutes and then ends with `review_facts_missing`.
+  The hub names the accounts whose approval of that head it keeps, never which one is the person's; the central executor compares them with the account of the person's record.
 - Only then it submits one review `APPROVE` with that head as its commit, through the person's own connected GitHub account; an App's record and the operator's account are never used.
-  An approval of the account that stands on this head already is the result; after an unclear answer everything is read again before another write; no other review is changed or dismissed.
+  That write is the only request the central executor sends to GitHub for the approval: it reads nothing before it, after it or between two tries, and `commit_id` pins the commit whatever moves meanwhile.
+  An approval of the account that the hub keeps for this head already is the result; no other review is changed or dismissed.
+- The hub records the time of every write it lets happen before it answers (`hub.release_review.written_at`), one request after the other for the same commit.
+  Until facts whose read began more than 60 seconds later are kept, it answers `wait` with `unconfirmed`, also to another executor, a renewed approval or a new release text of the same commit; so an unclear answer is never followed by a blind second review (rule E-93, point 8).
+  Only when those facts show no approval of the account may the central executor write again, at most 3 times; a review GitHub named as made is never written again.
+  A review of an account that may not push to the repository does not count at GitHub; the facts show it, and the request ends `review_no_access`.
+  The hub keeps no list of who may push, so such an account's review is written once before that is known.
 - The review depends only on the verified passkey approval of exactly that head: neither the hub nor the central executor asks for green checks before it, and it never replaces a check.
   Whether checks hold the release is decided by the hub's merge assessment, not by the review.
   No ruleset is bypassed or loosened for it, and no App gets a bypass.
 - The central executor cannot see the target's allowlist; the hub checked the key against it before it released the request, and the merge executor and the target check it again.
 - The hub cannot open the central executor's answer, so that executor posts the outcome beside it as one code (`given`, or why it wrote none); the hub keeps it in `hub.release_review` and reads the pull request's facts anew after `given`.
 - The merge executor puts a request of origin `release` for which nothing but the GitHub approval is missing back to `queued` with the reason `github_approval_pending`, for at most 30 minutes from its creation, without an attempt.
-  An approval given near that end has 2 more minutes until the facts that count it are built.
+  An approval given near that end has 2 more minutes until the facts that count it are built, also while the hub has no fresh facts of the head at all.
+  A release request whose facts did not come in that time ends `review_facts_missing`, after which the same release may be approved again.
   It waits also when the approval ordered no review, and when nothing fails while the facts count no approval, since the assessment does not count GitHub approvals where the workgroup asks for none.
 - GitHub answers `blocked` for a missing review as for every other unmet rule of the base, and the hub reads that as not mergeable.
   For the release pull request alone the build of its facts keeps beside it why (`review_hold`, `agent_hub.automerge.release_hold`): `review` when GitHub computed a merge without a conflict, every rule of `main` is of a type the hub knows and fewer approvals count than they require; `settling` while GitHub still computes or, for 2 minutes, has not taken a new approval into account.
   Only then `not_mergeable` counts as the missing approval; the wait covers nothing else, so a conflict, a missing, pending or red required check, an unknown rule and every other protection are left to the assessment, which refuses them, and other merge requests are judged as before.
-- A definite failure of the review ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`), and the page says in one sentence what the person does.
+  A rule of `main` whose type the hub does not know keeps `review_hold` as `rule_` and the type; the refused request has that as its reason, and the page names the type.
+- A definite failure of the review ends the request with its reason (`review_not_connected`, `review_no_access`, `review_refused`, `review_stale`, `review_invalid`, `review_unreachable`, `review_facts_missing`), and the page says in one sentence what the person does.
   A request that ended without an outcome (`review_unanswered`) is not definite: the wait goes on, and an approval a person gives at GitHub by hand counts.
 - A merge request that was refused only for want of the GitHub approval does not use the release request up, which would leave the person without a way on until the text expires.
   While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture; a key that approved it already may do so, and its stored approval still counts once.
+  The new gesture is kept in the append-only `hub.release_approval_again`, which nothing counts, so the same call after a lost reply gets the stored state and not `key_used`.
   That approval orders a new merge request and a new review; every other end of the merge request stays final, and sections 4 and 5 hold otherwise.
 - While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page asks the person in one sentence to approve at GitHub; the merge waits for that approval as above.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
@@ -172,7 +185,8 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
 
 ### 9. Facts in the background
 
-- A hub job reads, for an open release pull request of DFXswiss/agent only, GitHub's computed merge of the pull request (its commit, parents and tree) and the head of `main` with the App's read token, and keeps them with the pull request's facts.
+- A hub job reads, for an open release pull request of DFXswiss/agent only, GitHub's computed merge of the pull request (its commit, parents and tree), the head of `main` and the accounts whose newest opinion approves exactly the head, with the App's read token, and keeps them with the pull request's facts.
+  Those accounts are kept apart by whether they may push to the repository, and the facts carry the time their read began.
 - Every route reads only the hub's own records, so each request and statement stays within 100 ms; a missing or stale fact refuses the action, never waits for GitHub.
 
 ### 10. The trusted allowlist before the merge
@@ -308,6 +322,7 @@ The steps are a report for people; neither the hub nor the page decides anything
   The review of section 7 (amendment of 2026-12-24) is not that: the person gives it with their verified passkey approval, through their own account, for exactly that commit, and it replaces no check.
 - **A second step at GitHub for the person:** the state before 2026-12-24; the owner wants one button.
 - **Sending the person's GitHub token to the hub:** the hub never holds it; the central executor writes the review.
+- **The central executor reads the pull request, `main` and the reviews at GitHub right before the write:** rule E-93 allows no such read, and the review pins its commit; the hub judges from its synchronized facts instead.
 - **A runner device writes the review while no central executor is online:** it would open the person's credential on a device that is only hardware (E-62); the person approves at GitHub instead.
 - **A ruleset bypass for the App:** excluded by the owner.
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
