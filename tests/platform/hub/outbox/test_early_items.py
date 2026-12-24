@@ -172,8 +172,10 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     _other_task, other_session = outbox.session(other)
     runtime = Runtime(outbox)
     deadlocks: list[str] = []
+    phased: set[str] = set()
+    ran: list[tuple[str, str, bool]] = []
     holding, release = threading.Event(), threading.Event()
-    original, store_events = process.process, process.store_events  # the route calls `process.process`
+    original, store_events, run_item = process.process, process.store_events, process.run_item
 
     def counted(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -182,8 +184,14 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
             deadlocks.append(str(device))
             raise
 
+    def in_order(context: Any, raw: Any, parsed: Any = None) -> Any:
+        # each device pushes once: whether its push's event phase (and with it the scope head) came before the item
+        ran.append((str(context.device), raw.item_kind, str(context.device) in phased))
+        return run_item(context, raw, parsed)
+
     def heads_held(push: Any, new: Any, parsed: Any) -> Any:
         phase = store_events(push, new, parsed)
+        phased.add(str(push.device))
         if str(push.device) == other.id and not holding.is_set():
             holding.set()  # B holds the scope head until its commit
             assert release.wait(30)
@@ -191,6 +199,7 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
 
     monkeypatch.setattr(routes, "process", counted)
     monkeypatch.setattr(process, "store_events", heads_held)
+    monkeypatch.setattr(process, "run_item", in_order)
     outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
     mac = runtime(2, session, vm_id="mac-0000e201", vm_kind="mac", size="mac")
     items = {
@@ -212,6 +221,11 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     for thread in pushes.values():
         thread.join(60)
     assert deadlocks == []
+    # no `runtime` item of either push ran before its push's event phase: neither holds a `cost_hour` row of the
+    # session while it waits for the scope head, so no cycle can form
+    runtime_items = [(device, after) for device, kind, after in ran if kind == "runtime"]
+    assert sorted(device for device, _after in runtime_items) == sorted([outbox.device.id, other.id])
+    assert all(after for _device, after in runtime_items), runtime_items
     for name in ("a", "b"):
         assert answers[name].status_code == 200, answers[name].text
         assert {result["status"] for result in answers[name].json()["results"]} == {"ok"}
