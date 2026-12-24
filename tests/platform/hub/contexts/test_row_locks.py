@@ -75,6 +75,8 @@ SEEN: dict[tuple[str, str], str] = {
         "credentials/records.py",
         'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
     ): "org",
+    # ADR-418: the organization's KAS login; `_STORED`, a constant of its module, reads `hub.credential` alone
+    ("credentials/orgkas.py", _SUFFIX): "credential",
     ("credentials/records.py", _SUFFIX): "credential",
     (
         "macbooking/store.py",

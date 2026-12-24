@@ -9,8 +9,8 @@ of another App. The same number of deliveries is sent through an `owner` hook (t
 forged ones of 1 MiB with a wrong signature. The installation is checked after the signature, one lookup in the store
 transaction's first statement with the order's lock (`store.BOUND_LOCK`), so its cost does not grow with the bindings
 and a forged delivery is never parsed; printed per path the statements per request by shape and the plan of that
-statement. Asserted: 10 statements per stored delivery through either kind, 9 per refusal of an unbound installation,
-8 per forged delivery.
+statement. Asserted: 5 statements per stored delivery through either kind, 5 per refusal of an unbound installation, 4
+per forged delivery.
 
 `test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read`: the job `webhooks.relay` over `RELAYED` deliveries
 through each kind at 100,000 stored deliveries; the kind comes from the read of the row (`store.NEXT_RAW`), so an
@@ -245,13 +245,15 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
         per_request[name] = sum(made.values()) / count
         print("statements per request", name, per_request[name], {text: n / count for text, n in made.items()})
     print("plan", app_bindings, plan(owner, store.BOUND_LOCK, (APP_ID, BOUND)))
-    # the hooks are read in autocommit and the raw delivery is stored with its count in one statement
-    # (`routes._verified`, `store.store_received`): no transaction of its own for the read, no count statement
+    # the hooks are read in autocommit (`routes._verified`): one statement. Then one transaction, its BEGIN and COMMIT
+    # counted: the order's lock and the delivery stored with its count (`store.store_received`), the lock and the count
+    # of an unbound installation, or a forged delivery's count alone. The two connections a request borrows add none:
+    # the pool lends a quiet connection without a round trip (`pool.check`) and owns its return
     assert per_request == {
-        "owner hook, its owner": 7,
-        "app hook, a bound installation": 7,
-        "app hook, an unbound installation": 7,
-        "forged, 1 MiB": 6,
+        "owner hook, its owner": 5,
+        "app hook, a bound installation": 5,
+        "app hook, an unbound installation": 5,
+        "forged, 1 MiB": 4,
     }
     within(found, ROUTE, durations)
 
