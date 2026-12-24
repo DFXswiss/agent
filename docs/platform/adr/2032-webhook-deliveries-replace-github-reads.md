@@ -273,7 +273,7 @@ The review facts of merged pull requests (B-035, R-061) end with the records, ab
 4. S11, the remaining device rounds: `core` and `graphql`, about 115 after step 1, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve); it needs the whole mirror.
 
 The ref read of `github.commit` (R-083) stays a read at GitHub, as every read of a writing operation ([session-reads.md](../github-request-inventory/session-reads.md), section 1).
-S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 is not built for now, since it needs S6; S10 is not built for now, since it needs the whole mirror, and B-056 and B-057 stay with it; S12 is not built, since it removes nothing at once.
+S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 and S10 are not built for now, and B-056 and B-057 stay with S10; S12 is not built, since it removes nothing at once.
 
 Not built:
 

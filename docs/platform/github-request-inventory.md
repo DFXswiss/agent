@@ -976,7 +976,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   4. S11, the remaining device rounds, `core` and `graphql`: about 115 after step 1, (2 454 - 1 902 - 91) / 4, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve, `watch.served_outcome`); it needs the whole mirror.
 
   - The ref read of `github.commit` (R-083) stays a read at GitHub, as every read of a writing operation (session-reads.md section 1).
-  - S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 is not built for now, since it needs S6; S10 is not built for now, since it needs the whole mirror, and B-056 and B-057 stay with it; S12 is not built, since it removes nothing at once.
+  - S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 and S10 are not built for now, and B-056 and B-057 stay with S10; S12 is not built, since it removes nothing at once.
 
   - Not built: the batched read of the merge state (#2385, closed without merge), because it saves only `graphql` requests and the full read H-11 it replaced makes only GraphQL requests.
   - Not built for now: S7, because the pull reader and its reconciliation (H-10, H-11) read only with GraphQL.
