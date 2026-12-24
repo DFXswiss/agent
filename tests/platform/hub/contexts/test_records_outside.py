@@ -209,21 +209,18 @@ V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 
 
 def further(owner: psycopg.Connection[Any], task: str) -> None:
-    """400 further tasks of the organization of `task` and 400 further pull requests of `REPO`, with their statistics:
-    on nearly empty tables every index costs the planner the same, so its choice there says nothing."""
+    """400 further tasks of the organization of `task`, each with a pull request of `REPO`, and the statistics of both
+    tables: on nearly empty tables every index costs the planner the same, so its choice there says nothing."""
     owner.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
-        f" SELECT {V7}, t.org_id, t.wg_id, t.owner_id, 'idle', t.created_at, t.created_at, t.created_at,"
-        " (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = t.org_id) + n"
-        " FROM hub.task t CROSS JOIN generate_series(1, 400) AS n WHERE t.id = %s",
-        (task,),
-    )
-    owner.execute(
-        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
-        " updated_at) SELECT gen_random_uuid(), p.org_id, p.wg_id, p.repo, 1000 + n, p.head_sha, p.task_id, p.head_at,"
-        " p.created_at, p.updated_at FROM hub.pull_record_pull p CROSS JOIN generate_series(1, 400) AS n"
-        " WHERE p.task_id = %s",
-        (task,),
+        "WITH further AS (INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at,"
+        f" last_activity_at, number) SELECT {V7}, t.org_id, t.wg_id, t.owner_id, 'idle', t.created_at, t.created_at,"
+        " t.created_at, (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = t.org_id) + n"
+        " FROM hub.task t CROSS JOIN generate_series(1, 400) AS n WHERE t.id = %(task)s RETURNING id, number)"
+        " INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) SELECT gen_random_uuid(), p.org_id, p.wg_id, p.repo, 1000 + f.number, p.head_sha, f.id,"
+        " p.head_at, p.created_at, p.updated_at FROM hub.pull_record_pull p CROSS JOIN further f"
+        " WHERE p.task_id = %(task)s",
+        {"task": task},
     )
     owner.execute("ANALYZE hub.task, hub.pull_record_pull")
 
