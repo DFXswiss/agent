@@ -23,7 +23,10 @@ Every picture's page passed the suite's checks first: no axe violation in both t
 on a phone), no sideways scroll; the backlog, both of its sub-pages and the board also passed the calm-page check (C2,
 C3, C7, C8, C9, C12).
 The fullest backlog measured 1,273 px on the desktop (limit 1,385 at 1470 × 923) and 2,426 px on a phone (limit 2,532 at 390 × 844); the backlog of `01-backlog` 1,241 px and 2,374 px, and the fullest backlog with its last further sprint chosen and open 1,335 px and 2,488 px.
-The pictures found three defects that were fixed before these were taken: the backlog was 2,131 px high with two lines per task and the first planned sprint open; on a phone the menu "Move to …" of a task opened past the screen's right edge (it now keeps the right edge of its button, `align="end"` of `MoveMenu`); and with twenty open sprints, every heading shown, and five tasks of a sprint the page was 2,737 px high on the desktop and 5,210 px on a phone, with 21 parts over C3 (it now shows the first sprint, one further sprint through its choice and three tasks of a sprint).
+The pictures found three defects that were fixed before these were taken.
+First, the backlog was 2,131 px high with two lines per task and the first planned sprint open.
+Second, on a phone the menu "Move to …" of a task opened past the screen's right edge (it now keeps the right edge of its button, `align="end"` of `MoveMenu`).
+Third, with twenty open sprints, every heading shown, and five tasks of a sprint the page was 2,737 px high on the desktop and 5,210 px on a phone, with 21 parts over C3; it now shows the first sprint, one further sprint through its choice and three tasks of a sprint.
 The device's colour scheme was set to light or dark.
 Desktop: 1280 × 720 CSS px (the suite's profile Desktop Chrome); phone: the suite's profile Pixel 7.
 

@@ -249,12 +249,11 @@ describe('the backlog of a topic', () => {
     expect(within(part(S1)).getByTestId('backlog.part.all')).toHaveTextContent('Show all 6');
     const choice = screen.getByTestId('backlog.further.choice');
     expect(choice).toHaveAccessibleName('Further sprints (4)');
-    expect(within(choice).getAllByRole('option').map((entry) => entry.textContent)).toEqual([
-      'Sprint 2 (Planned)',
-      'Sprint 3 (Planned)',
-      'Sprint 4 (Planned)',
-      'Sprint 5 (Planned)',
-    ]);
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((entry) => entry.textContent),
+    ).toEqual(['Sprint 2 (Planned)', 'Sprint 3 (Planned)', 'Sprint 4 (Planned)', 'Sprint 5 (Planned)']);
     expect(choice).toHaveValue(S2);
     // another one chosen: it shows open, with its acts
     fireEvent.change(choice, { target: { value: S4 } });
