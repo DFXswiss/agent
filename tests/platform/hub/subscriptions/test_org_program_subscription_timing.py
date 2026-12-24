@@ -124,15 +124,6 @@ def _store(studio: Studio, executor: Actor, record: dict[str, Any], expected: in
     return studio.desk.client(executor).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body)
 
 
-def _end(studio: Studio, sender: Actor, executor: Actor, request_id: str) -> None:
-    """The executor's final answer to a login request, sent once its record is stored, as a device sends it. While a
-    `program.login` of the organization is open, no item takes the login away from it (`orgowned.LOGIN_OPEN`, the
-    trigger `subscription_transfer_item_login_open`)."""
-    answer = studio.desk.response(executor, sender, request_id, "program.login", final=True)
-    sent = studio.desk.client(executor).post(f"/v1/device/requests/{request_id}/responses", json={"envelope": answer})
-    assert sent.status_code == 200, sent.text
-
-
 def _volume(studio: Studio, owner: Any, record_id: str) -> None:
     """The volume of the module docstring, loaded by the owner connection outside the hub's timing."""
     scene = studio.scene
@@ -454,9 +445,7 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     _online(studio, device)
     first = _record(studio, device, 1)
     record_id = first["header"]["id"]
-    request_id = _login(studio, admin, device)
-    status(_store(studio, device, first, 0, request_id), 200)
-    _end(studio, admin, device, request_id)
+    status(_store(studio, device, first, 0, _login(studio, admin, device)), 200)
     _volume(studio, owner, record_id)
     studio.execute(
         "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
@@ -506,7 +495,6 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
             worst,
             slowest_once(lambda r=record, v=version, q=request_id: status(_store(studio, device, r, v - 1, q), 200)),
         )
-        _end(studio, admin, device, request_id)
     figures["PUT /v1/device/credentials/{org}/openai_subscription (a login's answer)"] = worst
     figures.update(_statements(studio, device, monkeypatch))
     figures["POST /v1/orgs/{org}/credentials/rotate (the program's record and 200 subscriptions)"] = _rotations(

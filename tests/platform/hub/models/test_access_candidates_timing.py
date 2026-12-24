@@ -58,7 +58,6 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.http import pipeline, timing
-from agent_hub.operations import placement
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import review2
@@ -137,16 +136,8 @@ SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "h
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
-ROOM = {
-    **CAPACITY,
-    "vm_memory_budget_mib": 1_048_576,
-    "vm_slots_total": 512,
-    "vm_slots_free": 512,
-    "memory_free_mib": int(2 * (2 * TRIES + BEFORE_JOB) * placement.CHILD_MIB),
-}
-"""Room for every session the series place on the scene's device: with the hub switch `child_anywhere` on, a child needs
-the free RAM of its size beside the children booked before it and no capacity warning
-(`agent_hub.operations.placement`), so the device reports the RAM of twice the children the series request."""
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1_048_576, "vm_slots_total": 512, "vm_slots_free": 512}
+"""Room for every session the series place on the scene's device."""
 KEPT: tuple[dict[Any, Any], ...] = (review_child._PREFERRED, review2._DECIDED, pipeline._QUERY_NAMES)
 """Further results the hub keeps per process and a restart starts without (`_restart`)."""
 
