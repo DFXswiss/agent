@@ -67,8 +67,7 @@ RAISE_GUARD = ("scripts/runner_raises.py",)
 """The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
 `--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
 LAUNCHER_GUARD = (
-    "tests/platform/launcher/test_no_directory_lookup.py"
-    "::test_the_built_binary_imports_no_directory_function"
+    "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
 """The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
 the build (the launcher part of the job `check`); the platform tests of that job skip it (`LAUNCHER_CHECK`)."""
