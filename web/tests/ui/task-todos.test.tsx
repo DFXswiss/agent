@@ -95,7 +95,12 @@ describe('the list', () => {
     expect(within(rows[0]!).getByTestId('todos.state')).toHaveTextContent('Open');
     expect(within(rows[1]!).getByTestId('todos.state')).toHaveTextContent('Done');
     expect(within(rows[1]!).getByTestId('todos.origin')).toHaveTextContent('From a review');
-    expect(within(rows[1]!).getByTestId('todos.origin.pull')).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}`);
+    // a review's to-do has no text: its finding links the pull request's page, its origin names it as text
+    expect(within(rows[1]!).getByTestId('todos.finding.pull')).toHaveAttribute(
+      'href',
+      `/github/${REPO}/pull/${NUMBER}`,
+    );
+    expect(within(rows[1]!).getByTestId('todos.origin.name')).toHaveTextContent(`${REPO}#${NUMBER}`);
     // the task view marks nothing as left by a pull request
     expect(rows.every((row) => row.getAttribute('data-left') === 'false')).toBe(true);
     expect(screen.getByTestId('todos.summary')).toHaveTextContent('1 open to-do');
