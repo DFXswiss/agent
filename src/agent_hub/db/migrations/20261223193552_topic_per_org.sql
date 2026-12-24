@@ -40,8 +40,12 @@
 -- - an open key of a task numbered from another organization's counter ends (its topic has no counter in the task's
 --   organization); it keeps resolving as an ended key in the task's organization only, and a later start of the
 --   topic's keys there numbers after it (`agent_hub.workitems.store.start_keys`).
--- This migration runs the repair (`hub.topic_org_repair()`). The keys and indexes are built last, so their locks
--- are held only until the commit.
+-- This migration runs the repair once. A transaction of the previous release that ran the replaced trigger functions
+-- or wrote such a row before this migration commits may commit after the repair's snapshot; the job
+-- `workflows.topic_repair` (`agent_hub.workflows.topic_repair`) notes the transactions that hold a lock on the tables
+-- such a writer touches, waits without a lock until each of them has ended, runs the repair once more and records it
+-- in `hub.topic_org_handover`. Every statement that starts after this migration commits runs the new functions and
+-- guards. The keys and indexes are built last, so their locks are held only until the commit.
 -- No row can break the new keys: each of them holds the old one, which was unique already.
 
 CREATE OR REPLACE FUNCTION hub.task_workflow_status() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -189,6 +193,18 @@ BEGIN
   RETURN total + changed;
 END
 $$;
+
+CREATE TABLE hub.topic_org_handover (
+  id smallint PRIMARY KEY CHECK (id = 1),
+  waiting text[] NULL,
+  noted_at timestamptz NULL,
+  repaired_at timestamptz NULL,
+  repaired bigint NOT NULL DEFAULT 0 CHECK (repaired >= 0),
+  CONSTRAINT topic_org_handover_noted CHECK ((waiting IS NULL) = (noted_at IS NULL)),
+  CONSTRAINT topic_org_handover_order CHECK (repaired_at IS NULL OR noted_at IS NOT NULL)
+);
+INSERT INTO hub.topic_org_handover (id) VALUES (1);
+GRANT SELECT, UPDATE ON hub.topic_org_handover TO {writer};
 
 SELECT hub.topic_org_repair();
 
