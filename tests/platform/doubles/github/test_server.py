@@ -445,8 +445,10 @@ def test_trees_with_base_tree_and_deletions(github: Any) -> None:
     assert listing["truncated"] is False
     top = github.get(f"{REPO}/git/trees/{base_tree}")
     assert [e["path"] for e in top["tree"]] == ["README.md", "src"]
-    assert github.get(f"{REPO}/git/trees/main")["sha"] == base_tree
-    assert github.get(f"{REPO}/git/trees/{main['sha']}")["sha"] == base_tree
+    by_name = github.get(f"{REPO}/git/trees/main")
+    assert (by_name["sha"], by_name["tree"]) == (main["sha"], top["tree"])
+    assert github.get(f"{REPO}/git/trees/{main['sha']}")["sha"] == main["sha"]  # the commit asked with
+    assert top["sha"] == base_tree  # only a tree asked with is named
     assert github.api("GET", f"{REPO}/git/trees/{'e' * 40}").status == 404
     assert github.api("GET", f"{REPO}/git/trees/nope").status == 404
     blob = github.api("POST", f"{REPO}/git/blobs", {"content": "#!/bin/sh\n"}).json()["sha"]

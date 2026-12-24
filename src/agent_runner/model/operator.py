@@ -34,13 +34,15 @@ runner log and the metrics.
 - **Shared subscriptions** (KOR-69, ADR-090 section 3): further Claude subscriptions of users that the desired state
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`) - **only the
   records an access order of this device names** (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5)
-  **and the records its live sessions are bound to** (the gateway of such a session holds the record's token, so
-  its sealed use is checked for as long as it does - also without an order): a listed record nobody is ordered onto
-  and no session runs on is never opened. The record is fetched and verified like every record of its
-  owner (`credentials.subscriptions`) and used only for a session of an organization that both the hub releases it
-  for - `orgs` of its row, the one rule of the hub's list and of the placement (ADR-788; a row without valid `orgs`
-  releases nothing for a new session, `Pool.former`) - and its **sealed** `use` allows - `orgs` names it, or `pool`
-  and the owner holds the platform role `operator` while the organization may use the operator's pool by the rule of
+  **and the records its live sessions are bound to or hold as their installed holder** (`_installed`: the gateway of
+  such a session may hold the record's token - a binding is written before a delivery and proves none, so the holder
+  a session's row keeps counts as well -, and its sealed use is checked for as long as it may - also without an
+  order): a listed record nobody is ordered onto, bound to or holds is never opened. The record is fetched and
+  verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
+  organization that both the hub releases it for - `orgs` of its row, the one rule of the hub's list and of the
+  placement (ADR-788; a row without valid `orgs` releases nothing for a new session, `Pool.former`) - and its
+  **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role `operator` while the
+  organization may use the operator's pool by the rule of
   the token files (`allows`). The hub names an organization for the pool only while the verified platform log grants
   it, so an organization the environment list alone grants gets the token files only (ADR-788 section 2 c). A record
   without a token, without a use or that does not open is no entry. A session bound to an entry that is no longer
@@ -61,6 +63,7 @@ runner log and the metrics.
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import os
 import re
@@ -80,6 +83,7 @@ from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.model import limits, orders
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.sessions import records as session_records
 
 ATTRIBUTE = "model_operator_pool"
 SUFFIX = ".token"
@@ -193,6 +197,20 @@ class Pool:
     """Record ID -> time it was last fetched because the token the pool held was stale (HOT-26, `_fetch`)."""
     expires: dict[str, float] = field(default_factory=dict)
     """`sub-<record ID>` -> wall time its access token expires (`expires_at` of a full login, ADR-092)."""
+    lapsed: set[str] = field(default_factory=set)
+    """`sub-<record ID>` whose record was opened and verified by the last `refresh_shared` but whose token expired
+    (`_expired`): no entry - its token is offered to nobody -, but its verified sealed use stays in `uses`, so an ended
+    release it shows is still known (`ended`; Review 2 of #2371 at 24fb8e53, finding 2)."""
+    handed_over: dict[str, int] = field(default_factory=dict)
+    """`sub-<record ID>` -> the highest record version a renewal of this device handed over (`renewed`): no refresh
+    publishes a lower version of the record, whether the handed-over token is usable or not - the provider replaced
+    the lower version's token. The mark goes once a record of at least that version was verified (`_shared_entry`) or
+    the release of the record ended (`_forget_ended`); the verified release decision stays (`lapsed`; Review 2 of #2371
+    at 3ef3e7ad)."""
+    refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held by `refresh_shared` for its whole run: two refreshes never overlap, so neither discards the other's
+    verified release decisions (`uses`, `lapsed`) nor removes an entry the other has just verified (Review 2 of #2371
+    at 2fa4fcf3, finding 3)."""
     released: dict[str, frozenset[str]] | None = None
     """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
     the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
@@ -262,6 +280,15 @@ class Pool:
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
         return self.allows(org_id) or any(self.allowed(name, org_id) for name in self.shared)
+
+    def releases_nothing(self, org_id: str | None) -> bool:
+        """Every entry of the pool has ended for a session of `org_id`, whichever it may hold: a complete list was read
+        (not `partial`, no row without valid `orgs`) that releases no shared entry for the organization, and the
+        organization may use no token file (`allows`). The verified end for a gateway whose entry is not known (an
+        unknown holder with only its origin on the pool, `model.gateways._origin_ended`); never a guess."""
+        if self.released is None or self.partial or self.unknown or self.allows(org_id):
+            return False
+        return not any(org_id in orgs for orgs in self.released.values())
 
     def allows(self, org_id: str | None) -> bool:
         """The organization may use the pool: by its latest `org_operator_subscriptions` in the verified platform log,
@@ -337,10 +364,21 @@ class Pool:
         entry = self.entries().get(name)
         return IGNORED if entry is None or entry.token is None else USABLE
 
+    def lapses(self, name: str) -> bool:
+        """The token of the shared entry `name` cannot be good any more: its `expires_at` passed, with
+        `EXPIRY_MARGIN_S` (HOT-26). Asked when a token is read into the pool (`_stale`, `_expired`) and again when it is
+        handed out (`current`), so a token accepted early in a refresh that expires while the refresh waits for other
+        records is never handed out (Review 2 of #2371 at aadebc80, finding 3)."""
+        expiry = self.expires.get(name)
+        return expiry is not None and self.wall() >= expiry - EXPIRY_MARGIN_S
+
     def current(self, name: str) -> tuple[str, Identity] | None:
-        """The current token of an entry this device reads one from, else None."""
+        """The current token of an entry this device reads one from, else None: also None for a shared entry whose
+        token lapsed since it entered the pool (`lapses`). The one read of a token every consumer takes
+        (`gateways.bound_target`, `ordered.entry`); the verified sealed use of the record stays for the release
+        decision (`uses`, `ended`)."""
         entry = self.entries().get(name)
-        if entry is None or entry.token is None:
+        if entry is None or entry.token is None or self.lapses(name):
             return None
         assert entry.identity is not None  # a token was read from an opened file or record
         return entry.token, entry.identity
@@ -466,6 +504,27 @@ async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
     return pool.bindings.get(session_id)
 
 
+async def stored_binding(context: Any, session_id: str) -> str | None:
+    """The entry the store binds `session_id` to (`runner.operator_binding`), read without a pool: after a restart
+    no pool may exist yet whose bindings `bound` reads (`gateways._pool_evidence`)."""
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute(
+            "SELECT file_name FROM runner.operator_binding WHERE session_id = %s", (session_id,)
+        )
+        row = await cursor.fetchone()
+    return None if row is None else str(row[0])
+
+
+async def used_pool(context: Any, session_id: str) -> bool:
+    """The session was bound to an entry of the pool once (`runner.operator_origin`, written by `bind` and kept by
+    `unbind`): durable evidence that its guest may still hold such an entry when an order that moved it off the pool
+    unbound it and cleared its holder before a delivery that never completed (`gateways._pool_evidence`)."""
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute("SELECT 1 FROM runner.operator_origin WHERE session_id = %s", (session_id,))
+        row = await cursor.fetchone()
+    return row is not None
+
+
 async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
     await load(context, pool)
     pool.bindings[session_id] = name
@@ -560,13 +619,17 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
     return None if service is None else service.env.desired
 
 
-def ensure(context: Any) -> Pool | None:
+def ensure(context: Any, *, held: bool = False) -> Pool | None:
     """The pool of the daemon; one without the directory is made once the desired state lists a shared
-    subscription (module docstring)."""
+    subscription (module docstring), or - `held`: a session of this device holds or is bound to a shared entry by
+    its persisted state (`gateways._pool_evidence`) - once the desired state has the complete list, also an empty one,
+    so a daemon restarted after the list dropped that entry evaluates the list against what the session holds
+    (Review 2 of #2371, finding 1)."""
     found = pool_for(context)
     if found is not None or context is None or getattr(context, "identity", None) is None:
         return found
-    if not listed_shared(_desired(context)):
+    listed = listed_shared(_desired(context))
+    if not listed and not (held and listed is not None):
         return None
 
     def log(text: str) -> None:
@@ -590,8 +653,7 @@ def _use(owner: str, version: int, value: object) -> Use | None:
 def _stale(pool: Pool, name: str) -> bool:
     """The entry's token cannot be good any more: its expiry passed (with `EXPIRY_MARGIN_S`). A renewal at the hub
     then has a newer record (HOT-26)."""
-    expiry = pool.expires.get(name)
-    return expiry is not None and pool.wall() >= expiry - EXPIRY_MARGIN_S
+    return pool.lapses(name)
 
 
 async def _fetch(context: Any, pool: Pool, record_id: str, *, stale: bool) -> subscriptions.Subscription | None:
@@ -652,21 +714,64 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
     if token is None or use is None:
         pool.note(f"shared:{record_id}", "unused", f"shared_unusable id={record_id} reason=unused")
         return False
-    pool.shared[name] = Entry((0, 0, found.version, 0), token, None)
+    pool.reported.pop(f"shared:{record_id}", None)
+    if found.version >= pool.handed_over.get(name, found.version):
+        pool.handed_over.pop(name, None)  # a verified record of at least the handed-over version
+    return _published(pool, name, Entry((0, 0, found.version, 0), token, None), use, expiry)
+
+
+def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | None) -> bool:
+    """The opened and verified record `name` with its sealed use and the end of its token: the use is kept, and the
+    token enters the pool only when it has not expired - decided before it is published, so an expired token is never
+    in the pool, not even for the rest of the refresh, while the verified use of its record stays (`Pool.lapsed`;
+    Review 2 of #2371 at 2fa4fcf3, finding 3). A version below the one a renewal of this device handed over
+    (`Pool.handed_over`) is never published: its token was replaced at the provider, and the end the renewal brought
+    stays."""
     pool.uses[name] = use
+    assert entry.identity is not None  # an entry of an opened record or of a renewal
+    if entry.identity[2] < pool.handed_over.get(name, entry.identity[2]):
+        pool.lapsed.add(name)
+        return False
     if expiry is None:
         pool.expires.pop(name, None)
     else:
         pool.expires[name] = expiry
-    pool.reported.pop(f"shared:{record_id}", None)
-    return not _expired(pool, name)
+    if _expired(pool, name):
+        return False
+    pool.shared[name] = entry
+    return True
+
+
+def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool:
+    """The token a renewal of this device hands over (`model.gateways.hand_over`) under the rule of an opened record
+    (`_published`): it enters the pool with its end (`expires_at` of the renewal) only when it has not expired, and the
+    verified sealed use of its record stays whatever the token is - so a renewed token that expires within
+    `EXPIRY_MARGIN_S` is never handed out (`Pool.current`; Review 2 of #2371 at 016dd173, finding 1). False without a
+    verified use of the record. Whatever the new token is, its version is marked handed over (`Pool.handed_over`) and
+    the former entry leaves the pool, so no later refresh publishes a lower version of the device's copy again
+    (Review 2 of #2371 at 3ef3e7ad)."""
+    assert entry.identity is not None  # the identity of the version that will hold the token
+    handed(pool, name, entry.identity[2])
+    use = pool.uses.get(name)
+    if use is not None and _published(pool, name, entry, use, _expiry(expires_at)):
+        return True
+    pool.shared.pop(name, None)
+    return False
+
+
+def handed(pool: Pool, name: str, version: int) -> None:
+    """A renewal of this device handed over `version` of the shared entry `name`: the highest such version is kept
+    (`Pool.handed_over`), whatever its token is."""
+    pool.handed_over[name] = max(pool.handed_over.get(name, version), version)
 
 
 def _expired(pool: Pool, name: str) -> bool:
-    """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry)."""
-    expiry = pool.expires.get(name)
-    if expiry is None or pool.wall() < expiry - EXPIRY_MARGIN_S:
+    """The entry's token expired and the hub had nothing newer: no entry (logged once per expiry), but the record was
+    verified, so its sealed use stays (`Pool.lapsed`)."""
+    if not pool.lapses(name):
         return False
+    pool.lapsed.add(name)
+    expiry = pool.expires[name]
     pool.note(f"expired:{name}", expiry, f"shared_unusable id={name[len(SHARED_PREFIX) :]} reason=expired")
     return True
 
@@ -674,13 +779,22 @@ def _expired(pool: Pool, name: str) -> bool:
 async def refresh_shared(context: Any, pool: Pool) -> None:
     """The shared subscriptions of the desired state as entries of the pool, with the organizations the hub releases
     each for (`Pool.released`; module docstring). Only the records an access order of this device names
-    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5) and the records its live sessions are
-    bound to (`Pool.bindings`) are opened: a listed record nobody is ordered onto and no session runs on is no entry
-    and its record is never opened. A bound record is opened without an order - a hub that sends none
-    (`orders.obeys`), a session whose entry carries none, a subagent whose order waits without an access -, because
-    the session's gateway holds its token: only the opened record says whether its sealed use still allows the
-    session's organization (`Pool.ended`, ADR-788 section 4). Opening it offers it to nobody: this device chooses
-    no entry."""
+    (`orders.records`, ADR-090 section 3 as amended by ADR-818 section 5), the records its live sessions are
+    bound to (`Pool.bindings`) and those their gateways hold by their rows (`_installed`) are opened: a listed
+    record nobody is ordered onto and no session runs on is no entry and its record is never opened. A bound or held
+    record is opened without an order - a hub that sends none (`orders.obeys`), a session whose entry carries none, a
+    subagent whose order waits without an access -, because the session's gateway holds its token: only the opened
+    record says whether its sealed use still allows the session's organization (`Pool.ended`, ADR-788 section 4).
+    Opening it offers it to nobody: this device chooses no entry. Refreshes never overlap (`Pool.refreshing`), and an
+    entry whose check fails leaves the pool at once (`_refresh`)."""
+    async with pool.refreshing:
+        await _refresh(context, pool)
+
+
+async def _refresh(context: Any, pool: Pool) -> None:
+    """`refresh_shared` under its lock: a record whose check fails - it does not verify, open or carry a token, or its
+    token expired - is out of `Pool.shared` the moment its check ends, never only at the end of the refresh, so its
+    token is offered to nobody while the other records are read (Review 2 of #2371 at 2fa4fcf3, finding 3)."""
     desired = _desired(context)
     found = listed_shared(desired)
     listed = found or []
@@ -691,16 +805,57 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
+    _forget_ended(pool, {SHARED_PREFIX + record for record, _owner, _orgs in listed})
     ordered = orders.records(context, desired) if orders.obeys(desired) else frozenset()
     held = {name[len(SHARED_PREFIX) :] for name in pool.bindings.values() if name.startswith(SHARED_PREFIX)}
-    kept = {
-        SHARED_PREFIX + record_id
-        for record_id, owner, _orgs in listed
-        if record_id in ordered | held and await _shared_entry(context, pool, record_id, owner)
-    }
+    if listed:
+        held |= await _installed(context)
+    pool.lapsed = set()
+    kept: set[str] = set()
+    for record_id, owner, _orgs in listed:
+        if record_id not in ordered | held:
+            continue
+        if await _shared_entry(context, pool, record_id, owner):
+            kept.add(SHARED_PREFIX + record_id)
+        else:
+            pool.shared.pop(SHARED_PREFIX + record_id, None)
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]
-        pool.uses.pop(name, None)
+    # an expired token leaves the pool, the verified release decision of its record does not: a sealed use without
+    # the session's organization ends its release (`ended`) also when the new version's token cannot be handed out
+    for name in [name for name in pool.uses if name not in kept and name not in pool.lapsed]:
+        del pool.uses[name]
+
+
+def _forget_ended(pool: Pool, names: set[str]) -> None:
+    """The mark of a handed-over version (`Pool.handed_over`) goes when the release of its record ended: a complete
+    list was read (`Pool.released`, not `partial`) that does not name the record. A list the runner could not read
+    completely, or none, ends nothing, so the mark stays."""
+    if pool.released is None or pool.partial:
+        return
+    for name in [name for name in pool.handed_over if name not in names]:
+        del pool.handed_over[name]
+
+
+INSTALLED_SQL = (
+    "SELECT DISTINCT substr(held_holder, %s) FROM runner.session"
+    " WHERE starts_with(held_holder, %s) AND NOT (state = ANY(%s))"
+)
+"""The records of the shared entries the gateways of sessions that have not ended hold by their rows."""
+
+
+async def _installed(context: Any) -> set[str]:
+    """The records of the shared subscriptions whose entry the gateway of a session that has not ended holds - the
+    holder its row keeps (`runner.session.held_holder` `entry:sub-<record ID>`, written by `model.access.keep_held`
+    once the guest took the entry, and kept across a restart of the daemon): opened by `refresh_shared` whatever the
+    binding says now, so a binding an order replaced or dropped before a delivery that did not complete never hides the
+    entry the guest holds, and its sealed use is still checked for the session's organization (Review 2 of #2349,
+    finding 2)."""
+    prefix = "entry:" + SHARED_PREFIX
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute(INSTALLED_SQL, (len(prefix) + 1, prefix, sorted(session_records.FINAL)))
+        rows = await cursor.fetchall()
+    return {str(row[0]) for row in rows}
 
 
 async def refreshed(context: Any) -> Pool | None:

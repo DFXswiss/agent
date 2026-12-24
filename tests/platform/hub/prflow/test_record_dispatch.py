@@ -26,13 +26,29 @@ def dispatch(
 
 
 def test_a_clean_review_1_record_dispatches_what_the_planner_plans() -> None:
+    """The record decides, so its dispatch is the marked start the hub carries out itself (`plan.hub_starts`)."""
     found = dispatch()
-    assert found == planner.Intent("ci_dispatch", intent_key(REPO, 7, HEAD, "ci_dispatch"), HEAD, {"cycle": "0"})
-    planned = plan(view(), assessment(light="missing", review2="missing"), FULL, Done(), now=NOW, budget=10)
+    key = intent_key(REPO, 7, HEAD, "ci_dispatch", "records")
+    assert found == planner.Intent("ci_dispatch", key, HEAD, {"cycle": "0", "records": "true"})
+    assert planner.hub_starts(found)
+    done = Done(records=True)  # a pass while the records decide (`store.read_done` with `records`)
+    planned = plan(view(), assessment(light="missing", review2="missing"), FULL, done, now=NOW, budget=10)
     assert found in planned.intents  # the same key: a later pass finds it recorded and plans it no second time
     reopened = dispatch(cycle=1)
     assert reopened is not None
-    assert (reopened.key, reopened.detail) == (intent_key(REPO, 7, HEAD, "ci_dispatch", "cycle1"), {"cycle": "1"})
+    assert (reopened.key, reopened.detail) == (
+        intent_key(REPO, 7, HEAD, "ci_dispatch", "cycle1records"),
+        {"cycle": "1", "records": "true"},
+    )
+
+
+def test_off_the_planner_plans_the_start_exactly_as_before() -> None:
+    """With `records_decide` off (`Done()`) the start carries neither the mark nor its attempt: the keys, the details
+    and the mode of every intent stay those before the switch existed."""
+    planned = plan(view(), assessment(light="missing", review2="missing"), FULL, Done(), now=NOW, budget=10)
+    started = [intent for intent in planned.intents if intent.kind == "ci_dispatch"]
+    assert started == [planner.Intent("ci_dispatch", intent_key(REPO, 7, HEAD, "ci_dispatch"), HEAD, {"cycle": "0"})]
+    assert not planner.hub_starts(started[0])
 
 
 @pytest.mark.parametrize(

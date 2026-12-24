@@ -12,8 +12,9 @@ of every pull request, runs every test of `tests/platform/light-consistency.json
 develop.
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
-  (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
-  `web/` and skips `node_modules` only after reading its tree.
+  (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
+  scan walks `web/` and skips `node_modules` only after reading its tree (the job runs `npm ci` and the web parts in a
+  copy of the checkout, at the same time as these tests).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and

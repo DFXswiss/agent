@@ -1449,12 +1449,12 @@
         },
         "limits": {
           "type": "object",
-          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "subagent limits of the hub's settings (ADR-088 section 2; KOR-45), 0 = no limit except subagent_max_task_live and subagent_max_device_waiting, which have no 0: the one source of the runner's pre-check, the runtime end of children, get_context.limits and the harness context; always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1467,6 +1467,14 @@
             },
             "subagent_max_runtime_seconds": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "subagent_max_task_live": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_TASK_LIVE (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
+            },
+            "subagent_max_device_waiting": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "E-92-V5: the hub setting AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING (ADR-088 section 2): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device, which bounds the waiting children of remote_children (at most 1000 of its 10000 entries); no 0; the runner names it in the sentence of a denied limit_exceeded and shows it in get_context.limits and the harness context. Absent (an older hub): not shown"
             },
             "release_bases": {
               "type": "array",
@@ -1510,7 +1518,23 @@
             },
             "records_decide": {
               "type": "boolean",
-              "description": "docs/platform/pull-request-records.md: the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true. Absent (an older hub): off, the rules as before"
+              "description": "docs/platform/pull-request-records.md (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true, and a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} while it is true and, before the device read its first state since its start, as well. Absent (an older hub): off, the rules as before and the comments decide as before"
+            },
+            "local_ci_record": {
+              "type": "boolean",
+              "description": "pull-request-records.md, the local CI record: true exactly while the hub's switches pull_records and pull_records_local_ci are on and the hub stores local CI records; the device names local_ci_record in a registration of a local CI report only while it is true. Absent (an older hub): off, the registration as before"
+            },
+            "local_ci_decides": {
+              "type": "boolean",
+              "description": "pull-request-records.md, the local CI record: true exactly while local_ci_record is true and the hub's switch records_decide is on, so the local CI record alone counts; the device's approval gate reads GET /v1/device/core-local-ci only while it is true. Absent (an older hub): off, the comments decide as before"
+            },
+            "release_record": {
+              "type": "boolean",
+              "description": "pull-request-records.md, kind release: the hub takes release_record in a registration of github.comment now, true exactly while its switches pull_records and pull_records_release are on; a device names the facts of a release record only while it is true. Absent (an older hub) or false: the registration as before"
+            },
+            "pull_records_all_repositories": {
+              "type": "boolean",
+              "description": "docs/platform/pull-request-records.md: the hub's switch pull_records_all_repositories; the session rules name the review records of the pull requests outside the core repositories in place of their review comments only while it is true. Absent (an older hub): off, the rules as before"
             }
           },
           "required": [
@@ -2065,7 +2089,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

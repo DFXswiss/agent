@@ -85,6 +85,14 @@
         "subagent_max_runtime_seconds": {
           "$ref": "../common.json#/$defs/count",
           "description": "seconds after a child's creation at which it is failed runtime_exceeded (ADR-088 section 2); 0 = no limit"
+        },
+        "subagent_max_task_live": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_TASK_LIVE): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0. Absent from an older hub"
+        },
+        "subagent_max_device_waiting": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device; no 0. Absent from an older hub"
         }
       },
       "required": [
@@ -355,6 +363,10 @@
           "type": "boolean",
           "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "child_anywhere": {
+          "type": "boolean",
+          "description": "ADR-2020 package ML-17, ADR-1774 gap V5: on, the hub places a subagent's VM on the first usable eligible device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request; off, the decision of before, stated in 03-api.md section 4.6.2 with every case in which the parent's device keeps the child, another device takes it or the request is denied; a first child left waiting without a device from a time it was on is ended stopped (reason capacity_exhausted while its request lives), never placed; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "coordinator_default": {
           "type": "boolean",
           "description": "ADR-1417 addendum The chosen default (contracts/changes/COORDINATOR-DEFAULT.md): the web client's field Working modes of a new task starts with coordinator ticked and the agent tool's task create names it unless --no-coordinator; the person may untick it and the mode is that person's choice; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -407,6 +419,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_local_ci": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the local CI record: with pull_records the hub stores the local CI record of a report beside its comment, with records_decide as well the record alone counts and the comment is not posted; off, the local CI report is as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "task_todos": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -418,6 +434,26 @@
         "records_decide": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_closing": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores its closing record of a head, and with records_decide on too nobody posts the closing comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_notice": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores a notice record with each order of its guard and takes a session's notice record (check H3h), and with records_decide on too the guard asks for the parameter notice instead of a comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_release": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, how a release is recorded: with pull_records on as well, the hub takes the release record of a github.comment and names limits.release_record true; with records_decide on as well, the record alone counts and the comment is not posted; off, the comment is posted as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_visual_review": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the visual review as a record: with it and pull_records the hub stores the record of a visual review of screenshot baselines (ADR-1525) beside the comment; with it and records_decide the record alone counts, the visual review comment is refused and the carry reads the record; off, everything stays as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_all_repositories": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
         },
         "work_through": {
           "type": "boolean",

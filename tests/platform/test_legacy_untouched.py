@@ -26,7 +26,8 @@ ADR-854), the A38 guard's code the order of 11 December changed so that the plat
 `AGENTS.md` included, whose sentence the owner removed that day, and the classes of auto-merge
 (`.github/auto-merge.json`; `ORDERED_AUTO_MERGE_FILES`), and the guard's
 classifier of a later head with the toolbox command of the reduced review that the order of 14 December added
-(`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193).
+(`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193), and the guard's reader of the hub's local CI records that the order of
+23 December on the pull request records added (`ORDERED_RECORD_FILES`).
 """
 
 from __future__ import annotations
@@ -61,6 +62,8 @@ PLATFORM_PREFIXES = (
     "web/",
     # the repository's own native bindings (AUTH-02: native/opaque, the OPAQUE binding of 04-crypto.md section 1)
     "native/",
+    # the launcher of a runner device, the one program on its macOS (ADR-2020, package ML-04)
+    "launcher/",
     "e2e/platform/",
     ".github/workflows/platform-",
 )
@@ -262,6 +265,10 @@ ORDERED_REDUCED_REVIEW_FILES = frozenset(
         "tests/test_a38_review.py",
     }
 )
+# The guard's reader of the hub's local CI records, which the owner's order of 23 December on the pull request records
+# added (docs/platform/pull-request-records.md, "The local CI record", #2347): it writes each record as the report
+# comment the guard's own report gate judges, with its tests. These may change as well.
+ORDERED_RECORD_FILES = frozenset({"src/agent_cli/local_ci_gate.py", "tests/test_local_ci_gate.py"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -489,6 +496,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
             | ORDERED_A38_INLINE_FILES
             | ORDERED_AUTO_MERGE_FILES
             | ORDERED_REDUCED_REVIEW_FILES
+            | ORDERED_RECORD_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

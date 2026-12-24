@@ -34,7 +34,10 @@ their GitHub writes through that organization's writer; otherwise in the mode `s
 While the switch `records_decide` is on, the passes take Review 1 and Review 2 from the review columns the review
 records set (`facts.FactsAssessor.records`), and the transaction that stores a Review 1 record without a merge blocker
 plans the dispatch of the head's light checks at once, as the planner's own transitions would (`plan_record` and
-`record_planned`, called by `agent_hub.records.store.decide_review`).
+`record_planned`, called by `agent_hub.records.store.decide_review`). That dispatch and its one recovery carry the mark
+`plan.RECORDS` and are recorded in the mode `live` (`plan.hub_starts`, `store.record_new`), and the job
+`prflow.dispatch` carries them out through the coordinator role of the shared provider (`dispatch`), without
+`hub_pr_live`; every other intent keeps the mode above.
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHEST
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import handoff, live, plan, ready, routes, store
+from . import dispatch, handoff, live, plan, ready, routes, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -100,12 +103,15 @@ def decide(
     handed: list[str] | None = None,
     mode: str = store.SHADOW,
     writable: Callable[[UUID], bool] | None = None,
+    records: bool = False,
 ) -> tuple[str, int, int]:
     """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
     to the merge queue (`handoff.hand_over`) and their outcomes are appended to it. With `writable`, a pull request
     whose organization it refuses is recorded in the mode `shadow` instead of `live`: only an organization's own
-    writer carries its intents out (`live.OrgWriters.writer_of`)."""
+    writer carries its intents out (`live.OrgWriters.writer_of`). `records` is the switch `records_decide`: the start
+    of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
+    `plan.hub_starts`, `prflow.dispatch`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -124,7 +130,7 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
-    done = store.read_done(connection, pull, now)
+    done = store.read_done(connection, pull, now, records=records)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     added = store.record_new(connection, pull, planned.intents, now, mode)
     if handed is not None:
@@ -173,10 +179,12 @@ def plan_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, s
 
 
 def record_planned(connection: Any, planned: RecordPlan, *, switches: Any, now: Any) -> str:
-    """Record the intent of `planned` (`plan_record`) - in the mode `live` while `hub_pr_live` is on and the pull
-    request's organization has a writer, which the job `prflow.live` carries out, else `shadow` -, once per key, so
-    the next pass finds it recorded (`store.record_new`, one statement; nothing waits for GitHub). Its outcome: that of
-    `planned` without an intent, `recorded` or `known` (recorded before)."""
+    """Record the intent of `planned` (`plan_record`) once per key, so the next pass finds it recorded
+    (`store.record_new`, one statement; nothing waits for GitHub). It is the marked start the hub carries out itself
+    (`plan.hub_starts`), which `store.record_new` records in the mode `live` for the job `prflow.dispatch`; the mode
+    named here - `live` while `hub_pr_live` is on and the pull request's organization has a writer, else `shadow` - is
+    that of any other intent. Its outcome: that of `planned` without an intent, `recorded` or `known` (recorded
+    before)."""
     if planned.intent is None or planned.pull is None:
         return planned.outcome
     writer = live.WRITER[0]
@@ -184,13 +192,6 @@ def record_planned(connection: Any, planned: RecordPlan, *, switches: Any, now: 
     writing = switches.enabled(HUB_PR_LIVE) and writer.available() and writer.writer_of(org) is not None
     added = store.record_new(connection, planned.pull, (planned.intent,), now, store.LIVE if writing else store.SHADOW)
     return "recorded" if added else "known"
-
-
-def on_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, switches: Any, now: Any) -> str:
-    """`plan_record` and `record_planned` in one step, for a caller whose facts of the head are as they were before
-    the record."""
-    planned = plan_record(connection, repo_id, number, head_sha, switches=switches, now=now)
-    return record_planned(connection, planned, switches=switches, now=now)
 
 
 def sweep(context: Any) -> dict[str, int]:
@@ -215,7 +216,8 @@ def sweep(context: Any) -> dict[str, int]:
         return writer.writer_of(org) is not None
 
     assessor = ASSESSOR[0]
-    if switches.enabled(RECORDS_DECIDE) and isinstance(assessor, FactsAssessor):
+    records = switches.enabled(RECORDS_DECIDE)
+    if records and isinstance(assessor, FactsAssessor):
         assessor = FactsAssessor(records=True)  # the record decides: the reviews of the review columns
 
     for repo_id, number in [*opened, *ended]:
@@ -233,6 +235,7 @@ def sweep(context: Any) -> dict[str, int]:
                     handed=handed,
                     mode=mode,
                     writable=writable,
+                    records=records,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)
@@ -247,6 +250,7 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS, *ready.JOBS)
-"""The shadow job of step 2, the live job of step 5 (`live`) and the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932); the hub discovers jobs only here."""
+JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS, *ready.JOBS, *dispatch.JOBS)
+"""The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
+ADR-1932) and its own start of the light checks while the records decide (`dispatch`); the hub discovers jobs only
+here."""

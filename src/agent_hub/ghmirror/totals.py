@@ -8,7 +8,7 @@ in the same statement, so a total and its rows commit or roll back together:
 |---|---|---|---|
 | `count` | outcome, name | `count` of `hub.gh_count`, every day | the projector's and the comparison's `COUNT` |
 | `difference` | subject, cause | rows of `hub.gh_compare` | the comparison's `COUNT`, stored cause to new |
-| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `OPEN` +1, `CLOSE`, `REPAIR` -1, `SUPERSEDE` 0 |
+| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `OPEN` +1, `CLOSE`, `REPAIR` -1, `SUPERSEDE` both |
 
 The paths that change the counted rows and what they do to the totals:
 
@@ -22,7 +22,8 @@ The paths that change the counted rows and what they do to the totals:
   `count` and `difference` totals stay as first counted; a reason its `REPAIR` closes and one a delivery that fails
   again opens (`OPEN`) move their totals;
 - a refused fact or a tie opens its reason through `OPEN` once, and a later failing delivery supersedes an open reason
-  of its cause (`SUPERSEDE`: -1 and +1 in one statement); two hub processes take turns through the try locks of
+  of its cause (`SUPERSEDE`: -1 and +1 in one statement; in a replay +1 alone for a reason beside a later
+  delivery's, and -1 alone where its own is open already); two hub processes take turns through the try locks of
   the projector and of the comparison, and the two never move the same total (the comparison's labels are `pull` and
   `review` of `count` and every `difference`; the projector's are every other).
 

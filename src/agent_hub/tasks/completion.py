@@ -190,9 +190,9 @@ REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
+"""The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 TODOS_OPEN = "todos_open"
 """`waiting` of a task the rule would book while a to-do of it is open (the switch `task_todos`, module docstring)."""
-"""The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 COMPLETING = "completing"
 """`waiting` of a task the rule books but whose close a report leaves to the job `contexts.pulls_done` (module
 docstring, "Closes beyond the request's share")."""

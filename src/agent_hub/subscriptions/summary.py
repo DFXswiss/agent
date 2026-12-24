@@ -618,7 +618,22 @@ def _free(
 ) -> float | None:
     """`variant_free` of `row` with the reading, the state of the variant and the windows for Fable given apart, so a
     record's sample needs no copy of the row (`_Figures.at`)."""
-    if unverifiable(row) or reading is None or reading.unreadable:
+    if unverifiable(row):
+        return None
+    return reading_free(reading, usage, fable_windows=fable_windows, now=now, fable=fable)
+
+
+def reading_free(
+    reading: Reading | None,
+    usage: Usage | None,
+    *,
+    fable_windows: tuple[Window, ...] | None,
+    now: int,
+    fable: bool,
+) -> float | None:
+    """`_free` before the row's verdict: what a reading and the state of the variant give at `now`, whatever row shows
+    them (the steps of the course keep it per sample, `agent_hub.subscriptions.steps`)."""
+    if reading is None or reading.unreadable:
         return None
     state = None if usage is None else usage.state
     if state == "exhausted":
@@ -1053,6 +1068,28 @@ def measured(row: Row, sample: Sample | None, at: int) -> Row:
     )
 
 
+def sample_free(sample: Sample, at: int, fable: bool) -> float | None:
+    """The figure `sample` gives its subscription at `at` with the switch "Fable" off or on, before the verdict of the
+    row that shows it (`unverifiable` leaves a row out at the read): `_Figures.at` of a row that verifies - a record's
+    reading with its state at `at` (`state_at`), a token file's entry at `at` (`entry_at`, `file_row`). The steps of the
+    course keep it per sample and step end (`agent_hub.subscriptions.steps`)."""
+    if isinstance(sample, RecordSample):
+        usage = state_at(sample.fable_usage if fable else sample.usage, at)
+        return reading_free(sample.reading, usage, fable_windows=None, now=at, fable=fable)
+    file = file_row(entry_at(sample, at))
+    usage = file.fable_usage if fable else file.usage
+    return reading_free(file.reading, usage, fable_windows=file.fable_windows, now=at, fable=fable)
+
+
+def file_sample_of(at: int, value: dict[str, Any]) -> FileSample:
+    """One sample of a token file from `history.file_sample` (its entry and the later ones), as the course reads it."""
+    later = sorted(
+        ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
+        key=lambda pair: pair[0],
+    )
+    return FileSample(at, value["entry"], tuple(later))
+
+
 def _measurement(sample: Sample | None) -> Sample | None:
     """A token file's sample of a device that never read it is no measurement."""
     if isinstance(sample, FileSample) and sample.entry["fetched_at"] is None:
@@ -1184,11 +1221,11 @@ def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample
     never formatted and parsed again."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
-        found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
+        found.setdefault(str(record), []).append(record_sample(ms_of(at), reading, state, fable))
     return found
 
 
-def _record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
+def record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
     """One sample of a record: its reading and both states as the hub stores them."""
     return RecordSample(
         at,
@@ -1211,11 +1248,7 @@ def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int
         for item in items:
             steps = newest.setdefault(item["label"], {})
             for value in item["samples"]:
-                later = sorted(
-                    ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
-                    key=lambda pair: pair[0],
-                )
-                sample = FileSample(ms_of(parse_time(value["at"])), value["entry"], tuple(later))
+                sample = file_sample_of(ms_of(parse_time(value["at"])), value)
                 index = (sample.at - since) // step
                 known = steps.get(index)
                 if known is None or _read_order(sample) > _read_order(known):

@@ -196,6 +196,8 @@ def test_config_models_are_the_allow_lists_of_the_catalog(
     catalog["access"]["platform"]["allowed"] = ["deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash-1017"]
     catalog["access"]["api_key"]["allowed"] = ["claude-haiku-5-5"]
     catalog["access"]["subscription"]["allowed"] = ["claude-fable-5-2", "claude-opus-5-5"]
+    # the restricted lists allow the catalog's optional first program defaults for neither kind, so it names none
+    del catalog["first_program_defaults"]
     path = tmp_path / "catalog.json"
     path.write_text(json.dumps(catalog), encoding="utf-8")
     config = load_config(hub_environ(migrated_db, AGENT_HUB_MODEL_CATALOG=str(path)))

@@ -1817,6 +1817,7 @@ class _Handler(DoubleHandler):
         repo = call.the_repo
         value = call.params["tree"]
         kind = repo.objects.kind(value)
+        commit: str | None = None
         if kind == "tree":
             sha = value
         else:
@@ -1825,6 +1826,8 @@ class _Handler(DoubleHandler):
                 raise not_found()
             sha = repo.tree_of(commit)
         payload = render.tree(self.double.urls, repo, sha, recursive="recursive" in call.query)
+        if commit is not None:  # GitHub names the commit it was asked with, not the tree it lists (seen 2026-12-24)
+            payload["sha"], payload["url"] = commit, payload["url"].replace(sha, commit)
         if call.fault is not None and call.fault.kind == "truncated":
             payload["tree"] = payload["tree"][: call.fault.limit]
             payload["truncated"] = True
