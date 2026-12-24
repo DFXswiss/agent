@@ -5,8 +5,8 @@ replaced stays in `hub.row_history` (E-66). This module puts the versions of the
 each one whether the hub merging every finished pull request into the default branch by itself would have merged that
 head: the decision is of exactly the pull request's head, and no rule fails but the ones that rule lifts (`LIFTED`: a
 finished draft leaves draft by itself; where Review 2 follows the merge, `selfmerge.REVIEW2_AFTER`, a missing Review 2
-holds nothing, whatever the switch says now). A head whose decision only waited for a person's order (`person`) has no
-failing rule, so its class of ADR-1276 holds nothing back here.
+and its merge blockers hold nothing, whatever the switch says now). A head whose decision only waited for a
+person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
 
 It compares each such head with what happened and with the review records of that head:
 
@@ -108,8 +108,9 @@ class Pull:
 
     @property
     def lifted(self) -> frozenset[str]:
-        """The failing rules that hold nothing back here (module docstring)."""
-        return LIFTED | {"review2"} if self.review2_after else LIFTED
+        """The failing rules that hold nothing back here (module docstring). Where Review 2 follows the merge, that is
+        also `merge_blockers`, which counts both reviews: a blocker of Review 1 fails `review1` as well."""
+        return LIFTED | {"review2", "merge_blockers"} if self.review2_after else LIFTED
 
 
 @dataclass

@@ -36,6 +36,7 @@ from .support import (
     guest,
     message,
     ok,
+    page,
     refusal,
     run,
 )
@@ -670,25 +671,21 @@ def test_an_unknown_outcome_hands_the_same_voice_message_over_again(
 
 
 @pytest.mark.parametrize(
-    ("failure", "unknown", "text"),
+    ("failure", "unknown"),
     [
-        (GuestUnreachable("orchestrator"), True, texts.MAY_NOT_HAVE_ARRIVED),  # an outcome nobody can tell
-        (GuestRefused("orchestrator", 503, "unavailable", cause="tool_failed"), True, texts.MAY_NOT_HAVE_ARRIVED),
-        (GuestRefused("orchestrator", 404, "not_found"), False, texts.NOT_DELIVERED),  # `KEEP`
-        (
-            GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting"),
-            False,
-            texts.NOT_DELIVERED,
-        ),
+        (GuestUnreachable("orchestrator"), True),  # an outcome nobody can tell
+        (GuestRefused("orchestrator", 503, "unavailable", cause="tool_failed"), True),
+        (GuestRefused("orchestrator", 404, "not_found"), False),  # `KEEP`
+        (GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting"), False),
     ],
     ids=["unreachable", "unavailable", "not_found", "starting"],
 )
 def test_every_hold_after_a_hand_over_of_a_voice_message_is_spaced_by_the_voice_hold(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: Exception, unknown: bool, text: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: Exception, unknown: bool
 ) -> None:
     """An outcome nobody can tell and a refusal that keeps the update (`KEEP`): the voice message is neither downloaded
-    nor handed over again before `VOICE_HOLD_S` (a pass before it downloads nothing), and `MAX_HOLDS` still ends the
-    hold - `MAX_HOLDS` hand-overs, then "may not have arrived" after an unknown outcome, else "not delivered"."""
+    nor handed over again before `VOICE_HOLD_S` (a pass before it downloads nothing); after `MAX_HOLDS` passes its
+    chat is told once that it is kept, and it is handed over again with the same event ID until the guest takes it."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -703,13 +700,18 @@ def test_every_hold_after_a_hand_over_of_a_voice_message_is_spaced_by_the_voice_
         assert await poll(rig) == 10.0
         assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
         rig.env.clock.now += 10
-        while (wait := await poll(rig)) != 0.0:
-            assert wait == inbound.VOICE_HOLD_S
-            assert rig.bot.sent == []
-            rig.env.clock.now += wait
+        while not rig.bot.sent:
+            assert await poll(rig) == inbound.VOICE_HOLD_S
+            rig.env.clock.now += inbound.VOICE_HOLD_S
         # the pass before the wait counted as one of the `MAX_HOLDS` passes, without a hand-over
         assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_HOLDS - 1
-        assert rig.bot.sent == [(CHAT, text)]
+        found = await rig.rows("SELECT state, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, unknown)]
+        delivery.env.failures = []
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.ACCEPTED
+        assert len(set(delivery.env.prompt_ids)) == 1
+        assert rig.bot.sent == [(CHAT, texts.KEPT)]
 
     run(store_dsn, monkeypatch, body)
 
@@ -786,12 +788,12 @@ def test_a_download_that_does_not_reach_telegram_keeps_the_budget_of_a_hand_over
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_hand_over_still_running_is_kept_for_its_budget_then_may_not_have_arrived(
+def test_a_hand_over_still_running_is_held_for_its_budget_then_told_that_it_is_kept(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A guest that answers `voice_in_progress` every time: the update is handed over every `VOICE_HOLD_S` for at
     least `guestlink.VOICE_TIMEOUT_S` (the most a former hand-over can still run) - far past what `MAX_HOLDS` passes of
-    `HOLD_S` would give it -, then settled with "may not have arrived" (that hand-over may still send the prompt)."""
+    `HOLD_S` would give it -, then its chat is told that it is kept, with its unknown outcome on its row."""
     budget, every = inbound.VOICE_HOLD_MAX_S, inbound.VOICE_HOLD_S
     assert budget >= guestlink.VOICE_TIMEOUT_S
     assert inbound.MAX_HOLDS * bridge.HOLD_S < guestlink.VOICE_TIMEOUT_S  # why the budget is its own
@@ -803,15 +805,17 @@ def test_a_hand_over_still_running_is_kept_for_its_budget_then_may_not_have_arri
         delivery.env.failures = [BUSY] * 100
         rig.bot.updates = [voice(1)]
         start = rig.env.clock.now
-        while (wait := await poll(rig)) != 0.0:
-            assert wait == every
-            assert rig.bot.sent == []
-            rig.env.clock.now += wait
+        while True:
+            assert await poll(rig) == every
+            if rig.bot.sent:
+                break
+            rig.env.clock.now += every
         assert rig.env.clock.now - start >= guestlink.VOICE_TIMEOUT_S
         handed = math.ceil(budget / every) + 1
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (handed, handed)
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
-        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.KEPT)]
+        found = await rig.rows("SELECT state, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, True)]
 
     run(store_dsn, monkeypatch, body)
 
@@ -821,8 +825,8 @@ def test_another_voice_message_being_transcribed_holds_this_one_without_an_unkno
 ) -> None:
     """The guest's `state_conflict` with the cause `transcriber_busy` (it transcribes another voice message, one at a
     time): nothing was sent for this one, so it is kept without an unknown outcome, waits `VOICE_HOLD_S` like a voice
-    message still in progress (also a pass before that keeps it without one), and its budget ends with "not delivered",
-    never "may not have arrived"."""
+    message still in progress (also a pass before that keeps it without one), and once its budget ran out its chat is
+    told that it is kept."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -840,14 +844,14 @@ def test_another_voice_message_being_transcribed_holds_this_one_without_an_unkno
         reason = "reason=guest_state_conflict_transcriber_busy"
         assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 {reason}" in rig.env.log()
         rig.env.clock.now += inbound.VOICE_HOLD_S
-        while (wait := await poll(rig)) != 0.0:
-            assert rig.bot.sent == []
-            rig.env.clock.now += wait
-        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
-        assert (await updates(rig))[1][0] == store.ANSWERED
-        settled = [line for line in rig.env.log().splitlines() if "not_delivered owner=" in line]
-        assert len(settled) == 1
-        assert settled[0].endswith(reason)
+        while not rig.bot.sent:
+            rig.env.clock.now += await poll(rig)
+        assert rig.bot.sent == [(CHAT, texts.KEPT)]
+        found = await rig.rows("SELECT state, unknown FROM runner.telegram_update WHERE update_id = 1")
+        assert found == [(store.HELD, False)]
+        kept = [line for line in rig.env.log().splitlines() if " kept owner=" in line]
+        assert len(kept) == 1
+        assert kept[0].endswith(reason)
 
     run(store_dsn, monkeypatch, body)
 
@@ -936,8 +940,7 @@ def test_the_stored_passes_end_a_voice_hold_whose_budget_is_still_in_memory(
 ) -> None:
     """A voice message the guest still transcribes, with its wait and budget in memory, whose stored passes reach
     `MAX_VOICE_HOLDS` (here set on its row, as earlier holds of other kinds leave them): the `voice_in_progress` of that
-    pass settles it with "may not have arrived" (`_voice_busy`), although its budget of `VOICE_HOLD_MAX_S` has not run
-    out."""
+    pass tells its chat that it is kept (`_voice_busy`), although its budget of `VOICE_HOLD_MAX_S` has not run out."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -951,12 +954,11 @@ def test_the_stored_passes_end_a_voice_hold_whose_budget_is_still_in_memory(
         sql = "UPDATE runner.telegram_update SET attempts = %s WHERE update_id = 1 RETURNING 1"
         await rig.rows(sql, inbound.MAX_VOICE_HOLDS - 1)
         rig.env.clock.now += inbound.VOICE_HOLD_S
-        assert await poll(rig) == 0.0
-        assert rig.env.clock.now < wait.until  # the budget in memory would have kept it
-        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)  # handed over, then settled
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
-        assert (await updates(rig))[1][0] == store.UNCERTAIN
-        assert inbound._voice_waits(rig.context) == {}
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.env.clock.now < wait.until  # the budget in memory would have held it without a word
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (2, 2)
+        assert rig.bot.sent == [(CHAT, texts.KEPT)]
+        assert (await updates(rig))[1][:2] == (store.HELD, 0)  # its age bounds it from now on, not its passes
 
     run(store_dsn, monkeypatch, body)
 
@@ -994,16 +996,16 @@ def test_another_bots_update_with_the_same_id_has_no_wait_of_the_first(
 def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, pause: int
 ) -> None:
-    """The budget of a voice message in progress ran out, but Telegram refused its final text for the bot's pause
-    (`429`): at the pass after the pause only that text goes - the voice message is neither downloaded nor handed over
-    again, also after a pause longer than `VOICE_HOLD_MAX_S` (the owed text's wait never expires by time)."""
+    """The guest refused a voice message for good, but Telegram refused its final text for the bot's pause (`429`): at
+    the pass after the pause only that text goes - the voice message is neither downloaded nor handed over again, also
+    after a pause longer than `VOICE_HOLD_MAX_S` (the owed text's wait never expires by time)."""
     assert inbound.VOICE_HOLD_MAX_S < 1000
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
-        delivery.env.failures = [BUSY] * 100
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")]
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=pause)]
         rig.bot.updates = [voice(1)]
         handed: tuple[int, int] | None = None
@@ -1015,26 +1017,17 @@ def test_a_final_text_kept_for_the_pause_goes_without_a_new_hand_over(
             if rig.bot.sent:
                 break
             rig.env.clock.now += max(wait, 1.0)
-        expected = math.ceil(inbound.VOICE_HOLD_MAX_S / inbound.VOICE_HOLD_S) + 1
-        assert handed == (expected, expected)
+        assert handed == (1, 1)
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == handed  # nothing again for the text
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
-        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
+        assert (await updates(rig))[1][0] == store.ANSWERED
         assert inbound._voice_waits(rig.context) == {}  # settled: its owed wait is dropped
 
     run(store_dsn, monkeypatch, body)
 
 
-@pytest.mark.parametrize(
-    ("failure", "text"),
-    [
-        (GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable"), texts.UNTRANSCRIBABLE),
-        (GuestRefused("orchestrator", 409, "state_conflict", cause="not_orchestrator"), texts.NOT_RUNNING),
-    ],
-    ids=["untranscribable", "not_orchestrator"],
-)
 def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_over(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: GuestRefused, text: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The guest's answer settles the voice message with a fixed text, but Telegram refuses it for the bot's pause
     (`429`): the text is owed, and the pass after the pause sends only it - one download and one hand-over in all."""
@@ -1043,33 +1036,28 @@ def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_
         await ready(rig)
         delivery = guest(rig, monkeypatch)
         rig.bot.files["v1"] = AUDIO
-        delivery.env.failures = [failure]
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid", cause="untranscribable")]
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
         rig.bot.updates = [voice(1)]
         assert await poll(rig) > 0
         assert (await updates(rig))[1][0] == store.HELD
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         (owed,) = inbound._voice_waits(rig.context).values()
-        assert owed.owed == text
-        word, reason = (
-            ("answered", "guest_request_invalid_untranscribable")
-            if failure.error == "request_invalid"
-            else ("not_running", "guest_state_conflict_not_orchestrator")
-        )
-        settle = f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts="
+        assert owed.owed == texts.UNTRANSCRIBABLE
+        settle = f"answered owner={ALICE} update_id=1 session_id={MAIN} attempts="
         assert settle not in rig.env.log()  # kept for the pause: not settled yet
         # Telegram refused the text for the pause (`429`): its hold is logged
         assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, text)]
+        assert rig.bot.sent == [(CHAT, texts.UNTRANSCRIBABLE)]
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         assert (await updates(rig))[1][0] == store.ANSWERED
         assert inbound._voice_waits(rig.context) == {}
         # the settle of the guest's refusal is logged once, after its owed text went
         logged = [line for line in rig.env.log().splitlines() if settle in line]
         assert len(logged) == 1
-        assert logged[0].endswith(f"reason={reason}")
+        assert logged[0].endswith("reason=guest_request_invalid_untranscribable")
 
     run(store_dsn, monkeypatch, body)
 
@@ -1478,7 +1466,7 @@ def test_a_guest_without_the_voice_route_keeps_the_voice_message(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A golden with the change `ADR-706` but not `ADR-835` takes no voice message: it is kept (nothing downloaded) as
-    a text for an older guest is, until the golden is current or `MAX_HOLDS` ends it."""
+    a text for an older guest is, until the golden is current."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -1494,17 +1482,21 @@ def test_a_guest_without_the_voice_route_keeps_the_voice_message(
     run(store_dsn, monkeypatch, body)
 
 
-def test_an_ended_orchestrator_gets_not_running_for_a_voice_message(
+def test_an_ended_orchestrator_keeps_a_voice_message_without_a_download(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)
         guest(rig, monkeypatch)
         await rig.state(MAIN, "stopped")
+        rig.bot.files["v1"] = AUDIO
         rig.bot.updates = [voice(1)]
-        assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING))]
         assert "getFile" not in rig.bot.calls
+        await rig.state(MAIN, "idle")
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.ACCEPTED
 
     run(store_dsn, monkeypatch, body)
 

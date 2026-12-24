@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The Telegram bridge keeps a message the hosted orchestrator cannot take (kept_at and told of runner.telegram_update), up to Telegram's own 24 hours."}
