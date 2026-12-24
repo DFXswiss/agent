@@ -88,7 +88,8 @@ these differences only (`Device.systemd`):
 - no image and no work VM (the host runs no VM of any kind): `images` is `unchanged` and `workvm=not_installed`;
 - the login parts belong to the central executor (ADR-538 section 2, never a legacy path): the `login` extra stays,
   without a Chromium on the host (the browser of a login runs in its container), Claude Code follows the pin and is
-  installed when missing (as root: the host's global npm prefix is root's), and the second agent program's login
+  installed when missing (as root into `HUB_NPM_PREFIX`, whose `bin` the unit's `PATH` searches first; a red names
+  npm's last line, or the program and version the `PATH` finds instead), and the second agent program's login
   program follows the release's `linux-arm64` pin (the golden's musl build, `images/versions.json` `codex_tarball_*`)
   like a Mac's, installed at the same fixed path; a release without a Linux pin reports `not_pinned` (`hub_host_pin`);
 - before anything changes, a switch checks that the login container image the release will run with carries the
@@ -160,6 +161,10 @@ this script cannot import it): `pg_ctl` of the release looks there in the same o
 LOGIN_IMAGE = "AGENT_RUNNER_LOGIN_CONTAINER_IMAGE"
 PLAYWRIGHT_LABEL = "agent.login.playwright"
 """The label of the login container image that names its Playwright version (`agent_runner.login.container`)."""
+SCREEN_LABEL = "agent.login.screen"
+SCREEN_WINDOW = "window"
+"""The label of a login container image whose browser runs with a window (`agent_runner.login.container.LABEL_SCREEN`);
+the runner refuses an image without it."""
 PLAYWRIGHT_VERSION = "import importlib.metadata as m, sys; sys.stdout.write(m.version('playwright'))"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
@@ -191,6 +196,10 @@ stripped (rule E-62, ADR-538): a release gives it neither the extra nor the brow
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
+HUB_NPM_PREFIX = "/usr/local"
+"""Where Claude Code goes on the hub host: its unit's `PATH` searches `/usr/local/bin` first
+(`agent_runner.service.unit_text`). Without it npm takes its own global prefix, which a Node of another source places
+elsewhere (`/usr`), and a program left in `/usr/local/bin` would hide every new install."""
 HOST_TOOLS = Path("/Library/Application Support/DFXAgentRunner/host")
 """The login programs of the host (`install/layout.py` `Layout.host_tools`; this script cannot import the runner): the
 second agent program goes to `<HOST_TOOLS>/codex-<sha12>/codex`, linked as `<HOST_TOOLS>/bin/codex`, the absolute
@@ -1327,7 +1336,9 @@ def login_image(device: Device, sha: str) -> str:
     """On the hub host, before a switch changes anything: the login container image the release will run with - the
     release command's `LOGIN_CONTAINER_IMAGE` (`Conf.login_image`), else the one the unit names (`LOGIN_IMAGE`) - must
     carry the Playwright version of the release's `login` extra in its label `PLAYWRIGHT_LABEL`, because the runner
-    refuses an image of another version (`image_version`) and every login would fail after the switch. `unset` without
+    refuses an image of another version (`image_version`) and every login would fail after the switch, and its browser
+    must run with a window (`SCREEN_LABEL` `window`), because the runner refuses an image without one (`image_screen`,
+    2026-12-24). `unset` without
     either (the doctor names `image_unset`), `current` when the label matches; red `login_image_stale` (exit 1, nothing
     changed) otherwise - build the image of the release and name it with `LOGIN_CONTAINER_IMAGE` (central-executor.md
     §12) -, `login_image_unreadable` when either version cannot be read. The image is read through the service
@@ -1340,13 +1351,17 @@ def login_image(device: Device, sha: str) -> str:
     runtime = device.env.get("XDG_RUNTIME_DIR", "")
     if not VERSION.fullmatch(wanted) or not runtime.startswith("/"):
         raise Red("login_image_unreadable")
-    label = "{{index .Config.Labels " + json.dumps(PLAYWRIGHT_LABEL) + "}}"
+    label = "|".join("{{index .Config.Labels " + json.dumps(name) + "}}" for name in (PLAYWRIGHT_LABEL, SCREEN_LABEL))
     inspect = ["docker", "image", "inspect", "--format", label, image]
     found = device.system.run(device.with_env(inspect, {"DOCKER_HOST": f"unix://{runtime}/docker.sock"}))
     if found.returncode != 0:
         raise Red("login_image_unreadable")
-    if found.stdout.strip() != wanted:
-        device.system.out(f"release.switch login_image={found.stdout.strip() or 'none'} wanted={wanted}")
+    version, _, screen = found.stdout.strip().partition("|")
+    if version != wanted:
+        device.system.out(f"release.switch login_image={version or 'none'} wanted={wanted}")
+        raise Red("login_image_stale")
+    if screen != SCREEN_WINDOW:
+        device.system.out(f"release.switch login_image_screen={screen or 'none'} wanted={SCREEN_WINDOW}")
         raise Red("login_image_stale")
     return "current"
 
@@ -1733,14 +1748,24 @@ def claude_code(device: Device, sha: str) -> str:
         return "current"
     install = ["/usr/bin/env", f"PATH={device.env.get('PATH', '')}", "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
     if device.systemd:
-        # the hub host's global npm prefix (`/usr/local`) is root's, and the service account holds no sudo of any kind
-        device.must(install, "claude_install", EXIT_IMAGES)
+        # the hub host's global npm prefix (`/usr/local`) is root's, and the service account holds no sudo of any kind;
+        # named, so the program lands in the directory the unit's `PATH` searches first (`HUB_NPM_PREFIX`)
+        argv = [*install[:-1], "--prefix", HUB_NPM_PREFIX, install[-1]]
     else:
         admin = device.system.admin()
         if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
             raise Red("claude_admin_unknown", EXIT_IMAGES)
-        device.must(["sudo", "-u", admin, "-H", "--", *install], "claude_install", EXIT_IMAGES)
-    if host_claude(device) != pin:
+        argv = ["sudo", "-u", admin, "-H", "--", *install]
+    done = device.system.run(argv)
+    if done.returncode != 0:
+        device.system.out(f"release.host claude_install_output {plan_cause(done)}")
+        raise Red("claude_install", EXIT_IMAGES)
+    after = host_claude(device)
+    if after != pin:
+        # npm installed, but the daemon's `PATH` finds another program first, or none (2026-12-24: two releases ended
+        # red `claude_install` while the doctor still found 2.1.330): name which one, so the cause is in the log
+        where = device.system.run(device.with_env(["/bin/sh", "-c", "command -v claude"])).stdout.strip()
+        device.system.out(f"release.host claude_found={where or 'none'} version={after or 'none'} wanted={pin}")
         raise Red("claude_install", EXIT_IMAGES)
     return f"installed_{pin}"
 

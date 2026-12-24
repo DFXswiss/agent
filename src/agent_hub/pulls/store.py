@@ -50,6 +50,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import contained
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -372,6 +373,10 @@ class Context:
     `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
     come from the review records of the current head (`recorded_runs`), and a parsed review comment writes no row of
     `hub.core_review` and sets nothing; off, the comments decide as before."""
+    count_contained: bool = False
+    """The switch `task_todos` (`agent_hub.records.contained.on`): a write that makes a release pull request new or
+    changes its state, base or head, or that links a merged pull request to a task by its title, queues the count of
+    the repository's release pull requests at its end (`write_pull`); off, it runs not one statement more."""
 
 
 HEAD_REVIEWS = (
@@ -621,14 +626,21 @@ def fallback_model(connection: Any, repo: Repo, pull: Pull) -> str | None:
 
 def _fallback(connection: Any, repo: Repo, base: str, number: int) -> str | None:
     """`fallback_model` of the pull request `number` into `base`."""
+    return fallback_of(connection, repo.id, repo.full_name, base, number)
+
+
+def fallback_of(connection: Any, repo_id: UUID, full_name: str | None, base: str, number: int) -> str | None:
+    """`fallback_model` of the pull request `number` of the repository `repo_id` named `full_name` into `base`, for a
+    reader that holds no `Repo` (`agent_hub.pulls.device_reviews`); one statement, only when the policy names a
+    fallback for the base."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     try:
-        fallback = policy.load().review2_fallback(repo.full_name, base) if repo.full_name else None
+        fallback = policy.load().review2_fallback(full_name, base) if full_name else None
     except ValueError:
         return None
-    if fallback is None or not review2_fallback.for_pull(connection, repo.id, number):
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
         return None
     return fallback
 
@@ -753,8 +765,11 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
+    linked = None
     if before is None or before["title"] != pull.title:
-        tasks.link_title(connection, org_id=repo.org_id, pull=(repo.id, pull.number), title=pull.title, now=now)
+        linked = tasks.link_title(
+            connection, org_id=repo.org_id, pull=(repo.id, pull.number), title=pull.title, now=now
+        )
     values["review"] = _review_text(first.result, derived.review1_on_head, second.result, derived.review2_on_head)
     changes = _changes(before, values)
     for kind, old, new in changes:
@@ -769,6 +784,8 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     if not context.records_decide:
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
+    if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
+        contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 

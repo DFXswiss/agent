@@ -180,10 +180,22 @@ def _audit(connection: Connection, action: str, task: TaskRow, user: UUID, todo:
     record(connection, action, task, Actor("user", user), todo, now=now)
 
 
-def add(connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime) -> dict[str, Any]:
-    """A person's new to-do at the end of the task's list (`POST /v1/tasks/{task}/todos`)."""
+def add(
+    connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime, count_contained: bool = False
+) -> dict[str, Any]:
+    """A person's new to-do at the end of the task's list (`POST /v1/tasks/{task}/todos`); `count_contained` as of
+    `store.add_todo`."""
     lock_audit(connection)
-    todo = store.add_todo(connection, task.org_id, task.id, origin="person", now=now, by=user, todo_id=todo_id)
+    todo = store.add_todo(
+        connection,
+        task.org_id,
+        task.id,
+        origin="person",
+        now=now,
+        by=user,
+        todo_id=todo_id,
+        count_contained=count_contained,
+    )
     _audit(connection, ADD, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
@@ -199,9 +211,10 @@ def done(
     head: str,
     now: datetime,
     beyond: bool = False,
+    count_contained: bool = False,
 ) -> dict[str, Any]:
     """A person marks an open to-do done by a pull request of the task at its head (`POST .../todos/{todo}/done`);
-    `beyond` as of `done_pull`."""
+    `beyond` as of `done_pull`, `count_contained` as of `store.finish_todo`."""
     lock_audit(connection)
     repo_id, pull_id = done_pull(connection, task, repo, number, head, beyond=beyond)
     todo = store.finish_todo(
@@ -215,14 +228,18 @@ def done(
         head=head,
         now=now,
         by=user,
+        count_contained=count_contained,
     )
     _audit(connection, DONE, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def drop(connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime) -> dict[str, Any]:
-    """A person drops an open to-do, named as the one who dropped it (`POST .../todos/{todo}/drop`)."""
+def drop(
+    connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime, count_contained: bool = False
+) -> dict[str, Any]:
+    """A person drops an open to-do, named as the one who dropped it (`POST .../todos/{todo}/drop`); `count_contained`
+    as of `store.drop_todo`."""
     lock_audit(connection)
-    todo = store.drop_todo(connection, task.org_id, task.id, todo_id, by=user, now=now)
+    todo = store.drop_todo(connection, task.org_id, task.id, todo_id, by=user, now=now, count_contained=count_contained)
     _audit(connection, DROP, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}

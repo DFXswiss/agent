@@ -89,7 +89,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import operations, outside, store, todos
+from agent_hub.records import contained, operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import writable
@@ -226,9 +226,10 @@ def _cursor(text: str) -> UUID:
 async def post_todo(context: Context, principal: CurrentPrincipal, task: str, body: AddRequest) -> dict[str, Any]:
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
     now = context.clock()
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
-        return todos.add(connection, found, user, UUID(body.todo_id), now=now)
+        return todos.add(connection, found, user, UUID(body.todo_id), now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 
@@ -240,6 +241,7 @@ async def post_todo_done(
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
     beyond = outside.on(context.config.features)
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
         return todos.done(
@@ -252,6 +254,7 @@ async def post_todo_done(
             head=body.head_sha,
             now=now,
             beyond=beyond,
+            count_contained=counted,
         )
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
@@ -263,9 +266,10 @@ async def post_todo_drop(
 ) -> dict[str, Any]:
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
-        return todos.drop(connection, found, user, todo_id, now=now)
+        return todos.drop(connection, found, user, todo_id, now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 

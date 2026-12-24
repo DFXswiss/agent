@@ -13,9 +13,9 @@ const isSave = (request: Request) =>
   request.method() === 'PUT' && /\/v1\/orgs\/[^/]+\/task-handling$/.test(request.url());
 const TASK_PATH = /\/o\/[^/]+\/t\/([^/?]+)/;
 /** DFX's executor and single-session model and its label (`agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4
- *  and its amendments: the 5.5 Opus model for the release that brings the rule of the models' guest changes). */
-const OPUS = 'claude-opus-5-5';
-const OPUS_LABEL = 'Claude Opus 5.5';
+ *  and its amendments: the 5.6 Opus model). */
+const OPUS = 'claude-opus-5-6';
+const OPUS_LABEL = 'Claude Opus 5.6';
 
 /** The page "Task handling" of `org`, signed in again after the navigation. */
 async function openSettings(page: Page, org: string): Promise<void> {

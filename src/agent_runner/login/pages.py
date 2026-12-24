@@ -9,9 +9,12 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
   `h-captcha-response` inside that widget's own container - its widget class, else its parent, and only when that
   element holds no other widget and is not the body or the root; an answer elsewhere in the page solves no widget)
   blocks nothing on any page: the e-mail page with a solved widget is `email`, so the automation sends the address
-  after one answer of the owner (2026-12-22). Once the address was sent (the `check_email` state below), a widget that
-  is invisible (smaller than 16 CSS pixels) blocks nothing either; a challenge title, stage or heading, a visible
-  unsolved widget, and an unsolved one before the address was sent stay `challenge`;
+  after one answer of the owner (2026-12-22). The frame of a widget in its invisible mode (`size=invisible` in its
+  address) smaller than 16 CSS pixels blocks nothing on any page: the provider's sign-in page holds such an hCaptcha
+  for the sign-in mail on every visit, which runs by itself when the address is sent and shows a sized frame only when
+  it needs a person (2026-12-24). Once the address was sent (the `check_email` state below), every widget that is
+  invisible (smaller than 16 CSS pixels) blocks nothing either; a challenge title, stage or heading, a visible unsolved
+  widget, and another unsolved one before the address was sent stay `challenge`;
 - `code`: the code page of the OAuth callback (`code` = the shown `code#state`, else built from the address);
 - `authorize`: the OAuth authorize page with its allow button (marked `authorize`);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
@@ -82,6 +85,11 @@ CLASSIFY = r"""(() => {
     const box = el.getBoundingClientRect();
     return box.width >= 16 && box.height >= 16;
   };
+  // the frame of a widget in its invisible mode (`size=invisible` in its address: the provider's own attestation of
+  // the sign-in mail, an hCaptcha `checkbox-invisible`, 2026-12-24) asks nobody while it is that small; once it needs a
+  // person it shows a frame of its own, sized, which blocks like any other
+  const attestation = (el) => el.tagName === 'IFRAME' &&
+    /[?#&]size=invisible(&|$)/.test(el.getAttribute('src') || '') && !sized(el);
   // a widget is solved only by its own answer: a response field inside its own container, an element that holds no
   // other widget (never the body or the root element); an answer anywhere else solves nothing
   const solved = (el) => {
@@ -95,7 +103,7 @@ CLASSIFY = r"""(() => {
   // a widget the owner already solved blocks nothing on any page: the e-mail page then is `email` and the automation
   // sends the address itself, so one answer of the owner is enough (2026-12-22: the solved widget kept the e-mail page
   // a check, every picture showed it again); after the address was sent an invisible widget blocks nothing either
-  const blocks = (el) => !solved(el) && (!waiting || sized(el));
+  const blocks = (el) => !solved(el) && !attestation(el) && (!waiting || sized(el));
   const why = challenge.test(title) ? 'title' : one('#challenge-form, #challenge-stage') ? 'stage'
     : challenge.test(text(one('h1, h2'))) ? 'heading'
     : widgets.some(blocks) ? 'widget' : null;
