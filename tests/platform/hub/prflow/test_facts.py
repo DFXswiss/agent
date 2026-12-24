@@ -112,6 +112,7 @@ def _kept_facts() -> dict[str, Any]:
     known["head_at"] = format_time(known["head_at"])
     known["merge_methods"] = list(known["merge_methods"])
     known.pop("head_sha")
+    known[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them
     return known
 
 

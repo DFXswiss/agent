@@ -54,13 +54,15 @@ def fresh_position() -> Iterator[None]:
 
 
 def stored(facts: Any) -> dict[str, Any]:
-    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment, built as a hub of
+    the switch `records_decide` builds them (`review_columns.BUILT`, which only the switch's decision reads)."""
     data = dataclasses.asdict(facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
+    data[review_columns.BUILT] = True
     return data
 
 

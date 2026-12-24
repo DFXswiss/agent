@@ -1443,7 +1443,8 @@ A bug fix or a switched feature declares its class in the pull request's text, i
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
 <!-- switch end -->
 <!-- switch: records_decide -->
-The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a pull request that keeps its review comments confirms it with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
+The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
+A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
 <!-- switch end -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.

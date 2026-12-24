@@ -69,7 +69,7 @@ def test_one_closed_list_names_the_classes() -> None:
     """The store's list is the classes a pull request declares, and the runner's check and every contract name it."""
     assert lists.AUTOMERGE_CLASSES == declared.DECLARED
     assert get_args(lists.AutomergeClass) == lists.AUTOMERGE_CLASSES
-    assert checks.AUTOMERGE_CLASSES == frozenset(lists.AUTOMERGE_CLASSES)
+    assert frozenset(lists.AUTOMERGE_CLASSES) == checks.AUTOMERGE_CLASSES
     ops = json.loads((CONTRACTS / "ops" / "objects.json").read_text("utf-8"))
     request = json.loads((CONTRACTS / "api" / "device-operations.request.json").read_text("utf-8"))
     api = json.loads((CONTRACTS / "api" / "objects.json").read_text("utf-8"))

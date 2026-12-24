@@ -19,7 +19,6 @@ from tests.platform.hub.operations.test_review_records import (
     ACCEPTED,
     HEAD,
     REPO,
-    TYPE,
     in_addition,
     records,
     seed,

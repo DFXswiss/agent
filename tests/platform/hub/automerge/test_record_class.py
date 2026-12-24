@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,12 +22,16 @@ import pytest
 
 from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import draft_hold, paths
+from agent_hub.automerge.rules import draft_hold, guard, paths
+from agent_hub.automerge.rules.guard_reviews import RateLimited
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Pinned
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.automerge.rules import test_guard_reviews_parity as guard_cases
+from tests.platform.hub.automerge.rules.test_rules_read_parity import GuardRead
 from tests.platform.hub.mergepolicy.corpus import NOW, REPOS, feature_facts
 
 REPO = "dfxswiss/agent"
@@ -266,6 +271,77 @@ def test_the_build_keeps_the_hold_s_time_only_from_a_guard_of_the_switch() -> No
     assert hubfacts._guarded_facts(switched) == {**expected, review_columns.HELD_AT: HELD_AT}
 
 
+TIMELINE_PATH = f"/repos/{guard_cases.REPO}/issues/{guard_cases.NUMBER}/timeline"
+
+
+def guarded(timeline: object, *, records: bool) -> guard.Guarded:
+    """`guard.guarded` of the guard's pull request of `guard_cases` on GitHub's answers with the issue timeline
+    `timeline` (oldest first, as GitHub pages it) and no review comment."""
+    head = guard_cases.HEAD
+    read = GuardRead(guard_cases.Api({TIMELINE_PATH: timeline}))
+    pull = guard_cases.pull(head, True)
+    return asyncio.run(guard.guarded(read, guard_cases.REPO, guard_cases.NUMBER, pull, head, records=records))
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_the_guard_keeps_the_hold_s_time_only_with_the_switch(records: bool) -> None:
+    """Defect 2 of Review 2 at cbf135fb, through the real guard: a person's draft hold and no review comment hold in
+    both states; only with the switch does the guard name the time the person set it (`draft_hold.held_since`)."""
+    found = guarded(TIMELINE, records=records)
+    assert (found.draft_hold, found.held_at) == ("held", HELD_AT if records else None)
+    assert found.ready_hold["state"] == "held"
+    assert guarded([], records=records).draft_hold == "none"
+
+
+class Raising:
+    """A timeline whose iteration fails with `error`, as a read that breaks while it pages."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def __iter__(self) -> Iterator[Any]:
+        raise self.error
+
+
+def test_the_guard_of_the_switch_raises_a_rate_limit_and_fails_closed_on_a_failing_timeline() -> None:
+    """Defect 2 of Review 2 at cbf135fb: with the switch the guard re-raises a held read of the timeline as the hub's
+    `rate_limited`, and `draft_hold.held_since` re-raises `RateLimited` from the timeline's iteration and reads any
+    other failure of it as `unavailable`, as `draft_hold.draft_hold` does."""
+    with pytest.raises(GitHubAppError) as raised:
+        guarded(guard_cases.RateLimit(), records=True)
+    assert raised.value.code == "rate_limited"
+    with pytest.raises(RateLimited):
+        draft_hold.held_since(Raising(RateLimited()), guard_user_id=guard.NO_GUARD, draft=True)
+    failing = Raising(RuntimeError("an answer the guard's code does not expect"))
+    assert draft_hold.held_since(failing, guard_user_id=guard.NO_GUARD, draft=True) == ("unavailable", None)
+    off = draft_hold.draft_hold(failing, guard_user_id=0, draft=True, head=HEAD, first_head="", first_created_at="")
+    assert off == "unavailable"
+
+
+DIVERGING = [
+    {
+        "event": "ready_for_review",
+        "created_at": "2026-12-18T11:10:00Z",
+        "actor": {"type": "User", "login": "dev", "id": 5},
+    },
+    *TIMELINE,
+]
+"""Newest first: a person's `ready_for_review` without an event ID after the person's draft hold at `HELD_AT`."""
+
+
+def test_the_two_readings_of_a_timeline_with_an_incomplete_ready_differ() -> None:
+    """Defect 1 of Review 2 at cbf135fb: the guard's reading skips the Ready without an event ID and keeps the hold,
+    which a newer Review 1 comment of the head ends without the switch; the Ready rule's reading takes the Ready and
+    holds nothing. So the Ready rule's reading never shows whether a comment ended auto-merge's hold."""
+    later = "2026-12-18T11:30:00Z"
+    assert draft_hold.held_since(DIVERGING, guard_user_id=0, draft=False) == ("held", HELD_AT)
+    ended = draft_hold.draft_hold(
+        DIVERGING, guard_user_id=0, draft=False, head=HEAD, first_head=HEAD, first_created_at=later
+    )
+    assert ended == "none"
+    assert draft_hold.ready_hold(DIVERGING)["state"] == "none"
+
+
 # ---------------------------------------------------------------------------------------------- built without it
 
 MARKED = {review_columns.BUILT: True}
@@ -274,6 +350,13 @@ BY_COMMENT = stored(feature_facts(REPOS[0], change_class="bugfix"))
 ENDED_BY_COMMENT = stored(feature_facts(REPOS[0]), ready_hold={"state": "held"})
 """Kept facts a build without the switch made for a person's hold that only a newer Review 1 comment ended: no hold
 for auto-merge, while the Ready rule's reading of the same timeline still holds."""
+READY_UNREAD = stored(feature_facts(REPOS[0]), ready_hold={"state": "none", "holder": 5, "else": "none", "ready": None})
+"""Review 2 of cbf135fb, defect 1: a person's older draft event, a newer `ready_for_review` of a person without an event
+ID - which the guard's reading skips and the Ready rule's takes - and a later Review 1 comment of the head. The build
+without the switch kept no hold (the comment ended it) and the Ready rule's reading no hold either (the Ready ended
+it): nothing in the Ready rule's reading shows the comment, only the Review 1 the comment gave."""
+UNREVIEWED = stored(feature_facts(REPOS[0], review1="missing"))
+"""Kept facts without a counted first run of the head: no comment can have ended a hold."""
 
 
 def fresh_row(facts: dict[str, Any]) -> tuple[Any, ...]:
@@ -288,16 +371,19 @@ def fresh_row(facts: dict[str, Any]) -> tuple[Any, ...]:
         (ENDED_BY_COMMENT, True),
         ({**BY_COMMENT, **MARKED}, False),  # a build of the switch reads no comment
         ({**ENDED_BY_COMMENT, **MARKED}, False),
-        (stored(feature_facts(REPOS[0])), False),  # the class of the paths and no hold: nothing a comment decided
+        (READY_UNREAD, True),  # the Ready rule's reading shows no hold, the Review 1 a comment gave may have ended one
+        ({**READY_UNREAD, **MARKED}, False),
+        (UNREVIEWED, False),  # the class of the paths and no counted first run: nothing a comment decided
         (stored(feature_facts(REPOS[0], draft_hold="held"), ready_hold={"state": "held"}), False),  # still held
     ],
 )
 def test_with_the_switch_facts_a_comment_may_have_decided_wait_for_the_next_build(
     facts: dict[str, Any], waits: bool
 ) -> None:
-    """`hubfacts.fresh` (D1 of Review 1 at 86add989): facts of a build without the switch stay fresh for `MAX_AGE_S`;
-    while the switch is on those that may carry a class or the end of a hold only a comment decided are not fresh, so
-    the decision waits for the next build; off, nothing changes."""
+    """`hubfacts.fresh` (D1 of Review 1 at 86add989, defect 1 of Review 2 at cbf135fb): facts of a build without the
+    switch stay fresh for `MAX_AGE_S`; while the switch is on those that may carry a class a comment confirmed, or no
+    hold beside a Review 1 a comment gave, are not fresh, so the decision waits for the next build; off, nothing
+    changes."""
     assert hubfacts.fresh(fresh_row(facts), NOW) is True
     assert hubfacts.fresh(fresh_row(facts), NOW, records=True) is not waits
     assert review_columns.comment_decided(facts) is waits
@@ -327,6 +413,12 @@ def test_the_executor_merges_on_no_class_and_ends_no_hold_a_comment_decided() ->
     for facts in (BY_COMMENT, ENDED_BY_COMMENT):
         found, _origin = engine.inputs_of(
             executor_row(facts, columns("bugfix", "bugfix", at=newer)), request, NOW, records=True
+        )
+        assert (found.facts, found.unread) == (None, "not_read_yet")
+    # defect 1 of Review 2 at cbf135fb: no Review 1 record newer than the hold (an older one, or none) ends nothing
+    for at in (HELD - timedelta(minutes=1), None):
+        found, _origin = engine.inputs_of(
+            executor_row(READY_UNREAD, columns(None, None, at=at)), request, NOW, records=True
         )
         assert (found.facts, found.unread) == (None, "not_read_yet")
     owing = stored(feature_facts(REPOS[0], **OWED), **MARKED)

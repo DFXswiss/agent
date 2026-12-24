@@ -41,8 +41,8 @@ exactly the head is newer than the hold (`rules.draft_hold.released`) - never a 
 Kept facts stay fresh for `hubfacts.MAX_AGE_S`, and the switch is bound at each hub's start, so facts a build of the
 switch off made (on the first start with the switch, or by a process of a rolling deploy) can still be fresh: a build
 of the switch marks its facts (`BUILT`, `mark`), and while the switch is on facts without the mark that may carry a
-class or the end of a hold only a comment decided are not fresh (`comment_decided`, `hubfacts.fresh` with `records`),
-as stale facts are not: the decision waits for the next build (`hubfacts.REBUILD_S`).
+class a comment confirmed, or no draft hold beside a Review 1 a comment gave, are not fresh (`comment_decided`,
+`hubfacts.fresh` with `records`), as stale facts are not: the decision waits for the next build (`hubfacts.REBUILD_S`).
 
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
 in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the
@@ -184,15 +184,16 @@ def mark() -> dict[str, bool]:
 
 def comment_decided(facts: object) -> bool:
     """Whether kept facts built without the switch (no `BUILT`) may carry what only a review comment decided: a class
-    the comments confirmed (`COMMENT_CLASSES`), or no draft hold while a person's hold stands in the Ready rule's
-    reading of the same timeline (`ready_hold` `held`, which no comment ends: only the newer Review 1 comment of the
-    head ended auto-merge's hold). While the switch is on such facts are not fresh (`hubfacts.fresh`): the decision
-    waits for the next build, which reads no comment."""
+    the comments confirmed (`COMMENT_CLASSES`), or no draft hold that a comment may have ended. Only a counted
+    first-run comment that names exactly the head ended a person's hold (`rules.draft_hold.hold_state`), and the build
+    kept Review 1 `missing` exactly when no counted first run names the head (`rules.guard_reviews.judged`); so no
+    draft hold holds as comment-free only beside a missing Review 1, never by the Ready rule's own reading of the
+    timeline (`ready_hold`), which reads incomplete events otherwise (Review 2 of cbf135fb). While the switch is on such
+    facts are not fresh (`hubfacts.fresh`): the decision waits for the next build, which reads no comment."""
     if not isinstance(facts, Mapping) or facts.get(BUILT) is True:
         return False
-    hold = facts.get("ready_hold")
-    held = isinstance(hold, Mapping) and hold.get("state") == "held"
-    return facts.get("change_class") in COMMENT_CLASSES or (facts.get("draft_hold") == "none" and held)
+    unheld = facts.get("draft_hold") == "none" and facts.get("review1") != "missing"
+    return facts.get("change_class") in COMMENT_CLASSES or unheld
 
 
 def _kept(result: object, on_head: object) -> str:
