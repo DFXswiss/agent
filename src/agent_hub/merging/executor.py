@@ -53,7 +53,9 @@
   freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
   authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
-  there and has not merged it; while that is not known it stays enqueued.
+  there and has not merged it; while that is not known it stays enqueued. Missing facts of a release
+  (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
+  before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
 - **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
   takes the same claim, checks, assessment and write; only its pull request's facts are the row of
@@ -745,7 +747,8 @@ def _taken(
 
 def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, reason: str) -> str:
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
-    not merged it (`_look`)."""
+    not merged it (`_look`). A release whose facts are missing waits for them within `_facts_limit`, as one never
+    enqueued does (`_release_held`), and is assessed and written again once they are kept."""
     request = pinned(row)
     try:
         if not writer.dequeue(request):
@@ -761,8 +764,15 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        out = _update(connection, fresh, "enqueued_at = NULL", ())
-        _settle(connection, cast(tuple[Any, ...], out), reason, clock())
+        out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
+        now = clock()
+        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
+            seconds=_facts_limit(connection, out)
+        ):
+            reason = policy.FACTS_PENDING
+            _wait_queued(connection, out, now, reason)
+        else:
+            _settle(connection, out, reason, now)
     return reason
 
 

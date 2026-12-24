@@ -258,23 +258,25 @@ Exactly these keys, in any order; the line below shows them in the order the dev
 - Every number is written as a whole number without a fraction or an exponent, and every year is 1 or later.
 
 **What the device keeps.**
-Every status carries the whole flow of the newest release request the device began or refused, not only what changed, and later runs repeat it until the next one.
+Every status carries the whole flow of the newest release request whose rollout the device stored, not only what changed, and later runs repeat it until the next one.
+A request refused before its rollout was stored has no step record, only its result line, and the records of the rollout before it stay.
 It holds only the newest line of each `n`, so that the text stays within its size limit.
 A later line with the same `n` replaces the earlier one.
 The step `done` ends the flow, and while it is missing the rollout is running, also after a step that failed.
 
-Two marker lines may follow the records; both start with `{` and are on purpose no valid records:
+Two marker lines may stand beside the records; both start with `{` and are on purpose no valid records:
 
-- `{"cut":n}`: not every step fits into the text.
+- `{"cut":n}`, after the records: not every step fits into the text.
   The device then keeps the steps that run or failed first and after them the newest ones; `n` is the number of steps it left out.
-- `{"unreadable":true}`: the device could not read the steps, or no new step came for four hours; the result line `running <request> <reason>` names why.
+- `{"unreadable":true}`, before the records: the device could not read the steps, or no new step came for four hours; the result line `running <request> <reason>` right before it names why.
 
 Every reader counts both as not readable, so the flow is `unclear` unless a readable `done` says that it stopped.
+Where such a result line gives a reason, the reader says instead that the target itself cannot tell how the rollout stands, and shows that reason.
 
 - `done` in the state `done`: the rollout is finished when every earlier step has ended and the step `hub` is `done`; beside a step that still runs or without that `hub` it is a contradiction.
 - `done` in the state `not_permitted` with a cause that begins with `Incomplete: `: the rollout ended and is incomplete, for example because the devices are not updated yet; this is never a success.
 - `done` in the state `failed`, or `not_permitted` with another cause: the rollout stopped.
-- A request refused before the start is a single line: the step `done`, the state `failed`, and the reason as its cause.
+- A stored rollout refused before its start is a single line: the step `done`, the state `failed`, and the reason as its cause.
 
 **Which target.**
 The steps come only from the production target an operator bound on the hub's host (section 10).
@@ -297,12 +299,14 @@ Without a record of the release it says what the status says of it, in this orde
 - the head line `request` names it: the target deployed this release last;
 - `failed <request>`: it failed, with the target's reason;
 - `running <request>` or `approved <request>`: the target accepted it and has reported no step yet;
-- `rejected <request>` with a reason that ends with `nonce already used`: the target ran it once and does not repeat it; how that ended is not said;
+- `rejected <request>` with a reason that ends with `nonce already used`: the target tried to start it once and does not repeat it; whether it ran is not said;
+- `rejected <request>` because signatures are missing (`<n> of <m> keys`), the merge is missing (`approved, waiting for the merge of pull <n> into main`) or another rollout goes on (`the rollout of request <request> still runs`): the target did not start it yet and waits, which is no refusal;
 - another `rejected <request>`: the target refused it, with its reason;
 - records of another release only: the last report holds the steps of another release;
 - none of these: the last report does not name this release.
 
 Only when no status was read does it say that there is no report.
+When the last report is older than the newest approval it says so, because the target did not count that approval in it.
 The result lines hold only the last run: a request that stays in the mailbox after a refused or failed start is `failed` in one status and `nonce already used` in the next.
 A lasting record of that end needs a change of the target's gate, tracked in its own repository.
 

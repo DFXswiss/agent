@@ -697,6 +697,47 @@ def test_a_release_that_moved_while_its_facts_were_missing_is_stale(
     assert writer.calls == []
 
 
+def _enqueued(release: Release, required: int) -> tuple[Engine, Writer]:
+    """The release waits in GitHub's merge queue, and its next look is due."""
+    assert release.answer(release.ordered(required), "given") == (200, {})
+    engine, writer = Engine(), Writer(answer="enqueued")
+    assert release.run(engine, writer) == ("queued", executor.ENQUEUED, 0)
+    release.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    return engine, writer
+
+
+@UNSEEN
+def test_a_release_in_the_merge_queue_waits_for_its_missing_facts(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    """Red on the old state: it was taken out of the queue and ended `review_facts_missing` at once."""
+    release = Release(checkpoints)
+    engine, writer = _enqueued(release, required)
+    _unseen(release, why)
+    assert release.run(engine, writer) == ("queued", policy.FACTS_PENDING, 0)
+    assert len(writer.dequeued) == 1
+    assert release.desk.rows("SELECT enqueued_at FROM hub.merge_request") == [(None,)]
+    github_facts(checkpoints)
+    assert release.run(engine, writer, after=STEP) == ("queued", policy.FACTS_PENDING, 0)
+    assert (len(engine.assessed), len(writer.calls)) == (1, 1)  # looked at, neither assessed nor written again
+    facts(checkpoints)
+    writer.answer = "merged"
+    assert release.run(engine, writer, after=STEP) == ("merged", None, 0)
+    assert len(writer.calls) == 2
+
+
+@UNSEEN
+def test_a_release_in_the_merge_queue_ends_when_its_facts_never_come(
+    checkpoints: Checkpoints, required: int, why: str
+) -> None:
+    release = Release(checkpoints)
+    engine, writer = _enqueued(release, required)
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS + executor.REVIEW_GRACE_SECONDS)
+    _unseen(release, why)
+    assert release.run(engine, writer) == ("refused", review.FACTS_MISSING, 0)
+    assert (len(writer.dequeued), len(writer.calls)) == (1, 1)
+
+
 @UNSEEN
 def test_missing_facts_hold_no_request_another_reason_refuses(
     checkpoints: Checkpoints, required: int, why: str

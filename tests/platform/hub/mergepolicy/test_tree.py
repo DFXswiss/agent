@@ -224,6 +224,15 @@ def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_eve
     assert path_of(other, "last_attempt")[-1]["state"] == tree.MET, "a request of another commit says nothing"
 
 
+def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_leaves_it_to_the_facts() -> None:
+    waits = tree.Attempt(HEAD, "release", "queued", "facts_pending", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=waits)), "last_attempt")
+    assert {node["state"] for node in found} == {tree.RUNNING}
+    assert found[-1]["found"] == {"code": "attempt_waits", "values": {"reason": "facts_pending"}}
+    other = path_of(answer(source(attempt=replace(waits, origin="auto_merge"))), "last_attempt")
+    assert other[-1]["state"] == tree.MET
+
+
 @pytest.mark.parametrize("code", constraints.REASONS)
 def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: str) -> None:
     clean = source()

@@ -200,9 +200,13 @@ async def _write(flow: Flow, release: Release, account: int) -> bool:
     return (made.get("state"), made.get("commit_id")) == ("APPROVED", release.head)
 
 
-def _settled(found: Verdict, release: Release, account: int) -> bool:
+def _settled(found: Verdict, release: Release, account: int, *, wrote: bool) -> bool:
     """Whether the hub keeps the approval of `account` already; `Ended` when its answer lets no review happen any more.
-    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring)."""
+    A write, a wait and an approval count only for the release of the body (check 5 of the module docstring).
+    After a write (`wrote`) whose answer was lost, a kept approval counts also when the release ended meanwhile: the
+    review was made. Without a write an ended release gets none."""
+    if wrote and found.release == release.request_id and account in found.approved:
+        return True
     if found.state == "ended" and found.reason != "exhausted":
         raise Ended(INVALID if found.reason == "expired" else STALE)
     if found.release != release.request_id:
@@ -227,7 +231,7 @@ async def _give(flow: Flow, release: Release, account: int) -> None:
         asked = clock()
         found = await _ask(flow)
         reason = None if found is None else found.reason
-        if found is not None and _settled(found, release, account):
+        if found is not None and _settled(found, release, account, wrote=wrote):
             return
         if found is not None and found.state == "write" and clock() - asked <= GRANT_S:
             wrote = True

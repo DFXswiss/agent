@@ -168,6 +168,9 @@ RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})
 """The reasons a queued merge request waits for that no other entry says."""
+RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
+"""The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,
+never of those of the release itself (ADR-1821 section 5)."""
 GROUPS = frozenset(
     {
         "ready",
@@ -864,7 +867,8 @@ class Tree:
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
-            if attempt.state == "queued" and reason in WAIT_REASONS:
+            waits = WAIT_REASONS | (RELEASE_WAIT_REASONS if attempt.origin == "release" else frozenset())
+            if attempt.state == "queued" and reason in waits:
                 return Node("last_attempt", RUNNING, "attempt_waits", values={"reason": reason}, read_at=attempt.at)
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 

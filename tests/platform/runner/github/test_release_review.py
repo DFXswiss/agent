@@ -567,6 +567,22 @@ def test_a_head_that_moves_after_an_unclear_answer_gets_no_second_try(store_dsn:
     assert len(github.written) == 1
 
 
+@pytest.mark.parametrize("reason", ["not_open", "stale_base", "expired"])
+def test_a_review_the_hub_keeps_is_given_although_its_answer_was_lost_and_the_release_ended(
+    store_dsn: str, reason: str
+) -> None:
+    """Red on the old state: `review_stale` (`review_invalid` once expired) for a review the hub keeps."""
+    github = GitHub(write(), judged("ended", reason, [101]))
+    github.on_post = lost
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_a_kept_approval_of_another_release_is_none_of_this_one(store_dsn: str) -> None:
+    github = GitHub(judged("wait", "unconfirmed", [101], release="0" * 64))
+    refused(run(store_dsn, github, body_of(release())), "review_invalid", github)
+
+
 def test_an_approval_that_expires_between_two_tries_is_not_used_any_more(store_dsn: str) -> None:
     github = GitHub(write())
 

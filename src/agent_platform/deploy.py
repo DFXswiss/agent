@@ -757,7 +757,7 @@ def _is_count(value: object, minimum: int) -> bool:
 def _approval(value: object) -> dict[str, Any]:
     """One release approval request of the hub, checked as the web client's `approvalOf` checks it; the hub's state,
     count and reason as answered (a void request counts 0, the hub's rule)."""
-    if not isinstance(value, dict) or not REQUEST_KEYS <= set(value) <= REQUEST_KEYS | {"reason"}:
+    if not isinstance(value, dict) or not REQUEST_KEYS <= set(value) <= REQUEST_KEYS | {"reason", "github_approval"}:
         raise unverified("response_invalid")
     approvals, count, state = value["approvals"], value["count"], value["state"]
     if not isinstance(value["request_id"], str) or REQUEST_ID_RE.fullmatch(value["request_id"]) is None:
@@ -796,7 +796,7 @@ def release_approvals(account: Account, wg: str, pull: int) -> tuple[list[dict[s
     query = urlencode({"repo": RELEASE_REPOSITORY, "number": str(pull)}, quote_via=quote)
     answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/release-approvals?{query}")
     requests, target = answer.get("requests"), answer.get("target")
-    if not {"requests"} <= set(answer) <= {"requests", "target"} or not isinstance(requests, list):
+    if not {"requests"} <= set(answer) <= {"requests", "target", "canary"} or not isinstance(requests, list):
         raise unverified("response_invalid")
     if target is not None and not is_uuid7(target):
         raise unverified("response_invalid")
