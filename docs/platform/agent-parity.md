@@ -1379,7 +1379,9 @@ The records of open deploy requests and their notification `deploy.attention` (A
   - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description --expected-version`, `automation switch --org --rule --state --expected-version`, `automation archive --org --rule`, `automation runs --org --rule`
   - State: done
 - Action: automation-task
-  - Screen: – (agent only until WM-15b shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Screen: screens/task (WM-15b: the section "Automation" of the detail column with the newest offer of a rule to start an agent, `GET /v1/tasks/{task}/offers`, answered with "Start an agent" - the agent started first - or "Dismiss", `POST /v1/tasks/{task}/offers/{offer}/answer`;
+    the newest five runs of the rules on the task and their full list `/o/:org/t/:task/rule-runs`, `GET /v1/tasks/{task}/rule-runs`; the rule of a change named in the tab "History"; 06-web.md §12.1i);
+    agent only: the earlier, answered offers of a task (`task offers`), since the page shows the newest offer alone; behind the feature `work_management`; ADR-906 §8, work packages WM-14 and WM-15b
   - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
   - State: done
 - Action: task-rank

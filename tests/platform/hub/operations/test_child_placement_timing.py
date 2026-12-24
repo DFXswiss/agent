@@ -30,10 +30,12 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   for a task below it (the common case) -, the registration's count of the first children that wait for the sessions
   of a device (`placement.device_full`, `_device_counts`) beside the same `OTHERS` - for the parent's device at its
   bound and for another device below it -, the parent's `GET /v1/device/state`
-  and `PUT /v1/tasks/{task}/placement` while `TRIES` children wait, with the switch on (it queues the re-run of the
-  workgroup on the scheduler's signal thread, `signals.on_workgroup`) and then rolled off (it re-runs the scheduler for
-  the workgroup inside the request, whose read of the waiting sessions leaves the children out in its SQL,
-  `reschedule.FIRSTS_OUT`) - every one held to the bound.
+  and `PUT /v1/tasks/{task}/placement` while `TRIES` children wait, with the switch on and then rolled off (either way
+  it queues the re-run of the workgroup on the scheduler's signal thread after its commit, ADR-2431:
+  `signals.on_waiting`, `signals.on_workgroup`; that pass's read of the waiting sessions leaves the children out in its
+  SQL while the switch is off, `reschedule.FIRSTS_OUT`), and after each of those requests the pass it queued: the test
+  waits for the worker (`signals.wait`), so no pass overlaps the next measured request, and holds every statement of
+  the pass (owner `signal scheduler`) to the bound - every one held to the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
@@ -59,8 +61,10 @@ import pytest
 
 from agent_hub import config
 from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.http import timing
 from agent_hub.operations import placement, remote
-from agent_hub.scheduler import load, reschedule
+from agent_hub.scheduler import core, load, reschedule
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -407,8 +411,9 @@ def _full_requests(
     ops: Ops, task: str, *, hub_time: HubTime, figures: dict[str, list[float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement` while the children wait, the latter
-    with the switch on (the re-run queued on the signal thread) and then rolled off (the re-run inside the request,
-    whose read of the waiting sessions leaves the children out in its SQL, `reschedule.FIRSTS_OUT`)."""
+    with the switch on and then rolled off (either way the re-run queued on the signal thread after the request's
+    commit, ADR-2431; off, that pass's read of the waiting sessions leaves the children out in its SQL,
+    `reschedule.FIRSTS_OUT`)."""
     state: list[float] = []
     for _ in range(TRIES):
         before = len(hub_time.seconds)
@@ -417,13 +422,25 @@ def _full_requests(
         state.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
     figures["GET /v1/device/state (parent's device)"] = state
-    # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2):
-    # releasing the task's chosen device (`device_id` null, which the writer may) re-runs it like any choice
+    # the request that has the scheduler re-run for the workgroup while its children wait (Review 2 of #1845, defect
+    # 2): releasing the task's chosen device (`device_id` null, which the writer may) queues it like any choice
     waiting = _waiting_count(ops)
-    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = _puts(ops, task, hub_time)
+    puts, passes = _puts(ops, task, hub_time, monkeypatch)
+    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = puts
+    if passes:
+        figures[f"the worker's pass after it, its slowest statement ({waiting} sessions waiting)"] = passes
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     waiting = _waiting_count(ops)
-    figures[f"PUT /v1/tasks/{{task}}/placement, switch off ({waiting} sessions waiting)"] = _puts(ops, task, hub_time)
+    puts, passes = _puts(ops, task, hub_time, monkeypatch)
+    figures[f"PUT /v1/tasks/{{task}}/placement, switch off ({waiting} sessions waiting)"] = puts
+    if passes:
+        # finding 3 of Review 1 at 30a48f7: the pass the request queues reads the waiting sessions with the `TRIES`
+        # first children left waiting from the time the switch was on; it runs on the worker, measured there
+        figures[f"the worker's pass after it, switch off, its slowest statement ({waiting} sessions waiting)"] = passes
+
+
+WORKER = "signal scheduler"
+"""The owner of the statements of the scheduler's worker (`agent_hub.scheduler.signals`, `timing.owned`)."""
 
 
 def _waiting_count(ops: Ops) -> int:
@@ -436,17 +453,31 @@ def _waiting_count(ops: Ops) -> int:
     )
 
 
-def _puts(ops: Ops, task: str, hub_time: HubTime) -> list[float]:
-    """`TRIES` requests `PUT /v1/tasks/{task}/placement`, each measured at the hub."""
+def _puts(ops: Ops, task: str, hub_time: HubTime, monkeypatch: pytest.MonkeyPatch) -> tuple[list[float], list[float]]:
+    """`TRIES` requests `PUT /v1/tasks/{task}/placement`, each measured at the hub, and the pass of the scheduler's
+    worker each queues (`signals.on_workgroup`, ADR-2431): after every request the test waits for the worker
+    (`signals.wait`), so no pass overlaps the next measured request, and takes the slowest statement of that pass under
+    `signal scheduler` from a fresh measure (`timing.TIMINGS`). The request times and the slowest statement of each
+    pass."""
     chosen: list[float] = []
+    passes: list[float] = []
     browser = ops.scene.writer.browser
+    scheduler_signals.wait()
     for _ in range(TRIES):
+        measure = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", measure)
         before = len(hub_time.seconds)
         response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
         assert response.status_code == 200, response.text
         chosen.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
-    return chosen
+        scheduler_signals.wait()
+        worker = [item for item in measure.snapshot().statements if item.owner == WORKER]
+        if hasattr(core, "after_answer"):
+            # the head (ADR-2431): the request queued the pass; the base (`develop`) runs it inside the request
+            assert worker, "the request queued a pass of the worker"
+            passes.append(max(item.largest for item in worker))
+    return chosen, passes
 
 
 @pytest.mark.timing

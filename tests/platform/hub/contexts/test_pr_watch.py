@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import prompts, recovery
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -23,6 +24,7 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
+from tests.platform.hub.scheduler.test_after_answer import held
 from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix
@@ -46,8 +48,12 @@ def watched(checkpoints: Checkpoints, device: Any = None) -> dict[str, Any]:
 
 
 def report(checkpoints: Checkpoints, *items: dict[str, Any], device: Any = None, **options: Any) -> tuple[int, Any]:
+    """One report; the sessions it started are placed by the scheduler's worker right after its answer (ADR-2431),
+    whose work is finished before the test reads on."""
     checkpoints.outbox.hub.clock.advance(1)
-    return error(checkpoints.client(device).post(TARGET, json={"items": list(items)}, **options))
+    found = error(checkpoints.client(device).post(TARGET, json={"items": list(items)}, **options))
+    scheduler_signals.wait()
+    return found
 
 
 def item(state: str = "conflict", *, tag: str = TAG, key: str | None = KEY, **extra: Any) -> dict[str, Any]:
@@ -393,6 +399,163 @@ def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints:
     state(checkpoints, session, "stopped")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_a_started_session_is_placed_right_after_the_answer(checkpoints: Checkpoints) -> None:
+    """ADR-2431: the report creates the task's next main session waiting and answers `started`; the scheduler's worker
+    places it right after the answer, by the rule of `scheduler.reschedule`."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    state(checkpoints, session, "stopped")
+    with held():
+        checkpoints.outbox.hub.clock.advance(1)
+        found = error(checkpoints.client().post(TARGET, json={"items": [item(notice=NOTICE)]}))
+        assert found == (200, {"items": [answer("started")]})
+        query = "SELECT device_id FROM hub.session WHERE task_id = %s AND id <> %s"
+        assert desk.rows(query, task, session) == [(None,)]
+        assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", None)
+    [(device,)] = desk.rows(query, task, session)
+    assert device is not None
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_a_report_starts_a_bounded_number_and_the_next_report_the_rest(checkpoints: Checkpoints) -> None:
+    """ADR-2431: one report starts at most `STARTS_PER_REPORT` tasks, in the order of its items; the notices of the
+    others are kept and answered `waits`, and the device's next report, which names the untold conflicts again, starts
+    them - each task once."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    # the new sessions land on the reporting device, whose next report names them
+    desk.offline(desk.scene.other_device)
+    key = context.pr_link_key(WK)
+    count = hub_watch.STARTS_PER_REPORT + 2
+    linked = []
+    for number in range(500, 500 + count):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        state(checkpoints, session, "stopped")
+        linked.append((task, tag))
+    items = [item(tag=tag, notice=NOTICE) for _task, tag in linked]
+    starts = hub_watch.STARTS_PER_REPORT
+    tags = [tag for _task, tag in linked]
+    status, body = report(checkpoints, *items)
+    assert status == 200, body
+    assert body["items"] == [answer("started", tag=tag) for tag in tags[:starts]] + [
+        answer("waits", tag=tag) for tag in tags[starts:]
+    ]
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(count,)]
+    # the next report: the started tasks' new sessions live (their notices wait for them), the others start now
+    status, body = report(checkpoints, *items)
+    assert status == 200, body
+    assert body["items"] == [answer("live", tag=tag) for tag in tags[:starts]] + [
+        answer("started", tag=tag) for tag in tags[starts:]
+    ]
+    tasks = [task for task, _tag in linked]
+    counted = desk.rows(
+        "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0 GROUP BY task_id", tasks
+    )
+    assert counted == [(2,)] * count
+    placed = desk.rows(
+        "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0 AND state <> 'stopped'"
+        " AND device_id IS NOT NULL",
+        tasks,
+    )
+    assert placed == [(count,)]
+
+
+def test_refused_tasks_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:
+    """Defect 1 of Review 1 at 03edd84 (ADR-2431 decision 7): `STARTS_PER_REPORT` tasks the conditions of a start
+    refuse, ahead of a task that may start in the order of the items - a session a person stopped, failures a person
+    must change, a session the closing of its task ended - take no place of the bound: the startable task starts in the
+    same report, and the refused tasks' notices wait for their next session in this report and the next one."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    checkpoints_wg[0] = str(desk.wg)
+    # the new session lands on the reporting device, whose next report names it
+    desk.offline(desk.scene.other_device)
+    key = context.pr_link_key(WK)
+    linked = []
+    for number in range(600, 601 + hub_watch.STARTS_PER_REPORT):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        linked.append((task, session, tag))
+    refused, (task, session, tag) = linked[:-1], linked[-1]
+    stopped = refused[0][1]
+    response = scene_.writer.browser.post(f"/v1/sessions/{stopped}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    state(checkpoints, stopped, "stopped")
+    # `model_access_unavailable` counts only while the owner holds a model credential (HOT-51), and the scene has none
+    for (_task, failing, _tag), reason in zip(
+        refused[1:4], ("credit_exhausted", "budget_exceeded", "model_access_unavailable"), strict=True
+    ):
+        failed(checkpoints, failing, reason)
+    closed_task, closed_session, _tag = refused[4]
+    closed = scene_.writer.browser.post(f"/v1/tasks/{closed_task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    state(checkpoints, closed_session, "stopped")
+    reopened = scene_.writer.browser.put(f"/v1/tasks/{closed_task}/fields", json={"status": "todo"})
+    assert reopened.status_code == 200, reopened.text
+    state(checkpoints, session, "stopped")
+    items = [item(tag=entry[2], notice=NOTICE) for entry in linked]
+    waiting = [answer("waits", tag=entry[2]) for entry in refused]
+    assert report(checkpoints, *items) == (200, {"items": [*waiting, answer("started", tag=tag)]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(len(linked),)]
+    # the next report: the started session lives and takes its notice, the refused ones wait again
+    assert report(checkpoints, *items) == (200, {"items": [*waiting, answer("live", tag=tag)]})
+    counted = desk.rows(
+        "SELECT task_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY task_id",
+        [entry[0] for entry in linked],
+    )
+    assert sorted(counted) == sorted([(entry[0], 1) for entry in refused] + [(task, 2)])
+
+
+def test_told_conflicts_and_held_task_rows_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:
+    """Gap of Review 1 at 3c4e9bf (ADR-2431 decision 7): `_conflict` starts nothing for a notice whose conflict a
+    session of the task was told of (the notice is dropped and answered `told`) nor for a task whose row another
+    transaction holds (`_task_free`, answered `waits`), so `_startable` refuses both before the report's locks.
+    `STARTS_PER_REPORT` such tasks ahead of a startable one take no place of the bound: the startable task starts in the
+    same report, the others start nothing, and the probe of the held rows never waits for them."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    # the new session lands on the reporting device
+    desk.offline(desk.scene.other_device)
+    key = context.pr_link_key(WK)
+    linked = []
+    for number in range(700, 701 + hub_watch.STARTS_PER_REPORT):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        linked.append((task, session, tag))
+    told, held_rows, (task, _session, tag) = linked[:3], linked[3:-1], linked[-1]
+    # a live session of each of the first tasks was told of the conflict, then the session ended
+    for _task, live, entry_tag in told:
+        told_item = item(tag=entry_tag, told_session_id=live)
+        assert report(checkpoints, told_item) == (200, {"items": [answer("told", tag=entry_tag)]})
+    for entry in linked:
+        state(checkpoints, entry[1], "stopped")
+    items = [item(tag=entry[2], notice=NOTICE) for entry in linked]
+    expected = [
+        *(answer("told", tag=entry[2]) for entry in told),
+        *(answer("waits", tag=entry[2]) for entry in held_rows),
+        answer("started", tag=tag),
+    ]
+    # another transaction holds the rows of the next tasks `FOR UPDATE` (a write of a task's rank) while the report runs
+    lock = "SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE"
+    assert _beside(checkpoints, lock, ([entry[0] for entry in held_rows],), *items) == (
+        True,
+        (200, {"items": expected}),
+    )
+    counted = desk.rows(
+        "SELECT task_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY task_id",
+        [entry[0] for entry in linked],
+    )
+    assert sorted(counted) == sorted([(entry[0], 1) for entry in linked[:-1]] + [(task, 2)])
+    # the told notices are dropped, the held tasks' notices are not kept (the device reports them again), and the
+    # started task's notice waits for its new session
+    assert desk.rows("SELECT tag FROM hub.pr_link_notice") == [(tag,)]
 
 
 def test_a_resting_session_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
@@ -761,6 +924,13 @@ def test_a_task_row_another_writer_holds_is_never_waited_for(checkpoints: Checkp
     held = "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE"
     assert _beside(checkpoints, held, (task,), item(notice=NOTICE)) == (True, (200, {"items": [answer("waits")]}))
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # a link the report names twice is taken item by item (`watch._one`), outside the batch's one probe of the notices'
+    # task rows (`watch._kept_notices`): each item probes the row itself, and neither waits for it nor keeps the notice
+    assert _beside(checkpoints, held, (task,), item(notice=NOTICE), item(notice=NOTICE)) == (
+        True,
+        (200, {"items": [answer("waits"), answer("waits")]}),
+    )
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
     failed(checkpoints, session, "guest_unreachable")
     writer = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK}"
     assert _beside(checkpoints, writer, (task,), item(key=NEWER, notice=NOTICE)) == (
@@ -788,7 +958,8 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     failed(checkpoints, session, "guest_unreachable")
-    real = watch._watched
+    # the scope `_lock` reads first (`_scope_of` of its one read of the links) still sees the session live
+    real = watch._scope_of
     calls: list[int] = []
 
     def live_at_the_locks(*args: Any) -> Any:
@@ -796,10 +967,10 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
         calls.append(1)
         return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
 
-    monkeypatch.setattr(watch, "_watched", live_at_the_locks)
+    monkeypatch.setattr(watch, "_scope_of", live_at_the_locks)
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    monkeypatch.setattr(watch, "_watched", real)
+    monkeypatch.setattr(watch, "_scope_of", real)
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
 
 

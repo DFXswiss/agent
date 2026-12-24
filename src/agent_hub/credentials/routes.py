@@ -48,7 +48,8 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
-ADR-079; the attempts are created in the same transaction and announced after the commit). A stored or removed record
+ADR-079; the attempts are created waiting in the same transaction, and the scheduler's worker places them right after
+the answer, ADR-2431). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
@@ -91,17 +92,18 @@ reads the owner's record of a workgroup when it holds the owner's `CK` (`404 not
 has no record of that workgroup). After a committed change the noticed devices get `credentials {owner_id}`; a write or
 delete writes the account notification `credential_changed` (target `personal_rules`).
 
-**The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** While the switch
-`org_kas` is on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas`
-serve every active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization,
-and while the switch `org_subscriptions`, whose wraps give the admins the organization's key, is off), and a user's
-`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from before stays readable,
-deletable and rotated with the user's `CK` until its owner moves it (`POST /v1/orgs/{org}/kas/move`). The reveal route
-admits only the person's own identity, never an agent with its own identity or one paired to a session (`403
-forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write, delete or move by the caller's agent
-writes the account notification `credential_changed` (target `kas`); the organization's record notes no change for any
-device, since no device reads it (the device routes serve an organization only its records of
-`records.ORG_PRIMARY_KINDS`).
+**The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** The
+organization's KAS login is on exactly while both switches `org_kas` and `org_subscriptions` (whose wraps give the
+admins the organization's key) are on (`org_kas_on`); with either off everything is as with `org_kas` off. While it is
+on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas` serve every
+active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization, and while it
+is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from
+before stays readable, deletable and rotated with the user's `CK` until its owner moves it (`POST
+/v1/orgs/{org}/kas/move`). The reveal route admits only the person's own identity, never an agent with its own
+identity or one paired to a session (`403 forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write,
+delete or move by the caller's agent writes the account notification `credential_changed` (target `kas`); the
+organization's record notes no change for any device, since no device reads it (the device routes serve an
+organization only its records of `records.ORG_PRIMARY_KINDS`).
 """
 
 from __future__ import annotations
@@ -132,6 +134,8 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
@@ -259,15 +263,23 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
     return {"record": record}
 
 
+def _bind_scheduler(context: HubContext) -> None:
+    """Bind the hub context of the scheduler's worker, which places the attempts of a stored model credential right
+    after the answer (`model_retry.after_credential`, ADR-2431), as `PUT /v1/tasks/{task}/placement` binds it."""
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
-    if found_kind == records.KAS and context.config.features.enabled(ORG_KAS):
+    if found_kind == records.KAS and org_kas_on(context):
         # the KAS login is the organization's (module docstring): no user stores or replaces one any more
         raise HubError("forbidden", detail={"reason": "org_owned"})
+    _bind_scheduler(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -432,6 +444,7 @@ async def put_device_credential(
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
+    _bind_scheduler(context)
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
@@ -540,11 +553,19 @@ class RevealBody(BaseModel):
     version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 
 
+def org_kas_on(context: HubContext) -> bool:
+    """Whether the organization's KAS login is on: exactly while both switches `org_kas` and `org_subscriptions` are
+    on (module docstring; `org_subscriptions` gives the admins the organization's key). With either off the user's own
+    `kas` record is stored as before and the routes of the organization's login answer `404`."""
+    features = context.config.features
+    return features.enabled(ORG_KAS) and features.enabled(ORG_SUBSCRIPTIONS)
+
+
 def _org_kas(context: HubContext, org: str) -> UUID:
     """The organization of a route of its KAS login: `404 not_found` for a malformed one and while the switch
-    `org_subscriptions` is off (no admin holds the organization's key then)."""
+    `org_subscriptions` is off (no admin holds the organization's key then; the route's `feature` covers `org_kas`)."""
     found = path_id(org)
-    if not context.config.features.enabled(ORG_SUBSCRIPTIONS):
+    if not org_kas_on(context):
         raise HubError("not_found")
     return found
 

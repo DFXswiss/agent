@@ -61,6 +61,9 @@ SPA_ROUTES = (
     # off
     "/o/{org}/t/{task}/watchers",
     "/o/{org}/t/{task}/worklogs",
+    # the full list of the runs of the rules on a task (ADR-906 section 10, WM-15b); the web client hides it while the
+    # feature is off
+    "/o/{org}/t/{task}/rule-runs",
     # the navigation of work management (ADR-906 section 10, WM-18): the topics, their full list and one open topic
     "/o/{org}/topics",
     "/o/{org}/topics/all",

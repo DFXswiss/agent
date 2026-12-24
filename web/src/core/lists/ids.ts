@@ -72,6 +72,8 @@ export const LIST_IDS = [
   // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
   'work.rules',
   'work.rule-runs',
+  // every run of the rules on one task, 200 a page from the hub (work management, WM-15b; ADR-796 C4)
+  'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
