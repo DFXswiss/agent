@@ -178,8 +178,8 @@ The switch `release_canary` is off in every environment.
 - **Bound by the rollout.**
   `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
   It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, and its runner names exactly this commit.
-  When a newer request takes the pause over before the canary started, it does not start any more.
   From then on the scheduler may place exactly this task on exactly this device; the device stays closed for every other work.
+  When a newer request takes the pause over before the canary started, the canary does not start any more.
   A repeated call answers the same canary, and another device or commit is refused.
 - **The result comes from the hub's own records.**
   The job `release.facts` keeps the head of the canary branch before the run; the canary passes when the task's session succeeded with `github.commit` and `github.push` on the bound device and the branch's head afterwards is a new commit on top of that head whose signature GitHub reports as valid.
