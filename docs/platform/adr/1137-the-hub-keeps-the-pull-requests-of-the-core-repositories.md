@@ -170,6 +170,7 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
   - every read is queued, once per pull request, and no query is sent until `reset_at`;
   - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
     Amendment of 2026-12-22 (#2043): every pass, also the first after a reset, first builds the auto-merge facts of up to two pull requests that may be finished or that a live merge request names (`hubfacts.URGENT_PER_PASS`, ADR-695, addendum of 2026-12-15, amendment of 2026-12-22); the reconciliation then runs before the queued reads as before.
+    Amendment of 2026-12-24 (#2576): the first builds of a pass are every pull request that changed since its build, up to `hubfacts.URGENT_PER_PASS` 24, four at once (`hubfacts.CONCURRENT`); while the guard is slow, one at a time and only changes.
 - GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
   The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 

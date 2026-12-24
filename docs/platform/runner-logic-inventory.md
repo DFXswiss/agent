@@ -6695,6 +6695,10 @@ covers that.
   - Items: RV-12, WV-32, WV-35
 - Module: `src/agent_runner/workvm/browser_records.py`
   - Items: none - store rows only
+- Module: `src/agent_runner/workvm/calls.py`
+  - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) over the phase `calls` of the device sockets and hands the call key from the source to the target sealed and signed; it decides nothing: the placement and the admission of each end are the hub's (transport, format)
+  - `KEY_SECONDS` (transport): how long the target waits for the key record after its end paired before it leaves the stream
+  - `BUSY_SECONDS` (transport): how long the source waits before it opens an end again that the hub refused `busy` (the socket's places were taken); the hub decides the places, the source only asks again
 - Module: `src/agent_runner/workvm/capacity.py`
   - Items: RV-02, WV-13, WV-14
 - Module: `src/agent_runner/workvm/cli.py`
@@ -6732,6 +6736,7 @@ covers that.
   - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
+  - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`

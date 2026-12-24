@@ -242,6 +242,10 @@ Notes:
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    At most `PER_PASS` 5 builds run per pass of 1 s.
+   Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
+   A pull that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` 480 instead of `REBUILD_S` 300.
+   While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
+   The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -290,7 +294,8 @@ Notes:
 | `TOKEN_RENEW_SECONDS` | `github_access.py` | 1800 s | Writer tokens of `InstallationTokens` |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `dfx_app/jobs.py` | 300 s, 20 s | H-04 to H-06 |
 | `VERIFY_SECONDS`, `RENEW_MARGIN_SECONDS` | `dfx_app/provider.py` | 600 s, 300 s | Staleness of the verification; renewal of H-07 |
-| `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 5 | Facts builds H-14 to H-56 |
+| `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 24 (5 before #2576) | Facts builds H-14 to H-56 |
+| `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |
@@ -377,6 +382,8 @@ Symbols:
 
 From the code, B is at least 12 × D (`REBUILD_S` 300) plus one per recorded change of a due pull.
 B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
+Amended on 2026-12-24 (#2576): B is 12 × the due pulls that can be merged as they are plus 7.5 × those that cannot (`REBUILD_UNMERGEABLE_S` 480), plus one per recorded change.
+At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are in flight.
 
 ### Formulas
 
