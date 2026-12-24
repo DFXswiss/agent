@@ -8846,6 +8846,43 @@ def test_a38_blocking_review_after_a_merge_does_not_reopen_work(
     assert saved["state"] != "implementing"
 
 
+@pytest.mark.parametrize(
+    ("defects", "blocks", "counted"),
+    [(1, True, 1), (0, False, 0), (2, False, 0)],
+    ids=["blocking", "clear", "to-dos-only"],
+)
+def test_a38_intake_publishes_a_counted_block_while_the_switch_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defects: int, blocks: bool, counted: int
+) -> None:
+    """While the hub's switch finding_classes is on (ADR-2294), the block the coordinator publishes from a reviewer's
+    mail names `merge_blockers` equal to its `defects` and no `blocks_merge`; a mail that does not block counts none,
+    since its defects are to-dos of the review. The guard's validators take the comment with the switch on."""
+    from agent_cli import coordinator_a38
+    from agent_cli.a38_review import parse_review_block, validate_declaration, validate_visible
+
+    task_id = "abababab-0000-4000-8000-0000000000c1"
+    store, worker, fake, task = _a38_external_review_env(tmp_path, monkeypatch, task_id=task_id)
+    monkeypatch.setattr(coordinator_a38, "_FINDING_CLASSES", [True])
+    monkeypatch.setattr(coordinator_a38, "pr_state", lambda *a, **k: "OPEN")
+    payload = _a38_second_review_payload(task_id, fake.head, blocks_merge=blocks)
+    payload.update(defects=defects, findings="A finding." if defects else "")
+    _a38_review_mail(store, worker, message_id="counted", login="reviewer-one", payload=payload, second=1)
+
+    assert coordinator_a38.intake_second_reviews(store, worker, task, fake, fake.head) is not None
+
+    bodies = [row["payload"]["body"] for row in store.rows("activity") if row.get("type") == "comment.post"]
+    assert len(bodies) == 1
+    declaration = parse_review_block(bodies[0])
+    assert "blocks_merge" not in declaration
+    assert (declaration["defects"], declaration["merge_blockers"]) == (counted, counted)
+    head = fake.head
+    assert validate_declaration(declaration, head=head, markdown_only=False, rules_bound=True, classes=True) == []
+    assert validate_visible(bodies[0], int(declaration["passes"]), classes=True) == []
+    saved = store.row("task", task_id)
+    assert saved is not None
+    assert saved["payload"]["coordinator"]["phase"] == ("implement" if blocks else "ci")
+
+
 def test_a38_pass_posted_after_a_tied_block_decides_like_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

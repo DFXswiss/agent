@@ -1943,5 +1943,7 @@ def test_labels_with_ci_ask_the_app_for_actions_write() -> None:
     assert app.writes_of("github.update_pull_request", {"labels": ["CI"]}) == app.GATE
     assert app.writes_of("github.update_pull_request", {"labels": ["ci"], "draft": True}) == app.GATE | app.DRAFT
     assert app.writes_of("github.update_pull_request", {"labels": ["bug"]}) == frozenset()
-    assert app.writes_of("github.update_pull_request", {"draft": False}) == app.DRAFT
+    # `draft` false is the hub's Ready (WP-29b, ADR-1939): the device writes nothing for it
+    assert app.writes_of("github.update_pull_request", {"draft": True}) == app.DRAFT
+    assert app.writes_of("github.update_pull_request", {"draft": False}) == frozenset()
     assert app.writes_of("github.comment", {"labels": ["ci"]}) == frozenset()
