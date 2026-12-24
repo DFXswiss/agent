@@ -1,0 +1,401 @@
+"""U-HUB-outbox-early (rule E-87, ADR-1191 sections 3 and 6): the items of a push that need none of the event phase's
+locks run before it (`agent_hub.outbox.process.early_items`, rule 2), so a push holds the scope head of its workgroup,
+the org rows and the audit lock only for its events and the items after them.
+
+Held: a `runtime` item of an org device (not of a dedicated Mac) and a `metrics` item before which the push holds only
+events, `runtime` and `metrics` items run before the scope heads are locked (`agent_hub.events.store._lock_heads`);
+every other item runs after them, in request order, as before. A reseal stops the push at its event: an early item
+after it is not applied (the attempt is rolled back and the push runs as without early items), an early item before it
+is kept.
+
+The measurement (`timing`): two devices push the same mix into one workgroup at once - session events, `runtime`, a
+`metrics` and a `usage` item, as a runner sends them - with and without a busy Python thread in the hub's process (a
+thread that holds the interpreter about 85 % of the time). Each push's hold of the scope head (from the call that locks
+it to the end of its commit) and its wait for the lock (that call) are measured on the push's thread, once with the
+early items and once with none (`early_items` answering nothing: the order of before, events first). The figures are
+printed (`pytest -s`).
+"""
+
+from __future__ import annotations
+
+import statistics
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.events import store
+from agent_hub.http import timing
+from agent_hub.outbox import process
+from agent_hub.outbox.bodies import RawItem, RuntimeBody
+from agent_hub.outbox.process import Planned, early_items, parse_all
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import Outbox, item, sample, usage_body
+
+RUNTIME_MS = 5_000
+ROUNDS = 10
+"""Pushes per device and cell of the measurement, after one warm push each."""
+BUSY_SHARE = 0.85
+"""The share of the time the busy thread holds the interpreter."""
+
+
+def runtime_body(session: str, ms: int, *, end: str, vm_id: str = "vm-0000e001", **fields: Any) -> Json:
+    """A `runtime` item body of a session VM of `session` for the `ms` before `end`."""
+    body: Json = {
+        "session_id": session,
+        "vm_id": vm_id,
+        "vm_kind": "session",
+        "size": "session",
+        "from": end,
+        "to": end,
+        "runtime_ms": ms,
+    }
+    body.update(fields)
+    return body
+
+
+class Runtime:
+    """`runtime` items of the outbox's hub clock."""
+
+    def __init__(self, outbox: Outbox) -> None:
+        self.outbox = outbox
+
+    def __call__(self, seq: int, session: str, ms: int = RUNTIME_MS, **fields: Any) -> Json:
+        end = self.outbox.hub.clock()
+        body = runtime_body(session, ms, end=format_time(end), **fields)
+        body["from"] = format_time(end - timedelta(milliseconds=ms))
+        return item(seq, "runtime", body)
+
+
+def held(outbox: Outbox, session: str) -> int:
+    """The milliseconds of the session's `held` reservation (`hub.reservation_counter`, the share of its items)."""
+    rows = outbox.desk.rows(
+        "SELECT COALESCE(sum(quantity), 0) FROM hub.reservation_counter WHERE session_id = %s AND resource = 'held'",
+        session,
+    )
+    return int(rows[0][0])
+
+
+class Order:
+    """For every item the push ran (`process.run_item`): its kind, `origin_seq` and whether the push held its scope
+    heads by then (`store._lock_heads` was called)."""
+
+    def __init__(self) -> None:
+        self.heads = False
+        self.ran: list[tuple[str, int, bool]] = []
+
+
+@pytest.fixture
+def order(monkeypatch: pytest.MonkeyPatch) -> Order:
+    found = Order()
+    lock_heads, run_item = store._lock_heads, process.run_item
+
+    def locked(*args: Any, **kwargs: Any) -> Any:
+        found.heads = True
+        return lock_heads(*args, **kwargs)
+
+    def ran(context: Any, raw: Any, parsed: Any = None) -> Any:
+        found.ran.append((raw.item_kind, raw.origin_seq, found.heads))
+        return run_item(context, raw, parsed)
+
+    monkeypatch.setattr(store, "_lock_heads", locked)
+    monkeypatch.setattr(process, "run_item", ran)
+    return found
+
+
+def test_runtime_and_metrics_items_run_before_the_scope_heads_are_taken(outbox: Outbox, order: Order) -> None:
+    """The scope head is not taken yet while a `runtime` or a leading `metrics` item runs; the events, the `usage`
+    item and every item after another kind run under it. Develop ran every item after the event phase."""
+    _task, session = outbox.session()
+    runtime = Runtime(outbox)
+    events = [outbox.scene.session_event(outbox.device, session) for _ in range(2)]
+    items = [
+        runtime(1, session),
+        outbox.event(2, events[0]),
+        runtime(3, session),
+        item(4, "metrics", {"samples": [sample("session", session, outbox.now())]}),
+        outbox.usage(5, session),
+        outbox.event(6, events[1]),
+        runtime(7, session),
+        item(8, "metrics", {"samples": [sample("session", session, outbox.now(1))]}),
+    ]
+    assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
+    assert order.ran == [
+        ("runtime", 1, False),
+        ("runtime", 3, False),
+        ("metrics", 4, False),
+        ("runtime", 7, False),
+        ("event", 2, True),
+        ("usage", 5, True),
+        ("event", 6, True),
+        ("metrics", 8, True),  # after the `usage` item: it keeps its place
+    ]
+    assert held(outbox, session) == 3 * RUNTIME_MS
+    assert [row[0] for row in outbox.receipts()] == list(range(1, 9))
+    rows = outbox.desk.rows(
+        "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq", outbox.desk.wg
+    )
+    assert rows == [(event["header"]["id"], seq) for seq, event in enumerate(events, start=1)]
+
+
+def test_a_mac_runtime_item_keeps_its_place_after_the_events(outbox: Outbox, order: Order) -> None:
+    """A dedicated Mac's `runtime` item touches its booking, which the minimum of a booking writes after the audit lock
+    (`agent_hub.macbooking.outbox`): it runs after the event phase."""
+    _task, session = outbox.session()
+    runtime = Runtime(outbox)
+    mac = runtime(2, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
+    pushed = [outbox.output(1, session), mac, runtime(3, session)]
+    assert {status for _seq, status, _error in outbox.statuses(*pushed)} == {"ok"}
+    assert order.ran == [("runtime", 3, False), ("event", 1, True), ("runtime", 2, True)]
+
+
+class Pusher:
+    """`platform_device` of a push context, the one fact `early_items` asks of it."""
+
+    def __init__(self, platform: bool) -> None:
+        self.platform = platform
+
+    def platform_device(self) -> bool:
+        return self.platform
+
+
+def _planned(*items: Json) -> list[Planned]:
+    return [Planned(RawItem.model_validate(raw), b"", resend=False) for raw in items]
+
+
+@pytest.mark.parametrize("platform", [False, True])
+def test_the_early_items_of_a_push(platform: bool) -> None:
+    session, end = new_id(), "2026-12-24T12:00:00.000Z"
+    metrics = {"samples": [sample("session", session, end)]}
+    new = _planned(
+        item(1, "metrics", metrics),
+        item(2, "event", {"event": {}}),
+        item(3, "runtime", runtime_body(session, 10, end=end)),
+        item(4, "runtime", runtime_body(session, 10, end=end, vm_id="mac-0000e002", vm_kind="mac", size="mac")),
+        item(5, "metrics", metrics),
+        item(6, "runtime", {"session_id": session}),  # its body does not parse: refused in its place
+        item(7, "metrics", metrics),
+        item(8, "usage", usage_body(session)),
+        item(9, "runtime", runtime_body(session, 10, end=end)),
+        item(10, "metrics", metrics),
+    )
+    parsed = parse_all(new)
+    assert isinstance(parsed[4], RuntimeBody)  # the Mac's item is a valid one
+    found = [entry.origin_seq for entry in early_items(Pusher(platform), new, parsed)]  # type: ignore[arg-type]
+    # a platform device's `runtime` item books into the person's row of the day, which a Mac booking writes late
+    assert found == ([1, 5, 7] if platform else [1, 3, 5, 7, 9])
+
+
+def test_a_reseal_before_an_early_item_applies_nothing_after_it(outbox: Outbox) -> None:
+    """The `runtime` item after the resealed event ran before the event phase: the attempt is rolled back, and the
+    push stores what comes before the reseal, as without early items."""
+    _task, session = outbox.session()
+    runtime = Runtime(outbox)
+    stale = outbox.output(2, session, epoch=3)
+    body = outbox.ok(runtime(1, session), stale, runtime(3, session, ms=2_000), outbox.usage(4, session))
+    assert body == {
+        "acked_through": 1,
+        "results": [{"origin_seq": 1, "status": "ok"}, {"origin_seq": 2, "status": "reseal"}],
+    }
+    assert outbox.position() == 1
+    assert outbox.receipts() == [(1, "runtime", "ok", None)]
+    assert held(outbox, session) == RUNTIME_MS
+    assert outbox.desk.rows("SELECT count(*) FROM hub.event WHERE origin_seq IS NOT NULL") == [(0,)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
+    # the runner re-seals origin_seq 2 and pushes the rest again: each item counts once
+    resealed = outbox.output(2, session)
+    pushed = [resealed, runtime(3, session, ms=2_000), outbox.usage(4, session)]
+    assert outbox.statuses(*pushed) == [(2, "ok", None), (3, "ok", None), (4, "ok", None)]
+    assert held(outbox, session) == RUNTIME_MS + 2_000
+    scope_seqs = outbox.desk.rows("SELECT scope_seq FROM hub.event WHERE scope_id = %s", outbox.desk.wg)
+    assert scope_seqs == [(1,)]
+
+
+def test_a_reseal_after_the_early_items_keeps_them(outbox: Outbox, order: Order) -> None:
+    _task, session = outbox.session()
+    runtime = Runtime(outbox)
+    stale = outbox.output(3, session, epoch=3)
+    body = outbox.ok(runtime(1, session), outbox.output(2, session), stale, outbox.usage(4, session))
+    assert body["acked_through"] == 2
+    assert [result["status"] for result in body["results"]] == ["ok", "ok", "reseal"]
+    assert held(outbox, session) == RUNTIME_MS
+    assert order.ran[0] == ("runtime", 1, False)
+
+
+# --- measurement ---
+
+
+class Holds:
+    """Per push, on its thread: the hold of the scope head (from the call that locks it to the end of the commit) and
+    the wait for it (that call)."""
+
+    def __init__(self) -> None:
+        self.holds: list[float] = []
+        self.waits: list[float] = []
+        self._begun: dict[int, float] = {}
+        self._mutex = threading.Lock()
+
+    def lock(self, call: Callable[[], Any]) -> Any:
+        begun = time.perf_counter()
+        try:
+            return call()
+        finally:
+            ended = time.perf_counter()
+            with self._mutex:
+                self._begun[threading.get_ident()] = begun
+                self.waits.append(ended - begun)
+
+    def committed(self) -> None:
+        ended = time.perf_counter()
+        with self._mutex:
+            begun = self._begun.pop(threading.get_ident(), None)
+            if begun is not None:
+                self.holds.append(ended - begun)
+
+    def clear(self) -> None:
+        with self._mutex:
+            self.holds.clear()
+            self.waits.clear()
+
+
+@pytest.fixture
+def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
+    found = Holds()
+    lock_heads, done = store._lock_heads, timing.statement_done
+
+    def measured_lock(*args: Any, **kwargs: Any) -> Any:
+        return found.lock(lambda: lock_heads(*args, **kwargs))
+
+    def measured_done(query: Any, seconds: float, **kwargs: Any) -> None:
+        done(query, seconds, **kwargs)
+        if kwargs.get("command") and timing.command_shape(query).text == "COMMIT":
+            found.committed()
+
+    monkeypatch.setattr(store, "_lock_heads", measured_lock)
+    monkeypatch.setattr(timing, "statement_done", measured_done)
+    return found
+
+
+@pytest.fixture
+def busy() -> Iterator[Callable[[bool], None]]:
+    """A thread that holds the interpreter `BUSY_SHARE` of the time while switched on (pure Python work, short sleeps)."""
+    on, stop = threading.Event(), threading.Event()
+
+    def run() -> None:
+        while not stop.is_set():
+            if not on.wait(0.05):
+                continue
+            until = time.perf_counter() + 0.010 * BUSY_SHARE
+            while time.perf_counter() < until:
+                pass
+            time.sleep(0.010 * (1 - BUSY_SHARE))
+
+    thread = threading.Thread(target=run, name="outbox-busy-interpreter", daemon=True)
+    thread.start()
+
+    def switch(value: bool) -> None:
+        if value:
+            on.set()
+        else:
+            on.clear()
+
+    yield switch
+    stop.set()
+    on.set()
+    thread.join(5)
+
+
+class Device:
+    """One pushing device of the measurement: its session, its next `origin_seq` and the answers of its pushes."""
+
+    def __init__(self, outbox: Outbox, actor: Actor, vm: str) -> None:
+        self.outbox, self.actor, self.vm = outbox, actor, vm
+        self.session = outbox.session(actor)[1]
+        self.seq = 0
+        self.statuses: set[str] = set()
+
+    def mix(self) -> list[Json]:
+        """A push as a runner sends it: two session events, four `runtime` items, one `metrics` and one `usage`."""
+        outbox, session, base = self.outbox, self.session, self.seq
+        self.seq += 8
+        runtime = Runtime(outbox)
+
+        def event(seq: int) -> Json:
+            return outbox.event(seq, outbox.scene.session_event(self.actor, session))
+
+        return [
+            runtime(base + 1, session, vm_id=self.vm),
+            event(base + 2),
+            runtime(base + 3, session, vm_id=self.vm),
+            item(base + 4, "metrics", {"samples": [sample("session", session, outbox.now())]}),
+            runtime(base + 5, session, vm_id=self.vm),
+            event(base + 6),
+            runtime(base + 7, session, vm_id=self.vm),
+            item(base + 8, "usage", usage_body(session)),
+        ]
+
+
+def _rounds(outbox: Outbox, devices: list[Device], rounds: int) -> None:
+    """`rounds` rounds in which every device pushes its mix at once (one thread per device)."""
+    for _ in range(rounds):
+        outbox.hub.clock.advance(0.3)  # the pacer's refill for one push of each device
+        pushes = [device.mix() for device in devices]
+        barrier = threading.Barrier(len(devices), timeout=30)
+        errors: list[BaseException] = []
+
+        def push(device: Device, items: list[Json]) -> None:
+            try:
+                barrier.wait()
+                answer = device.outbox.fleet.client(device.actor).post("/v1/device/outbox", json={"items": items})
+                assert answer.status_code == 200, answer.text
+                device.statuses |= {result["status"] for result in answer.json()["results"]}
+            except BaseException as error:  # reported below
+                errors.append(error)
+
+        threads = [threading.Thread(target=push, args=pair) for pair in zip(devices, pushes, strict=True)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        assert errors == []
+
+
+def _figures(values: list[float]) -> str:
+    ordered = sorted(values)
+    p99 = ordered[max(0, round(0.99 * len(ordered)) - 1)]
+    return f"p50={statistics.median(ordered) * 1000:.1f} p99={p99 * 1000:.1f} max={ordered[-1] * 1000:.1f}"
+
+
+@pytest.mark.timing
+def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
+    outbox: Outbox, holds: Holds, busy: Callable[[bool], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = [Device(outbox, outbox.device, "vm-0000e101"), Device(outbox, outbox.scene.other_device, "vm-0000e102")]
+    _rounds(outbox, devices, 1)  # warm: the devices' stream rows, the hub's caches
+    medians: dict[tuple[bool, str], float] = {}
+    lines: list[str] = []
+    for loaded in (False, True):
+        for mode in ("events_first", "early"):
+            with monkeypatch.context() as patch:
+                if mode == "events_first":
+                    patch.setattr(process, "early_items", lambda *_args: [])
+                busy(loaded)
+                holds.clear()
+                try:
+                    _rounds(outbox, devices, ROUNDS)
+                finally:
+                    busy(False)
+            medians[(loaded, mode)] = statistics.median(holds.holds)
+            lines.append(
+                f"early-items gil_busy={loaded} mode={mode} pushes={len(holds.holds)}"
+                f" hold_ms {_figures(holds.holds)} take_heads_ms {_figures(holds.waits)}"
+            )
+    print("\n" + "\n".join(lines))
+    assert all(device.statuses == {"ok"} for device in devices), [device.statuses for device in devices]
+    for loaded in (False, True):
+        assert medians[(loaded, "early")] < medians[(loaded, "events_first")], (loaded, medians)

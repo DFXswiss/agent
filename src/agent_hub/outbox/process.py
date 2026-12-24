@@ -16,17 +16,23 @@
    without waiting (`claim_workvms`, WORKVM-CAP):
    the push ends before the first new item that names a work VM another push holds now, or that would take the push
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
-2. **Events first.** The `event` items among the new items are stored with **one** `append_events` call (their
-   `origin_seq`s, the device as author) before any other effect, which keeps the lock order of `agent_hub.events.store`
-   (org rows, scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
+2. **Early items, then the events.** First the early items (`early_items`) run their handler chains as in rule 3, in
+   request order, before the event phase, so a push holds the scope heads, the org rows and the audit lock only for
+   its events and the items after them (ADR-1191).
+   Then the `event` items among the new items are stored with **one** `append_events` call (their `origin_seq`s, the
+   device as author) before every other effect, which keeps the lock order of `agent_hub.events.store` (org rows,
+   scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
    to find the refused ones: the first event whose refusal is `epoch_stale` (E6) gets `status:"reseal"` and processing
    stops there (`acked_through` = the previous item, no later item is processed and none is answered); any other
    content refusal (as in rule 3) rejects that event. Resealing is only offered for E6: the checks of `append_events`
    stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
-3. **Handlers in order.** Every new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in its own
-   savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are checked
-   before rule 2 locks anything (`parse_all`, ADR-1191), and a chain of handlers that run no statement (`NO_STATEMENTS`:
-   the base handler of `event`) runs without a savepoint. A content refusal (`HubError` with a
+   An early item after a resealed event was applied too soon: the early items and the event phase run in one
+   savepoint, which a reseal before an early item rolls back, and the push then runs the events first and every item
+   after them, as without early items, so nothing after the reseal is applied.
+3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
+   its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
+   checked before rule 2 runs anything (`parse_all`, ADR-1191), and a chain of handlers that run no statement
+   (`NO_STATEMENTS`: the base handler of `event`) runs without a savepoint. A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
@@ -68,7 +74,7 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
+from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
@@ -487,6 +493,72 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     return None
 
 
+MAC = "mac"
+"""The `vm_kind` of a dedicated Mac in a `runtime` item (`bodies.RuntimeBody`)."""
+METRICS_FOLLOW = frozenset({"event", "runtime", "metrics"})
+"""The kinds a `metrics` item may overtake to run early (`early_items`): none of them writes a row its handler reads."""
+
+
+def early_items(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> list[Planned]:
+    """The new items that run before the event phase (rule 2), in request order (ADR-1191).
+
+    - Every `runtime` item of a device that is no platform device (`PushContext.platform_device`), except one of a
+      dedicated Mac: its chain (`agent_hub.billing.outbox.book_runtime`, `agent_hub.consumption.outbox`,
+      `agent_hub.macbooking.outbox`) reads the session's organization, workgroup and task, the device's row and view
+      and the prices, and writes only `reservation_counter` and `cost_hour` rows of the item's session or
+      `unheld_cost_hour` rows of the device. A platform device's item also books a charge into the person's row of the
+      day (`charge_person_daily`), which the minimum of a Mac booking writes after the audit lock
+      (`agent_hub.macbooking.outbox`), and a Mac's item touches its booking: both stay after the event phase.
+    - Every `metrics` item before which the push holds only items of `METRICS_FOLLOW`: its handler
+      (`agent_hub.outbox.handlers_metrics`) writes only the rows of the entities the device owns, whose work VMs the
+      push claimed already (`claim_workvms`), and reads the device's VMs, sessions and placements, which a
+      `vm_state` or `session_transition` item before it may change: after such an item it keeps its place.
+
+    None of these chains takes an org row, a scope head, the audit lock or a task or session row, and no holder of a
+    scope head or of the audit lock writes their rows, so running them before the event phase keeps the lock order of
+    `agent_hub.events.store` (org rows, scope heads, the audit lock, task rows, session rows). An item whose body did
+    not parse is left in its place, where it is refused."""
+    found: list[Planned] = []
+    follows = True
+    for entry in new:
+        kind, body = entry.item.item_kind, parsed[entry.origin_seq]
+        if kind == "runtime":
+            if isinstance(body, RuntimeBody) and body.vm_kind != MAC and not push.platform_device():
+                found.append(entry)
+        elif kind == "metrics" and follows and not isinstance(body, Unparsed):
+            found.append(entry)
+        follows = follows and kind in METRICS_FOLLOW
+    return found
+
+
+Ran = dict[int, tuple[ItemContext, Refusal | None]]
+"""The early items that ran (rule 2), by `origin_seq`: their context and their content refusal (None: applied)."""
+
+
+def early_then_events(
+    push: PushContext, new: Sequence[Planned], parsed: dict[int, object], early: Sequence[Planned]
+) -> tuple[Ran, EventPhase]:
+    """Rule 2: the early items, each as in rule 3 (`run_item`), then the event phase (`store_events`). When the event
+    phase stops at a reseal before an early item, that item ran too soon: the early items and the event phase are
+    rolled back together (one savepoint around both, taken only when an early item follows an event) and the push runs
+    the event phase alone, as without early items; the caller then runs every item up to the reseal in rule 3. Nothing
+    of the rolled back attempt stays: the early handlers keep their effects on the item's context, which is dropped."""
+    if not early:
+        return {}, store_events(push, new, parsed)
+    events = [entry.origin_seq for entry in new if entry.item.item_kind == "event"]
+    after_event = bool(events) and early[-1].origin_seq > events[0]
+    with push.connection.transaction() if after_event else nullcontext() as attempt:
+        ran: Ran = {}
+        for entry in early:
+            item = ItemContext(push=push, origin_seq=entry.origin_seq, item_kind=entry.item.item_kind)
+            ran[entry.origin_seq] = (item, run_item(item, entry.item, parsed[entry.origin_seq]))
+        phase = store_events(push, new, parsed)
+        if phase.reseal is None or early[-1].origin_seq < phase.reseal:
+            return ran, phase
+        raise psycopg.Rollback(attempt)  # only with `after_event`: a reseal needs an event before the early item
+    return {}, store_events(push, new, parsed)
+
+
 RECEIPTS = (
     "WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, error,"
     " received_at) SELECT * FROM unnest(%s::uuid[], %s::bigint[], %s::text[], %s::bytea[], %s::text[], %s::text[],"
@@ -555,7 +627,8 @@ def process(
     parsed = parse_all(new)
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    phase = store_events(push, new, parsed)
+    # rule 2: the items that need none of its locks before the event phase, so the scope heads are held the shortest
+    ran, phase = early_then_events(push, new, parsed, early_items(push, new, parsed))
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []
     rejected: list[tuple[Planned, str]] = []
@@ -570,8 +643,13 @@ def process(
         code = phase.rejected.get(seq)
         refusal = None if code is None else Refusal(code)
         if refusal is None:
-            item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=phase.stored.get(seq))
-            refusal = run_item(item, entry.item, parsed[seq])
+            early = ran.get(seq)
+            if early is None:
+                stored = phase.stored.get(seq)
+                item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
+                refusal = run_item(item, entry.item, parsed[seq])
+            else:
+                item, refusal = early  # ran before the event phase (rule 2)
             if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
