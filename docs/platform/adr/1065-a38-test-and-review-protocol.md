@@ -8,6 +8,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
 [ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`; its amendment of 2026-12-19 (section 11, the default CI budget) ends that override: the heavy suites start by hand again, also there.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11).
 There a pull request into `develop` is held only for the results of what it touches, and `staging` -> `main` for all of them; section 3 stays as it is.
+Changed on 2026-12-24 for every core repository: wherever this decision asks for heavy suites on the release head, fresh results of the heavy tests take their place, as [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) says.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
