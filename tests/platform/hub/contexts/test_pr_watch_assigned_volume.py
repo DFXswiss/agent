@@ -347,9 +347,22 @@ def test_every_execution_of_the_auto_fix_read_stays_below_100_ms(
                 took.append((time.perf_counter() - started) * 1000)
             print(f"ms per execution, _FIXING, plan_cache_mode = {mode}:", [round(value, 1) for value in took])
             over[mode] = [round(value, 1) for value in took if value >= BOUND_MS]
-    # the seed reaches every branch of the read: open orders, taken ones whose turn runs, and taken ones whose turn
-    # ended (not read), each for some of the page's tasks
-    open_or_running = {task for task, _pull in found}
-    assert open_or_running, len(open_or_running)
-    assert open_or_running < set(tasks), len(open_or_running)
+        # the unsettled orders of the page's tasks by branch (`FIXES`): open, taken with the turn running (handed
+        # after the session's last transition, so no turn of it began), taken with the turn ended; compared with the
+        # seeded transitions, not with a time literal of this connection's time zone
+        branches: dict[str, set[tuple[UUID, UUID]]] = {"open": set(), "running": set(), "ended": set()}
+        for task, pull, branch in connection.execute(
+            "SELECT f.task_id, f.pull_id, CASE WHEN f.state = 'ordered' THEN 'open' WHEN f.handed_at >"
+            " (SELECT max(e.at) FROM hub.session_transition e WHERE e.session_id = f.session_id) THEN 'running'"
+            " ELSE 'ended' END FROM hub.pr_fix f WHERE f.task_id = ANY(%s) AND f.settled_at IS NULL",
+            (tasks,),
+        ).fetchall():
+            branches[branch].add((cast(UUID, task), cast(UUID, pull)))
+    # the seed reaches every branch of the read for some of the page's tasks: the open and the running orders are
+    # read, the ended ones are not
+    print("orders of the page by branch:", {branch: len(found_) for branch, found_ in branches.items()})
+    assert all(branches.values()), branches
+    assert set(found) == branches["open"] | branches["running"]
+    assert not set(found) & branches["ended"]
+    assert {task for task, _pull in found} < set(tasks)
     assert not any(over.values()), over

@@ -31,6 +31,7 @@ from tests.platform.hub.automerge.test_decision import hosted_agent, session_age
 from tests.platform.hub.conftest import contracts_registry, switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
+from tests.platform.hub.contexts.test_pr_watch_bound import involve
 from tests.platform.hub.tasks.support import audit_rows
 
 Pull = port.Pull
@@ -615,6 +616,26 @@ def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpo
     assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
     assert report(checkpoints, item(told_session_id=session))[0] == 200  # the device tells the one link
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
+
+
+def test_an_adopted_link_names_the_pull_requests_of_the_adopting_task(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Section 6 for a link of a closed task that an open task works on (`watch.WATCHER`, the only case where the
+    watching task is not the link's own `task_id`): the item names the pull requests of the adopting task's orders,
+    which the assignment hands to auto-fix as the watching task it read (#2497) - the closed task has no order."""
+    pull, first, _session = linked(checkpoints, pulls)
+    assert report(checkpoints, item())[0] == 200
+    close(checkpoints, first)
+    adopter, adopter_session = checkpoints.outbox.session()
+    involve(checkpoints, adopter, adopter_session, "resolved_conflicts")  # it works on the closed task's link
+    pulls.task(pull, adopter, "resolved_conflicts", at=AT + timedelta(minutes=1))  # and is the responsible task
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert [row[4] for row in rows(checkpoints)] == [adopter]
+    [entry] = watched(checkpoints)["items"]
+    assert entry["task_id"] == adopter  # watched for the adopting task, while the link stays the closed task's
+    assert checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.pr_link") == [(first,)]
+    assert entry["auto_fix"] == {"open": True, "fixing": [f"{pull.repo}#{pull.number}"]}
 
 
 def test_the_sweep_orders_after_a_lost_signal(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
