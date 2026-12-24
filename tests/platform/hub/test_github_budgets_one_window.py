@@ -1,0 +1,163 @@
+"""U-HUB ADR-1051 addendum of 2026-12-24: the answer to a daemon is the view of the window its own scheduler goes by.
+
+On 2026-12-24 (the DFX App installation, `core`, 7 850) two windows of the same installation were reported at once: a
+daemon went by its own word of the window to 01:20 (3 691 left) and compared it with the hub's floors of the window to
+01:58:07, whose write reserve at about 3 000 writes an hour was about 3 870, so its reads were held until 01:20. Red on
+the old state: the answer carried the floors of the newest word's window, whatever window the daemon goes by. The
+daemon's scheduler (`agent_runner.github.quota.Budget`) is the one the runner runs, so the hub's rule and the daemon's
+cannot drift apart unseen. No identity here is real beyond the installation's number and limit of the incident.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from agent_hub.github_budgets import view
+from agent_runner.github import quota
+
+DFX = 7850
+IDENTITY, RESOURCE = "installation:189561978", "core"
+NOW = 3_000_000.0
+"""As 01:03:00 UTC."""
+A_RESET = NOW + 1020
+"""As 01:20:00."""
+B_RESET = NOW + 3307
+"""As 01:58:07."""
+WRITES = [view.Count(NOW - 3540, {"write": 2950})]
+"""About 3 000 writes an hour: 2 950 in the 59 minutes the counts cover."""
+
+
+def word(device: str, remaining: int, reset: float, seen: float, *, limit: int = DFX) -> view.Word:
+    return view.Word(device, NOW, limit, remaining, reset, seen)
+
+
+A = word("a", 3691, A_RESET, NOW - 10)
+"""The word of the window to 01:20, seen 01:02:50."""
+B = word("b", 7587, B_RESET, NOW - 1)
+"""The word of the window to 01:58:07, its daemon's newest answer: the newest word."""
+
+
+def merged(words: list[view.Word], own: view.Word | None) -> view.View:
+    found = view.merge(IDENTITY, RESOURCE, words, WRITES, sessions=0, now=NOW, own=own)
+    assert found is not None
+    return found
+
+
+def daemon(own: view.Word, found: view.View) -> quota.Budget:
+    """A daemon whose own word is `own` and which keeps the answer `found` (`agent_runner.github.budgets.take`)."""
+    shared = quota.Shared(
+        limit=found.limit,
+        remaining=found.remaining,
+        reset=float(int(found.reset)),
+        sessions=found.sessions,
+        floors=dict(found.floors),
+        low=found.low,
+        until=NOW + view.VALID_FOR_S,
+        following=dict(found.following),
+    )
+    return quota.Budget(limit=own.limit, remaining=own.remaining, reset=own.reset, seen=own.seen, shared=shared)
+
+
+CASES: list[tuple[tuple[int, int, float], tuple[int, int]]] = [
+    ((DFX, 3691, A_RESET), (DFX, 7587)),  # the day's: its own word shows more used
+    ((DFX, 7587, B_RESET), (DFX, 3691)),  # the view shows more used
+    ((5000, 200, A_RESET), (DFX, 3050)),  # equally used, the view's limit higher: the view
+    ((DFX, 3050, A_RESET), (5000, 200)),  # equally used, its own limit higher: its own
+    ((DFX, 4000, A_RESET), (DFX, 4000)),  # the same figures
+    ((DFX, 10, NOW), (DFX, 7587)),  # its own window ended now
+    ((DFX, 10, NOW - 1), (DFX, 7587)),  # its own window ended before
+    ((0, 0, A_RESET), (DFX, 7587)),  # no limit of its own
+]
+"""`(limit, remaining, reset)` of the daemon's own word and `(limit, remaining)` of the hub's view."""
+
+
+@pytest.mark.parametrize(("own", "shown"), CASES)
+def test_the_hub_decides_as_the_daemon_s_scheduler_which_word_it_goes_by(
+    own: tuple[int, int, float], shown: tuple[int, int]
+) -> None:
+    limit, remaining, reset = own
+    shown_limit, shown_remaining = shown
+    shared = quota.Shared(
+        limit=shown_limit,
+        remaining=shown_remaining,
+        reset=B_RESET,
+        sessions=0,
+        floors={"read": 0, "background": 0},
+        low=False,
+        until=NOW + view.VALID_FOR_S,
+    )
+    picked = quota.Budget(limit=limit, remaining=remaining, reset=reset, shared=shared).current(NOW)
+    assert picked is not None
+    mine = view.goes_by_own(view.Word("a", NOW, limit, remaining, reset), shown_limit, shown_remaining, NOW)
+    expected = (limit, remaining) if mine else (shown_limit, shown_remaining)
+    assert picked[:2] == expected
+
+
+def test_the_daemon_of_the_older_window_gets_the_view_and_the_floors_of_its_own_window() -> None:
+    newest = merged([A, B], None)
+    assert (newest.reset, newest.remaining) == (B_RESET, 7587)  # every other reader: the newest word's window
+    assert newest.floors["read"] > A.remaining  # the old answer: 3 691 below the other window's write reserve
+    found = merged([A, B], A)
+    assert (found.reset, found.remaining, found.limit) == (A_RESET, 3691, DFX)
+    assert found.rates["write"] == 3000.0
+    assert found.floors == view.floors(DFX, A_RESET, found.rates, NOW, background_spent=0)
+    assert found.following == view.floors(DFX, A_RESET + view.HOUR_S, found.rates, A_RESET, background_spent=0)
+    assert 1460 <= found.floors["read"] <= 1470  # about 1 465: the margin and the writes until 01:20
+    assert found.remaining > found.floors["read"]
+    assert merged([A, B], B).reset == B_RESET  # the daemon of the newest window: as before
+
+
+def test_with_the_answer_of_its_own_window_the_daemon_holds_no_read_above_that_window_s_write_reserve() -> None:
+    assert daemon(A, merged([A, B], None)).hold("read", None, NOW) is not None  # the old answer held it
+    answered = daemon(A, merged([A, B], A))
+    assert answered.current(NOW) == (DFX, 3691, A_RESET)
+    assert answered.hold("read", None, NOW) is None
+    assert answered.hold("write", None, NOW) is None
+    low = word("a", 1400, A_RESET, NOW - 10)  # below that window's write reserve of about 1 465
+    below = daemon(low, merged([low, B], low))
+    held = below.hold("read", None, NOW)
+    assert held is not None
+    assert 0 < held <= view.VALID_FOR_S  # checked again with the next view
+    assert below.hold("write", None, NOW) is None  # a write never waits
+
+
+def test_when_the_newest_word_is_in_the_earlier_window_every_daemon_goes_by_that_window() -> None:
+    older = word("b", 7587, B_RESET, NOW - 81)  # seen 01:01:39, before the word of the window to 01:20
+    newest = merged([A, older], None)
+    assert newest.reset == A_RESET
+    found = merged([A, older], older)  # its own word shows less used than the view: its daemon goes by the view
+    assert (found.reset, found.remaining) == (A_RESET, 3691)
+    assert found.floors == newest.floors
+    budget = daemon(older, found)
+    assert budget.current(NOW) == (DFX, 3691, A_RESET)  # the remaining and the floors of one window
+    assert budget.hold("read", None, NOW) is None
+
+
+def test_the_answer_of_a_window_carries_the_most_any_daemon_used_in_it() -> None:
+    other = word("c", 3500, A_RESET, NOW - 20)  # another daemon of the window to 01:20 saw more used
+    found = merged([A, B, other], A)
+    assert (found.reset, found.remaining) == (A_RESET, 3500)
+    assert daemon(A, found).current(NOW) == (DFX, 3500, A_RESET)
+    alone = merged([B], A)  # the hub keeps no word of that window (the device's row holds another reporter's)
+    assert (alone.reset, alone.remaining) == (A_RESET, 3691)
+
+
+def test_an_ended_own_word_gives_the_newest_window_and_an_old_reading_of_an_open_window_still_counts() -> None:
+    ended = word("a", 10, NOW, NOW - 10)
+    assert view.window_for([B, ended], NOW, ended) == B_RESET
+    assert merged([B], word("a", 0, A_RESET, NOW - 10, limit=0)).reset == B_RESET
+    old = word("a", 3691, A_RESET, NOW - 3000)  # read 50 minutes ago, its window still open: its daemon goes by it
+    assert view.window_for([B, old], NOW, old) == A_RESET
+    assert view.window_for([], NOW, A) is None
+    assert view.window_for([A, B], NOW) == view.window_of([A, B]) == B_RESET  # without a daemon's word: as before
+
+
+def test_a_new_word_after_the_answer_meets_the_floors_of_another_window_only_while_that_view_holds() -> None:
+    moved = daemon(B, merged([A, B], A))  # answered for the window to 01:20, then GitHub names its later window
+    assert moved.current(NOW + 5) == (DFX, 3691, A_RESET)  # it goes by the answer: one window
+    assert moved.hold("read", None, NOW + 5) is None
+    switched = daemon(A, merged([A, B], B))  # answered for the window to 01:58:07, then GitHub names the earlier one
+    held = switched.hold("read", None, NOW + 5)
+    assert held is not None
+    assert held <= view.VALID_FOR_S - 5  # at most until that view runs out
+    assert switched.hold("read", None, NOW + view.VALID_FOR_S + 1) is None  # then by its own word and floors
