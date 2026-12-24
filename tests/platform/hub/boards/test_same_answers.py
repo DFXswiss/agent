@@ -1,10 +1,10 @@
 """U-HUB-boards (ADR-906 section 3; E-87): the board's statements read the status a task stands in through the map of
-the organization's statuses (`view.STATUS_KEY`, `view.STATUS_MAP`) and the epic of a card from its parent
-(`view.LANE_SQL`, `view.LANE_JOIN`) instead of calling `hub.board_status_key` and `hub.task_level` for every task. On a
-seeded board - own statuses of a workflow, one of them archived with a successor, default statuses, a column no task
-stands in, every swimlane, an epic of an own type, tasks in a workgroup the reader cannot read, a query - the view,
-every page of
-every column's cards and every page of the lanes answer value for value what the statements of before answered
+the organization's statuses (`view.STATUS_KEY`, `view.MAP_CTE`, `view.CARD_STATUSES`) and the epic of a card from its
+parent (`view.LANE_SQL`, `view.LANE_JOIN`) instead of calling `hub.board_status_key` and `hub.task_level` for every
+task. On a seeded board - own statuses of a workflow, one of them archived with a successor, default statuses, a column
+no task stands in, every swimlane, an epic of an own type, tasks in a workgroup the reader cannot read, a query - the
+view, every page of every column's cards and every page of the lanes answer value for value what the statements of
+before answered
 (`_before_cards`, `_before_view_figures`: the statements of develop 1ae552d, six for the view, with the sprint of a
 Scrum board and the estimate per column that WM-07 added to them, `agent_hub.workplan.store.UNIT_SQL`), for a reader and
 for an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`)."""

@@ -8,7 +8,9 @@ local_error?}`` (pending call of kind
 * local check (05 §12 step 1): a ``type`` that is not in ``ops/INDEX.json`` is ``unknown_type``; ``params`` that do not
   match ``ops/<type>.params.json`` (closed objects, integers never booleans) are ``params_invalid`` with the JSON
   pointers below ``/params``; a ``workvm.request`` or ``test.run`` that names a size name or a ``cpus`` that is no
-  size on offer is ``vm_size_invalid`` first (``agent_guest.vmsize``: the fixed sentence and one reason). Such a
+  size on offer is ``vm_size_invalid`` first (``agent_guest.vmsize``: the fixed sentence and one reason); a
+  ``test.run`` whose ``timeout_seconds`` is above the work time of its VM is ``params_invalid`` with the fixed
+  sentence that names the limit (``agent_guest.run_timeout``, ADR-1849) before the schema check. Such a
   request is still forwarded with ``local_check:"rejected"`` and the error as ``local_error`` (binding for the
   runner: it records the operation at the hub as rejected and never executes it, contract change GST-07), and the
   tool returns ``{operation_id, status:"rejected", error}`` at once; any other request carries
@@ -49,7 +51,7 @@ import threading
 import time
 from typing import Any
 
-from agent_guest import vmsize
+from agent_guest import run_timeout, vmsize
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
 from agent_guest.mcp import Tool, ToolCall, ToolRefused
 from agent_guest.mcp_tools import _forward
@@ -86,6 +88,9 @@ def local_check(schemas: SchemaSet, kind: str, params: dict[str, Any]) -> dict[s
     sized = vmsize.operation_error(kind, params)
     if sized is not None:
         return sized
+    longer = run_timeout.operation_error(kind, params)
+    if longer is not None:
+        return longer
     violations = schemas.errors(f"ops/{kind}.params.json", params)
     if not violations:
         return None

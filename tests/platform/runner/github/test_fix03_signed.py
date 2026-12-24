@@ -287,6 +287,8 @@ def test_the_commits_of_a_pull_request_with_their_verification(
         assert [item["verification"] for item in listed.result["commits"]] == [
             {"verified": False, "reason": "unsigned"}
         ]
+        # the commit stands on the branch it goes to (`commit.on_base`)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
         kit.change(sid, "five\n")
         op = await r.run(sid, "github.commit", {**COMMIT, "branch": "feature"})
         assert op.state == "succeeded", op.answer

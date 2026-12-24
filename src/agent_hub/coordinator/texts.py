@@ -246,9 +246,23 @@ FIX_REVIEW_STEPS = (
     "3. Commit and push to the same branch. A finding you are unsure how to fix: decide it consistent with what exists"
     " and professionally and record the decision in the pull request; ask with human.question only for one of the"
     " four reasons of the rules.",
+    "4. A finding fixed without changing a file (only the pull request's text, a comment or a label) brings no new"
+    " head: run the review of this head once more as its review job says (subagent.request with the same model and"
+    " prompt), so the hub reads its new result.",
 )
+BASE_STEP = (
+    "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
+    " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
+    " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
+    " on as below; when the base stays red, say so and end your turn. When that check is green on the base now (the"
+    " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
+    " merge: true and push, so the checks run on the new head; fix in the change only a failure that remains."
+)
+"""Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
+request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
+    BASE_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     " local CI report of a private repository: post that report of this head.",
@@ -278,6 +292,17 @@ RERUN_STEPS = (
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
+PLATFORM_FIX_STEP = (
+    "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
+    " re-run a GitHub run. For a failure the change did not cause, report the cause and ask a person to start the"
+    " check again with human.question and the reason reserved_approval."
+)
+"""The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
+PLATFORM_RERUN_STEP = (
+    "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
+    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+)
+"""The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
     "2. {title} of this head may still be running in your review subagent: let it run to its end - when it answers with"
     ' its review comment, post that text unchanged with github.comment and "a38_review": true, and when it posted the'
@@ -507,7 +532,9 @@ def _red(order: Order, repo: str) -> list[str]:
     the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
-        if light.manual_retry(repo):
+        if light.platform_runs(repo):
+            steps[-1] = PLATFORM_FIX_STEP
+        elif light.manual_retry(repo):
             steps[-1] = (
                 "3. Never re-run CI automatically. For an unrelated failure, report the cause and ask a person"
                 " to retry the failed check manually with human.question and the reason reserved_approval (the"
@@ -518,6 +545,8 @@ def _red(order: Order, repo: str) -> list[str]:
         elif order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
+    if light.platform_runs(repo):
+        return [PLATFORM_RERUN_STEP]  # a re-run job ordered before the hub knew `light.PLATFORM`
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.
         return [
@@ -656,10 +685,17 @@ def answers(run: int, repo: str, base: str | None) -> bool:
     return run == 1 or review2_model(repo, base) is not None
 
 
+SAME_HEAD = (
+    " A defect you fixed without changing a file (only the pull request's text, a comment or a label) leaves the head"
+    " as it is, so no review of a new head follows: give the same subagent the run once more with subagent.instruct"
+    " and wait for its answer again."
+)
+"""A fix that brings no new head (test (a) of 2026-12-23, gap 5): the session runs the review of the same head again,
+whose result the hub reads; a run that ends without one is started again by the hub (`machine._run_ended`)."""
 REVIEW_LOOP = (
     "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
     "3. When it lists defects, fix every one on the pull request's branch, run the targeted tests of the files you"
-    " changed, commit and push to the same branch: the hub orders the review of the new head.",
+    " changed, commit and push to the same branch: the hub orders the review of the new head." + SAME_HEAD,
     "4. When it posted the review comment, there is nothing more to do: the hub reads the comment.",
 )
 REVIEW2_LOOP = (

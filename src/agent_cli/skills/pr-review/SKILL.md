@@ -338,20 +338,29 @@ Ready still requires it under the standard.
 A newer one does not hide an older valid first-run
 comment.
 Choosing that comment ignores the second run.
+While the switch `finding_classes` is on, as on agent.dfx.swiss
+([ADR-2294](../../../../docs/platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)),
+the machine block of a second-run comment names the integer `merge_blockers`,
+equal to `defects`, and no `blocks_merge` key, as the worked comments whose
+titles end with `merge blockers counted` show
+([examples](../../../../examples/a38-review-comments.md)).
+The hub refuses a Review 2 block that names `blocks_merge` while the switch is
+on, and one whose `merge_blockers` differ from its `defects`.
+While the switch is off, the block names the JSON boolean `blocks_merge` instead.
 The newest
 well-formed second-run comment that covers this head still returns a ready
-pull request to draft when its JSON boolean `blocks_merge` is true and
-`defects` is an integer >= 1.
+pull request to draft when its `merge_blockers` is >= 1 (switch off: its
+`blocks_merge` is true and `defects` is an integer >= 1).
 The reason is `Review defects block the merge`.
 A write hold does not keep Ready.
 A newer well-formed second-run comment
-with `blocks_merge` false clears that.
+with `merge_blockers` 0 (switch off: `blocks_merge` false) clears that.
 A comment that does not parse, whose
 declaration or human record is invalid (including a missing prompt or a
-missing record), whose visible sentence does not match `blocks_merge`, whose
+missing record), whose visible sentence does not match its merge signal, whose
 pass-run titles do not name one shared non-empty review session, or whose
-`blocks_merge` is not that boolean paired with a counted `defects`, does not
-clear an older blocking comment and does not itself return the pull request
+merge signal is not of the switch's shape paired with a counted `defects`, does
+not clear an older blocking comment and does not itself return the pull request
 to draft.
 Under the standard that
 comment leaves the second review missing (`second review comment missing`).

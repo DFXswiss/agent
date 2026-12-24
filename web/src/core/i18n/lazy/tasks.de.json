@@ -74,6 +74,7 @@
   "dashboard.by-status": "Tasks nach Status",
   "dashboard.by-urgency": "Tasks nach Dringlichkeit",
   "dashboard.counts-failed": "Die Zahlen konnten nicht geladen werden.",
+  "dashboard.counting": "Die Tasks werden gerade gezählt. Die Zahlen erscheinen gleich.",
   "filter.situation": "Lage",
   "filter.situation.all": "Alle Tasks",
   "situation.empty.mine": "Keiner deiner Tasks wartet auf deine Entscheidung.",
