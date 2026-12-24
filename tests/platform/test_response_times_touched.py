@@ -213,7 +213,7 @@ HUB_TEST = """import pytest
 
 PATH = "/v1/things"
 
-pytestmark = pytest.mark.timing
+MARK
 
 
 def call(client, thing):
@@ -230,7 +230,8 @@ class TestThings:
 
 def test_constant(client):
     assert client.post(PATH)
-"""
+""".replace("MARK", "pytestmark = pytest.mark.timing")
+"""The mark is put in here: at the start of a line, `scripts/affected_tests.py` would count this file as timing."""
 
 
 def test_the_tests_of_an_endpoint_the_timed_ones_first(tmp_path: Path) -> None:
