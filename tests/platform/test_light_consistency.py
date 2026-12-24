@@ -90,6 +90,7 @@ LISTED = {
         "tests/platform/runner/github/test_pull_text_rule.py",
         "tests/platform/runner/github/test_text_rules.py",
         "tests/platform/runner/model/test_catalog.py",
+        "tests/platform/runner/operations/test_review_record_form.py",
         "tests/platform/runner/operations/test_rules.py",
         "tests/platform/runner/queries/test_wiring.py",
         "tests/platform/runner/requests/test_shape.py",

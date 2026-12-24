@@ -260,6 +260,18 @@ RECORD_FINDINGS = 100
 more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
 
 
+def _id(value: object) -> bool:
+    """`value` is the text of an ID; anything else is False, never an exception (a malformed `reopens` fails the form
+    check like every other field)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _finding(item: object) -> bool:
     return (
         isinstance(item, dict)
@@ -268,7 +280,7 @@ def _finding(item: object) -> bool:
         and isinstance(item["class"], str)
         and item["class"] in FINDING_CLASSES
         and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
-        and ("reopens" not in item or UUID(item["reopens"]))
+        and ("reopens" not in item or _id(item["reopens"]))
     )
 
 
