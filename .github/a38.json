@@ -277,38 +277,43 @@
     },
     {
       "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-static",
-      "reason": "Canceller of platform-static.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "job": "cancel",
+      "reason": "Canceller (ADR-902, ADR-957): on a push or a closed pull request this job starts the chain of links ci-cancel-<target>.yml that cancels the older runs of every light workflow and heavy suite of the branch; it only calls ci-cancel-test.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-pr-check",
-      "reason": "Canceller of platform-pr-check.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-test.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for test.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-runner.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "test",
-      "reason": "Canceller of test.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-runner.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-runner.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-runner",
-      "reason": "Canceller of platform-runner.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-web-e2e.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web",
-      "reason": "Canceller of platform-web.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-web-e2e.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-web-e2e.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-static.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel.yml",
-      "job": "platform-web-e2e",
-      "reason": "Canceller of platform-web-e2e.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel-platform-static.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-static.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-platform-pr-check.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-platform-pr-check.yml",
+      "job": "cancel",
+      "reason": "Link of the canceller chain for platform-pr-check.yml (ADR-902, ADR-957): this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, the end of the chain is skipped by if: false, and it takes no runner; tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-cancel-nothing.yml",
       "job": "nothing",
-      "reason": "The workflow every job of ci-cancel.yml calls (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
+      "reason": "The end of the canceller chain of ci-cancel.yml (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
     }
   ]
 }
