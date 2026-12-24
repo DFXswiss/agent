@@ -27,6 +27,7 @@ from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.github_budgets import store as budget_store
+from agent_hub.http import timing
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
@@ -494,16 +495,43 @@ def test_only_an_app_hook_s_delivery_is_stored_under_the_lock_its_check_took(
     app_hook = create_app(operator)
     bind(watch, BOUND)
     seen: list[bool] = []
-    real = store.store_raw
+    real = store.store_received
 
     def recording(connection: Any, raw: store.Raw, now: Any, *, locked: bool = False) -> int | None:
         seen.append(locked)
         return real(connection, raw, now, locked=locked)
 
-    monkeypatch.setattr(store, "store_raw", recording)
+    monkeypatch.setattr(store, "store_received", recording)
     assert send(watch, gh.deliver("push", app_push("dfx-org", None), secret_of(owner_hook))).status_code == 200
     assert send(watch, gh.deliver("push", app_push("o1", BOUND), secret_of(app_hook))).status_code == 200
     assert seen == [False, True]
+
+
+DELIVERY_STATEMENTS = 8
+"""The statements of one accepted delivery of an `owner` hook at most, from the hub's own figures (ADR-1191, #2510):
+the active secrets alone (no transaction), the store transaction's `BEGIN`, `store.RAW_LOCK`, `store.STORE_RECEIVED` and
+`COMMIT`, and the write log of the request. Before #2510: the secrets in a transaction of their own and the count in a
+statement of its own."""
+
+
+def test_an_accepted_delivery_runs_few_statements(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 (#2510): an accepted delivery verifies in one worker step - the active secrets in one statement on their
+    own, the HMACs, the parse - and stores and counts itself in one statement under the order's lock; the statements of
+    each delivery are counted under the route's owner from the hub's own figures (`agent_hub.http.timing.TIMINGS`)."""
+    hook = create(admin(watch))
+    figures_now = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures_now)
+    calls = 20
+    for index in range(calls):
+        delivery = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000 + index), secret_of(hook))
+        assert post(watch, delivery).status_code == 200
+    mine = [item for item in figures_now.snapshot().statements if PATH in item.owner]
+    for item in mine:
+        print("  ", item.count, round(item.largest * 1000, 1), item.shape.text[:100])
+    per_call = sum(item.count for item in mine) / calls
+    print("statements per delivery", per_call)
+    assert counts(watch) == {("received", "push"): calls}
+    assert per_call <= DELIVERY_STATEMENTS, per_call
 
 
 def test_a_stored_delivery_of_an_unknown_hook_is_relayed_as_an_owner_hook_s(watch: Watch) -> None:
