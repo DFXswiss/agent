@@ -125,7 +125,8 @@ def test_the_log_names_the_request_that_refused_a_precheck(store_dsn: str, tmp_p
         assert refused(op) == "upstream_error"
         said = [line for line in r.ok.lines if "precheck_refused operation_id=" in line]
         assert len(said) == 1
-        assert f"operation_id={op.id} type=github.merge_base code=upstream_error call=GET_/repos/{{r}}/" in said[0]
+        assert f"operation_id={op.id} type=github.merge_base code=upstream_error" in said[0]
+        assert "call=GET_/repos/{r}/compare/" in said[0]
         assert "status=422 kind=unprocessable at=client." in said[0]
         assert not any("a text of GitHub" in line for line in r.ok.lines)
 
