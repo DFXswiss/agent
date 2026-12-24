@@ -1262,18 +1262,21 @@ def test_a_full_login_serves_its_access_token_and_a_renewal_replaces_it(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("usable", [False, True])
 def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, usable: bool
 ) -> None:
-    """Review 2 of #2371 at 016dd173, finding 1, through the real records, the real `refresh_shared` and the real
-    store: the pool holds version 1 of the shared entry `A` with its verified use, read from the device's copy. A
-    renewal of this device hands over a token whose `expires_in` was 30 seconds, inside `operator.EXPIRY_MARGIN_S`
-    (`gateways.hand_over` with its `expires_at`), and the hub has no newer version yet. Neither the hand-over nor the
-    refresh after it hands out a token (`Pool.current` None), and the verified use of `A` stays, so its release is not
-    ended. Red before: the hand-over dropped the expiry and published the token, which the refresh then kept. Review 2
-    at 3ef3e7ad: the later refreshes, which find the same cached version 1 (the fetch for the stale token is
-    throttled), never publish its token again - the provider replaced it with the renewal (`Pool.superseded`) - until
-    the hub's version 2 arrives, which is published as usual."""
+    """Review 2 of #2371 at 016dd173, finding 1, and at 3ef3e7ad, through the real records, the real `refresh_shared`
+    and the real store, as one sequence: the pool holds version 1 of the shared entry `A` with its verified use, read
+    from the device's copy. A renewal of this device hands over version 2 (`gateways.hand_over` with its `expires_at`):
+    a token whose `expires_in` was 30 seconds, inside `operator.EXPIRY_MARGIN_S` (`usable` false), or one of two hours
+    (`usable` true). The hand-over hands out no token within the margin (`Pool.current` None), and three refreshes
+    that find the same cached version 1 (the fetch for the stale token is throttled) never hand out the former token:
+    no version below the handed-over one is published (`Pool.handed_over`), the verified use of `A` stays and its
+    release is not ended. The hub's version 2 is published once it arrives and clears the mark; a later hand-over of
+    version 3 marks again, and the end of the release of `A` (a complete list without it) clears that mark. Red
+    before: the hand-over dropped the expiry and published the token, and the second refresh published version 1
+    again."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
@@ -1286,24 +1289,38 @@ def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
         }
         record = hub.add(full, owner=ALICE)
         listing(monkeypatch, [(record, ALICE)])
+
+        async def unbound(*_args: Any) -> list[Any]:
+            return []  # no session is bound to `A`: a published hand-over provisions nobody
+
+        monkeypatch.setattr(gateways, "live_sessions", unbound)
+        service = gateways.running_service(context)
+        assert service is not None  # the desired state of `listing`
+        monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=service.env, tasks={}))
         pool = await operator.refreshed(context)
         assert pool is not None
         name = "sub-" + record
         assert pool.current(name) == (VALID, (0, 0, 1, 0))
         pool.wall = lambda: now
-        await gateways.hand_over(context, record, 2, token(8), time_text(now + 30))
-        assert pool.current(name) is None
-        assert pool.uses[name].version == 1
+        ends = time_text(now + (7200 if usable else 30))
+        handed = (token(8), (0, 0, 2, 0)) if usable else None
+        await gateways.hand_over(context, record, 2, token(8), ends)
+        assert (pool.current(name), pool.handed_over[name]) == (handed, 2)
         for _refresh in range(3):
             await operator.refresh_shared(context, pool)
-            assert pool.current(name) is None
-            assert (pool.uses[name].version, name in pool.lapsed, pool.ended(name, ORG)) == (1, True, False)
-        renewed = {**full, "token": token(9), "expires_at": time_text(now + 7200)}
-        hub.add(renewed, owner=ALICE, version=2, record_id=record)
+            assert (pool.current(name), pool.handed_over[name], pool.ended(name, ORG)) == (handed, 2, False)
+            assert (pool.uses[name].version, name in pool.lapsed) == (1, not usable)
+        hub.add({**full, "token": token(9), "expires_at": time_text(now + 7200)}, owner=ALICE, version=2,
+                record_id=record)  # fmt: skip
         await subscriptions.sync_owner(context, ALICE)  # the `credentials` hint of the hub's version 2
         await operator.refresh_shared(context, pool)
         assert pool.current(name) == (token(9), (0, 0, 2, 0))
-        assert (pool.uses[name].version, name in pool.lapsed) == (2, False)
+        assert (pool.uses[name].version, name in pool.lapsed, name in pool.handed_over) == (2, False, False)
+        await gateways.hand_over(context, record, 3, token(10), ends)
+        assert pool.handed_over[name] == 3
+        listing(monkeypatch, [])  # the release of `A` ended: a complete list without it
+        await operator.refresh_shared(context, pool)
+        assert (pool.current(name), name in pool.handed_over, pool.ended(name, ORG)) == (None, False, True)
 
     run(store_dsn, body)
 

@@ -201,10 +201,12 @@ class Pool:
     """`sub-<record ID>` whose record was opened and verified by the last `refresh_shared` but whose token expired
     (`_expired`): no entry - its token is offered to nobody -, but its verified sealed use stays in `uses`, so an ended
     release it shows is still known (`ended`; Review 2 of #2371 at 24fb8e53, finding 2)."""
-    superseded: dict[str, int] = field(default_factory=dict)
-    """`sub-<record ID>` -> the highest record version a renewal of this device superseded (`renewed`): the provider
-    replaced its token, so that version is never published again - its verified use stays (`lapsed`) - until the hub
-    has the newer version (Review 2 of #2371 at 3ef3e7ad)."""
+    handed_over: dict[str, int] = field(default_factory=dict)
+    """`sub-<record ID>` -> the highest record version a renewal of this device handed over (`renewed`): no refresh
+    publishes a lower version of the record, whether the handed-over token is usable or not - the provider replaced
+    the lower version's token. The mark goes once a record of at least that version was verified (`_shared_entry`) or
+    the release of the record ended (`_forget_ended`); the verified release decision stays (`lapsed`; Review 2 of #2371
+    at 3ef3e7ad)."""
     refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held by `refresh_shared` for its whole run: two refreshes never overlap, so neither discards the other's
     verified release decisions (`uses`, `lapsed`) nor removes an entry the other has just verified (Review 2 of #2371
@@ -713,6 +715,8 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         pool.note(f"shared:{record_id}", "unused", f"shared_unusable id={record_id} reason=unused")
         return False
     pool.reported.pop(f"shared:{record_id}", None)
+    if found.version >= pool.handed_over.get(name, found.version):
+        pool.handed_over.pop(name, None)  # a verified record of at least the handed-over version
     return _published(pool, name, Entry((0, 0, found.version, 0), token, None), use, expiry)
 
 
@@ -720,11 +724,12 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
     """The opened and verified record `name` with its sealed use and the end of its token: the use is kept, and the
     token enters the pool only when it has not expired - decided before it is published, so an expired token is never
     in the pool, not even for the rest of the refresh, while the verified use of its record stays (`Pool.lapsed`;
-    Review 2 of #2371 at 2fa4fcf3, finding 3). A version a renewal of this device superseded (`Pool.superseded`) is
-    never published again: its token was replaced at the provider, and the end the renewal brought stays."""
+    Review 2 of #2371 at 2fa4fcf3, finding 3). A version below the one a renewal of this device handed over
+    (`Pool.handed_over`) is never published: its token was replaced at the provider, and the end the renewal brought
+    stays."""
     pool.uses[name] = use
     assert entry.identity is not None  # an entry of an opened record or of a renewal
-    if entry.identity[2] <= pool.superseded.get(name, -1):
+    if entry.identity[2] < pool.handed_over.get(name, entry.identity[2]):
         pool.lapsed.add(name)
         return False
     if expiry is None:
@@ -742,16 +747,22 @@ def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool
     (`_published`): it enters the pool with its end (`expires_at` of the renewal) only when it has not expired, and the
     verified sealed use of its record stays whatever the token is - so a renewed token that expires within
     `EXPIRY_MARGIN_S` is never handed out (`Pool.current`; Review 2 of #2371 at 016dd173, finding 1). False without a
-    verified use of the record. Whatever the new token is, the versions before it are superseded (`Pool.superseded`)
-    and the former entry leaves the pool, so no later refresh publishes the replaced token of the device's copy again
-    until the hub has a newer version (Review 2 of #2371 at 3ef3e7ad)."""
+    verified use of the record. Whatever the new token is, its version is marked handed over (`Pool.handed_over`) and
+    the former entry leaves the pool, so no later refresh publishes a lower version of the device's copy again
+    (Review 2 of #2371 at 3ef3e7ad)."""
     assert entry.identity is not None  # the identity of the version that will hold the token
-    pool.superseded[name] = max(pool.superseded.get(name, -1), entry.identity[2] - 1)
+    handed(pool, name, entry.identity[2])
     use = pool.uses.get(name)
     if use is not None and _published(pool, name, entry, use, _expiry(expires_at)):
         return True
     pool.shared.pop(name, None)
     return False
+
+
+def handed(pool: Pool, name: str, version: int) -> None:
+    """A renewal of this device handed over `version` of the shared entry `name`: the highest such version is kept
+    (`Pool.handed_over`), whatever its token is."""
+    pool.handed_over[name] = max(pool.handed_over.get(name, version), version)
 
 
 def _expired(pool: Pool, name: str) -> bool:
@@ -794,6 +805,7 @@ async def _refresh(context: Any, pool: Pool) -> None:
     # a row without `orgs` releases nothing for a new session (`allowed`), but its entry is read, so a session already
     # running on it keeps the former rules (`former`) and has no known end (`ended`)
     pool.unknown = frozenset(SHARED_PREFIX + record for record, _owner, orgs in listed if orgs is None)
+    _forget_ended(pool, {SHARED_PREFIX + record for record, _owner, _orgs in listed})
     ordered = orders.records(context, desired) if orders.obeys(desired) else frozenset()
     held = {name[len(SHARED_PREFIX) :] for name in pool.bindings.values() if name.startswith(SHARED_PREFIX)}
     if listed:
@@ -813,6 +825,16 @@ async def _refresh(context: Any, pool: Pool) -> None:
     # the session's organization ends its release (`ended`) also when the new version's token cannot be handed out
     for name in [name for name in pool.uses if name not in kept and name not in pool.lapsed]:
         del pool.uses[name]
+
+
+def _forget_ended(pool: Pool, names: set[str]) -> None:
+    """The mark of a handed-over version (`Pool.handed_over`) goes when the release of its record ended: a complete
+    list was read (`Pool.released`, not `partial`) that does not name the record. A list the runner could not read
+    completely, or none, ends nothing, so the mark stays."""
+    if pool.released is None or pool.partial:
+        return
+    for name in [name for name in pool.handed_over if name not in names]:
+        del pool.handed_over[name]
 
 
 INSTALLED_SQL = (

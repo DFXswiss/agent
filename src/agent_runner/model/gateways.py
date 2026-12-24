@@ -1270,10 +1270,14 @@ async def hand_over(context: Any, record_id: str, version: int, token: str, expi
     (`expires_at`), and the sessions bound to it are provisioned at once. Without a pool, without that entry, with a
     token the pool would not take, or without the session area nothing happens: the pool reads the record once the hub
     has it. A token that expires within the margin is published to nobody (`operator.renewed`): the end it brings
-    stays, so the former token of the entry is not handed out either, and the verified use of the record stays."""
+    stays, so the former token of the entry is not handed out either, and the verified use of the record stays. Every
+    hand-over to a pool marks its version (`operator.handed`), whatever its token is and whether the pool holds the
+    entry, so no refresh publishes a lower version of the record (Review 2 of #2371 at 3ef3e7ad)."""
     pool = operator.pool_for(context)
     service = running_service(context)
     name = operator.SHARED_PREFIX + record_id
+    if pool is not None:
+        operator.handed(pool, name, version)
     if pool is None or service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
         return
     if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token, None), expires_at):
