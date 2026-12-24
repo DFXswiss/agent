@@ -113,8 +113,11 @@ as `Co-authored-by: <login> <email>` trailer lines after one blank line (a messa
 more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
 committer identity's seed signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH
 signature is sent as `signature`; a key that is gone or not valid then is `identity_unavailable`. Result
-`{commit_sha, parent_sha, tree_sha, files_changed}`. The commit's tree is recorded for checkpoints
-(`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent, else unknown,
+`{commit_sha, parent_sha, tree_sha, files_changed}`. The log line `commit_blobs` counts the blobs the commit posted by
+why (`binary`, `large`, `fallback`; never a path or content). The listing of the new commit's tree is kept as GitHub's
+answer of its recursive listing, built from the parent's kept listing (`own_listing`, ADR-2032): a commit on it reads
+no tree at GitHub, and without a whole kept listing it reads GitHub as before. The commit's tree is recorded for
+checkpoints (`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent, else unknown,
 `_record`). The scratch directory is removed when the operation ends, kept
 after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs and inline
 texts.
@@ -123,6 +126,8 @@ texts.
 from __future__ import annotations
 
 import base64
+import json
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -212,6 +217,10 @@ MERGE_OUTDATED = (
 INLINE_BYTES = 2 * 1024 * 1024
 """At most this many bytes of text go inline into one commit's `POST /git/trees` (ADR-798); every further file, and
 every file that is no UTF-8 text, is posted as a blob of its own."""
+LISTING_ENTRIES = 100_000
+LISTING_BYTES = 7_000_000
+"""GitHub's bounds of a recursive tree listing, beyond which it cuts the listing (`truncated`): the kept listing of an
+own commit (`own_listing`) stays within both, so no commit reads a whole listing where GitHub would answer a cut one."""
 
 
 @dataclass(frozen=True)
@@ -369,6 +378,107 @@ async def _parent_files(
     except ValueError:
         raise ops.invalid() from None
     return await merge_base.listing_tree(named, items, parent, fmt), files
+
+
+def _listing_order(item: Mapping[str, Any]) -> tuple[bytes, ...]:
+    """The place of an entry in a recursive listing: every tree before its entries, siblings in git's order, where a
+    tree sorts as `<name>/` (`gitobj`)."""
+    parts = str(item["path"]).split("/")
+    last = parts[-1] + ("/" if item["type"] == "tree" else "")
+    return tuple(part.encode("utf-8") for part in [*(part + "/" for part in parts[:-1]), last])
+
+
+def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -> dict[str, tuple[str, str]] | None:
+    """The leaf entries of a listing with a commit's entries applied (a deletion has no `sha`); None when the listing
+    is not in git's form (`gitobj.flatten`)."""
+    try:
+        files = gitobj.flatten(items, fmt)
+    except ValueError:
+        return None
+    for entry in entries:
+        path, sha = str(entry["path"]), entry["sha"]
+        if sha is None:
+            files.pop(path, None)
+        else:
+            files[path] = (str(entry["mode"]), str(sha))
+    return files
+
+
+def _listed(
+    items: list[Any], files: gitobj.Files, *, base: str, tree_sha: str, sizes: Mapping[str, int], fmt: str
+) -> list[dict[str, Any]] | None:
+    """The entries of the listing of `files` in GitHub's form (`own_listing`): a leaf the parent listed as it was, any
+    other with its size and address, every subtree with its address, in the listing's order (`_listing_order`). None
+    when `files` make another tree than `tree_sha`, or a new leaf is a submodule or of unknown size."""
+    try:
+        subtrees = gitobj.trees(files, fmt)
+    except ValueError:
+        return None
+    if subtrees[""] != tree_sha:
+        return None
+    listed = {(item["path"], item["mode"], item["sha"]): item for item in items if item["type"] != "tree"}
+    known = {**{item["sha"]: item.get("size") for item in items if item["type"] == "blob"}, **sizes}
+    tree: list[dict[str, Any]] = [
+        {"path": path, "mode": gitobj.LISTED_TREE_MODE, "type": "tree", "sha": sha, "url": f"{base}/git/trees/{sha}"}
+        for path, sha in subtrees.items()
+        if path
+    ]
+    for path, (mode, sha) in files.items():
+        found = listed.get((path, mode, sha))
+        size = known.get(sha)
+        if found is None and (mode == gitobj.SUBMODULE_MODE or type(size) is not int):
+            return None
+        if found is None:
+            found = {"path": path, "mode": mode, "type": "blob", "sha": sha, "size": size}
+            found["url"] = f"{base}/git/blobs/{sha}"
+        tree.append(found)
+    return sorted(tree, key=_listing_order)
+
+
+def own_listing(
+    parent: object,
+    *,
+    names: Mapping[str, str],
+    tree_sha: str,
+    entries: Sequence[Mapping[str, Any]],
+    sizes: Mapping[str, int],
+    fmt: str,
+) -> bytes | None:
+    """The recursive listing of an own commit's tree in the form of GitHub's answer, from the kept listing `parent` of
+    its parent with the commit's `entries` applied (`sizes`: the bytes of each uploaded blob by SHA), so the next commit
+    on it reads no tree at GitHub (`_parent_files`, `_keep_listing`). `names` maps the parent commit and the parent
+    tree to the new commit and the new tree, as GitHub's answer names one of them. None - the next commit reads GitHub
+    as today - when `parent` is no whole listing in that form, the entries make another tree than `tree_sha`, a new entry's
+    size is not known, or the listing would pass GitHub's bounds (`LISTING_ENTRIES`, `LISTING_BYTES`)."""
+    listing = parent if isinstance(parent, dict) else {}
+    items, top, named = listing.get("tree"), listing.get("url"), listing.get("sha")
+    if listing.get("truncated") is not False or not isinstance(items, list) or not isinstance(top, str):
+        return None
+    base, _, last = top.rpartition("/git/trees/")
+    files = _applied(items, entries, fmt)
+    if not base or last not in names or named not in names or files is None:
+        return None
+    tree = _listed(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
+    if tree is None or len(tree) > LISTING_ENTRIES:
+        return None
+    body = {"sha": names[named], "url": f"{base}/git/trees/{names[last]}", "tree": tree, "truncated": False}
+    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return raw if len(raw) <= LISTING_BYTES else None
+
+
+def _keep_listing(
+    github: GitHubClient, repo: str, data: Mapping[str, Any], commit: str, sizes: Mapping[str, int]
+) -> None:
+    """Keep the listing of the new commit's tree (`own_listing`) as GitHub's answer of its recursive listing
+    (`merge_base.commit_listing`), from the parent's listing this client keeps already: no request of its own."""
+    parent = str(data["parent_sha"])
+    found = github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
+    names = {parent: commit, str(data["parent_tree"]): str(data["tree_sha"])}
+    fmt = gitobj.object_format(parent)
+    entries = data.get("entries", [])
+    raw = own_listing(found, names=names, tree_sha=str(data["tree_sha"]), entries=entries, sizes=sizes, fmt=fmt)
+    if raw is not None:
+        github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
@@ -848,13 +958,17 @@ async def upload_tree(
     new: Collection[str],
     read: Callable[[str], Awaitable[bytes]],
     tree_sha: str,
+    kinds: Counter[str] | None = None,
 ) -> bool:
     """`POST /git/trees` on `base` with `entries`, whose blobs named in `new` GitHub does not hold yet (ADR-798 section
     2; `github.rebase` since ADR-809 section 2): every such text (`inline_text`) goes
     inline into the tree, up to `INLINE_BYTES` together and decided per path; every other one is posted as a blob
     first, each content once (`read` gives the bytes of a blob SHA). When GitHub refuses the tree with inline texts (a
     retryable failure aside) or builds another one than `tree_sha`, the texts are posted as blobs and the tree is built
-    again from the SHAs. Whether GitHub's tree is `tree_sha` in the end; a write of N texts costs one request."""
+    again from the SHAs. Whether GitHub's tree is `tree_sha` in the end; a write of N texts costs one request.
+    `kinds` counts the blobs posted by why: `binary` (no inline text), `large` (beyond the inline room), `fallback`
+    (after the tree with inline texts)."""
+    tally: Counter[str] = Counter() if kinds is None else kinds
     inline: dict[str, str] = {}
     posted: set[str] = set()
     room = INLINE_BYTES
@@ -870,6 +984,7 @@ async def upload_tree(
         elif sha not in posted:
             await _blob(github, repo, sha, content)
             posted.add(sha)
+            tally["binary" if text is None else "large"] += 1
     try:
         made = await _tree(github, repo, base, entries, inline)
     except GitHubError as error:
@@ -882,13 +997,24 @@ async def upload_tree(
             if entry["path"] in inline and entry["sha"] not in posted:
                 await _blob(github, repo, entry["sha"], inline[entry["path"]].encode("utf-8"))
                 posted.add(entry["sha"])
+                tally["fallback"] += 1
         made = await _tree(github, repo, base, entries, {})
     return made == tree_sha
 
 
-async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
+async def _upload(
+    github: GitHubClient,
+    repo: str,
+    data: Mapping[str, Any],
+    scratch: Any,
+    *,
+    tree_sha: str,
+    kinds: Counter[str],
+    sizes: dict[str, int],
+) -> None:
     """The new files and the tree of a commit (module docstring, "Executor"): `upload_tree` with the snapshot's files
-    (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs."""
+    (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs.
+    `kinds` counts the posted blobs by why (`upload_tree`), `sizes` takes the bytes of every file read by its SHA."""
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     upload = data.get("upload")
     new = {entry["sha"] for entry in entries if entry["sha"] is not None and (upload is None or entry["sha"] in upload)}
@@ -898,9 +1024,11 @@ async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scra
             content: bytes = await bulkio.run(snapshot.read_blob, scratch, sha)
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
+        sizes[sha] = len(content)
         return content
 
-    if not await upload_tree(github, repo, data["parent_tree"], entries, new=new, read=read, tree_sha=tree_sha):
+    parent_tree = data["parent_tree"]
+    if not await upload_tree(github, repo, parent_tree, entries, new=new, read=read, tree_sha=tree_sha, kinds=kinds):
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
 
 
@@ -911,8 +1039,10 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     repo = forked or repo
     parent, tree_sha = ops.text(data.get("parent_sha"), ops.SHA_RE), ops.text(data.get("tree_sha"), ops.SHA_RE)
     entries: list[dict[str, Any]] = list(data.get("entries", []))
+    kinds: Counter[str] = Counter()
+    sizes: dict[str, int] = {}
     if entries:
-        await _upload(github, repo, data, scratch, tree_sha=tree_sha)
+        await _upload(github, repo, data, scratch, tree_sha=tree_sha, kinds=kinds, sizes=sizes)
     elif tree_sha != data["parent_tree"]:  # a commit without a changed file keeps the parent's tree
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")
@@ -921,6 +1051,12 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     body = await _attributed(ctx, github, body, data["commit"])
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
     commit = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
+    # why the commit posted blobs of its own (ADR-798): counts only, no path and no content
+    ctx.env.log(
+        f"runner.github commit_blobs operation_id={ctx.operation.id} uploads={kinds.total()}"
+        f" binary={kinds['binary']} large={kinds['large']} fallback={kinds['fallback']}"
+    )
+    _keep_listing(github, repo, data, commit, sizes)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
     async with store_session(ctx.context.pool) as conn:
         if merge is not None:

@@ -609,6 +609,20 @@ class GitHubClient:
         if self._token is not None:
             self._read_token, self._token_key = token, cache_key
 
+    def kept(self, path: str, params: Mapping[str, str | int]) -> object | None:
+        """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL),
+        parsed, without a request and without counting one; None when this client keeps none."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        found = self.cache.get(key) if key is not None and fixed else None
+        return None if found is None or found.etag is not None else _parse(found.raw)
+
+    def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
+        """Keep `raw` as the answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API
+        URL), which never changes: `request` gives it to this client's later reads without a request (`cached`)."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        if key is not None and fixed:
+            self.cache.put(key, quota.Cached(200, raw, (), None, at=self.wall()))
+
     async def aclose(self) -> None:
         self._token = self._read_token = None
         await self._client.aclose()
