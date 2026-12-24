@@ -1976,8 +1976,11 @@ counter sets that filter, a second click clears it (the tiles are also a filter 
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
-While the hub answers `counting` instead of figures (KEPT-COUNTS), the counters show dashes and a note that the tasks are being counted (`dashboard.counts.counting`), no error and no earlier figure, and ask again after five seconds (`COUNTING_RETRY_MS`).
-The counters per person of the task overview say the same of their figures.
+While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
+The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
+It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), in the head of Home's cards "Waiting for you" and "My tasks" (`home.card.waiting.counting`, `home.card.mine.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
+The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
+The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.

@@ -149,6 +149,32 @@ export function CountsFailed({ loaded }: { readonly loaded: Loaded }) {
   );
 }
 
+/**
+ * Says that the hub is counting the tasks (KEPT-COUNTS: it answers `counting` and no figure) – the one note of every
+ * place whose figures wait for it: the counters, the summary of a workgroup's tasks, Home's cards and the
+ * organization's tiles. Their figures show no number meanwhile (a dash, or none in a card's head), never an earlier one,
+ * and no failure (owner: no figure "as long as the page says so and no old figure is shown as current"). Calm (rule
+ * E-70): it stays while the hub answers `counting` again on each retry, so it neither flickers nor moves the page, and
+ * gives way to the figures once they come; nothing while the read failed, which `CountsFailed` says.
+ */
+export function CountingNote({
+  loaded,
+  testId,
+  className = '',
+}: {
+  readonly loaded: Loaded;
+  readonly testId: string;
+  readonly className?: string;
+}) {
+  const { t } = useI18n();
+  if (loaded.counting === undefined || loaded.failed) return null;
+  return (
+    <p role="status" className={`text-sm text-gray-700 ${className}`.trim()} data-testid={testId}>
+      {t('tasks.dashboard.counting')}
+    </p>
+  );
+}
+
 const BUTTON =
   'flex min-h-11 min-w-11 items-center gap-2 rounded border px-4 text-sm aria-pressed:border-blue-700 ' +
   'aria-pressed:bg-blue-50 aria-pressed:font-semibold border-gray-300';
@@ -222,11 +248,7 @@ export function TaskCounters({
       {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
       {group('status', STATUSES, status, counts?.byStatus, onStatus)}
       {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
-      {loaded.counting !== undefined && !failed && (
-        <p role="status" className="text-sm text-gray-700" data-testid="dashboard.counts.counting">
-          {t('tasks.dashboard.counting')}
-        </p>
-      )}
+      <CountingNote loaded={loaded} testId="dashboard.counts.counting" />
       {failed && (
         <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}

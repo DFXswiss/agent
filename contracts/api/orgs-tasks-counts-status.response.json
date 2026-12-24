@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/orgs-tasks-counts-status.response.json",
   "title": "GET /v1/orgs/{org}/tasks/counts/status response",
-  "description": "The state of the counts the hub keeps for the task counters (ADR-108 section 1b; inventory V67): the job tasks.counts, and each workgroup of the organization the caller reads. The counters of a workgroup that is building read every task of it, as before; once it is ready they read the kept counts.",
+  "description": "The state of the counts the hub keeps for the task counters (ADR-108 section 1b; inventory V67): the job tasks.counts, and each workgroup of the organization the caller reads. Once a workgroup is ready its counters read the kept counts; while one of the request's workgroups is building, a counter request the kept counts serve reads every task of its workgroups when they hold at most 5,000 tasks (agent_hub.tasks.kept.PRESENT_MAX) and above that answers counting instead of figures (contracts/changes/KEPT-COUNTS.md).",
   "type": "object",
   "properties": {
     "job": {
@@ -41,7 +41,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1001,
-          "description": "the tasks of the readable workgroups of the organization written since the job's last round, counted up to 1,001; a counter request corrects the kept counts by at most 1,000 of them and with more reads every task"
+          "description": "the tasks of the readable workgroups of the organization written since the job's last round, counted up to 1,001; a counter request corrects the kept counts by at most 1,000 of them; with more it reads every task of its workgroups when they hold at most 5,000 tasks and above that answers counting (reason marked)"
         }
       },
       "required": [
@@ -78,7 +78,7 @@
             "building",
             "ready"
           ],
-          "description": "building: the job counts the workgroup's tasks, and its counters read every task meanwhile; ready: its counters read the kept counts"
+          "description": "building: the job counts the workgroup's tasks; meanwhile its counters read every task when the request's workgroups hold at most 5,000 tasks and above that answer counting (reason building); ready: its counters read the kept counts"
         },
         "generation": {
           "type": "integer",

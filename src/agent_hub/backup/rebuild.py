@@ -95,7 +95,8 @@ table, and no rebuilder reads or writes it, so a gap the job appends or closes w
 rebuild reads, writes or compares. And the kept counts of the task counters `KEPT_COUNTS`, which only the job
 `tasks.counts` writes (ADR-108 section 1b, part 2 of #2239): no rebuilder reads or writes them, and a lock of them
 would stop the job's steps for the time of a rebuild, and with them the kept counts of every workgroup whose marked
-tasks pass `READ_PENDING_MAX` meanwhile, whose requests would then read every task."""
+tasks pass `READ_PENDING_MAX` meanwhile, whose requests would then read every task, or answer `counting` above
+`PRESENT_MAX` tasks."""
 
 
 def mutable_tables(connection: Connection) -> list[str]:

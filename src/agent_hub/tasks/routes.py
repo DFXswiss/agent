@@ -686,8 +686,9 @@ def _counts_status(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]
 )
 async def task_counts_status(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     """The state of the counts the hub keeps for the counters (ADR-108 section 1b, `agent_hub.tasks.kept.status`): the
-    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it (the counters
-    of such a workgroup read every task meanwhile), `ready` after."""
+    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it, `ready` after.
+    Meanwhile a counter request the kept counts serve reads every task of its workgroups only while they hold at most
+    `kept.PRESENT_MAX` tasks, and above that answers `counting` instead of figures (`read.count_tasks`)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_counts_status, context, user, path_id(org))
 

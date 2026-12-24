@@ -1,8 +1,8 @@
 """The counts of the task counters the hub keeps as tasks change (ADR-108 section 1b; ADR-1191, inventory V67).
 
-The counters (`agent_hub.tasks.read.count_tasks`) read every task of their workgroups with its attention record on
-each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps the counts outside the request path
-(migration `20261223094944_task_counts_kept`):
+Before #2196 the counters (`agent_hub.tasks.read.count_tasks`) read every task of their workgroups with its attention
+record on each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps the counts outside the
+request path (migration `20261223094944_task_counts_kept`):
 
 - **Mark.** Every write of a counted property stamps its own row with its transaction (`count_xid` of `hub.task` and
   `hub.task_attention`, set by the triggers `task_zcount_mark` and `task_attention_count_mark`). No writer reads or
@@ -15,9 +15,11 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   watermark: a task marked by a transaction the round did not see carries a mark at or above it.
 - **Read** (`counted_rows`). One statement - one snapshot - reads whether every counted workgroup is `ready`, its kept
   counts, and the tasks marked at or above the watermark with their key now and the key last counted; the counts are
-  corrected by the difference, so the answer is the count of the request's own snapshot. None when the request must
-  take the present read: a workgroup not `ready`, more than `READ_PENDING_MAX` marked tasks, or a day that does not
-  start on a quarter hour of UTC.
+  corrected by the difference, so the answer is the count of the request's own snapshot. None when the kept counts
+  cannot answer exactly: a workgroup not `ready`, more than `READ_PENDING_MAX` marked tasks, or a day that does not
+  start on a quarter hour of UTC. The request then reads every task of its workgroups while they hold at most
+  `PRESENT_MAX` tasks, and above that answers `counting` instead of figures (`counting`; a day off a quarter hour
+  always reads every task).
 - **Backfill** (`build_step`). A workgroup that is `building` under a new generation first has its kept rows set to
   zero in steps of at most `ZERO_PAGE` rows (`_zero`), then is counted in steps of `BUILD_STEP` tasks along the
   index `task_wg`; then its catch-up (`_catch_up`) folds the tasks of it marked since the backfill began (`since_xmin`)
@@ -92,7 +94,8 @@ ZERO_PAGE = 2000
 statement per table over every row took up to 273 ms for 68,570 rows at 100,000 tasks, about 440 ms for the step
 (Review 1 of #2239); 2,000 rows took at most 16.5 ms (inventory V67)."""
 READ_PENDING_MAX = 1000
-"""The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
+"""The marked tasks a request corrects the kept counts by at most; with more it takes the present read within
+`PRESENT_MAX` tasks and answers `counting` above."""
 PASS_STEPS = 50
 """The steps of one pass of the job."""
 FOLD_TURN = 4
@@ -570,7 +573,8 @@ def counted_rows(
     """The rows `agent_hub.tasks.read.count_tasks` aggregates - `(status, urgency, category, reason, fresh, count)` of
     the tasks of `wgs` (with `state`: of that task state; with `by`: of that selection), `fresh` whether a closed task's
     record entered `done/closed` at or after `today` - from the kept counts, the same rows the present read groups
-    (`read._counted`); None when the request must take the present read (module docstring)."""
+    (`read._counted`); None when they cannot answer exactly: the request then takes the present read within
+    `PRESENT_MAX` tasks and answers `counting` above (module docstring)."""
     if not on_slot(today):
         return None
     kept = read_kept(connection, wgs, today, by=by)
@@ -1309,11 +1313,12 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
     takes it once the workgroup is `ready`.
 
     The catch-up ends once the tasks the workgroup's writes mark during one round fit one step (`FOLD_BATCH`). Writes
-    that mark more for every round keep it `building` - its counters take the present read meanwhile, as before the
-    kept counts - and it ends with the first round after they ease (Review 2 of #2239 at 609154f, finding 2). Making it
-    `ready` earlier and leaving the rest to the fold would be wrong: the fold's watermark has passed marks of the
-    workgroup the fold skipped while it was `building`. Each such round is counted (`catch_rounds`, in the state route,
-    logged `tasks.counts catch_up`) and gives the other building workgroups their turn first.
+    that mark more for every round keep it `building` - its counters take the present read within `PRESENT_MAX` tasks
+    meanwhile and answer `counting` above - and it ends with the first round after they ease (Review 2 of #2239 at
+    609154f, finding 2). Making it `ready` earlier and leaving the rest to the fold would be wrong: the fold's watermark
+    has passed marks of the workgroup the fold skipped while it was `building`. Each such round is counted
+    (`catch_rounds`, in the state route, logged `tasks.counts catch_up`) and gives the other building workgroups their
+    turn first.
 
     A round is a finite set (Review 2 of #2239 at b4948d6, finding 2): its first step fixes its upper mark, the first
     transaction its snapshot does not know (`catch_xmax`), and every step of the round takes only the marks below it.
@@ -1403,7 +1408,8 @@ def _negative(connection: Connection, now: datetime) -> None:
     """A step failed on a check of the kept tables (Review 1 of #2239, a note): a count lower than the tasks counted
     under it, which only a drift leaves, would fall below zero (`tasks >= 0`), so the same step would fail on every
     pass and the drift check, which runs after the steps, would never run. The counts start again under the job's lock
-    (`restart`, logged `tasks.counts_negative`); requests take the present read until each workgroup is ready."""
+    (`restart`, logged `tasks.counts_negative`); until each workgroup is ready, requests take the present read within
+    `PRESENT_MAX` tasks and answer `counting` above."""
     locked = connection.execute(JOB_LOCK_SQL).fetchone()
     if locked and locked[0]:
         restart(connection, now, reason="negative")
@@ -1593,8 +1599,8 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     causes (Review 2 of #2239 at b4948d6, finding 4): its writes mark more tasks per round than one step takes, or a
     long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the
     writes stopped; it ends with the first round after the writes ease and the transaction ended. `marked`: the tasks of
-    `wgs`
-    marked since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present read).
+    `wgs` marked since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present
+    read within `PRESENT_MAX` tasks and answers `counting` above).
 
     The job's part names its health only - its failed steps in a row, the time and the class of the last failure, a
     fact of the hub's code that names no tenant -, never a figure every tenant's writes move (a count of rounds, the
@@ -1618,6 +1624,7 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
         ).fetchall()
     }
     # a workgroup the job has not entered yet (made since its last pass) is building: its counters read every task
+    # within `PRESENT_MAX` and answer `counting` above
     rows = [found.get(wg, (wg, BUILDING, 1, 0, None, None, None, 0, None, 0)) for wg in wanted]
     return {
         "job": {
