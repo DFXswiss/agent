@@ -189,12 +189,17 @@ class GitHub:
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
+    @staticmethod
+    def _token(request: httpx.Request) -> httpx.Response:
+        """The App's token exchange: narrowed to the asked permissions, as GitHub echoes them (ADR-1778)."""
+        asked = json.loads(request.content) if request.content else {}
+        if "permissions" in asked:
+            return token_answer(expires_at="2026-11-30T13:00:00Z", permissions=asked["permissions"])
+        return token_answer(expires_at="2026-11-30T13:00:00Z")
+
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == f"/app/installations/{INSTALLATION}/access_tokens":
-            asked = json.loads(request.content) if request.content else {}
-            if "permissions" in asked:  # narrowed to the asked permissions, as GitHub echoes them (ADR-1778)
-                return token_answer(expires_at="2026-11-30T13:00:00Z", permissions=asked["permissions"])
-            return token_answer(expires_at="2026-11-30T13:00:00Z")
+            return self._token(request)
         body = json.loads(request.content)
         operation = _operation(body["query"])
         self.queries.append((operation, body["variables"]))
