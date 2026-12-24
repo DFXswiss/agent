@@ -164,7 +164,7 @@ def test_the_most_jobs_are_counted_along_the_needs(tmp_path: Path, monkeypatch: 
     assert (most_jobs("inner.yml"), most_jobs("outer.yml")) == (3, 5)
     del matrix["max-parallel"]
     (tmp_path / "inner.yml").write_text(json.dumps({"jobs": inner}), encoding="utf-8")
-    with pytest.raises(AssertionError, match="inner.yml/parts: a matrix without max-parallel"):
+    with pytest.raises(AssertionError, match=r"inner\.yml/parts: a matrix without max-parallel"):
         most_jobs("outer.yml")
 
 

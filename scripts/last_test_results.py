@@ -23,9 +23,9 @@ such a report needs its list; of a case in several reports the last run counts. 
 names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
 fits is a case of that row. No value is guessed.
 
-`tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
-workflow runs. A test it does not place is refused, so no row is unknown to the heavy results check
-(`scripts/heavy_results_check.py`), whose `--list` writes the tests of the source as a file for `--prune`.
+`tests/platform/heavy-suites.json` says which rows are light and which heavy suite the others belong to. A test it puts
+in neither is refused, so no row stays outside of the heavy results check (`scripts/heavy_results_check.py`), whose
+`--list` writes the tests of the source as a file for `--prune`.
 """
 
 from __future__ import annotations
@@ -341,12 +341,12 @@ def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
     return {name: run for name, run in rows.items() if name in named or not prune}
 
 
-def claimed(rows: Rows, root: Path) -> Rows:
-    """`rows`, when the definition of the repository `root` places every one of them (`Definition.suite_of`)."""
-    definition = heavy_tests.load(root)
+def claimed(rows: Rows) -> Rows:
+    """`rows`, when the definition of the heavy suites puts every one of them in a suite or among the light tests."""
+    definition = heavy_tests.load(ROOT)
     for name in rows:
         if definition.suite_of(name) is None:
-            raise ReportError(f"{name}: neither light nor in a heavy suite nor outside of them in {heavy_tests.DEFINITION}")
+            raise ReportError(f"{name}: neither light nor in a heavy suite of {heavy_tests.DEFINITION}")
     return rows
 
 
@@ -377,7 +377,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             else:
                 cases.append(read(text, args.cores, root))
         where = ""
-        found = [claimed(rows, root) for rows in (*tables, rows_of(cases))]
+        found = [claimed(rows) for rows in (*tables, rows_of(cases))]
     except ReportError as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1

@@ -6,8 +6,7 @@
 
 A row of `docs/platform/test-results.csv` belongs to the light tests (`light`: path prefixes, and the tests of
 `tests/platform/light-consistency.json`) or to the heavy suite with the longest path of `rows` that fits. A path that
-ends with `/` is a directory, any other one is exactly that file. The tests below the paths of `outside` are in no
-suite, because no workflow runs them: a person may enter their results, and only a failure of them counts.
+ends with `/` is a directory, any other one is exactly that file.
 
 `tests_of` finds the tests in the source without running or importing anything, so it needs no dependency:
 
@@ -36,8 +35,6 @@ DEFINITION = Path("tests/platform/heavy-suites.json")
 SCHEMA = "heavy-suites/v1"
 LIGHT = "light"
 """What `Definition.suite_of` answers for a light test."""
-OUTSIDE = "outside"
-"""What it answers for a test that no workflow runs."""
 
 
 class DefinitionError(ValueError):
@@ -75,19 +72,17 @@ class Definition(NamedTuple):
     light_tests: frozenset[str]
     """Files and pytest node IDs of `tests/platform/light-consistency.json`, relative to the repository."""
     outside: Mapping[str, str]
-    """Directories with tests that no workflow runs, each with its reason."""
+    """Directories with tests that have no row, each with its reason."""
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
 
     def suite_of(self, row: str) -> str | None:
-        """The heavy suite of a row, `LIGHT` or `OUTSIDE` for one in no suite, None for a row nothing claims."""
+        """The heavy suite of a row, `LIGHT` for a light one, None for a row nothing claims."""
         file = file_of(row)
         if fitting(file, self.light_rows) or any(name in self.light_tests for name in names_of(row)):
             return LIGHT
         claims = [(length, suite.name) for suite in self.suites if (length := fitting(file, suite.rows))]
-        if claims:
-            return max(claims)[1]
-        return OUTSIDE if fitting(file, self.outside) else None
+        return max(claims)[1] if claims else None
 
 
 def file_of(row: str) -> str:
@@ -163,7 +158,7 @@ def load(root: Path) -> Definition:
     if not 0 <= definition.margin_minutes < definition.max_age_hours * 60:
         raise DefinitionError(f"{DEFINITION}: margin_minutes does not lie within max_age_hours")
     names = {suite.name for suite in definition.suites}
-    if not names or len(names) != len(definition.suites) or names & {LIGHT, OUTSIDE}:
+    if not names or len(names) != len(definition.suites) or LIGHT in names:
         raise DefinitionError(f"{DEFINITION}: the suites have no names of their own")
     for suite in definition.suites:
         if suite.discovery not in FINDERS.keys() & definition.discovery.keys():

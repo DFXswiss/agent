@@ -8,7 +8,6 @@ It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-
 It passes only when every heavy test of the source has a row with the result `pass` and a last run younger than
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A test the
 definition lists under `skipped` with a reason needs no result, but a failure of it counts, and every report names it.
-The same holds for a row of a test under `outside`, which no workflow runs.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -167,8 +166,6 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     for row in left:
         if definition.suite_of(row) is None:
             problems["unclaimed"].add(row)
-        elif definition.suite_of(row) == heavy.OUTSIDE:
-            problems["failed"].update([row] if rows[row].result == "fail" else [])
         elif definition.suite_of(row) != heavy.LIGHT:
             problems["no_test"].add(row)
     problems["source"].update(inventory.unreadable)
@@ -236,7 +233,7 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
                 lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
     lines += ["", f"## {len(verdict.skipped)} listed skips, not judged", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
-    lines += ["", "## Tests no workflow runs, not judged", ""]
+    lines += ["", "## Tests outside of the result file", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
     return "\n".join(lines) + "\n"
 
@@ -266,12 +263,11 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
     """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; so does a light row and one of a test no workflow runs, because the source of the
-    light Go tests and of the tests under `outside` is not read."""
+    computed title stay as they are; a light row stays, because the source of the light Go tests is not read."""
     owned, left = rows_by_test(list(rows), inventory)
     names = {test.name for test in inventory.tests if test.pattern is None}
     names.update(row for own in owned.values() for row in own)
-    names.update(row for row in left if definition.suite_of(row) in (heavy.LIGHT, heavy.OUTSIDE))
+    names.update(row for row in left if definition.suite_of(row) == heavy.LIGHT)
     return dict.fromkeys(names, results.NEVER)
 
 
