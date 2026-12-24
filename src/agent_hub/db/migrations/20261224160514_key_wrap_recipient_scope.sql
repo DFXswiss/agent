@@ -6,10 +6,10 @@
 -- (`agent_hub.device.pull.WRAPPED`, #2512, ADR-1191). By `key_wrap_recipient` (`recipient_id` alone) that read fetched
 -- every wrap of the device from the table - those of every epoch of every scope, and those of the credential scopes
 -- the view never asks for - and filtered them: at 24,000 wraps of the device among 223,000 it read 7,655 pages, 7 to 10
--- ms warm and 215 to 312 ms on a cold cache, over the bound of ADR-1191 (`test_pull_wraps_timing.py` and the cold
+-- ms warm and 171 to 312 ms on a cold cache, over the bound of ADR-1191 (`test_pull_wraps_timing.py` and the cold
 -- figures of its inventory entry V56). This index holds every column the read needs, so it reads only the index
 -- entries of the view's scopes (`scope_id = ANY` as an index condition) without the table: 72 pages, 0.2 ms warm and
--- 1.2 to 2.1 ms cold. `scope_id` comes before `scope`, because the read names the scope IDs and not their kinds.
+-- 1.0 to 2.1 ms cold. `scope_id` comes before `scope`, because the read names the scope IDs and not their kinds.
 --
 -- `key_wrap_recipient` stays as it is: the reads of a recipient's wraps with their bytes (`agent_hub.wraps.rules`) and
 -- the deletes by recipient read the table anyway, and a wrap is written seldom, so the second index costs little.
