@@ -16,6 +16,7 @@ session holds (`SERVED_MAX`, `GET /v1/sessions/{id}`) and the clear of a login (
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -25,7 +26,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import open_address, seal_address
 from agent_hub.http.timing import TIMINGS
@@ -34,6 +35,7 @@ from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
@@ -446,6 +448,63 @@ def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any) 
     assert removed.status_code == 200, removed.text
     assert _reasons(studio, ours) == [("written",), ("login",)]
     assert _write(scene.admin, ours, item, sig=opened).status_code == 404
+
+
+def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_created_under_its_id_shows_none(
+    desk: Any,
+) -> None:
+    # Review 2 of #2355 at 6daec3d, finding 1: a publication holds the primary record while its owner deletes it. The
+    # deletion waits for the publication's lock and then clears the ID it removed, so the published address ends with
+    # the record. A further subscription created later under the retired ID clears an address its history still holds
+    # (a deletion before this change) in its own transaction, so the new record never shows the former address.
+    studio = Studio(desk)
+    owner = studio.scene.admin
+    body = {"token": "former-login", "email": None, "kind": "login_token"}
+    former = desk.record(owner, "claude_subscription", version=1, body=body)
+    stored = owner.browser.put("/v1/me/credentials/claude_subscription", json={"record": former, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+    primary = str(former["header"]["id"])
+    item = _sealed(studio, primary, "former@example.com")
+    outcomes: list[int] = []
+
+    def remove() -> None:
+        outcomes.append(owner.browser.delete("/v1/me/credentials/claude_subscription").status_code)
+
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        opened = addresses.Opened(1, b64u_decode(former["sig"]))
+        items = [(item["org_id"], item["epoch"], item["sealed"])]
+        assert addresses.write(connection, UUID(primary), UUID(str(owner.id)), opened, items, now=studio.hub.clock())
+        deletion = threading.Thread(target=remove)
+        deletion.start()
+        until_waiting(studio.hub.pool, what="the deletion of the primary record")
+        assert outcomes == []  # the deletion waits for the publication's lock on the record
+    deletion.join(20)
+    assert outcomes == [200]
+    assert _reasons(studio, primary) == [("written",), ("login",)]
+    # an address of the retired ID a deletion before this change left behind
+    studio.execute(
+        "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+        " VALUES (%s, %s, %s, %s, 'written', %s, now())",
+        primary,
+        studio.org,
+        item["epoch"],
+        item["sealed"],
+        str(owner.id),
+    )
+    new = desk.record(
+        owner,
+        "claude_subscription",
+        version=1,
+        body={"token": "new-login", "email": None, "kind": "login_token"},
+        record_id=primary,
+    )
+    created = owner.browser.put(f"/v1/subscriptions/{primary}", json={"record": new, "expected_version": 0})
+    assert created.status_code == 200, created.text
+    assert _reasons(studio, primary) == [("written",), ("login",), ("written",), ("login",)]
+    own = owner.browser.get("/v1/me/subscriptions").json()["own_addresses"]
+    [entry] = [found for found in own if found["id"] == primary]
+    assert entry["sealed"] == []
+    assert studio.org in entry["due"]
 
 
 def _own_due(owner: Any, record: str) -> list[str]:

@@ -17,8 +17,10 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   record other than that one - another version, or the same version of a record deleted and created again under the
   same ID - is `409 version_conflict`, and the writer loads again.
   It is serialised with a login's write of the record and with the organizations' log (membership, rights, epochs).
-- **Deleted**: the deletion of a subscription record clears its addresses in its transaction (`clear_for_login`), so a
-  record created again under the same ID never shows the former record's address.
+- **Deleted**: the deletion of a subscription record clears the addresses of the ID it removed in its transaction,
+  after it holds the record's row (`clear_for_login`), so a publication that held the record first is ended with it.
+  The creation of a record under an ID that has addresses clears them in its transaction as well
+  (`agent_hub.credentials.records`), so a record created under a retired ID never shows the former record's address.
 - **Ended** (`write` with `sealed` None): the writer opened a verified version that names no address, so the stored
   one ends with a cleared row; a record that did not open is never written.
 - **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
@@ -118,11 +120,6 @@ CLEAR = (
 )
 """Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed, in
 one statement over the record's rows of `subscription_address_current`."""
-PRIMARY_RECORD = (
-    "SELECT id FROM hub.credential WHERE owner_id = %(owner)s AND kind = %(kind)s"
-    " AND owner_kind = 'user' AND is_primary"
-)
-"""The user's primary record of a kind (`clear_primary`), by the index (`owner_id`, `kind`)."""
 
 
 @dataclass(frozen=True)
@@ -353,13 +350,3 @@ def write(
 def clear_for_login(connection: Connection, record: UUID, now: datetime) -> None:
     """Limit 1 (module docstring): clear the record's current addresses in the login's transaction (`CLEAR`)."""
     connection.execute(CLEAR, {"record": record, "now": now})
-
-
-def clear_primary(connection: Connection, owner: UUID, kind: str, now: datetime) -> None:
-    """Deleted (module docstring): clear the addresses of the user's primary record of a subscription kind in the
-    transaction that deletes it (`DELETE /v1/me/credentials/{kind}`), before the deletion (`PRIMARY_RECORD`)."""
-    if kind not in KINDS:
-        return
-    row = connection.execute(PRIMARY_RECORD, {"owner": owner, "kind": kind}).fetchone()
-    if row is not None:
-        clear_for_login(connection, UUID(str(row[0])), now)

@@ -7,6 +7,8 @@
 // request names the record version of the load; a stale one is refused and the page loads again. A verified record that
 // names no address ends the stored ones; a record that did not open is never written. Every address is invented
 // (example.com).
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Secret } from '../../../src/core/crypto/secret';
 import { openAddress } from '../../../src/core/crypto/subaddress';
@@ -24,6 +26,7 @@ import {
 import { loadOrgSubscriptions, syncOrgAddresses } from '../../../src/core/subscriptions/orgs';
 import {
   listSubscriptions,
+  openSubscriptions,
   syncOwnAddresses,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
@@ -31,7 +34,7 @@ import { sealed } from '../github/identity-hub';
 import { actor } from '../log/world';
 import { memberKey, sealedAddress } from '../../ui/addresses-world';
 import { D, GONE, orgWorld } from '../credentials/org-hub';
-import { A, B, C } from '../credentials/sub-hub';
+import { A, B, C, SubHub } from '../credentials/sub-hub';
 import { credWorld, type CredWorld, seed } from '../credentials/world';
 
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e9';
@@ -65,6 +68,34 @@ const PROGRAM_CASES: [string, ProgramCase][] = [
     { body: { token: jwt({ [PROFILE_CLAIM]: { email: 'org-gpt@example.com' } }), extra: 'x' } },
   ],
 ];
+
+const PROGRAM_KIND = 'openai_subscription';
+const FIXTURES = join(import.meta.dirname, '../../../../contracts/fixtures/credentials');
+
+/** A body of a credential contract's fixtures (`contracts/fixtures/credentials/<kind>/<validity>/<stem>.json`). */
+interface Fixture {
+  readonly kind: string;
+  readonly validity: 'valid' | 'invalid';
+  readonly content: unknown;
+}
+
+/** Every fixture of both subscription contracts - one invalid fixture per constraint of each (their names list the
+ *  constraints; tests/platform/tool/test_subscriptions.py fails while one has none) and every valid one - on the
+ *  owner's path and on the organization's. */
+const CONTRACT_CASES: [string, 'own' | 'org', Fixture][] = ['own' as const, 'org' as const].flatMap((where) =>
+  ['claude_subscription', PROGRAM_KIND].flatMap((kind) =>
+    (['invalid', 'valid'] as const).flatMap((validity) =>
+      readdirSync(join(FIXTURES, kind, validity))
+        .filter((name) => name.endsWith('.json'))
+        .sort()
+        .map((name): [string, 'own' | 'org', Fixture] => [
+          `${where} ${kind} ${validity} ${name.slice(0, -'.json'.length)}`,
+          where,
+          { kind, validity, content: JSON.parse(readFileSync(join(FIXTURES, kind, validity, name), 'utf8')) },
+        ]),
+    ),
+  ),
+);
 
 /** An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read). */
 function jwt(claims: Record<string, unknown>): string {
@@ -320,13 +351,10 @@ describe('the address of a subscription sealed in its record', () => {
         writes[index]!.email,
       );
     }
-    // a load that is no longer the newest writes nothing more
-    let live = true;
-    const stopping = () => {
-      const now = live;
-      live = false;
-      return now;
-    };
+    // a load that is no longer the newest writes nothing more: here it ends with the first write the hub took
+    // (`writeAddresses` asks before sealing a record and again before sending it)
+    const before = hub.puts.length;
+    const stopping = () => hub.puts.length === before;
     expect(await writeAddresses(t.context, writes, stopping)).toEqual(wrote(1));
     expect(hub.puts).toHaveLength(3);
     // a refused write leaves the rows saying why; the next one goes on
@@ -474,6 +502,67 @@ describe('the address of a subscription sealed in its record', () => {
     expect(await openAddress(member, { orgId: t.org, epoch, recordId: A }, put.addresses[0]!.sealed)).toBe(
       'tessa@example.com',
     );
+  });
+
+  it.each(CONTRACT_CASES)('admits to the writer only a body its contract allows: %s', async (_, where, fixture) => {
+    // Second Review 2 of #2355 at 6daec3d: every fixture of both credential contracts (one invalid fixture per
+    // constraint, the list tests/platform/tool/test_subscriptions.py checks), really sealed as the owner's record and as
+    // an organization's, each with a stored address the hub names. An invalid body never reaches the writer
+    // (`isSubscriptionRecord`, `isProgramSubscriptionBody`): nothing is written, the stored address stays. A valid one
+    // does: its address is written, or, naming none, the stored one ends - bound to its version and signature
+    const { kind, validity, content } = fixture;
+    const t = where === 'own' ? await credWorld() : null;
+    const world = t === null ? await orgWorld() : null;
+    const w = t ?? world!.t;
+    const program = kind === PROGRAM_KIND;
+    const { epoch, key: member } = memberKey(w.store, w.org);
+    let record: { readonly header: unknown; readonly sig: string };
+    // the owner's records of "My subscriptions" (`GET /v1/subscriptions/{id}`, read by `openSubscriptions`)
+    const subs = world === null && !program ? new SubHub(w) : null;
+    if (world !== null) {
+      const options = { id: program ? PROGRAM_REC : B, owner: w.org, kind, body: content, key: world.key };
+      record = await sealed(w, options);
+      if (!program) world.hub.rows.set(B, { ...world.hub.rows.get(B)!, record });
+    } else if (subs !== null) {
+      await subs.add(PERSON_REC, content);
+      record = subs.rows.get(PERSON_REC)!.record as typeof record;
+    } else record = await seed(w, kind, content);
+    const id = (record.header as { id: string }).id;
+    const stored = await sealedAddress(w.store, w.org, id, 'stored@example.com');
+    const entry = { id, kind, version: 1, sealed: [stored.sealed], due: [] };
+    if (program) w.client.on(`GET /v1/me/credentials/${PROGRAM_KIND}`, () => ({ record }));
+    const hub = addressesHub(w);
+    hub.take(id);
+    let written;
+    if (world === null) {
+      const listed = subs === null ? { subscriptions: [] } : subs.list();
+      w.client.on('GET /v1/me/subscriptions', () => ({ ...listed, own_addresses: [entry] }));
+      const list = await listSubscriptions(w.context);
+      const opened = new Map<string, { version: number; sig: string }>();
+      const rows = program ? [] : await openSubscriptions(w.context, list, opened);
+      written = await syncOwnAddresses(w.context, list, rows, opened, () => true);
+    } else {
+      w.client.on(`GET /v1/orgs/${w.org}/subscriptions`, () => ({
+        ...world.answer,
+        program_records: program ? [{ kind, record }] : [],
+        addresses: [entry],
+      }));
+      written = await syncOrgAddresses(w.context, await loadOrgSubscriptions(w.context, w.org), () => true);
+    }
+    if (validity === 'invalid') {
+      expect(written).toEqual(wrote(0));
+      expect(hub.puts).toEqual([]);
+      return;
+    }
+    expect(written).toEqual(wrote(1));
+    const body = content as { email?: unknown; token?: unknown };
+    const address = program ? (typeof body.token === 'string' ? tokenAddress(body.token) : null) : body.email;
+    const put = hub.puts[0]!;
+    expect([hub.puts.length, put.id, put.version, put.sig, put.addresses.length]).toEqual([1, id, 1, record.sig, 1]);
+    expect([put.addresses[0]!.org_id, put.addresses[0]!.epoch]).toEqual([w.org, epoch]);
+    const sent = put.addresses[0]!.sealed;
+    const shown = sent === null ? null : await openAddress(member, { orgId: w.org, epoch, recordId: id }, sent);
+    expect(shown).toBe(address ?? null);
   });
 
   /** The organization's world whose record of the second program is `program` (sealed by the test) and whose address

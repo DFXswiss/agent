@@ -28,6 +28,14 @@ OTHER_KEY = bytes(range(1, 33))
 EPOCH = 3
 SIG = "A" * 86
 """The signature of an opened record (`sig`), which each write names beside its version."""
+MAILBOX = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "team@example.com",
+    "imap_password": "x",
+    "email": "team@example.com",
+}
+"""A mailbox of `contracts/credentials/claude_subscription.json` (`$defs/mailbox`)."""
 
 
 class State:
@@ -389,7 +397,10 @@ def test_an_admins_write_names_the_version_of_the_record_in_the_answer_never_the
     monkeypatch.setattr(
         subscriptions,
         "open_own",
-        lambda _account, _id, _found, _keys, *, org: ({"version": 1}, {"email": "former@example.com"}),
+        lambda _account, _id, _found, _keys, *, org: (
+            {"version": 1},
+            {"email": "former@example.com", "kind": "setup_token"},
+        ),
     )
     monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
     monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
@@ -439,7 +450,7 @@ def test_an_admin_stores_the_organizations_addresses_from_one_answer(monkeypatch
         assert (found["owner_id"], org) == (ORG, ORG)
         if record_id == SECOND:
             raise subscriptions.Unverifiable("decrypt_failed")
-        return {"version": 1}, {"email": "team@example.com", "mailbox": {"password": "x"}}
+        return {"version": 1}, {"email": "team@example.com", "kind": "setup_token", "mailbox": dict(MAILBOX)}
 
     monkeypatch.setattr(subscriptions, "open_own", open_own)
     monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())

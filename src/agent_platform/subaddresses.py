@@ -311,7 +311,7 @@ whose body does not pass its contract, is not named: nothing of it is written.""
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     """The caller's address entries and the version, signature and address of each own record opened with its `CK`
-    (`subscriptions.open_own` checks the body against its contract)."""
+    (`subscriptions.overview` names only a record whose body `subscriptions.contract_body` admits)."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
 
     entries = _entries(account.call("GET", "/v1/me/subscriptions"), "own_addresses")
@@ -334,8 +334,9 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
 
 def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> Opened:
     """The version, signature and address of each `claude_subscription` record of the organization's answer, opened
-    with its credential key (`subscriptions.open_own` checks the signed kind and the body against its contract); a
-    record that does not open is left out."""
+    with its credential key (`subscriptions.open_own` checks the signed kind, `subscriptions.contract_body` the body
+    against exactly its contract); a record that does not open or whose body the contract does not allow is left
+    out."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
 
     emails: Opened = {}
@@ -348,9 +349,15 @@ def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int,
             )
         except subscriptions.Unverifiable:
             continue
+        admitted = subscriptions.contract_body(body)
         email = body.get("email")
-        body.pop("mailbox", {}).clear()
+        mailbox = body.pop("mailbox", {})
+        if isinstance(mailbox, dict):
+            mailbox.clear()
         body.clear()
+        if not admitted:
+            # a body the contract does not allow exactly is never taken for one without an address (ADR-1892)
+            continue
         # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
         # the hub reads the two in separate statements, so a login may store a new version in between
         emails[record_id] = (int(str(header["version"])), str(record["sig"]), email if is_address(email) else None)

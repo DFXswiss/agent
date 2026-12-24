@@ -120,7 +120,8 @@ So the figures come from the timing job of `platform-runner`, which a person sta
 The write adds the share locks of the named organizations' rows and of the record's row on their primary keys before its one insert, and the record's version is read with the row; the lists read the version with the record rows they already read.
 The owner's upload of the primary record with another account adds the clear of a login: one insert of cleared rows.
 The owner's upload of every new version of the second program's record (`openai_subscription`) adds the same insert.
-After Review 2 of #2355 the write also compares the record's signature, read with its version in the same locked row read, and `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` end the record's addresses in their transaction: one insert of cleared rows, the primary record found by one read of its owner and kind.
+After Review 2 of #2355 the write also compares the record's signature, read with its version in the same locked row read, and `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` end the record's addresses in their transaction: one insert of cleared rows for the ID the deletion returns, after the deletion holds its row.
+After the second Review 2 of #2355, `PUT /v1/subscriptions/{id}` and `PUT /v1/me/credentials/{kind}` that create a record of a subscription kind add the same insert in the transaction of the creation, so a record created under a retired ID never inherits its addresses; a write to an existing record adds nothing.
 Two of these calls are open violations of this inventory, [V10](hub-call-inventory/V10.md) (`GET /v1/me/subscriptions`) and [V48](hub-call-inventory/V48.md) (`PUT /v1/me/credentials/{kind}`); #2355 adds work to both and repairs neither.
 These calls are `not measured` with #2355: the timing job is not started (the owner's decision of 2026-12-23), and #2355 ran no measurement or test of its own.
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -16,7 +17,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import seal_address
@@ -340,6 +341,143 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
 def _written(org: str, email: str) -> Json:
     """An address as the stubbed `_sealed` of the address test writes it (the address as it is, epoch 1)."""
     return {"org_id": org, "epoch": 1, "sealed": email}
+
+
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+PROGRAM_KIND = "openai_subscription"
+CONTRACT_KINDS = (KIND, PROGRAM_KIND)
+KEYWORDS = ("type", "enum", "pattern", "maxLength", "maxItems", "minimum", "maximum")
+"""The keywords of the two credential contracts a body can break at any value; `minLength` and `minItems` only above
+0, `required` per field and `additionalProperties` when false."""
+
+
+def _resolved(node: Json, schema: Json, common: Json) -> Json:
+    ref = node.get("$ref")
+    if ref is None:
+        return node
+    where, _, name = str(ref).partition("#/$defs/")
+    found: Json = (common if where else schema)["$defs"][name]
+    return {**found, **{key: value for key, value in node.items() if key != "$ref"}}
+
+
+def constraints(node: Json, schema: Json, common: Json, prefix: str = "") -> set[str]:
+    """Every constraint of a credential contract, named by its field path and keyword (`mailbox-imap_port-maximum`,
+    `required-email`, `additionalProperties`); the requirements of the branches of an `anyOf` are one (`required`),
+    as a body breaks them only all together."""
+    node = _resolved(node, schema, common)
+    if "anyOf" in node:
+        found: set[str] = set()
+        for branch in node["anyOf"]:
+            found |= constraints(branch, schema, common, prefix)
+        return {prefix + "required" if name.startswith(prefix + "required-") else name for name in found}
+    names = {prefix + key for key in KEYWORDS if key in node}
+    names |= {prefix + key for key in ("minLength", "minItems") if node.get(key, 0) > 0}
+    names |= {f"{prefix}required-{name}" for name in node.get("required", [])}
+    if node.get("additionalProperties") is False:
+        names.add(prefix + "additionalProperties")
+    for name, child in node.get("properties", {}).items():
+        names |= constraints(child, schema, common, f"{prefix}{name}-")
+    if "items" in node:
+        names |= constraints(node["items"], schema, common, f"{prefix}items-")
+    return names
+
+
+def _fixtures() -> list[tuple[str, str, str]]:
+    return [
+        (kind, validity, path.stem)
+        for kind in CONTRACT_KINDS
+        for validity in ("invalid", "valid")
+        for path in sorted((CONTRACTS / "fixtures" / "credentials" / kind / validity).glob("*.json"))
+    ]
+
+
+def test_every_constraint_of_the_subscription_contracts_has_an_invalid_fixture() -> None:
+    """Second Review 2 of #2355 at 6daec3d: the writers' contract check is tested against every constraint of both
+    credential contracts, one invalid fixture named by each constraint (`constraints`), so a constraint the contract
+    gains fails here until it has its fixture."""
+    common = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
+    for kind in CONTRACT_KINDS:
+        schema = json.loads((CONTRACTS / "credentials" / f"{kind}.json").read_text(encoding="utf-8"))
+        named = constraints(schema, schema, common)
+        stems = {path.stem for path in (CONTRACTS / "fixtures" / "credentials" / kind / "invalid").glob("*.json")}
+        assert named - stems == set(), kind
+        assert len(named) > 20, kind
+
+
+def _sealed_as(owner: str, kind: str, content: object, key: bytes, user: User) -> Json:
+    fields = new_header(id=uuid7(), owner=owner, kind=kind, version=1, epoch=1, author=user.id, ts=now_ms_text())
+    return seal_credential(key, fields, body_json(content), user.identity.sig)
+
+
+@pytest.mark.parametrize("case", [(path, *fixture) for path in ("own", "org") for fixture in _fixtures()], ids="-".join)
+def test_the_address_writers_admit_only_a_record_its_contract_allows(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: tuple[str, str, str, str]
+) -> None:
+    """Second Review 2 of #2355 at 6daec3d: every fixture of both credential contracts, really sealed as the owner's
+    record and as an organization's, each with a stored address. An invalid body is never admitted to the writer
+    (`subscriptions.contract_body`, `credentials.valid_program_subscription`): nothing is written, the stored address
+    stays. A valid one is: its address is written, or, naming none, the stored one ends - bound to its version and
+    signature."""
+    path, kind, validity, stem = case
+    content = json.loads((CONTRACTS / "fixtures" / "credentials" / kind / validity / f"{stem}.json").read_text())
+    org_key = bytes(range(32))
+    if path == "own" and kind == KIND:
+        record_id = add(hub, account.id, sealed(hub, account, content))
+        record = state_of(hub).records[record_id]["record"]
+    else:
+        owner, key = (account.id, account.cred_keys[1]) if path == "own" else (ORG, org_key)
+        record = _sealed_as(owner, kind, content, key, account)
+        record_id = record["header"]["id"]
+    entry = {"id": record_id, "kind": kind, "version": 1, "sealed": [_written(ORG, "stored")], "due": []}
+    answer = {
+        "subscriptions": [],
+        "records": [{"id": record_id, "record": record}] if kind == KIND else [],
+        "program_records": [{"kind": kind, "record": record}] if kind == PROGRAM_KIND else [],
+        "addresses": [entry],
+    }
+    opened_account = Account.open(Home.from_env(tool.env))
+    hub_call = opened_account.call
+    puts: list[tuple[str, Any]] = []
+
+    def call(method: str, target: str, sent: Any = None) -> Json:
+        if method == "PUT" and target.endswith("/addresses"):
+            puts.append((target.split("/")[3], sent))
+            return {"written": len(sent["addresses"])}
+        if target == f"/v1/me/credentials/{PROGRAM_KIND}":
+            return {"record": record}
+        if target == f"/v1/orgs/{ORG}/subscriptions?records=sealed":
+            return answer
+        found = hub_call(method, target, sent)
+        return {**found, "own_addresses": [entry]} if target == "/v1/me/subscriptions" else found
+
+    # the verified log of the organization: the user its admin and a reader of its credential key, epoch 1
+    member = SimpleNamespace(sig=b64u_encode(account.identity.sig_public()))
+    state = SimpleNamespace(is_admin=lambda _user: True, epoch=lambda _scope, _id: 1, principals={account.id: member})
+
+    def readers(*_args: object) -> frozenset[str]:
+        return frozenset({account.id})
+
+    monkeypatch.setattr(opened_account, "call", call)
+    monkeypatch.setattr(opened_account, "org_log", lambda _org: SimpleNamespace(state=state))
+    monkeypatch.setattr(opened_account, "org_cred_keys", lambda _org: {1: org_key})
+    for module in ("agent_platform.reader", "agent_platform.subscriptions"):
+        monkeypatch.setattr(f"{module}.excluded", lambda _account, _log: frozenset())
+    for module in ("agent_runner.crypto.log.wraps", "agent_platform.subscriptions"):
+        monkeypatch.setattr(f"{module}.cred_readers", readers)
+    # the member keys are no part of this test: every admitted address goes to the organization as it is
+    monkeypatch.setattr(subaddresses, "_targets", lambda _opener, _entry, _email: [ORG])
+    monkeypatch.setattr(
+        subaddresses,
+        "_sealed",
+        lambda _account, _opener, _record, email, orgs: [_written(org, email) for org in orgs],
+    )
+    found = subaddresses.store(opened_account, type("Args", (), {"org": None if path == "own" else ORG})(), None)
+    if validity == "invalid":
+        assert (puts, found["written"]) == ([], [])
+        return
+    address = content.get("email") if kind == KIND else None
+    written = {"version": 1, "sig": record["sig"], "addresses": [{"org_id": ORG, "epoch": 1, "sealed": address}]}
+    assert puts == [(record_id, written)]
 
 
 def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> Json:

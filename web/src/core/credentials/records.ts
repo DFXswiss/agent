@@ -225,7 +225,8 @@ export const isMailboxBody = (value: unknown): value is MailboxBody =>
   signsIn(value) &&
   isEmail(value.email);
 
-const isHeaderTime = (value: unknown): boolean => {
+/** A time in the form of a signed header (`parseTime`), as the contracts' `common.json#/$defs/time` names it. */
+export const isHeaderTime = (value: unknown): boolean => {
   try {
     parseTime(value);
     return true;

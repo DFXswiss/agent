@@ -310,11 +310,13 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
-        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
-        addresses.clear_primary(connection, user, found_kind, now)
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
+        if found_kind in addresses.KINDS and change.record is not None:
+            # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
+            # holds its row, so a publication that held the record first is seen and ended
+            addresses.clear_for_login(connection, change.record, now)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
