@@ -243,6 +243,35 @@ def test_a_carried_head_whose_reviews_differ_confirms_no_class(writer: psycopg.C
     assert review_columns.confirmed_class("bugfix", row) is None
 
 
+def record1_at(writer: psycopg.Connection[Any], scene: Scene) -> tuple[Any, ...]:
+    """The review columns of the pull request, whose seventh value is the time of the Review 1 record of the head."""
+    row = writer.execute(COLUMNS, (scene.repo, NUMBER)).fetchone()
+    assert row is not None
+    return tuple(row)
+
+
+def test_only_the_review1_record_of_exactly_the_head_ends_a_draft_hold(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """ADR-1316 P5 with `records_decide`: a person's draft hold ends by the Review 1 record of exactly the head newer
+    than the hold (`review_columns.released`) - never by a carried Review 1, a record of another head or no record."""
+    older, newer = (NOW - timedelta(minutes=1)).isoformat(), (NOW + timedelta(minutes=1)).isoformat()
+    assert record1_at(writer, scene)[6] is None  # no record
+    reviewed(writer, scene)
+    approval = store.insert_visual(writer, visual_record(scene), APPROVED)
+    kept(writer, scene, [{"base": REVIEWED, "record": str(approval.id)}])
+    carried = record1_at(writer, scene)
+    assert (review_columns.words(carried), carried[6]) == (("clean", "clean"), None)  # a carried Review 1 ends none
+    own_record(writer, scene, 1, None, head="c" * 40)
+    assert record1_at(writer, scene)[6] is None  # a record of another head
+    own_record(writer, scene, 2, None)
+    assert record1_at(writer, scene)[6] is None  # Review 2 of the head ends none
+    own_record(writer, scene, 1, None)
+    row = record1_at(writer, scene)
+    assert row[6] == NOW  # the time of the Review 1 record of the head (`review` gives it `NOW`)
+    assert (review_columns.released(older, row), review_columns.released(newer, row)) == (True, False)
+
+
 def test_the_storage_of_the_kind(writer: psycopg.Connection[Any], scene: Scene) -> None:
     """`insert_visual` keeps the clear facts and moves `changed_at`; the reads name them (`Record.visual`); a visual
     review of the head itself, an approval with a defect or a review record of the kind are refused."""

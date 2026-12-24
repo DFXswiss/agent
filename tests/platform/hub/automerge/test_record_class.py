@@ -1,8 +1,9 @@
-"""U-HUB-automerge (docs/platform/pull-request-records.md, "What follows a record instead of a comment"; ADR-1276): the
-auto-merge class confirmed by the counted review records of the head while the switch `records_decide` is on, decided
-without a database - the facts build's class (`hubfacts.head_class`), the confirmations of the review columns
-(`review_columns.confirmations`, `confirmed_class`) and the decisions that take them (`review_columns.reviews_of`,
-`hubfacts.facts_of`). The review columns themselves on PostgreSQL are
+"""U-HUB-automerge (docs/platform/pull-request-records.md, "With the record deciding"; ADR-1276, ADR-1316 P5): the
+auto-merge class confirmed by the counted review records of the head and a person's draft hold ended by the Review 1
+record of exactly the head while the switch `records_decide` is on, decided without a database - the facts build's
+class (`hubfacts.head_class`) and hold (`rules.draft_hold.held_since`, `hubfacts._guarded_facts`), the values of the
+review columns (`review_columns.confirmations`, `confirmed_class`, `released`) and the decisions that take them
+(`review_columns.reviews_of`, `hubfacts.facts_of`). The review columns themselves on PostgreSQL are
 `tests/platform/hub/automerge/test_visual_carry.py`. The file is listed in `tests/platform/light-consistency.json`."""
 
 from __future__ import annotations
@@ -10,14 +11,16 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import hubfacts, review_columns
-from agent_hub.automerge.conditions import Conditions
-from agent_hub.automerge.rules import paths
+from agent_hub.automerge.conditions import Conditions, Facts
+from agent_hub.automerge.rules import draft_hold, paths
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.mergepolicy.corpus import NOW, REPOS, feature_facts
 
@@ -36,10 +39,13 @@ OWED = {**UNCONFIRMED, review_columns.CLASS_OWED: "bugfix"}
 """The class facts a build of the switch keeps for a declared `bugfix` whose mechanical checks hold."""
 
 
-def columns(first: str | None, second: str | None, *, held: tuple[bool, bool] = (True, True)) -> tuple[Any, ...]:
+def columns(
+    first: str | None, second: str | None, *, held: tuple[bool, bool] = (True, True), at: datetime | None = None
+) -> tuple[Any, ...]:
     """The review columns of two clean runs (`review_columns.COLUMNS`) whose records confirm `first` and `second`;
-    `held` the `on_head` of each run (False: a record of another head)."""
-    return ("no_defect", held[0], "no_defect", held[1], first, second)
+    `held` the `on_head` of each run (False: a record of another head); `at` the time of the Review 1 record of exactly
+    the head (None: none counts)."""
+    return ("no_defect", held[0], "no_defect", held[1], first, second, at)
 
 
 @pytest.mark.parametrize(
@@ -92,9 +98,9 @@ def test_the_decision_takes_the_class_from_the_same_records_as_the_reviews(given
     assert review_columns.reviews_of(built, columns("bugfix", "bugfix")).change_class == "none"
 
 
-def kept(reviews: tuple[Any, ...]) -> hubfacts.Kept:
-    """The kept facts of `OWING` as the build keeps them (`hubfacts.keep`), with the review columns `reviews`."""
-    data = {**dataclasses.asdict(OWING), "head_at": format_time(NOW), "merge_methods": ["squash"]}
+def kept(reviews: tuple[Any, ...], facts: Facts = OWING) -> hubfacts.Kept:
+    """The kept facts `facts` (`OWING`) as the build keeps them (`hubfacts.keep`), with the review columns `reviews`."""
+    data = {**dataclasses.asdict(facts), "head_at": format_time(NOW), "merge_methods": ["squash"]}
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     return hubfacts.Kept(UUID(int=1), 7, HEAD, data, True, reviews=reviews)
@@ -155,3 +161,96 @@ def test_the_build_owes_the_class_to_the_records_only_with_the_switch(
     # no declared class, or a class the paths decide, owes nothing either
     assert classed("No class.", FIXED, (CONFIRMED, CONFIRMED)) == {"change_class": "none", "class_check": None}
     assert classed(BUGFIX, TESTS_ONLY, (None, None)) == {"change_class": "tests", "class_check": None}
+
+
+# ---------------------------------------------------------------------------------------------- the draft hold
+
+HELD_AT = "2026-12-18T11:00:00Z"
+"""The time a person set the pull request to draft, one hour before `NOW`."""
+HELD = datetime(2026, 12, 18, 11, 0, tzinfo=NOW.tzinfo)
+TIMELINE = [
+    {"event": "convert_to_draft", "id": 1, "created_at": HELD_AT, "actor": {"type": "User", "login": "dev", "id": 5}}
+]
+"""The issue timeline newest first: a person's draft hold at `HELD_AT`."""
+
+
+@pytest.mark.parametrize(
+    ("at", "expected"),
+    [
+        (HELD + timedelta(minutes=1), True),  # the Review 1 record of the head is newer than the hold
+        (HELD - timedelta(minutes=1), False),  # the hold is newer than the record
+        (HELD, False),  # strictly newer, as the comment had to be
+        (None, False),  # no Review 1 record of exactly the head (none, or of another head)
+    ],
+)
+def test_the_review1_record_of_the_head_ends_an_older_hold(at: datetime | None, expected: bool) -> None:
+    assert review_columns.released(HELD_AT, columns(None, None, at=at)) is expected
+    assert draft_hold.released(HELD_AT, at) is expected
+
+
+def test_no_hold_time_or_no_value_ends_nothing() -> None:
+    newer = HELD + timedelta(minutes=1)
+    assert not review_columns.released(None, columns(None, None, at=newer))  # a build without the switch
+    assert not review_columns.released("not a time", columns(None, None, at=newer))
+    assert not review_columns.released(HELD_AT, None)
+    assert not review_columns.released(HELD_AT, ("no_defect", True, "no_defect", True, None, None))  # six values
+    assert not review_columns.released(HELD_AT, (*columns(None, None)[:6], format_time(newer)))  # no time value
+
+
+HOLDING = dataclasses.replace(feature_facts(REPOS[0], draft_hold="held"), draft_held_at=HELD_AT)
+"""The facts a build of the switch keeps for a person's hold that holds: `held` with its time."""
+
+
+@pytest.mark.parametrize(
+    ("facts", "at", "expected"),
+    [
+        (HOLDING, HELD + timedelta(minutes=1), "none"),
+        (HOLDING, HELD - timedelta(minutes=1), "held"),
+        (HOLDING, None, "held"),
+        (dataclasses.replace(HOLDING, draft_held_at=None), HELD + timedelta(minutes=1), "held"),  # built off
+        (dataclasses.replace(HOLDING, draft_hold="unavailable"), HELD + timedelta(minutes=1), "unavailable"),
+    ],
+)
+def test_the_decision_ends_the_hold_by_the_review1_record_of_the_head(
+    facts: Facts, at: datetime | None, expected: str
+) -> None:
+    found = review_columns.reviews_of(facts, columns(None, None, at=at))
+    assert (found.draft_hold, found.review1, found.review2) == (expected, "clean", "clean")
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_the_link_s_decision_ends_the_hold_only_with_the_switch(records: bool) -> None:
+    """`hubfacts.facts_of`: with the switch a hold older than the Review 1 record of the head ends and the facts key
+    follows; without, the kept hold decides as built."""
+    newer = hubfacts.facts_of(
+        kept(columns(None, None, at=HELD + timedelta(minutes=1)), HOLDING), Conditions(), records=records
+    )
+    older = hubfacts.facts_of(
+        kept(columns(None, None, at=HELD - timedelta(minutes=1)), HOLDING), Conditions(), records=records
+    )
+    assert (newer.draft_hold, older.draft_hold) == ("none" if records else "held", "held")
+    assert (newer.facts_key != older.facts_key) is records
+
+
+def test_with_the_switch_no_comment_ends_the_hold_and_the_hold_keeps_its_time() -> None:
+    """`draft_hold.held_since` (the switch on) against `draft_hold.draft_hold` (off, unchanged): a newer Review 1
+    comment of the head ends the hold only off; on, the hold stays with the person's time for the record."""
+    comment = {"head": HEAD, "first_head": HEAD, "first_created_at": "2026-12-18T11:30:00Z"}
+    assert draft_hold.draft_hold(TIMELINE, guard_user_id=0, draft=True, **comment) == "none"
+    assert draft_hold.held_since(TIMELINE, guard_user_id=0, draft=True) == ("held", HELD_AT)
+    bot_ready = [{"event": "ready_for_review", "id": 2, "created_at": HELD_AT, "actor": {"type": "Bot"}}]
+    assert draft_hold.held_since(bot_ready, guard_user_id=0, draft=True) == ("pending", None)
+    assert draft_hold.held_since([], guard_user_id=0, draft=True) == ("none", None)
+    assert draft_hold.held_since(None, guard_user_id=0, draft=True) == ("unavailable", None)
+    assert draft_hold.held_since([{"event": 3}], guard_user_id=0, draft=True) == ("unavailable", None)
+
+
+def test_the_build_keeps_the_hold_s_time_only_from_a_guard_of_the_switch() -> None:
+    """`hubfacts._guarded_facts`: a guard asked without `records` (the switch off, or a guard of another form) gives
+    the facts from before the switch; a guard of the switch adds the hold's time."""
+    before = SimpleNamespace(draft_hold="held", review2="clean", ready_hold={"state": "held"})
+    expected = {"draft_hold": "held", "review2": "clean", hubfacts.READY_HOLD: {"state": "held"}}
+    assert hubfacts._guarded_facts(before) == expected
+    assert hubfacts._guarded_facts(SimpleNamespace(**vars(before), held_at=None)) == expected
+    switched = SimpleNamespace(**vars(before), held_at=HELD_AT)
+    assert hubfacts._guarded_facts(switched) == {**expected, review_columns.HELD_AT: HELD_AT}

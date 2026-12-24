@@ -33,6 +33,11 @@ or the carried record of the reviewed head while the carry counts the run -, nev
 class confirms none. The facts build keeps a declared class whose mechanical checks hold as unconfirmed with the class
 it owes (`hubfacts.head_class`, the kept fact `class_owed`), and the class holds only when both columns name it.
 
+Auto-merge's draft hold of a person ends the same way (`_RECORD1_AT`, `released`): the newer Review 1 comment of the
+head that ended it before is no longer posted, so the build keeps a hold that holds with its time
+(`rules.draft_hold.held_since`, the kept fact `draft_held_at`), and every decision ends it when the Review 1 record of
+exactly the head is newer than the hold (`rules.draft_hold.released`) - never a carried record.
+
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
 in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the
 statements of the switch off are those from before it. `bind` keeps the switch for the parts that have no switches of
@@ -44,9 +49,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 from agent_hub.automerge.conditions import Facts
+from agent_hub.automerge.rules import draft_hold
 from agent_hub.features import RECORDS_DECIDE
 from agent_hub.records.lists import AUTOMERGE_CLASSES
 
@@ -104,11 +111,18 @@ _CLASS2 = _CLASS2 + " WHEN " + _CARRIED2 + " THEN " + _CARRIED_CLASS2 + " END"
 """The auto-merge class each run's counted record confirms (module docstring): of the record of exactly the head while
 it counts the run (`_ON_HEAD1`, `_ON_HEAD2`), else of the carried records while the carry counts it (`_CARRIED1`,
 `_CARRIED2`), else NULL - the same records, in the same order, as `_HELD1` and `_HELD2`."""
+_RECORD1_AT = "CASE WHEN p.review1_on_head THEN " + _OWN_CLASS.replace("SELECT x.automerge_class", "SELECT x.at", 1)
+_RECORD1_AT = _RECORD1_AT + " AND x.run = 1 AND v.result = p.review1_result) END"
+"""The time of the Review 1 record of exactly the head while it counts the run (the test of `_ON_HEAD1`, one row at
+most by the same two unique keys), else NULL; never a carried record: it ends a person's draft hold as the newer
+Review 1 comment of the head did (`released`)."""
 COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2 + ", " + _CLASS1 + ", " + _CLASS2
-"""The six values `words` and `confirmations` take, in their order: each run's result, and its `on_head` only while a
-review record of exactly the head and run has a review row of that result, or while the visual baseline carry by the
-records keeps a run without defects of a reviewed head for it (`_CARRIED`, ADR-1525); then the class each run's counted
-record confirms (`_CLASS1`, `_CLASS2`)."""
+COLUMNS = COLUMNS + ", " + _RECORD1_AT
+"""The seven values `words`, `confirmations` and `released` take, in their order: each run's result, and its `on_head`
+only while a review record of exactly the head and run has a review row of that result, or while the visual baseline
+carry by the records keeps a run without defects of a reviewed head for it (`_CARRIED`, ADR-1525); then the class each
+run's counted record confirms (`_CLASS1`, `_CLASS2`); then the time of the Review 1 record of exactly the head
+(`_RECORD1_AT`)."""
 NAMED = (
     _RESULT1
     + " AS review1_result, "
@@ -121,14 +135,20 @@ NAMED = (
     + _CLASS1
     + " AS review1_class, "
     + _CLASS2
-    + " AS review2_class"
+    + " AS review2_class, "
+    + _RECORD1_AT
+    + " AS review1_at"
 )
 """`COLUMNS` with the names of the columns, for a subquery whose caller reads them by name
 (`agent_hub.automerge.hubfacts`)."""
-COUNT = 6
+COUNT = 7
 CLASS_OWED = "class_owed"
 """The kept fact of a build while the switch is on (`hubfacts.head_class`): the declared class whose mechanical checks
 hold, kept as `none` with `class_unconfirmed` until both records confirm it (`confirmed_class`)."""
+HELD_AT = "draft_held_at"
+"""The kept fact of a build while the switch is on (`rules.draft_hold.held_since`): the time a person set the pull
+request to draft, for a hold that holds, kept as `held` until the Review 1 record of exactly the head is newer
+(`released`)."""
 
 _BOUND = [False]
 """The switch `records_decide` of this process (`bind`)."""
@@ -184,10 +204,27 @@ def confirmed_class(owed: object, columns: Sequence[Any] | None) -> str | None:
     return owed
 
 
+def released(held_at: object, columns: Sequence[Any] | None) -> bool:
+    """Whether the Review 1 record of exactly the head ends a person's draft hold the build kept with its time
+    (`HELD_AT`): its time (`COLUMNS`, the seventh value) is newer than the hold (`rules.draft_hold.released`, the rule
+    of the Review 1 comment before the switch); never without the hold's time, columns that carry the value or a
+    counted record of the head."""
+    if not isinstance(held_at, str) or columns is None:
+        return False
+    found = tuple(columns)
+    named = found[6] if len(found) >= COUNT else None
+    return isinstance(named, datetime) and draft_hold.released(held_at, named)
+
+
 def reviews_of(facts: Facts, columns: Sequence[Any]) -> Facts:
-    """`facts` with Review 1 and Review 2 taken from the review columns (`words`), and the class the build owes
-    confirmed by the same records (`confirmed_class`): the record decides, not the comment the build read."""
+    """`facts` with Review 1 and Review 2 taken from the review columns (`words`), the class the build owes confirmed
+    by the same records (`confirmed_class`) and a person's draft hold ended by the Review 1 record of exactly the head
+    (`released`): the record decides, not the comment the build read."""
     first, second = words(columns)
     found = replace(facts, review1=first, review2=second)
     confirmed = confirmed_class(facts.class_owed, columns)
-    return found if confirmed is None else replace(found, change_class=confirmed, class_check=None)
+    if confirmed is not None:
+        found = replace(found, change_class=confirmed, class_check=None)
+    if facts.draft_hold == "held" and released(facts.draft_held_at, columns):
+        found = replace(found, draft_hold="none")
+    return found

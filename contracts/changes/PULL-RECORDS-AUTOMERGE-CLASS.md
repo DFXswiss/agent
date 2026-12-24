@@ -27,6 +27,7 @@ No field of an existing answer changes while the switch is off.
 - Check H3f (`agent_hub.operations.review_records.RecordFacts`) takes the class and stores it with the record (`agent_hub.records.store.insert_record`); the store's check refuses a class outside `agent_hub.records.lists.AUTOMERGE_CLASSES` and a class on another kind (`review_facts`).
 - The record's answer (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` and `head_records` of the pull request's answer) names it in `review.automerge_class`, null for none; the statements stay the same reads by key and index range (ADR-1191).
 - While `records_decide` is on, the statements that already read the review columns of a decision (`agent_hub.automerge.review_columns.COLUMNS`) also read the class of each run's counted record, on the same indexes, and a declared class merges only when both name it; with the switch off nothing reads it there.
+  The same statements also read the time of the Review 1 record of exactly the head, which ends a person's draft hold of auto-merge that is older; no field of a contract changes for it.
 - Migration `20261224090002_pull_record_automerge_class` adds the column `automerge_class` to `hub.pull_record`, NULL for none and on every other kind.
 
 ## Runner

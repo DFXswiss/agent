@@ -17,7 +17,8 @@ one out of the rules (`visual_facts`), the visual review comment (`visual_record
 request from the client's call to its answer, and at the hub every request and every statement of the route held to
 the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull
 request's head (`store.visual_of_heads`, the facts build) and its review columns with the carry and the auto-merge
-classes their records confirm (`review_columns.COLUMNS`, #2425), each statement held to the bound. Marked `timing`: CI
+classes their records confirm and the time of the Review 1 record of the head, which ends a person's draft hold
+(`review_columns.COLUMNS`, #2425), each statement held to the bound. Marked `timing`: CI
 runs it without coverage tracing."""
 
 from __future__ import annotations
@@ -141,8 +142,8 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
 
 
 def _timed_statements(owner: psycopg.Connection[Any], ops: Ops, repo: Any) -> None:
-    """The visual records of the measured head and the review columns with the carry and the classes, each run `ROUNDS`
-    times."""
+    """The visual records of the measured head and the review columns with the carry, the classes and the time of the
+    Review 1 record of the head, each run `ROUNDS` times."""
     [found] = store.visual_of_heads(owner, [(repo, 7)])[(repo, 7)][:1]
     fact = json.dumps({visual_carry.KEY: [{"base": REVIEWED, "record": str(found.id)}]})
     owner.execute(

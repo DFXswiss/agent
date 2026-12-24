@@ -46,6 +46,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   whose mechanical checks hold as `none` with `class_unconfirmed` and the class it owes (`head_class`, the fact
   `class_owed`), and every decision on the kept facts takes the confirmations from the counted review records of the
   head in the statement that reads the review columns (`review_columns.confirmed_class`).
+- **Draft hold by records** (docs/platform/pull-request-records.md, "With the record deciding"): while the switch
+  `records_decide` is on, no review comment releases a person's draft hold: the build keeps a hold that holds with the
+  time the person set it (`rules.draft_hold.held_since`, the fact `draft_held_at`), and every decision on the kept
+  facts releases it when the Review 1 record of exactly the head is newer, read in the same statement
+  (`review_columns.released`).
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -748,6 +753,20 @@ def fork_approval(
     }
 
 
+def _guarded_facts(guarded: Any) -> dict[str, Any]:
+    """The facts of the guard's reading (`rules.guard.guarded`): `draft_hold`, `review2`, a person's hold as the Ready
+    rule of ADR-1905 reads it from the same timeline (WP-29b, ADR-1939), and, only while the switch `records_decide` is
+    on, the time of a person's hold that holds (`review_columns.HELD_AT`), which the Review 1 record of exactly the head
+    releases at the decision (`review_columns.released`)."""
+    found = {
+        "draft_hold": guarded.draft_hold,
+        "review2": guarded.review2,
+        READY_HOLD: dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"}),
+    }
+    held = getattr(guarded, "held_at", None)
+    return found if held is None else {**found, review_columns.HELD_AT: held}
+
+
 def _named(**flags: bool) -> dict[str, Any]:
     """The keywords of `flags` that are true, each named `True`: a flag that is off is not named at all, so a callee
     of another form (a test's) is asked exactly as before the flag existed."""
@@ -824,13 +843,12 @@ async def build(
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     await _gate_holds(rules, read, repo, number, head, facts=facts)
-    # only named for a fallback or `finding_classes`, so a guard of another form (a test's) is asked as before
+    # only named for a fallback, `finding_classes` or `records_decide`, so a guard of another form (a test's) is asked
+    # as before
     guarded = await rules["guard"].guarded(
-        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes)
+        read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
-    facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
-    # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
-    facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
+    facts.update(_guarded_facts(guarded))
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
@@ -1214,7 +1232,7 @@ _KEPT_MANY_RECORDED = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
     " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
-    " k.review2_class FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " k.review2_class, k.review1_at FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
@@ -1229,8 +1247,9 @@ _KEPT_MANY_RECORDED = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
-"""`_KEPT_MANY` with the review columns of each pull request and the classes their records confirm
-(`review_columns.NAMED`, `Kept.reviews`), read only while the switch `records_decide` is on."""
+"""`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
+Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
+`records_decide` is on."""
 
 
 def fresh(row: Sequence[Any], now: datetime) -> bool:
@@ -1318,7 +1337,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     head key and facts key. With `records` (the switch `records_decide`), Review 1 and Review 2 are those of the pull
     request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
     parsed from the comments, the class the build owes holds only when the same records confirm it
-    (`review_columns.confirmed_class`), and the facts key follows them."""
+    (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
+    newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     for name in (REVIEW2_MODEL_READ, READY_HOLD):
         facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
@@ -1328,6 +1348,10 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         confirmed = review_columns.confirmed_class(facts.get(review_columns.CLASS_OWED), found.reviews)
         if confirmed is not None:
             facts["change_class"], facts["class_check"] = confirmed, None
+        if facts.get("draft_hold") == "held" and review_columns.released(
+            facts.get(review_columns.HELD_AT), found.reviews
+        ):
+            facts["draft_hold"] = "none"
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)
