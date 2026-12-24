@@ -42,8 +42,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Agent tool, MCP `set_task_mode` | the person's agent outside the platform, or the person's hosted orchestrator (ADR-1528) | the same routes | `tool` |
 | Sentence | a session, with a quote of the verified instruction of its turn | operation `task.mode` → `PUT /v1/device/tasks/{task}/modes/{mode}` | `sentence` |
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
-| Hub | the hub itself, only `coordinator` and only while the switch `hub_leads_pulls` is on, for the responsible task of an open pull request in a core repository (ADR-1417, "The hub leads every pull request") | none (`agent_hub.coordinator.enrol`) | `hub` |
+| Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
+- While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.

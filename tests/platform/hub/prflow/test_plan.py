@@ -590,3 +590,28 @@ def test_a_chain_names_each_branch_once() -> None:
         Chain.of(["develop", "develop"])
     with pytest.raises(ValueError, match="once"):
         Chain.of([])
+
+
+def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hub_leads() -> None:
+    """ADR-1661, amended 2026-12-24 (switch `hub_leads_pulls`): one `ci_recover` of its own per head and cycle, also
+    where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as before."""
+    current = view(repo="DFXswiss/agent")
+    limited = assessment(light="failed", light_timed_out=True)
+    leading = Done(leads=True, records=True)
+    planned = plan(current, limited, FULL, leading, now=NOW, budget=10).intents
+    [recover] = [intent for intent in planned if intent.kind == "ci_recover"]
+    assert (recover.detail["reason"], recover.detail["records"]) == (planner.TIME_LIMIT, "true")
+    recorded = replace(leading, keys=frozenset({recover.key}))
+    assert kinds(current, limited, done=recorded) == ["status"]  # recorded, not carried out yet
+    waited = replace(recorded, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS - 1))
+    assert kinds(current, limited, done=waited) == ["status"]
+    over = replace(recorded, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
+    assert kinds(current, limited, done=over) == ["fix_checks", "status"]
+    # as before: a red check of its own, the switch off, the comments deciding, and the platform's own light checks
+    for verdict, done, repo in (
+        (assessment(light="failed"), leading, "DFXswiss/agent"),
+        (limited, Done(records=True), "DFXswiss/agent"),
+        (limited, Done(leads=True), "DFXswiss/agent"),
+        (limited, leading, "DFXswiss/backend"),
+    ):
+        assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]

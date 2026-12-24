@@ -98,6 +98,13 @@
   "src/agent_hub/merging/requests.py": {
    "BLOCKERS_MAX": "answer"
   },
+  "src/agent_hub/coordinator/enrol.py": {
+   "LIMIT": "page"
+  },
+  "src/agent_hub/coordinator/machine.py": {
+   "limited": "answer",
+   "limited_since": "time"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2706,6 +2713,9 @@
   },
   "src/agent_hub/prflow/dispatch.py": {
    "LIMIT": "page"
+  },
+  "src/agent_hub/prflow/facts.py": {
+   "TIME_LIMIT": "external"
   },
   "src/agent_hub/prflow/jobs.py": {
    "SWEEP_LIMIT": "page"

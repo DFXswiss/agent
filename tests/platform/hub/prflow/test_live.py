@@ -131,7 +131,16 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
         writer.write(dataclasses.replace(_write(kind), repo=repo))
     assert not fake.calls
     writer.write(dataclasses.replace(_write("ci_dispatch"), repo=repo))
-    assert _posts(fake) == [f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"]
+    path = f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"
+    assert _posts(fake) == [path]
+    # the one retry that is the hub's: the second start of a run that only its time limit ended (`plan.TIME_LIMIT`)
+    limited = dataclasses.replace(_write(kind, reason="time_limit"), repo=repo)
+    if kind == "ci_recover":
+        writer.write(limited)
+        assert _posts(fake) == [path, path]
+    else:
+        with pytest.raises(WriteRefused, match="manual_retry"):
+            writer.write(limited)
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
@@ -760,6 +769,20 @@ def test_a_recovery_the_assessment_still_allows_is_written(
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_recover"])
+
+
+def test_a_recovery_is_also_written_while_only_the_time_limit_ended_the_light_checks(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_recover", clock())
+    writer = Recording()
+    limited = dataclasses.replace(ALLOWING, light="failed", light_timed_out=True)
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(limited)) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+    assert live._recoverable(limited)
+    assert not live._recoverable(dataclasses.replace(limited, light_timed_out=False))
+    assert not live._recoverable(dataclasses.replace(limited, review1="defects"))
 
 
 @pytest.mark.parametrize(

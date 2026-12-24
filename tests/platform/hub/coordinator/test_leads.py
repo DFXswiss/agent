@@ -6,11 +6,12 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub import features
-from agent_hub.coordinator import enrol, machine
+from agent_hub.coordinator import enrol, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.taskstate import lock_task
@@ -42,7 +43,10 @@ def switches() -> features.Switches | None:
 
 
 def _modes(ops: Ops, task: str) -> list[tuple[Any, ...]]:
-    return ops.desk.rows("SELECT mode, state, way FROM hub.task_mode WHERE task_id = %s ORDER BY mode", task)
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT mode, state, way FROM hub.task_mode WHERE task_id = %s ORDER BY mode", task
+    )
+    return rows
 
 
 def _enrol(ops: Ops) -> int:
@@ -72,7 +76,7 @@ def test_a_member_reads_that_the_hub_switched_the_mode_on(ops: Ops) -> None:
     task, _session_id = ops.session()
     _pull(ops, task)
     assert _enrol(ops) == 1
-    found = ops.scene.writer.browser.get(f"/v1/tasks/{task}/modes")
+    found = ops.scene.writer.browser.get(f"/v1/tasks/{task}")
     assert found.status_code == 200, found.text
     assert '"way":"hub"' in found.text.replace(" ", "")
 
@@ -94,7 +98,7 @@ def test_only_an_open_pull_request_of_an_open_task_in_a_core_repository_is_led(o
     task, _session_id = ops.session()
     repo = _pull(ops, task)
     if case == "closed_task":
-        ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task)
+        ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
     elif case == "closed_pull":
         _set(ops, repo, state="merged")
     elif case == "not_core":
@@ -129,6 +133,23 @@ def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
     assert older["order"]["kind"] == "conflict"
 
 
+def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> None:
+    """`store.leading`, by which auto-fix leaves a conflict to the machine."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+
+    def leading() -> bool:
+        with transaction(ops.hub.pool) as connection:
+            return store.leading(connection, UUID(task), pull_id)
+
+    assert not leading()
+    _sweep(ops, _now(ops))
+    assert leading()
+    _off(ops, task)
+    assert not leading()
+
+
 def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> None:
     task, session = ops.session()
     repo = _pull(ops, task)
@@ -147,7 +168,9 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
     _sweep(ops, now)
     state = _state(ops, task)
     assert (state.order, state.wait_reason, state.limited) == (None, "rerun_pending", (91,))
-    _sweep(ops, now + machine.RERUN_WAIT + timedelta(minutes=1))
+    later = now + machine.RERUN_WAIT + timedelta(minutes=1)
+    _checks(ops, repo, "failure", built=later, red=True, more=details)
+    _sweep(ops, later)
     ordered = _state(ops, task).order
     assert ordered is not None
     assert ordered.kind == "fix_checks"
