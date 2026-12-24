@@ -220,7 +220,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
-| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head and branch, mergeable, checks, draft events | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, each ≤ once per 60 s | Reader guard, GraphQL points (note 1) | `state`, `facts`, `read_at` of `hub.pull_record_pull` | 60 s |
+| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head and branch, mergeable, checks, draft events | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ `HOUR_MAX` 360 per hour in all; each row ≤ once per 60 s while busy, else once per 30 min (note 15) | Reader guard, GraphQL points (note 1) | `state`, `facts`, `read_at`, `read_due_at` of `hub.pull_record_pull` | 60 s busy, 30 min quiet |
 
 Notes:
 
@@ -249,6 +249,7 @@ Notes:
     Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2); the other rows of this note stay unwired.
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
+    The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
     A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
@@ -259,6 +260,11 @@ Notes:
     Only `reader`, `heads.read` and the writer role are used.
     Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
+15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
+    `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
+    A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.
+    Otherwise its next read is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
+    `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and both intervals.
 
 ## 3. Timers and constants
 
@@ -295,6 +301,7 @@ Notes:
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES`, `RUN_PAGES` | `prflow/live.py` | 30 s, 100, 10, 5 | H-71 to H-82 (not wired) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
+| `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_write.py` | 10 s, 20 | H-73 for a Ready outside the core list (#2531) |
 | `PASS_SECONDS`, `PASS_LIMIT` | `webhooks/relay.py` | 1.0 s, 500 | Relay of stored deliveries (no request to GitHub) |
 | `GITHUB_REQUEST_TIMEOUT`, `GITHUB_PAGE_SIZE`, `GITHUB_RECOVERY_PAGE_LIMIT` | `agent_core/github.py` | 20 s, 100, 100 | H-86 to H-92 |

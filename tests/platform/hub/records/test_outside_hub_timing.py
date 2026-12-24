@@ -4,14 +4,16 @@ volume (the owner's rule for every Agent API endpoint and every statement, ADR-1
 (`agent_hub.http.timing`), from the client's call to its answer, and for the jobs' statements from the call to its rows.
 
 Volume: `PULLS` rows of `hub.pull_record_pull` of the organization, each read by the hub (`facts`, `read_at`), every
-`DUE_EVERY`-th not read for a while, every `UNREACHED_EVERY`-th found outside the installation's reach
-(`outside_read.UNREACHED`), every `PENDING_EVERY`-th with a Ready that waits for the writer, and two review
-records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
+`DUE_EVERY`-th not read for a while and due again (`read_due_at`), every `CHANGED_EVERY`-th changed after its read,
+every `OUT_EVERY`-th found outside the installation's reach (`outside_read.OUT_OF_SCOPE`), every `PENDING_EVERY`-th with
+a Ready that waits for the writer and as many with one that waits for its comparison (`outside_write.COMPARE`), and
+two review records each; the measured pull request with a clean Review 1 and Review 2 record of its head.
 
 Measured, `ROUNDS` times each: a session's Ready of the measured pull request (`POST /v1/device/operations`, check H3e
 outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_ready.MARK`, accepted), and the statements
 of the jobs - the reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
-`outside_ready.HELD` and `outside_write.OUTCOME`. Every request and every statement must hold the bound, no percentile
+`outside_write.COMPARED`, `outside_ready.HELD` and `outside_write.OUTCOME`. Every request and every statement must hold
+the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
 coverage tracing."""
 
@@ -27,6 +29,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import github_access
 from agent_hub.http import timing
 from agent_hub.operations import limits
 from agent_hub.prflow import live
@@ -51,7 +54,7 @@ from tests.platform.hub.operations.test_readying_register import EveryOrg
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.quiet import quiet
 
-PULLS, DUE_EVERY, PENDING_EVERY, UNREACHED_EVERY = 20_000, 10, 50, 7
+PULLS, DUE_EVERY, PENDING_EVERY, OUT_EVERY, CHANGED_EVERY = 20_000, 10, 50, 7, 13
 ROUNDS = 20
 BOUND_MS = 100.0
 REPO = "example-org/measured"
@@ -68,15 +71,18 @@ FACTS: dict[str, Any] = {
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,
-  updated_at, state, facts, read_at, ready_head, ready_operation, ready_at)
+  updated_at, state, facts, read_at, read_due_at, ready_head, ready_operation, ready_at, ready_outcome)
 SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n), 40, '0'), %(task)s,
-  %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day',
-  CASE WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END,
-  CASE WHEN n %% {UNREACHED_EVERY} = 0 THEN '{{"unreached": true}}'::jsonb ELSE %(facts)s END,
+  %(now)s - interval '1 day', %(now)s - interval '1 day',
+  %(now)s - CASE WHEN n %% {CHANGED_EVERY} = 0 THEN interval '5 seconds' ELSE interval '1 day' END,
+  CASE WHEN n %% {OUT_EVERY} = 0 THEN 'out_of_scope' WHEN n %% 3 = 0 THEN 'merged' ELSE 'open' END,
+  CASE WHEN n %% {OUT_EVERY} = 0 THEN NULL ELSE %(facts)s END,
   %(now)s - CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '10 minutes' ELSE interval '10 seconds' END,
-  CASE WHEN n %% {PENDING_EVERY} = 0 THEN lpad(to_hex(n), 40, '0') END,
-  CASE WHEN n %% {PENDING_EVERY} = 0 THEN gen_random_uuid() END,
-  CASE WHEN n %% {PENDING_EVERY} = 0 THEN %(now)s - make_interval(secs => n %% 600) END
+  %(now)s + CASE WHEN n %% {DUE_EVERY} = 0 THEN interval '-1 minute' ELSE interval '20 minutes' END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN lpad(to_hex(n), 40, '0') END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN gen_random_uuid() END,
+  CASE WHEN n %% {PENDING_EVERY} IN (0, 25) THEN %(now)s - make_interval(secs => n %% 600) END,
+  CASE WHEN n %% {PENDING_EVERY} = 25 THEN 'compare' END
 FROM generate_series(1, %(pulls)s) n;
 INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
@@ -121,23 +127,6 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
 
 
-class _Reach:
-    """The installation's scope of this process (`outside_ready.SCOPE`): it acts for the desk's organization and
-    reaches every repository."""
-
-    def __init__(self, org: Any) -> None:
-        self.org_id = org
-
-    def reaches(self, _repo: str) -> bool:
-        return True
-
-
-@pytest.fixture(autouse=True)
-def reach(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    found = _Reach(ops.desk.org)
-    monkeypatch.setattr(outside_ready, "SCOPE", [lambda: found])
-
-
 def _timed[T](call: Callable[[], T]) -> tuple[T, float]:
     """The answer of `call` and its time from the call to its answer in ms."""
     start = time.perf_counter()
@@ -155,6 +144,9 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    scope = github_access.Scope(str(ops.desk.org))
+    scope.set_installed(frozenset({REPO}))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
     task, session = ops.session()
     created = done(ops, session, "github.create_pull_request")
     pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
@@ -189,18 +181,23 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
 def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
     """The statements of the reader pass and of the writer, each on its own connection as the jobs send them."""
     now = ops.hub.clock()
+    busy = now - timedelta(seconds=outside_read.READ_SECONDS)
+    asked = {"org": ops.desk.org, "now": now, "busy": busy, "limit": outside_read.PER_PASS}
     with ops.hub.pool.connection() as connection, connection.transaction():
-        due, ms = _timed(partial(connection.execute, outside_read.DUE, (ops.desk.org, now - timedelta(seconds=60), 5)))
+        due, ms = _timed(partial(connection.execute, outside_read.DUE, asked))
         rows = due.fetchall()
         assert len(rows) == outside_read.PER_PASS
         took.setdefault("due", []).append(ms)
-        written = {"id": rows[0][0], "state": "open", "facts": Jsonb(FACTS), "now": now}
+        written = outside_read.write_params(rows[0], "open", FACTS, now)
         _cursor, ms = _timed(partial(connection.execute, outside_read.WRITE, written))
         took.setdefault("write", []).append(ms)
         pending, ms = _timed(partial(connection.execute, outside_write.PENDING, (outside_write.LIMIT,)))
         waiting = pending.fetchall()
         assert len(waiting) == outside_write.LIMIT
         took.setdefault("pending", []).append(ms)
+        compared, ms = _timed(partial(connection.execute, outside_write.COMPARED, (outside_write.LIMIT,)))
+        assert len(compared.fetchall()) == outside_write.LIMIT
+        took.setdefault("compared", []).append(ms)
         held, ms = _timed(partial(connection.execute, outside_ready.HELD, (waiting[0][0],)))
         assert held.fetchone() is not None
         took.setdefault("held", []).append(ms)
