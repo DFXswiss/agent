@@ -63,6 +63,7 @@ LISTED = {
         "tests/platform/hub/automerge/rules/test_review2_gates_central.py",
         "tests/platform/hub/automerge/test_record_class.py",
         "tests/platform/hub/core/test_vm_size.py",
+        "tests/platform/hub/events/test_hinted_kinds.py",
         "tests/platform/hub/mergepolicy/test_golden.py",
         "tests/platform/hub/outbox/test_cut_bodies.py",
         "tests/platform/hub/outbox/test_cut_transition_schema.py",
