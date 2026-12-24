@@ -341,6 +341,25 @@ def test_a_check_of_the_merge_commit_that_turns_red_after_the_decision_is_shown_
     assert entry(found, "fresh_facts")["state"] == ("running" if state == "open" else "met")
 
 
+@pytest.mark.parametrize(
+    ("answer", "current", "state", "code"),
+    [("clean", True, "met", "no_conflict"), ("clean", False, "running", "facts_waiting"),
+     ("conflict", True, "open", "conflict"), ("conflict", False, "running", "facts_waiting")],
+)  # fmt: skip
+def test_an_answer_on_the_conflict_counts_only_for_the_base_as_it_is_now(
+    checkpoints: Checkpoints, answer: str, current: bool, state: str, code: str
+) -> None:
+    """A push to the base keeps GitHub's last answer and marks it as no longer current (red on the old state: the old
+    "clean" read as met and the old conflict as open)."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    set_pull(checkpoints, NUMBER, mergeable=answer, mergeable_current=current)
+    set_pull(checkpoints, NUMBER, changed_at=datetime.now(UTC) + timedelta(days=2))
+    found = entry(read(checkpoints), "no_conflict")
+    assert (found["state"], found["found"]["code"]) == (state, code)
+
+
 def test_a_hub_that_cannot_merge_now_says_so(checkpoints: Checkpoints) -> None:
     pull(checkpoints, NUMBER)
     facts(checkpoints)

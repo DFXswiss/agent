@@ -22,7 +22,8 @@
       "the positions of the projector and of the comparison, and the state of the projector's rebuild of the mirror",
       "(ADR-2032 S3a, migration 20261222201947_github_mirror); the range S4's events were projected over and whether the last clearing emptied S4's tables and the rebuilds started (ADR-2032 S4,",
       "migration 20261223164829_github_mirror_checks); the clearing's cursor by each table's whole primary key (ADR-2032 S3b,",
-      "migration 20261223224127_github_mirror_owner)"
+      "migration 20261223224127_github_mirror_owner); the reviews' tables among those a rebuild clears (migration",
+      "20261223234000_github_mirror_reviews)"
     ],
     "writer": [
       "a fact is replaced by its newer one, a reason closed once, a count added to, a position moved; nothing is",

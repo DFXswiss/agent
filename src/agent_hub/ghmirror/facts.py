@@ -43,6 +43,7 @@ from agent_hub.pulls.store import blocks_merge_of
 
 if TYPE_CHECKING:
     from agent_hub.ghmirror.checks import CheckFacts
+    from agent_hub.ghmirror.reviews import PullReviewFact, ThreadFact
 
 PULL_ACTIONS = frozenset(
     {
@@ -293,6 +294,10 @@ class Facts:
     """The name a skipped delivery is counted by: the event, or `<event>.<action>` for an action not projected."""
     checks: CheckFacts | None = None
     """The fact of a check run, a status or a workflow run (ADR-2032 S4, `agent_hub.ghmirror.checks`)."""
+    pull_review: PullReviewFact | None = None
+    """An ordinary review of a pull request (`agent_hub.ghmirror.reviews`)."""
+    thread: ThreadFact | None = None
+    """The review thread a review comment or a thread event names (`agent_hub.ghmirror.reviews`)."""
 
 
 def repository(payload: Mapping[str, Any], *, deleted: bool = False) -> RepoFact | None:
