@@ -723,6 +723,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read
   - Request → Response: → `{repo, number, head_sha, base, state, stage, judged, assessed_at, done, points}`: every condition of the hub's merge of the pull request at its current head as a tree of at most three levels with at most ten entries each.
     An entry is `{key, kind, state, name, found: {code, values}, read_at, link, children}` with the `state` `met`, `open`, `running`, `unknown` or `not_needed`; the state of a rule is the outcome the hub's stored decision kept (`hub.core_pull_decision.rules`).
+    A passed rule on the checks or the conflict is `running` with `facts_waiting` while one of them changed after that decision, and the assessor is `open` with `executor_unavailable` while the executor cannot merge for the organization.
     `judged` is false while that decision does not judge exactly this head; a pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-constraints` / `PUT …/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
@@ -1715,7 +1716,7 @@ The hub re-runs the scheduler also after a placement change.
 Until then a new session waits without a device and its task is `scheduling` with `state_reason` null (the situation view's `working/queued`); the answer of such a request shows that state, and the `task` and `session` frames of the placement follow it.
 The same audit rows, frames and hints are written as when the request placed them; only their time moves after the answer, and the job of the re-scheduling places them within 15 s when the worker did not.
 This holds whether the hub switch `child_anywhere` (rule E-92) is on or off; the worker's queue keeps one pending pass per workgroup, shared with the presence, capacity and assignment signals (`agent_hub.scheduler.signals.on_workgroup`).
-Creating a session costs time too, so a credential write creates at most five attempts itself (the worker creates the others right after the answer) and a conflict report starts at most five tasks (the device's next reports start the others).
+Creating a session costs time too, so a credential write creates at most five attempts itself (the worker creates the others right after the answer) and a conflict report starts at most two tasks (the device's next reports start the others).
 Tasks waiting
 with `platform_access_required`, or with `no_device` while no device could be assigned, are listed for the operator
 (`GET /v1/platform/waiting`).
@@ -3676,7 +3677,7 @@ and status only and not retried; the notification stays in the app.
     `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind);
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     the one exception is `telegram.link` (ADR-706 §3): one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
-    and it goes only to the device of the newest main session of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
+    and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
@@ -3713,7 +3714,7 @@ window's open request; the device puts it into the session's workspace for a `wr
 `{step:"files", paths}` without `final`, so the chain and its tunnel stay (ADR-544 section "Files into the window").
 
 A `telegram.link {code_hash}` (ADR-706; credential kind `telegram_bot`, one open request per user) asks the device of
-the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) to link one Telegram account to the user's bot: `code_hash =
+the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) to link one Telegram account to the user's bot: `code_hash =
 b64u(SHA-256("telegram-link\0" ‖ code))` of a code of 8 Crockford base-32 characters that the browser drew and shows
 with the deep link `https://t.me/<bot>?start=<code>`; the code itself is never sent.
 The device compares the hash of the
@@ -5394,7 +5395,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     any other kind of an organization, and any other device, is `404 not_found` for the read and `403 forbidden` for the write.
     An active admin's `program.login` naming the organization authorizes the write while it is answered; the renewal without a request applies to the organization's record as to an owner's, from the key holder the hub elects to measure the organization (`renewal.measures_owner`); only the reading of its quota stays with a central executor (the decision of 2026-12-22).
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
-  - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
+  - Right: device: only the device of the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
     the route tells no device whether a user has a hosted orchestrator; the code `telegram.link` gives a device that does not serve)
   - Request → Response: `{session_id, state, refused, blocked, record_id, record_version, bot_id?}` → `{forwarded_group: {gap_s, wait_s}}` (ADR-911: how the device groups the user's text with the messages forwarded with it - the most seconds between the Telegram dates of two messages of one group, and the wait after the newest one before the hand-over;
     the hub's `FORWARDED_GROUP`, 2 and 3, on every taken status, also an unchanged one): the status of the owner's Telegram bot as metadata (`state` `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch` – never `unchecked`, the hub's own state until a device reports and again after a new record version of the same bot written by the owner or a link (not after a `CK` rotation),
@@ -5855,7 +5856,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else the notice is kept for the task (`pr_link_notice`, one per link, a new key replaces it) and `wake` is `live` (the newest main session lives:
     it gets the notice through `notices`), `started` (the newest main session ended `failed` or `stopped`, no person stopped it, for a failure HOT-51 would start an attempt itself and has not given up on the task, the closing of the task did not end it (ADR-608 §3), that session was not itself started for a notice, and the task is open:
     a new main session is created like a follow-up, its first transition `requested` with the reason `platform_branch`, no `triggered_by`; like HOT-51's attempt it takes over the prompts its predecessor did not deliver, §4.6.3, and HOT-51's count of attempts goes on across it) or `waits` (it waits for the next main session of the task).
-    One report starts at most 5 tasks (ADR-2431), the first in the order of the items among the tasks the conditions of `started` above allow: the report decides them for every item with a notice before it takes any lock, and again under the task's lock before the start; a task they refuse takes no place, so its notice waits for the task's next session and never keeps a later task from its start.
+    One report starts at most 2 tasks (ADR-2431), the first in the order of the items among the tasks the conditions of `started` above allow: the report decides them for every item with a notice before it takes any lock, and again under the task's lock before the start; a task they refuse takes no place, so its notice waits for the task's next session and never keeps a later task from its start.
     The notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports, which name the untold conflict again; a started session is placed right after the answer (§4.6.2, ADR-2431).
     A closed task answers `found:false` (its conflict stays visible from the last report; it is never reopened) - except a link whose auto-merge outcome is pending (assigned above):
     only its `auto_merge` is decided and its place in the assignment order is renewed (`polled_at`) - no other merge state is stored, no notice kept, no session started and no `pr.conflict` audited, so a conflict it reported counts as new (`detected`) once the task is reopened.
@@ -6896,7 +6897,8 @@ The switches of the session rules (`docs/platform/pull-request-records.md`): the
 With `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
 The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
 It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
-It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge, a pair only while that switch is on (false and empty while it is off); the runner's approval gate then holds no merge of such a pull request on its Review 2 (`agent_runner.github.review_records.follows`, contract change M-PR2550).
+It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge, which names pairs only while that switch is on.
+While it is off, the device state names false and an empty list; the runner's approval gate then holds no merge of such a pull request on its Review 2 (`agent_runner.github.review_records.follows`, contract change M-PR2550).
 The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's

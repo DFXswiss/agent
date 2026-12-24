@@ -1667,7 +1667,7 @@ The harness block "Hosted orchestrator" names the fixed instructions.
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
 `orchestrator`, also when closed; ADR-706 §10) has a second channel: its user's own Telegram bot
 (`telegram_bot` record) and the Telegram accounts the user linked explicitly with a one-time code (`telegram.link`).
-The runner of the device that runs that orchestrator's newest main session polls the bot (`05-runner.md` §17.8); a
+The runner of the device that runs that orchestrator's newest main session with a device polls the bot (`05-runner.md` §17.8); a
 text of a linked account's private chat goes to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), whose
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the
