@@ -25,6 +25,7 @@ import {
   newBoardBody,
   parseBoardProfile,
   profileBody,
+  sameFilters,
   putBoard,
   readTopicBoards,
   settingsBody,
@@ -435,6 +436,16 @@ describe('the sealed profile of a board', () => {
     // a filter removed in the dialog goes; another writer's stays
     expect(changedFilters([mine, bugs], [mine], [])).toEqual([bugs]);
     expect(changedFilters([mine, bugs], [mine], [mine])).toBeNull();
+  });
+
+  it('tells a list of quick filters the newest profile already holds', () => {
+    const mine = { id: FILTER, name: 'Mine', query: 'assignee = currentUser()', pinned: true };
+    const bugs = { id: '0190f000-0000-7000-8000-0000000e0202', name: 'Bugs', query: 'type = bug', pinned: false };
+    expect(sameFilters([mine, bugs], [{ ...mine }, { ...bugs }])).toBe(true);
+    expect(sameFilters([mine, bugs], [bugs, mine])).toBe(false);
+    expect(sameFilters([mine], [{ ...mine, pinned: false }])).toBe(false);
+    expect(sameFilters([mine], [mine, bugs])).toBe(false);
+    expect(sameFilters([], [])).toBe(true);
   });
 });
 

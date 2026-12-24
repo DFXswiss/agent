@@ -326,6 +326,58 @@ describe('the boards of a topic in its settings', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
+  it('reads the section again when the dialog closes after its settings were stored and only the name failed', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    await within(dialog).findByTestId('topicconfig.board.failed');
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.cancel'));
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+    // the stored settings are read again, so the list and the next dialog hold the hub's board and its version
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length).toBe(reads + 1));
+    await waitFor(() => expect(screen.getByTestId('topicconfig.board.words')).toHaveTextContent('counts in points'));
+  });
+
+  it('says the settings saved when the name is refused as not readable after they were stored', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    // the newest profile turns out to be one this browser cannot open while the settings are stored
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      const answer = await request(method, target, options);
+      if (method === 'PUT' && target === `/v1/orgs/${t.org}/boards/${BOARD}`) {
+        const entry = sealed(t.org, 150, BOARD_KIND, BOARD, null, 'locked');
+        (entry.event as { header: Record<string, unknown> }).header.ref = BOARD;
+        putSealed(t.store, t.org, [entry]);
+      }
+      return answer;
+    }) as typeof t.client.request;
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    const failed = await within(dialog).findByTestId('topicconfig.board.failed');
+    expect(failed).toHaveAttribute('data-code', 'locked');
+    expect(failed).toHaveTextContent("The board's settings are saved, but its name could not be saved");
+    expect(failed).toHaveTextContent('cannot be read in this browser');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('sends a later change of the settings at the version the hub answered after the name failed', async () => {
     const t = await world();
     const state = boards(t, [board()]);
@@ -701,6 +753,72 @@ describe('the boards of a topic in its settings', () => {
       [FILTER, 'status = todo'],
       [other.id, 'type = bug'],
     ]);
+  });
+
+  it('saves columns without a change of their names without reading or sealing the profile', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.columns');
+    const dialog = await screen.findByTestId('topicconfig.columns.dialog');
+    // from the save on, every read of the sealed events fails
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const columns = within(dialog).getAllByTestId('topicconfig.column');
+    fireEvent.change(within(columns[1]!).getByTestId('topicconfig.column.wip'), { target: { value: '6' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.columns.save'));
+    // no name changed: the profile is neither read nor sealed, so the columns are saved, never "their names could not
+    // be saved"
+    const notice = await screen.findByTestId('topicconfig.boards.notice');
+    expect(notice).toHaveTextContent('The columns are saved.');
+    expect(notice).not.toHaveTextContent('their names could not be saved');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('seals no second event when a save of the quick filters is repeated after a lost answer that arrived', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    // the hub stores the filters, and its answer is lost on the way; the next read finds them
+    let posts = 0;
+    t.client.on('POST /v1/events', () => {
+      posts += 1;
+      if (posts > 1) return { results: [{ scope_id: t.org, scope_seq: 9100 + posts }] };
+      putSealed(t.store, t.org, [
+        sealed(t.org, 200, BOARD_KIND, BOARD, {
+          ...PROFILE,
+          quick_filters: [{ ...PROFILE.quick_filters[0]!, query: 'status = todo' }],
+        }),
+      ]);
+      throw new HubError('unavailable', 503);
+    });
+    mount(t);
+    await choose('topicconfig.board.filters');
+    const dialog = await screen.findByTestId('topicconfig.filters.dialog');
+    const [row] = within(dialog).getAllByTestId('topicconfig.filter');
+    fireEvent.change(within(row!).getByTestId('topicconfig.filter.query'), { target: { value: 'status = todo' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.filters.save'));
+    expect(await within(dialog).findByTestId('topicconfig.filters.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(within(dialog).getByTestId('topicconfig.filters.save'));
+    // the hub holds the filters already: said as saved, and no second event is sealed
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The quick filters are saved.');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('keeps the quick filters of a board unnamed when it opened closed to a profile that arrives later', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    mount(t);
+    await choose('topicconfig.board.filters');
+    const dialog = await screen.findByTestId('topicconfig.filters.dialog');
+    act(() => putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]));
+    // the dialog writes over the profile as it opened it: what it offers follows the same, so no input is lost
+    expect(within(dialog).getByTestId('topicconfig.filters.unnamed')).toHaveTextContent('Name this board first');
+    expect(within(dialog).queryByTestId('topicconfig.filters.save')).toBeNull();
   });
 
   it('asks for a name before the column names and quick filters of an unnamed board', async () => {

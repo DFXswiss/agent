@@ -524,6 +524,12 @@ export function changedFilters(
   return result;
 }
 
+/** Whether two lists of quick filters are the same, in the same order: a write that would seal `b` over `a` changes
+ *  nothing (a save repeated after a lost answer that arrived). */
+export function sameFilters(a: readonly QuickFilter[], b: readonly QuickFilter[]): boolean {
+  return a.length === b.length && a.every((item, index) => item.id === b[index]!.id && sameFilter(item, b[index]!));
+}
+
 /** A quick filter as typed, checked: a name, and a query of 1 to `QUERY_MAX` characters that the query parser of the
  *  web client reads (WM-11) and that names no order, because the board takes none (`400` at `/query/order`). */
 export function checkedFilter(
