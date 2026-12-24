@@ -27,7 +27,7 @@ from tests.platform import dispatch_status as ds
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_FILES = sorted({name for name, _job in ds.LIGHT_CONTEXTS})
-SUITES = "platform-release-suites.yml"
+CALLER = "heavy-results.yml"
 GATE = "ci-after-review-1.yml"
 RELEASE_GATE = "platform-release-gate.yml"
 HEAD = "a" * 40
@@ -41,16 +41,6 @@ JOBS = {
     "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
-    SUITES: [
-        "test",
-        "platform-runner",
-        "platform-web",
-        "platform-web-e2e",
-        "report-test",
-        "report-platform-runner",
-        "report-platform-web",
-        "report-platform-web-e2e",
-    ],
 }
 """The jobs of every workflow this change touches: the statuses are steps of the existing jobs, except the job
 `cancelled` after the aggregator of a suite (ADR-2111, amendment of 2026-12-23), one short job of a heavy suite, which
@@ -160,22 +150,26 @@ def test_a_called_suite_gets_the_right_to_post_its_status() -> None:
         job = load(name)["jobs"][job_name]
         assert job["uses"] == uses
         assert job["permissions"] == ds.PERMISSIONS
-    suites = load(SUITES)
-    assert suites["permissions"] == {"contents": "read"}
-    for job_name, job in suites["jobs"].items():
-        if "uses" in job:
-            assert job["permissions"] == ds.PERMISSIONS, job_name
-            assert Path(job["uses"]).name in ds.HEAVY_STEPS, job_name
-        else:
-            assert job["permissions"] == {"actions": "write", "contents": "read"}, job_name
+    caller = load(CALLER)
+    assert caller["permissions"] == {"contents": "read"}
+    posting = {name for name, job in caller["jobs"].items() if Path(str(job.get("uses"))).name in ds.HEAVY_STEPS}
+    assert {f"{name}.yml" for name in posting} == ds.HEAVY_STEPS.keys() - {"platform-guest-linux.yml"}
+    for job_name in posting:
+        assert caller["jobs"][job_name]["permissions"] == ds.PERMISSIONS, job_name
 
 
 def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispatch() -> None:
     """A push or merge queue run posts nothing: every status step holds the dispatch condition (in a called run the
-    event is the caller's, the release suites' dispatch)."""
+    event is the caller's, the dispatch of `heavy-results.yml`). The heavy results check starts by hand alone and posts
+    a verdict, not its own result: exactly one step, which tests/platform/test_release_gate.py runs."""
+    file, only = ds.RESULTS_CHECK
+    check = load(file)
+    assert list(check[True] if True in check else check["on"]) == ["workflow_dispatch"]
+    assert list(check["jobs"]) == [only]
+    assert status_steps(check["jobs"][only]) == [check["jobs"][only]["steps"][-1]]
     found = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        if path.name in (GATE, RELEASE_GATE):
+        if path.name in (GATE, RELEASE_GATE, file):
             continue
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):

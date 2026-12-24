@@ -1,5 +1,6 @@
-// The organization's KAS login of the mail provider (ADR-418 and ADR-1892 as amended on 2026-12-23, behind the hub's
-// switch `org_kas`; 03-api.md section 4.8; twin of `agent_hub.credentials.orgkas`). The login belongs to the company:
+// The organization's KAS login of the mail provider (ADR-418 and ADR-1892 as amended on 2026-12-23, on while the hub
+// has both `org_kas` and `org_subscriptions` on, `orgKasOn`; 03-api.md section 4.8; twin of
+// `agent_hub.credentials.orgkas`). The login belongs to the company:
 // an organization owns at most one `kas` record, sealed under the organization's credential key (`orgkeys.ts`), and
 // every active admin stores, replaces, reads, reveals and deletes it. A user stores no new `kas` record while the switch
 // is on; a user's record from before stays readable and deletable and its owner moves it to an organization.

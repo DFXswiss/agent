@@ -583,7 +583,19 @@ TABLES = {
         "linked_record",
         "updated_at",
     ],
-    "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
+    # `kept_at` and `told`: when a message was first kept and the words of the texts its chat got (20261224161500)
+    "telegram_update": [
+        "owner_id",
+        "update_id",
+        "state",
+        "attempts",
+        "event_id",
+        "unknown",
+        "owed",
+        "updated_at",
+        "kept_at",
+        "told",
+    ],
     "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
     "telegram_notice": ["owner_id", "user_id", "sent_at"],
     # the questions the Telegram bridge sent as a poll or as answer buttons (ADR-993, 20261211193735_telegram_question)

@@ -1,9 +1,12 @@
 """U-HUB-images (timing, ADR-2020 D-2020-8, ML-05, rule E-87, ADR-1191): asserts that the four routes of the images of
 the VMs answer each call within 100 ms in the hub's process, on a real PostgreSQL, at a production volume, and so does
 each of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the live
-image builds and the occupancy count with and without it. Marked `timing`, it runs only in the heavy suite
-platform-runner, which the owner decided is not started, also not for a timing measurement: it has not run, so these
-values are not measured, and the four route files of docs/platform/hub-call-inventory say `not measured`.
+image builds and the occupancy count with and without it. Marked `timing`, it runs only in the job `timing` of the
+heavy suite platform-runner, on a manual start or in an ordered run of all heavy suites; its figures of a test VM
+with 1 core are no measurement at the hub, so the four route files of docs/platform/hub-call-inventory say
+`not measured`.
+A call that waits for the audit lock while a placement pass holds it is timed by
+`tests/platform/hub/images/test_images_lock_timing.py`.
 
 Volume, the rows a long use leaves, since the hub never deletes one (E-66), every ID of version 7 as the contracts
 take it (`V7`):
