@@ -620,6 +620,75 @@ def test_a_fold_of_the_previous_release_after_a_rollback_is_never_read_per_perso
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+def test_a_ready_generation_this_release_did_not_build_is_never_read_per_person(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 1 of #2239, the guard per generation: the previous release's job counts every workgroup and sets it
+    `ready`, and the mark of that write (`by_stale`) is lost (here cleared by hand, as this release's job would write
+    it). The generation was not built by this release, so its counts per person and topic are still never read; the job
+    counts it again under its next generation, and then every answer is the kept counts' and exact."""
+    _settle_previous(scene)
+    with transaction(_context(scene).pool) as connection:
+        connection.execute("SELECT set_config('agent_hub.task_counts', 'by', true)")
+        connection.execute("UPDATE hub.task_count_job SET by_stale = false WHERE id = 1")
+    _same_split(scene, monkeypatch, used, main=True, by=False)
+    before = scene.rows("SELECT generation FROM hub.task_count_wg WHERE wg_id = %s", scene.wg)[0][0]
+    _settle(scene)
+    assert scene.rows("SELECT generation FROM hub.task_count_wg WHERE wg_id = %s", scene.wg)[0][0] > before
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
+ZEROED = (
+    "SELECT (SELECT count(*) FROM hub.task_count WHERE wg_id = %s AND tasks <> 0)"
+    " + (SELECT count(*) FROM hub.task_count_closed WHERE wg_id = %s AND tasks <> 0)"
+    " + (SELECT count(*) FROM hub.task_count_by WHERE wg_id = %s AND tasks <> 0)"
+    " + (SELECT count(*) FROM hub.task_count_by_closed WHERE wg_id = %s AND tasks <> 0)"
+)
+"""The kept rows of a workgroup that are not zero, over the four tables of its counts."""
+
+
+@pytest.mark.parametrize("cause", ["restart", "drift"])
+def test_a_new_generation_sets_its_counts_to_zero_in_bounded_steps(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], cause: str
+) -> None:
+    """Review 1 of #2239, C1: a new generation of a counted workgroup (a restart, a drift; the migration of #2239 as
+    well) sets its kept rows to zero in steps of at most `ZERO_PAGE` rows, each its own transaction, before it counts;
+    meanwhile every request takes the present read, and the workgroup is exact once it is ready again."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "ZERO_PAGE", 7)
+    context = _context(scene)
+    wg = scene.wg
+    filled = scene.rows(ZEROED, wg, wg, wg, wg)[0][0]
+    assert filled > 10 * kept.ZERO_PAGE
+    if cause == "restart":
+        with transaction(context.pool) as connection:
+            kept.restart(connection, context.clock(), reason="writer")
+    else:
+        scene.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", wg)
+        scene.execute("UPDATE hub.task_count SET tasks = tasks + 5 WHERE wg_id = %s AND state = 'closed'", wg)
+        assert kept.check(context) == UUID(wg)
+    since = "SELECT since_xmin FROM hub.task_count_wg WHERE wg_id = %s"
+    zeroed: list[int] = []
+    steps = 0
+    while scene.rows(since, wg) == [(None,)]:
+        left = scene.rows(ZEROED, wg, wg, wg, wg)[0][0]
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        zeroed.append(left - scene.rows(ZEROED, wg, wg, wg, wg)[0][0])
+        steps += 1
+        assert steps < 1000
+        if steps == 3:
+            _same(scene, monkeypatch, used, kept_used=False)
+    assert scene.rows(ZEROED, wg, wg, wg, wg) == [(0,)]
+    assert len(zeroed) > 10
+    assert max(zeroed) <= kept.ZERO_PAGE, zeroed
+    assert scene.rows("SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s", wg) == [("building", 0)]
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_failed_step_is_rolled_back_counted_and_resumed(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:

@@ -9,7 +9,9 @@ and a task key for every task with a topic - the side tables the counters' and t
 -, then the whole database vacuumed and analyzed (`quiet_whole`). The job `tasks.counts` counts the workgroup in the
 test process (`kept.run` until the workgroup is `ready`), timed per pass and per step, with task writes and reads of the
 kept counts beside it (`_Waits`); then `FOLDED` tasks change their person, topic and owner at once and the job folds
-them, each step timed, and the drift check runs. Every step stays within `STEP_MS`, asserted: one step is one
+them, each step timed, and the drift check runs; then the job starts the counts again with every kept table filled
+and counts the workgroup anew (`_rebuild`, Review 1 of #2239), each step timed. Every step stays within `STEP_MS`,
+asserted: one step is one
 transaction, so this is also the longest time the job holds its row locks; no request statement waits for them (the
 kept counts are read without a lock, and only the job writes them), which `_Waits` shows as the longest lock wait.
 
@@ -293,6 +295,37 @@ def _fold(desk: Desk, database: HubDatabase, steps: list[float]) -> None:
     assert drifts == [(0, kept.READY)], f"the drift check found a drift: {drifts}"
 
 
+def _rebuild(desk: Desk, database: HubDatabase, steps: list[float]) -> None:
+    """A new generation of the counted workgroup with every kept table filled (Review 1 of #2239, C1): the job starts
+    the counts again (`kept.restart`, as after another writer, another cluster or a drift) and counts the workgroup
+    until it is `ready`, each step timed - the steps that set its rows to zero first, then the backfill and its
+    catch-up - with task writes beside it."""
+    context = desk.hub.app.state.hub
+    filled = desk.rows(
+        "SELECT (SELECT count(*) FROM hub.task_count_by WHERE wg_id = %s),"
+        " (SELECT count(*) FROM hub.task_count_by_closed WHERE wg_id = %s)",
+        desk.wg,
+        desk.wg,
+    )[0]
+    with psycopg.connect(database.writer_url) as connection:
+        kept.restart(connection, context.clock(), reason="writer")
+    steps.clear()
+    waits = _Waits(database).start()
+    try:
+        for _ in range(10_000):
+            kept.run(context)
+            with context.pool.connection() as connection:
+                ready = kept.status(connection, [UUID(desk.wg)])["workgroups"][0]["state"] == kept.READY
+            if ready:
+                break
+        else:
+            raise AssertionError("the job did not count the workgroup again")
+    finally:
+        waits.finish()
+    print(_steps_line(f"rebuild over {filled[0]} + {filled[1]} kept rows per dimension", steps), flush=True)
+    print(waits.line("rebuild"), flush=True)
+
+
 def _measure(client: httpx.Client, path: str, route: str, *, warm: int, monkeypatch: Any, name: str) -> Cell:
     cell = Cell(name, TASKS, 200, "GET", route)
     for index in range(FIRST + warm):
@@ -368,6 +401,8 @@ def test_the_kept_counters_answer_within_100_ms(
         waits.finish()
     slow_steps = [value for value in steps if value > STEP_MS]
     _fold(desk, migrated_db, steps)
+    slow_steps += [value for value in steps if value > STEP_MS]
+    _rebuild(desk, migrated_db, steps)
     slow_steps += [value for value in steps if value > STEP_MS]
     org = COUNTS.replace("{org}", desk.org)
     asserted = (
