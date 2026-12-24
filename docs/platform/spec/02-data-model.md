@@ -440,6 +440,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`
   - Notes: drives the countdown status list
     The partial indexes `session_transition_working` (`session_id`, `received_at`) `INCLUDE (reason)` `WHERE state = 'working'` and `session_transition_first` (`session_id`) `INCLUDE (reason)` `WHERE seq = 1` serve the prompt routing from the index alone (`agent_hub.sessions.prompts.MAIN_SESSIONS_SQL`; built concurrently, migration `20261214164819_routing_indexes`).
+    The partial index `session_transition_idle` (`session_id`, `at`) `WHERE state = 'idle'` binds an early stop to the idle transition of its device time: at most two rows read, over all of the session's idle transitions (`agent_hub.earlystop.store._TURN_END`; built concurrently, hub migration `20261223213041_session_transition_idle`, #2335).
 - Table: `session_access`
   - Columns: `session_id` PK (no FK), `seq` ≥ 1, `kind` NULL CHECK in (`subscription`,`api_key`,`platform`), `source` NULL CHECK in (`own`,`shared`,`file`), `key` NULL, `wait` jsonb NULL, `cause` jsonb, `applied` bool, `decided_at`, `placed_at` NULL (since when the session is on the subscription `key` names;
     a later order for the same subscription keeps it, so the session counts once as a start in flight, ADR-818 §4; NULL: `decided_at`); index (`key`) WHERE `key` IS NOT NULL AND `applied` (hub migration 20261210100509_access_decisions)
@@ -849,6 +850,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
     The kind `ci_approve`, the approval of a fork's held runs, since hub migration `20261219092435_core_pull_intent_approve` (ADR-1661 step 5).
     The index (`org_id`, `recorded_at` DESC, `id` DESC) (`core_pull_intent_org_recorded`, hub migration `20261219082502_core_pull_intent_org_recorded`) serves `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`).
+    While the switch `records_decide` is on, a `ci_dispatch` or `ci_recover` carries the detail `records` = `true` and the mode `live`, and `agent_hub.prflow.dispatch` carries it out at most once through the coordinator role of the shared provider.
+    The index (`recorded_at`, `id`) INCLUDE (`org_id`, `key`) WHERE `detail->>'records'` = 'true' (`core_pull_intent_start`, hub migration `20261224090006_core_pull_intent_start`) serves its pending read.
 - Table: `core_pull_intent_run` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `key` (the key of a `core_pull_intent` row, 64 lower-case hex), `outcome` (`claimed`, `done`, `stale`, `failed` or `refused:<code>`, the code of lower-case letters, digits and `_`), `ran_at`
   - Keys: UNIQUE (`org_id`, `key`, `outcome`) (`core_pull_intent_run_key`), UNIQUE (`org_id`, `key`) WHERE `outcome` <> `claimed` (`core_pull_intent_run_outcome`); and on `core_pull_intent` the index (`recorded_at`, `org_id`, `key`) (`core_pull_intent_recorded`, hub migration `20261218193541_core_pull_intent_recorded`)
@@ -2678,18 +2681,51 @@ wipe never changes the identity (legacy rule).
   - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `pending` jsonb NULL (CHECK an object `{reasons}`), `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the reasons of the hub's question rule of the newest start the guest accepted (`question_rule` of the device state), or NULL when that start handed none.
     `pending`: the rule of a start the runner prepared and has not seen accepted (written by every start, also of a resumed session); `reasons` changes only on the guest's `sandbox_ready` record.
-    A guest with the change `WORK-THROUGH-ACCEPTED` (#2310) names the rule of the start it accepted in that record, and exactly that rule becomes `reasons`; `pending` is cleared only when it is that same rule.
-    For an older guest the record names no rule, and `pending` becomes `reasons` as before (a documented limit: a lost answer followed by a changed retry can promote the newer rule).
+    Since #2335 `reasons` becomes the rule the runner stored with the start the guest acknowledged (`session_question_attempt`), only an attempt of the form the acknowledgement has: a guest with the change `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` alone names a rule, an older guest names neither.
+    `pending` stays only while a start prepared later is still outstanding; it is never promoted by itself, and an acknowledgement that matches no outstanding attempt in its form changes nothing and is logged (`runner.rules question_ack_unmatched`).
+    A record that names neither acknowledges the newest outstanding attempt only when that one is of the form `none` (a documented limit of a guest with `WORK-THROUGH` alone: a lost answer followed by a changed retry can promote the newer rule, in both directions).
     The pre-check of `human.question`, `human.approval` and `person.request` (`agent_runner.rules.questions.check`) refuses a question whose `reason` is none of these reasons and checks nothing for a session with NULL or without a row; the row holds no content of the session.
 - Table: `session_turn` (#2310, runner migration `20261223165530_session_turn`)
   - Columns: `session_id` uuid PK, `turn` bigint CHECK >= 1, `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the number of prompts the guest accepted (`prompt_accepted`, typed text and platform prompts included); `session.stopped_early` names it as `turn`, and the delivery of an early-stop continuation hands it only while the session is still at that turn.
     Wiped with the task like every table with a `session_id`; holds no content of the session.
+- Table: `session_question_attempt` (#2335, runner migration `20261223203015_session_question_attempt`)
+  - Columns: `attempt_id` uuid PK, `session_id` uuid, `reasons` jsonb NULL (CHECK an array), `ack_form` text CHECK in (`attempt`,`rule`,`none`), `created_at` timestamptz default `now()`
+  - Index `session_question_attempt_session` (`session_id`, `created_at`, `attempt_id`): the session's outstanding attempts, newest first for the match by rule (`agent_runner.rules.questions._BY_RULE`) and for the newest one (`_NEWEST`).
+  - Notes: one row per start of a main session the runner prepared and its guest has not acknowledged yet, with the reasons of the question rule that start handed (NULL: none) and the form of acknowledgement its guest gives (`ack_form`, from its changes).
+    The form is `attempt` for `WORK-THROUGH-HANDOVER`, which gets the `attempt_id` with the start, `rule` for `WORK-THROUGH-ACCEPTED` without it, and `none` for an older guest.
+    A start of the form `attempt` is acknowledged only by its `attempt_id` (`_BY_ID`); one of the form `rule` only by the rule it handed, the newest such one (`_BY_RULE`); one of the form `none` only by a record that names neither while it is the newest outstanding one (`_NEWEST`).
+    The acknowledged attempt and every older one of the session go when its rule becomes `session_question_rule.reasons`.
+    Wiped with the task like every table with a `session_id`; holds no content of the session.
+  - Statements: `_BY_ID` reads one row by the primary key; `_BY_RULE` and `_NEWEST` read the newest row of one session with `LIMIT 1` along the index; `_SETTLED` deletes one session's rows up to one row, along the index.
+- Column: `platform_prompt.refused_at` timestamptz NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
+  - Notes: when the runner applied the guest's `prompt_refused` (any reason) of a prompt it wrote that the guest had not accepted (`agent_runner.credentials.acting.prompt_refused`).
+    Only a refusal that names the attempt bound with the prompt (`notice_attempt`) or none sets it.
+    A new hand-over of the same prompt that is bound to no notice clears it, a registration again of a bound one keeps it (`acting.continuation`).
+    The hand-over of an early stop's continuation is settled `held` by it (`agent_runner.notices.delivery.settled`); the row goes with the task's wipe as before.
+- Columns: `platform_prompt.notice_id` uuid NULL, `notice_covers` uuid[] NULL, `notice_turn` integer NULL, `notice_not_before` timestamptz NULL, `notice_registered_vm` text NULL, `notice_attempt` uuid NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
+  - Index `platform_prompt_notice` (`created_at`, `prompt_id`) WHERE `notice_id` IS NOT NULL: holds only the bound continuations.
+  - Notes: the hub's notice an early stop's continuation answers, with the notices it covers and the turn it answers, bound to that continuation's platform prompt before its registration goes to a guest of `CONTINUATION_TURN` (`agent_runner.notices.delivery.hand`).
+    The daemon settles every bound continuation by its acceptance (`settled`) and reports the outcome also after a lost answer of the guest and after its own restart; the binding goes once the hub took the outcome or answered `404`, or the guest refused the registration (`unbind`), and no count of the daemon gives it up.
+    `notice_not_before`: the hub's `Retry-After` of a refused report of the bound continuation, honoured also after a restart of the daemon and cleared with the binding.
+    `notice_registered_vm`: the VM (`session.vm_id`) whose guest answered the registration of the bound continuation with `2xx`, cleared by a new binding and with the binding (Review 1 of #2335 at 50aa2f6, finding 1).
+    Only while it is the session's current VM is the continuation registered again marked `again`, else again as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
+    `notice_attempt`: the runner's identity of the newest registration it sends of the bound continuation, written before it is sent - a new one by the hand-over and by a registration once more without the mark, the same one by one marked `again` - and cleared with the binding.
+    A new attempt is a UUIDv7 whose time is later than that of the bound one and of every one the daemon's process made before (`agent_runner.notices.delivery._attempt`), because the guest refuses an older one (Review 2 of #2335 at 217e299, point 2).
+    A refusal of the guest that names another attempt marks no `refused_at` (Review 2 of #2335 at 25f020d, finding 3).
+    The columns hold IDs, a count and times, no content; the row goes with the task's wipe as before.
+  - Statements: `_BIND`, `_UNBIND`, `_WAIT`, `_REGISTERED` and `_UNDECIDED` update one row by the primary key `prompt_id` (`_UNDECIDED` binds the attempt only while the binding is undecided and returns the row); `_CONFIRMED` reads one row by it; the refusal of `acting.prompt_refused` updates one row by it.
+    `_BOUND` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index `platform_prompt_notice` on (`created_at`, `prompt_id`) in its order.
+    `_BOUND_LISTED` reads at most the 100 rows the hub's listing names by the primary key `prompt_id`.
+    `_DECIDED` reads one `platform_prompt` row and one `session_turn` row, each by its primary key, in one statement.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)
 - Table: `operation`
   - Columns: `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb (only the reference keys of its type, `operations.records.REFERENCES`), `result_ct`/`answer_ct` bytea (the whole result and answer sealed with the task's key, migration `0083_sealed_results`, ADR-776 §2a), `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at`
+  - Keys (runner migration `20261224091000_operation_pull_state`, #2439): partial index `operation_pull_state` (`type`,`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`).
+    Partial index `operation_pull_created` (`lower(params->>'repo')`,`result->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.create_pull_request`.
+    They serve the newest observed state of each candidate pull request of a reused branch (`contexts.store.OPEN_NOW`); `result` of `github.get_pull_request` keeps `state`, and of `github.get_issue` `state` and `pull_request`, in plaintext for it.
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

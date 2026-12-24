@@ -848,6 +848,20 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- R-040, R-041: end; replaced by the uniqueness of the record (`review_once`).
+- R-042 to R-049: end; the reads of review and report comments and of their checks, replaced by the records of `review.verdict` and `local_ci`.
+- R-050 to R-052: end; the label `ci` around a Review 1 comment, replaced by nothing.
+- R-055, R-056: end; replaced by the Review 1 record (`label_ci`).
+- R-061: ends; `review_rule.facts` takes the hub's records first.
+- R-058: ends for a pull request in the records' scope; it serves only the start of the CI gate the hub no longer orders there (B-028).
+- R-067: ends for a pull request in the records' scope; `pull_update.start_gate` sends nothing while the records decide.
+- R-053: ends in part; only the post of a review or report comment ends.
+
 ### Counts
 
 | Verdict | Rows |

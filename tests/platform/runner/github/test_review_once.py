@@ -1675,6 +1675,61 @@ def test_while_the_comments_decide_a_new_ci_starts_the_gate_as_before(checked: d
     assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
 
 
+def present_facts(*, records: bool) -> dict[str, Any]:
+    """The operation's checks when the pre-check found `ci` already present (`label_ci._present`): the registration
+    names it present, and the facts behind it name whether the records decide (`Facts.detail`)."""
+    detail: dict[str, Any] = {"head": HEAD, "reviewed": None, "unwritable": False}
+    if records:
+        detail |= {"records": True, "unread": None}
+    registration = {"requested": True, "present": True, "review1": None}
+    return {"data": {label_ci.DATA: registration, label_ci.DETAIL: detail}}
+
+
+@pytest.mark.parametrize("records", [True, False], ids=["records", "comments"])
+def test_a_ci_the_pre_check_saw_and_the_update_does_not_keeps_the_hubs_decision(records: bool) -> None:
+    """Review 2 of #2440: the pre-check saw `ci` present, the update's own read does not (the label was removed in
+    between): while the records decide no gate is started; while the comments decide the update starts it as before."""
+    hub = Hub()  # the update's snapshot: no `ci`
+    _result, log = update(hub, {"labels": ["ci"]}, checked=present_facts(records=records))
+    assert any(write == DISPATCH for write in hub.writes) is not records
+    assert log == [f"runner.github gate operation_id=op pr=1105 gate={'records' if records else 'dispatched'}\n"]
+
+
+@pytest.mark.parametrize("records", [True, False], ids=["records", "comments"])
+def test_while_the_records_decide_the_company_app_asks_no_actions_write(
+    monkeypatch: pytest.MonkeyPatch, records: bool
+) -> None:
+    """Review 2 of #2440 (hint): the company App's token for the labels of an author with the role read is widened by
+    `actions: write` (`app.GATE`) only where the update may start the gate, never while the records decide."""
+    hub = Hub(role="pull", labels=("bug",))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    checked = label_facts(records=True) if records else None
+    _result, _log = update(hub, {"labels": ["bug", "ci"]}, checked=checked)
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO, frozenset() if records else app.GATE)]
+    assert any(write[1].endswith("/dispatches") for write in hub.writes) is not records
+
+
+def test_start_gate_itself_no_longer_asks_the_records() -> None:
+    """Review 2 of #2440: `_rest`, the only caller of `start_gate`, decides the records (`records_decided`); the gate
+    itself has no second guard, so a direct call sends the dispatch whatever the facts say."""
+    hub = Hub()
+    log: list[str] = []
+    ctx = SimpleNamespace(
+        data=label_facts(records=True)["data"],
+        operation=SimpleNamespace(id="op"),
+        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
+    )
+
+    async def main() -> None:
+        async with client_of(hub) as client:
+            await pull_update.start_gate(ctx, client, REPO, 1105, hub.pull())  # type: ignore[arg-type]
+
+    asyncio.run(main())
+    assert hub.writes == [DISPATCH]
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
 @pytest.mark.parametrize(("status", "outcome"), [(404, "absent"), (403, "refused:forbidden")])
 def test_a_repository_without_the_gate_or_a_refused_dispatch_keeps_the_labels(status: int, outcome: str) -> None:
     hub = Hub()

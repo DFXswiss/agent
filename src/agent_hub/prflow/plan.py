@@ -40,6 +40,10 @@ them:
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
+  While the review records decide (`Done.records`, switch `records_decide`), the three carry `RECORDS` in their
+  attempt as well, and the dispatch and the recovery the detail `RECORDS` = `true` (`hub_starts`): the hub carries
+  those out itself (`prflow.dispatch`), and an intent planned before the switch - a shadow record that nothing
+  carried out - never stands for one, so the head gets its start after the switch without a new push.
 - `ci_approve`: the approval of the initial held runs of a fork's head (GitHub holds a fork's `pull_request` runs as
   `action_required`), the A38 guard's `workflow_approval` (`agent_cli.workflow_approval`): once per head and open cycle
   (its attempt and detail `cycle`), only for an open fork pull request on the ordinary route (a fork is never a branch
@@ -106,6 +110,18 @@ WRITES: frozenset[IntentKind] = frozenset(
     {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready", "ci_approve"}
 )
 """The intents that are a GitHub write of the hub; review orders, session jobs, asks and merge requests are not."""
+RECORDS = "records"
+"""The mark of the start of the light checks while the review records decide: a component of the attempt of
+`ci_dispatch`, `ci_recover` and the `ask` of `ci_lost`, and the detail of the two writes (module docstring)."""
+RECORDS_WRITES: frozenset[IntentKind] = frozenset({"ci_dispatch", "ci_recover"})
+"""The writes the hub carries out itself while the review records decide (`hub_starts`, `prflow.dispatch`); every
+other write stays behind `hub_pr_live` (`prflow.live`)."""
+
+
+def hub_starts(intent: Intent) -> bool:
+    """`intent` is a start of the light checks the hub carries out itself while the records decide: a `ci_dispatch` or
+    `ci_recover` with the detail `RECORDS` = `true` (module docstring); `store.record_new` records it `live`."""
+    return intent.kind in RECORDS_WRITES and intent.detail.get(RECORDS) == "true"
 
 
 @dataclass(frozen=True)
@@ -179,6 +195,9 @@ class Done:
     status_writes: int = 0
     """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
     an earlier text is written again."""
+    records: bool = False
+    """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
+    `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""
 
 
 @dataclass(frozen=True)
@@ -299,8 +318,9 @@ def record_dispatch(
     def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
         found.append(Intent(kind, intent_key(view.repo, view.number, head, kind, attempt), head, detail))
 
-    # the planner's transitions with the record's clean Review 1, before any dispatch of the head (`Done()`)
-    _transitions(view, replace(assessment, review1="clean"), step, done=Done(), now=now, want=want)
+    # the planner's transitions with the record's clean Review 1, before any dispatch of the head, as the records
+    # decide (`Done(records=True)`: the marked start the hub carries out, `hub_starts`)
+    _transitions(view, replace(assessment, review1="clean"), step, done=Done(records=True), now=now, want=want)
     return next((intent for intent in found if intent.kind == "ci_dispatch"), None)
 
 
@@ -369,14 +389,16 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
         return
     if assessment.light != "missing":
         return
-    cycle = cycle_attempt(view)
+    # while the records decide, a key and a mark of their own (module docstring); off, exactly the intents before
+    attempt = f"{cycle_attempt(view)}{RECORDS if done.records else ''}"
+    marked = {RECORDS: "true"} if done.records else {}
     if done.dispatched_at is None:
-        want("ci_dispatch", attempt=cycle, cycle=str(view.cycle))
+        want("ci_dispatch", attempt=attempt, cycle=str(view.cycle), **marked)
     elif now - done.dispatched_at >= timedelta(seconds=CI_WAIT_SECONDS):
         if not done.recovered and not light.manual_retry(view.repo):
-            want("ci_recover", attempt=cycle, cycle=str(view.cycle))
+            want("ci_recover", attempt=attempt, cycle=str(view.cycle), **marked)
         else:
-            want("ask", attempt=f"ci_lost{cycle}", reason="ci_lost", cycle=str(view.cycle))
+            want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
