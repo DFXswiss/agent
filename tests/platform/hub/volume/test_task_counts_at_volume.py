@@ -51,7 +51,6 @@ from uuid import UUID
 import httpx
 import psycopg
 import pytest
-from psycopg import sql
 
 from agent_hub.attention.read import READABLE
 from agent_hub.db.pool import transaction
@@ -455,8 +454,9 @@ def test_the_kept_counters_answer_within_100_ms(
 
 def _spread(database: HubDatabase, desk: Desk) -> list[str]:
     """New workgroups of the organization until the reader reads `kept.WORKGROUPS_MAX` (the most the status route
-    answers), and the seeded tasks of even number moved into them, every row that names a task's workgroup with them;
-    written as the superuser with the triggers off, before the job's first pass (nothing is counted or marked yet).
+    answers), and the seeded tasks of even number moved into them with their attention records - the rows the job and
+    the status route read; the scene's other rows (sessions, links, keys) keep their workgroup, which neither reads.
+    Written as the superuser with the triggers off, before the job's first pass (nothing is counted or marked yet).
     The new workgroups."""
     reader = desk.scene.reader.id
     with database.admin() as admin:
@@ -476,24 +476,14 @@ def _spread(database: HubDatabase, desk: Desk) -> list[str]:
             "UPDATE hub.task SET wg_id = (%s::uuid[])[1 + (number / 2) %% %s] WHERE number > %s AND number %% 2 = 0",
             (made, len(made), large.FIRST_NUMBER),
         )
-        tables = admin.execute(
-            "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.columns k"
-            " ON k.table_schema = c.table_schema AND k.table_name = c.table_name AND k.column_name = 'task_id'"
-            " JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name"
-            " AND t.table_type = 'BASE TABLE' WHERE c.table_schema = 'hub' AND c.column_name = 'wg_id'"
-            " ORDER BY c.table_name"
-        ).fetchall()
-        for (table,) in tables:
-            admin.execute(
-                sql.SQL(
-                    "UPDATE hub.{} x SET wg_id = t.wg_id FROM hub.task t WHERE t.id = x.task_id"
-                    " AND x.wg_id IS DISTINCT FROM t.wg_id"
-                ).format(sql.Identifier(table))
-            )
+        admin.execute(
+            "UPDATE hub.task_attention a SET wg_id = t.wg_id FROM hub.task t WHERE t.id = a.task_id"
+            " AND a.wg_id IS DISTINCT FROM t.wg_id"
+        )
         admin.execute("SET session_replication_role = origin")
         tasks = admin.execute("SELECT count(*) FROM hub.task WHERE wg_id = %s", (desk.wg,)).fetchone()
     print(f"spread: {len(made)} new workgroups, the reader reads {readable + len(made)}; the scene's workgroup keeps")
-    print(f"  {tasks[0] if tasks else '?'} tasks; rows of {len(tables)} tables follow their tasks", flush=True)
+    print(f"  {tasks[0] if tasks else '?'} tasks", flush=True)
     return made
 
 
