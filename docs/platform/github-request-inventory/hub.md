@@ -402,7 +402,7 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-71 to H-82 | 0 (not wired) |
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
-| H-97 | Per pass, one per repository with merge-only keys and 100 of them; 0 while `pull_merge_state_batched` or `records_decide` is off |
+| H-97 | Per pass, one per repository with merge-only keys and 100 of them; 0 while either switch is off (note 16) |
 
 Notes to the formulas:
 
@@ -418,6 +418,7 @@ Notes to the formulas:
     H-97 never completes a reconciliation and never batches a key one waits for, but it runs before the pass's H-11 reads, so it can delay an awaited read or meet a hold before it; no bound on that added delay is established.
     The CI of a row H-97 wrote is brought up to date by its delivery or by the H-11 that a later reconciliation of its repository queues, at the earliest times and with the exceptions section 4 names, and its reviews come with their records.
     H-97 runs only where the review records decide (section 4), so its saving is limited to the keys of repositories with an entry of `core_repos.json` while `records_decide` is on.
+    H-97 sends 0 queries while `pull_merge_state_batched` or `records_decide` is off.
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
 19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then).
