@@ -174,6 +174,10 @@ def test_an_end_no_devices_watch_can_report_is_booked_by_the_hub_alone(
     reopened = hub_outcomes.sweep(context)
     assert reopened is not None
     assert (reopened.booked, link_of(checkpoints)[0], len(booking_of(checkpoints))) == (1, None, 1)
+    kept = hub_outcomes.sweep(context)  # the comparison keeps the booked open state (`hub_outcomes.current`)
+    assert kept is not None
+    assert (kept.booked, kept.kinds["same"]) == (0, 1)
+    clock.advance(1)
     if watch == "unopened":
         checkpoints.outbox.desk.execute(
             "UPDATE hub.pr_link_watch SET reason = 'unopened', polled_at = %s WHERE tag = %s", clock(), TAG
