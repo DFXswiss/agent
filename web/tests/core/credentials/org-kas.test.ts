@@ -36,7 +36,13 @@ import {
   seedOrgKas,
 } from './org-kas-hub';
 import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
-import { ensureOrgKey, orgAuthorKey, orgKasAuthorKey, orgKeys } from '../../../src/core/credentials/orgkeys';
+import {
+  ensureOrgKey,
+  orgAuthorKey,
+  orgKasAuthorKey,
+  orgKeys,
+  orgKeysStrict,
+} from '../../../src/core/credentials/orgkeys';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
@@ -829,6 +835,23 @@ describe('a malformed answer of the key read is an error, never a missing key', 
     expect(error).toBeInstanceOf(HubError);
     expect(requestErrorCode(error)).toBe('unavailable');
   }
+
+  it.each(MALFORMED)(
+    'the strict reader throws for %s, and the reader of the other callers gives none',
+    async (_, answer) => {
+      const w = await kasWorld();
+      const wraps = w.t.client.routes.get('GET /v1/wraps')!;
+      expect((await orgKeysStrict(w.t.context, w.t.org)).map((item) => item.epoch)).toEqual([1]);
+      w.t.client.on('GET /v1/wraps', () => answer);
+      unavailable(await failure(orgKeysStrict(w.t.context, w.t.org)));
+      unavailable(await failure(ensureOrgKey(w.t.context, w.t.org)));
+      // `orgKeys` keeps its answer of before for `loadOrgSubscriptions` and `changeKeys`: no key, no error
+      expect(await orgKeys(w.t.context, w.t.org)).toEqual([]);
+      w.t.client.on('GET /v1/wraps', wraps);
+      expect((await orgKeys(w.t.context, w.t.org)).map((item) => item.epoch)).toEqual([1]);
+      expect((await orgKeysStrict(w.t.context, w.t.org)).map((item) => item.epoch)).toEqual([1]);
+    },
+  );
 
   it.each(MALFORMED)('load: %s throws instead of showing an unreadable record', async (_, answer) => {
     const { w } = await reserved(answer);

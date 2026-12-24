@@ -29,7 +29,7 @@
 // - `ORG_KEY_MISSING` (ADR-1892, open questions): the organization has an epoch of its key above every epoch this admin
 //   holds - its key has not reached the admin yet, or the admin who made the epoch was removed or demoted, so its
 //   wraps count for nobody. The load and the reveal name it for a record under such an epoch, and the store and the
-//   move for the hub's `epoch_stale` when a fresh read of the wraps (`orgKeys` reads them on every call) still holds
+//   move for the hub's `epoch_stale` when a fresh read of the wraps (`orgKeysStrict` reads them on every call) still holds
 //   no newer epoch; a newer one that arrived meanwhile is a real concurrent rotation, whose refusal stays
 //   (`epoch_stale`: the store tries once more, the move reports it). Without any epoch held it comes from
 //   `ensureOrgKey`.
@@ -48,7 +48,7 @@ import type { StoreState } from '../store';
 import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
-import { ensureOrgKey, ORG_KEY_MISSING, type OrgKey, orgKasAuthorKey, orgKeys } from './orgkeys';
+import { ensureOrgKey, ORG_KEY_MISSING, type OrgKey, orgKasAuthorKey, orgKeysStrict } from './orgkeys';
 import {
   fetchRecord,
   isKasBody,
@@ -176,14 +176,14 @@ async function openOrgKas(
 
 /** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
  *  failure of the record). The keys are read before, outside that catch: a failed or malformed answer of the wraps
- *  (`orgKeys`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as the
+ *  (`orgKeysStrict`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as the
  *  delete does (`liveTakeover`): the caller reports the failed read, never an unreadable record. */
 async function openedOrCode(
   context: RequestsContext,
   org: string,
   found: Fetched,
 ): Promise<{ readonly header: Fields; readonly body: KasBody } | { readonly code: string }> {
-  const keys = await orgKeys(context, org);
+  const keys = await orgKeysStrict(context, org);
   try {
     return await openOrgKas(context, org, found.record, keys);
   } catch (error) {
@@ -228,7 +228,7 @@ async function written(
     return await send();
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'epoch_stale') throw error;
-    const held = await orgKeys(context, org);
+    const held = await orgKeysStrict(context, org);
     if ((held[0]?.epoch ?? 0) <= used) refuse(ORG_KEY_MISSING);
     throw error;
   }
@@ -375,7 +375,7 @@ export async function revealOrgKas(
   shown?: ShownKas,
 ): Promise<{ readonly login: string; readonly password: string } & ShownKas> {
   const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
-  const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
+  const opened = await openOrgKas(context, org, found.record, await orgKeysStrict(context, org));
   const recordId = opened.header.id as string;
   const version = opened.header.version as number;
   if (shown !== undefined && (shown.recordId !== recordId || shown.version !== version)) refuse('version_conflict');

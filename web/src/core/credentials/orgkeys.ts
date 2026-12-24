@@ -7,6 +7,7 @@
 // - `orgKeys`: every epoch of the organization's key the user opens - the wraps to the user (`GET /v1/wraps?scope=cred&
 //   scope_id=<org>`) that pass W1-W3 of the organization's `cred` scope against its verified log (`checkCredWrap`),
 //   newest epoch first; every other wrap is ignored. The newest is the one new versions are sealed under.
+//   `orgKeysStrict`, for the organization's KAS login only, throws for an answer that is no list of wraps.
 // - `orgAuthorKey`: the signing key of the author of an organization's record - a reader of its key in its verified
 //   log (an active admin, an admin's agent that is not revoked, a device that holds it), else null.
 // - `ensureOrgKey`: the newest key, or the first epoch an active admin makes for an organization without one (the
@@ -120,17 +121,29 @@ export function orgKasAuthorKey(
 }
 
 /** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin and
- *  none while the readers cannot be told (`trusted`). An answer that is no `{wraps: [...]}` (also a body that is no
- *  JSON, which the signed client returns as null) is `HubError` `unavailable`, a failed read like any other - never
- *  an organization whose key the user does not hold. */
-export async function orgKeys(context: RequestsContext, org: string): Promise<OrgKey[]> {
+ *  none while the readers cannot be told (`trusted`). */
+export function orgKeys(context: RequestsContext, org: string): Promise<OrgKey[]> {
+  return readOrgKeys(context, org, false);
+}
+
+/** `orgKeys` for the organization's KAS login (`orgkas.ts`, `ensureOrgKey`): an answer that is no `{wraps: [...]}`
+ *  (also a body that is no JSON, which the signed client returns as null) is `HubError` `unavailable`, a failed read
+ *  like any other - never an organization whose key the user does not hold, so a reservation of a running takeover is
+ *  never dropped and no record is called unreadable for it (ADR-418 as amended). `orgKeys` keeps its answer of before
+ *  (none) for its other readers. */
+export function orgKeysStrict(context: RequestsContext, org: string): Promise<OrgKey[]> {
+  return readOrgKeys(context, org, true);
+}
+
+async function readOrgKeys(context: RequestsContext, org: string, strict: boolean): Promise<OrgKey[]> {
   const { userId, identity } = context.store.getState().me;
   const verified = trusted(context.store, org);
   if (userId === null || identity === null || verified === null) return [];
   const { log } = verified;
   const body = await context.client.request('GET', `/v1/wraps?scope=${CRED}&scope_id=${encodeURIComponent(org)}`);
-  if (!isRecord(body) || !Array.isArray(body.wraps)) throw new HubError('unavailable', 200);
-  const wraps = body.wraps.filter(isRecord);
+  const listed = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : null;
+  if (strict && listed === null) throw new HubError('unavailable', 200);
+  const wraps = listed ?? [];
   const found = new Map<number, OrgKey>();
   for (const item of wraps) {
     const epoch = item.epoch;
@@ -165,7 +178,7 @@ export const ORG_READERS_UNKNOWN = 'org_readers_unknown';
  * epoch is read; one that has not reached the user yet is `ORG_KEY_MISSING`.
  */
 export async function ensureOrgKey(context: RequestsContext, org: string): Promise<OrgKey> {
-  const held = await orgKeys(context, org);
+  const held = await orgKeysStrict(context, org);
   if (held[0] !== undefined) return held[0];
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
@@ -189,7 +202,7 @@ export async function ensureOrgKey(context: RequestsContext, org: string): Promi
     // another admin made the first epoch meanwhile: its wrap for the user is read below
     if (!(error instanceof HubError) || error.code !== 'version_conflict') throw error;
   }
-  const found = await orgKeys(context, org);
+  const found = await orgKeysStrict(context, org);
   if (found[0] === undefined) throw new RequestError(ORG_KEY_MISSING);
   return found[0];
 }
