@@ -427,10 +427,9 @@ def _computed_course(studio: Studio, person: Any, query: dict[str, str]) -> dict
 
 def test_the_organizations_login_of_the_second_program_has_its_course_for_every_member(desk: Any) -> None:
     """Review 1 of #2028 at 7cccb5df: the organization's login of the second program is a row with the source `shared`
-    for every member (`shared.usable_by`), whose course reads the series of every sample of the record
-    (`summary.series_key`); the job prepares that series for it (`prepared.OWNERS`, `shared.SHAREABLE`), so after two
-    passes the admin's and a member's course of its line is the one the request computed before - a figure, never only
-    nulls."""
+    for every member (`shared.usable_by`), whose course the request computes from its samples as before #2028
+    (`summary.series_key` None, option 3: no series of it is prepared), so also after two passes the admin's and a
+    member's course of its line is the one the request computed before - a figure, never only nulls."""
     from agent_hub.subscriptions import history  # noqa: PLC0415
     from agent_hub.subscriptions import prepared as job  # noqa: PLC0415
     from tests.platform.hub.usage.support import window  # noqa: PLC0415
@@ -465,58 +464,6 @@ def test_the_organizations_login_of_the_second_program_has_its_course_for_every_
         assert found == _computed_course(studio, person, query)
         [line] = [line for line in found["lines"] if line["provider"] == "openai"]
         assert any(value is not None for value in line["values"]), line
-
-
-def test_the_series_of_every_sample_are_prepared_for_exactly_the_records_the_summary_asks_them_of(desk: Any) -> None:
-    """Review 1 of #2028 at 7cccb5df: the records whose rows of the summary read the series of every sample - those
-    `shared.usable_by` names to any caller - are the records the job prepares that series of (`prepared._owners`): both
-    follow from the one rule `shared.SHAREABLE`, whose conditions are those of `RELEASED` and `ORG_PROGRAM`. The scene
-    holds one record of each kind: a further subscription with a use naming the organization and one without a use, a
-    person's primary records of both programs, and the organization's login of the second program."""
-    from agent_hub.models import limits  # noqa: PLC0415
-    from agent_hub.subscriptions import history, shared, store, summary  # noqa: PLC0415
-    from agent_hub.subscriptions import prepared as job  # noqa: PLC0415
-
-    assert shared.FURTHER_RECORD.format(c="c.") in shared.RELEASED
-    assert shared.ORG_HELD.format(c="") in shared.ORG_PROGRAM
-    assert shared.SHAREABLE.format(c="c.", used="u.used IS NOT NULL") in job.OWNERS
-    studio = Studio(desk)
-    scene = studio.scene
-    _first_key(studio)
-    org_login = _moved(studio)
-    released, kept = _further(studio, scene.writer), _further(studio, scene.writer)
-    studio.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-        " VALUES (%s, %s, false, %s, now())",
-        released,
-        scene.writer.id,
-        Jsonb([studio.org]),
-    )
-    own_login = _own(studio, scene.writer)
-    first = studio.desk.record(scene.admin, "claude_subscription", body={"kind": "oauth_login"})
-    stored = scene.admin.browser.put(
-        "/v1/me/credentials/claude_subscription", json={"record": first, "expected_version": 0}
-    )
-    assert stored.status_code == 200, stored.text
-    records = sorted([org_login, released, kept, own_login, str(first["header"]["id"])])
-    asked: set[str] = set()
-    with studio.hub.pool.connection() as connection:
-        for person in (scene.admin, scene.writer):
-            asked |= {str(item.id) for item in shared.usable_by(connection, UUID(person.id), None)}
-    owners, prepared = job._owners(studio.hub, records)
-    assert set(owners) == set(records)
-    assert asked == prepared == {org_login, released}
-    # the rows the summary shows the admin of them are the same from the reads of the access decision (`held`,
-    # `readings`), and a login without a reading stores no sample
-    with studio.hub.pool.connection() as connection, connection.transaction():
-        history.record_family_reading(connection, UUID(scene.writer.id), "openai")
-        now = studio.hub.clock()
-        usable = shared.usable_by(connection, UUID(scene.admin.id), None)
-        held = limits.states(connection, [str(item.id) for item in usable], now)
-        readings = store.readings_of(connection, [item.id for item in usable])
-        given = summary.shared_rows(connection, usable, now, None, held=held, readings=readings)
-        assert given == summary.shared_rows(connection, usable, now, None)
-    assert studio.rows("SELECT count(*) FROM hub.subscription_sample WHERE credential_id = %s", own_login) == [(0,)]
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:

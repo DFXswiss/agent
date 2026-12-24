@@ -40,22 +40,28 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
 - `checked(since, until, step, now)`: the span of the course of `GET /v1/me/subscriptions/summary`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
   at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer.
-- `own_rows(connection, user, query)` and `operator_rows(connection, org, query)`: the rows of the samples of the span
-  cut into steps from `since`, as the database gives them, as the request of the summary read them before the course
-  was prepared (ADR-1191 section 4). No request reads them now: they are the reference the job's reads `record_rows`
-  and `operator_label_rows` are tested against (`agent_hub.subscriptions.summary.course_of` builds the samples of
-  either); per subscription first
-  its newest sample before the span (when there is one: the page counts every subscription with its newest reading,
-  also an older one), then the newest sample of each step with a measurement (`at` in the span), oldest first.
-  `own_rows`: the caller's own records, only the samples stored under the caller, before the span as inside it
-  (`OWNED_BEFORE`). `shared_rows` (ADR-703): every sample of the given records of other owners, of every kind,
-  those the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET
-  /v1/me/subscriptions`). So the value of a step depends only on the samples and the record, never on where the span
-  starts (the decided changes of #2028, V11). `operator_rows`, grouped per label by `operator_grouped`: the token files
-  of an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
-  the newest read of its devices per step and before the span (a file never read only without a read one, as the page
-  keeps the newest read; before the span the newest read sample of any age, `OPERATOR_BEFORE`), only for the files
-  of the devices' current snapshots (the files the page lists: a removed file counts in no point); labels by name.
+- `own_rows(connection, user, query)`, `shared_rows(connection, ids, query)`, `named_rows(connection, org, labels,
+  query)` and `operator_rows(connection, org, query)`: the rows of the samples of the span cut into steps from `since`,
+  as the database gives them (`agent_hub.subscriptions.summary.course_of` builds the samples of them); per subscription
+  first its newest sample before the span (when there is one: the page counts every subscription with its newest
+  reading, also an older one), then the newest sample of each step with a measurement (`at` in the span), oldest
+  first. The request of the summary reads the first three for the rows whose course is not prepared (ADR-1191 section
+  4, `agent_hub.subscriptions.summary.read`: the subscriptions of other owners, a record named like a token file, a
+  record with a sample stored under another owner or without a prepared series), restricted to those records and
+  files and otherwise the statements of the request before #2028. `own_rows`: the samples stored under the caller, of
+  the records `records` (`OWN_SAMPLES`), and the newest sample before the span of those of them the caller owns now,
+  whoever stored it (`OWN_BEFORE`). `shared_rows` (ADR-703): every sample of the given records of other owners
+  (`SHARED_SAMPLES`), those the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of
+  `shared` in `GET /v1/me/subscriptions`), and the newest sample before the span of the first program's records among
+  them (`SHARED_BEFORE`). `named_rows`: the token files `labels` of an organization (`NAMED_BEFORE`, `NAMED_SAMPLES`:
+  per device its newest sample before the span, read or not, then a read one across devices), the file a record named
+  like it takes where it has no sample of its own (`summary.sources`). `operator_rows`, grouped per label by
+  `operator_grouped`: the token files of an organization's active platform devices (the scope of `GET
+  /v1/orgs/{org}/quotas`) per label, the newest read of its devices per step and before the span (a file never read
+  only without a read one, as the page keeps the newest read; before the span the newest read sample of any age,
+  `OPERATOR_BEFORE`, the decided change of #2028), only for the files of the devices' current snapshots (the files the
+  page lists: a removed file counts in no point); labels by name: no request reads it, it is the computation from
+  every sample the prepared series of a token file equals (`operator_label_rows`, the job's read).
   A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its time and, as that
   entry is computed at the time of the request (its fullest window and the release for Fable change when a window
   resets), `later`: the entry from each later reset of its windows on. These samples never leave the hub (the summary
@@ -175,6 +181,21 @@ OPERATOR_SAMPLES = (
 """Per token file the page lists (`CURRENT_FILES`: a device and a file of its current snapshot - a device that dropped
 the file no longer counts for it, as on the page) the newest read sample of each step, of any of those devices, chosen
 on the keys and the read flag, the payload joined through the primary key."""
+NAMED_SAMPLES = OPERATOR_SAMPLES.replace(
+    f" AND{IN_SPAN.format(table='p')}", f" AND{IN_SPAN.format(table='p')} AND p.label = ANY(%(labels)s)", 1
+)
+"""`OPERATOR_SAMPLES` of the token files `labels` only (`named_rows`): the same rows of those files."""
+NAMED_BEFORE = (
+    f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
+    " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
+    " AND o.label = f.label AND o.bucket <= %(since)s AND o.at < %(since)s ORDER BY o.bucket DESC LIMIT 1) b"
+    f" WHERE f.label = ANY(%(labels)s) ORDER BY f.label, {UNREAD.format(table='b')}, b.at DESC"
+)
+"""Per token file of `labels` the devices' current snapshots list its newest sample before the span, the statement of
+the request before #2028 for those files (through the primary key, one lookup per device and file): per device its
+newest sample, read or not, then the newest read of the devices. The file a record named like it takes (`named_rows`),
+which keeps the rule of develop; a token file's own series takes the newest read sample of any age (`OPERATOR_BEFORE`,
+the decided change of #2028)."""
 PRUNE_OWN = (
     "DELETE FROM hub.subscription_sample s WHERE s.bucket < %(before)s AND EXISTS (SELECT 1 FROM"
     " hub.subscription_sample n WHERE n.credential_id = s.credential_id AND n.bucket > s.bucket)"
@@ -193,8 +214,7 @@ RECORD_BEFORE = (
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b ORDER BY c.id"
 )
-"""Per record of `records` its newest sample before the span, whoever stored it (through the primary key, one row
-each): the sample before the span of a record's series of every sample (`SHARED_BEFORE`, `PIECE_EVERY_BEFORE`)."""
+"""Per record of `records` its newest sample before the span (through the primary key, one row each)."""
 OWNED_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM ({records}) c"
     " CROSS JOIN LATERAL (SELECT o.at, o.reading, o.state, o.fable_state FROM ("
@@ -204,64 +224,53 @@ OWNED_BEFORE = (
     " WHERE o.credential_id = c.id AND o.owner_id = c.owner AND o.at < %(since)s ORDER BY o.bucket DESC LIMIT 1) b"
     " ORDER BY c.id"
 )
-"""Per record of `records` (`id`, `owner`) its newest sample before the span stored under that owner: a record's own
-series counts only its owner's samples, before the span as inside it (`OWN_SAMPLES`, `p.owner_id = %(user)s`; the
-fourth decided rule of #2028, the orchestrator's decision on Review 2 of 9ebf9517: until then the newest sample before
-the span counted whoever stored it, so a former owner's sample counted where it lay just before the span and not
-where it lay inside it, and the value of a step depended on where the span started, V11). One probe of at most two
-index rows, a row comparison on (`credential_id`, `owner_id`, `bucket`) in the order of the index
-`subscription_sample_owner_bucket`, which only that index answers (an equality on the owner let the planner walk the
-primary key past every sample of a former owner when the owner has many samples of other records: at step 21600 of
+"""Per record of `records` (`id`, `owner`) its newest sample before the span stored under that owner (`PIECE_BEFORE`).
+One probe of at most two index rows, a row comparison on (`credential_id`, `owner_id`, `bucket`) in the order of the
+index `subscription_sample_owner_bucket`, which only that index answers (an equality on the owner let the planner walk
+the primary key past every sample of a former owner when the owner has many samples of other records: at step 21600 of
 2.88 million samples 5,907.0 ms cold and 318.7 to 3,880.9 ms cached, V11); credential and owner are checked on the rows
 found. Two rows, as the newest bucket at or before a time may end after it (`at < since`; buckets are 5 minutes, so
 the second row never does)."""
-FIRST_RECORDS = (
-    "SELECT r.id, r.owner_id AS owner FROM hub.credential r WHERE {which} AND r.kind = 'claude_subscription'"
-)
-"""The first program's subscription records (`which`, as `RECORD_SAMPLES`) with their owner: with the literal kind, so
-the owner's records come from the partial index `credential_owner_subscription`."""
+FIRST_RECORDS = "SELECT r.id FROM hub.credential r WHERE {which} AND r.kind = 'claude_subscription'"
+"""The first program's subscription records (`which`, as `RECORD_SAMPLES`): with the literal kind, so the owner's
+records come from the partial index `credential_owner_subscription`."""
 FAMILY_LOGINS = (
-    "SELECT r.id, r.owner_id AS owner FROM hub.credential r"
-    " WHERE r.owner_id = %(user)s AND r.kind = ANY(%(kinds)s) AND r.is_primary"
+    "SELECT r.id FROM hub.credential r WHERE r.owner_id = %(user)s AND r.kind = ANY(%(kinds)s) AND r.is_primary"
 )
 """The owner's own subscription logins of the further programs' families (`FAMILY_KIND_LIST`): one per kind, from the
 partial index `credential_owner_primary`, as `agent_hub.subscriptions.store.FAMILY_RECORDS` reads them."""
 FAMILY_KIND_LIST = list(FAMILY_KINDS.values())
 """The kinds of the owner's own subscription logins of the further programs' families, whose readings have samples
 beside the first program's (`record_family_reading`)."""
-OWN_BEFORE = OWNED_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s"))
+OWN_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s"))
 """The owner's first program's records only: the course while the switch `multi_agent` is off."""
-OWN_BEFORE_FAMILIES = OWNED_BEFORE.replace(
+OWN_BEFORE_FAMILIES = RECORD_BEFORE.replace(
     "{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s") + f" UNION ALL {FAMILY_LOGINS}"
 )
 """The same with the owner's own subscription logins of the further programs' families: each branch on its own partial
 index, never a read of the whole table."""
+SHARED_BEFORE = RECORD_BEFORE.replace("{records}", FIRST_RECORDS.replace("{which}", "r.id = ANY(%(ids)s::uuid[])"))
+_OF_RECORDS = " AND p.credential_id = ANY(%(records)s::uuid[])"
+OWN_RECORD_SAMPLES = OWN_SAMPLES.replace("p.owner_id = %(user)s", "p.owner_id = %(user)s" + _OF_RECORDS)
+"""`OWN_SAMPLES` of the records `records` only (`own_rows` with `records`): the same rows of those records, read along
+the primary key (`credential_id`, `bucket`) instead of every sample of the caller."""
+OWN_RECORD_BEFORE = RECORD_BEFORE.replace(
+    "{records}", FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s AND r.id = ANY(%(records)s::uuid[])")
+)
+"""`OWN_BEFORE` of the records `records` only."""
+OWN_RECORD_BEFORE_FAMILIES = RECORD_BEFORE.replace(
+    "{records}",
+    FIRST_RECORDS.replace("{which}", "r.owner_id = %(user)s AND r.id = ANY(%(records)s::uuid[])")
+    + f" UNION ALL {FAMILY_LOGINS} AND r.id = ANY(%(records)s::uuid[])",
+)
+"""`OWN_BEFORE_FAMILIES` of the records `records` only."""
 PIECE_BEFORE = OWNED_BEFORE.replace(
     "{records}", "SELECT DISTINCT w.id, w.owner FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) w(id, owner)"
 )
 """Per record of `ids`, of any kind, its newest sample before a piece stored under its owner of `owners`
 (`record_rows`, `OWNED_BEFORE`): the same sample before every start, so a piece split, a fill, an advance and every
-start of a span give a step the same value. Until Review 2 of #2028 at 9ebf9517 a second probe took the newest sample
-before the start of the pass's window whoever stored it (`origin`), so a former owner's sample counted until the window
-moved past it (V11)."""
-PIECE_EVERY_SAMPLE = (
-    "SELECT n.credential_id, n.at, n.reading, n.state, n.fable_state"
-    f" FROM (SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id) w CROSS JOIN ({PIECE_STEPS}) g"
-    " CROSS JOIN LATERAL (SELECT s.credential_id, s.bucket, s.at, s.reading, s.state, s.fable_state"
-    " FROM hub.subscription_sample s WHERE (s.credential_id, s.bucket) < (w.id, g.stop)"
-    " ORDER BY s.credential_id DESC, s.bucket DESC LIMIT 1) n"
-    " WHERE n.credential_id = w.id AND n.bucket >= g.start ORDER BY n.credential_id, n.at"
-)
-PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
-"""`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, of every kind, whoever stored them: the
-pieces of a shared record's series of every sample (`record_rows` with `every`); one probe of one row per record and
-step along the primary key (`credential_id`, `bucket`), as `PIECE_SAMPLES` along the owner index."""
-SHARED_BEFORE = PIECE_EVERY_BEFORE
-"""The newest sample before the span of the subscriptions `ids` of other owners, of every kind (`shared_rows`), as the
-job's series of every sample reads it (`PIECE_EVERY_BEFORE`). Until Review 2 of #2028 at 9ebf9517 only the first
-program's records had one, so the organization's login of the second program (`openai_subscription`, a row with the
-source `shared`) counted a sample in the span and not one just before it, and a step's value depended on where the span
-started; a decided change of #2028 (V11)."""
+start of a span give a step the same value. The job prepares only the series of a record without a sample stored under
+another owner (`agent_hub.subscriptions.prepared.OWNERS`), for which it is the sample `OWN_BEFORE` reads."""
 LABEL_KEYS = (
     "SELECT f.label, g.i AS step, o.bucket, o.at, o.entry FROM f CROSS JOIN g CROSS JOIN LATERAL ("
     "SELECT p.device_id, p.label, p.bucket, p.at, p.entry FROM hub.operator_sample p"
@@ -523,23 +532,49 @@ def steps_of(query: Query) -> int:
     return -(-int((query.until - query.since).total_seconds()) // query.step)
 
 
-def own_rows(connection: Connection, user: UUID, query: Query, *, families: bool = False) -> list[tuple[Any, ...]]:
+def own_rows(
+    connection: Connection,
+    user: UUID,
+    query: Query,
+    *,
+    families: bool = False,
+    records: Sequence[UUID] | None = None,
+) -> list[tuple[Any, ...]]:
     """The rows of the caller's own samples in the span as the database gives them (`(record, at, reading, state,
-    fable_state)`, the samples before the span first, then oldest first), the read alone, as the request read them
-    before the course was prepared; no request reads them now (module docstring). The samples before the span are those
+    fable_state)`, the samples before the span first, then oldest first): the read alone, so a transaction holds no
+    work of turning them into anything (`agent_hub.subscriptions.summary.read`). The samples before the span are those
     of the first program's records and, with `families` (the switch `multi_agent` on), of the owner's own subscription
-    logins of the further programs' families too (`OWN_BEFORE_FAMILIES`); off, that branch is not read."""
-    params = _params(query, user=user)
-    before = OWN_BEFORE_FAMILIES if families else OWN_BEFORE
-    return [row for statement in (before, OWN_SAMPLES) for row in connection.execute(statement, params)]
+    logins of the further programs' families too (`OWN_BEFORE_FAMILIES`); off, that branch is not read. `records`: the
+    rows of those records only (`OWN_RECORD_SAMPLES`, `OWN_RECORD_BEFORE`), the records of the summary whose course is
+    not prepared; None: every record, as the request of the summary read them before #2028."""
+    if records is None:
+        params = _params(query, user=user)
+        before = OWN_BEFORE_FAMILIES if families else OWN_BEFORE
+        return [row for statement in (before, OWN_SAMPLES) for row in connection.execute(statement, params)]
+    if not records:
+        return []
+    params = _params(query, user=user, records=list(records))
+    before = OWN_RECORD_BEFORE_FAMILIES if families else OWN_RECORD_BEFORE
+    return [row for statement in (before, OWN_RECORD_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
     """The same rows of the records `ids` of other owners (ADR-703: the ones the caller's sessions may use,
-    `agent_hub.subscriptions.shared.usable_by`), as the request read them before the course was prepared; no request
-    reads them now (module docstring)."""
+    `agent_hub.subscriptions.shared.usable_by`); the caller's summary shows figures of them only, never a
+    reading's measuring device."""
     params = _params(query, ids=ids)
     return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def named_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:
+    """The rows of an organization's token files `labels` in the span as the database gives them (`(label, at,
+    entry)`, `NAMED_BEFORE`, `NAMED_SAMPLES`): the files a record of the summary named like them takes where it has no
+    sample of its own (`agent_hub.subscriptions.summary.sources`), as the request of the summary read them before
+    #2028 for every file (`operator_grouped` turns them into samples)."""
+    if not labels:
+        return []
+    params = _params(query, org=org, labels=labels)
+    return [row for statement in (NAMED_BEFORE, NAMED_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def file_devices(connection: Connection, org: UUID) -> dict[str, tuple[str, ...]]:
@@ -581,22 +616,18 @@ def operator_label_rows(
     return [*_merged_samples(before), *_merged_samples(samples)]
 
 
-def record_rows(
-    connection: Connection, owners: Mapping[UUID, UUID], query: Query, *, every: bool = False
-) -> list[tuple[Any, ...]]:
+def record_rows(connection: Connection, owners: Mapping[UUID, UUID], query: Query) -> list[tuple[Any, ...]]:
     """The rows of the records of `owners` (record -> its owner) of any kind in the span (`(record, at, reading, state,
-    fable_state)`, the newest sample of each before the span first, then the newest of each step, oldest first), as
-    `own_rows` gives them to the owner: only the samples stored under the record's owner, before the span as inside it
-    (`PIECE_BEFORE`, `PIECE_SAMPLES`). The read of one piece of a span of the job that prepares the course
-    (`agent_hub.subscriptions.prepared`, which keeps the pieces and the number of records small enough for 100 ms per
-    statement), never of a request. `every`: every sample of the records whoever stored it, as `shared_rows` gives them
-    (`PIECE_EVERY_BEFORE`, `PIECE_EVERY_SAMPLE`)."""
+    fable_state)`, the newest sample of each before the span first, then the newest of each step, oldest first), only
+    the samples stored under the record's owner (`PIECE_BEFORE`, `PIECE_SAMPLES`): for a record without a sample stored
+    under another owner the rows `own_rows` gives its owner. The read of one piece of a span of the job that prepares
+    the course (`agent_hub.subscriptions.prepared`, which keeps the pieces and the number of records small enough for
+    100 ms per statement, and prepares only such records), never of a request."""
     # the samples are placed by their buckets (`PIECE_SAMPLES`): a piece on the grid of the buckets
     assert all(moment.timestamp() % SAMPLE_SECONDS == 0 for moment in (query.since, query.until)), query
     ids = list(owners)
     params = _params(query, ids=ids, owners=[owners[record] for record in ids], steps=steps_of(query))
-    statements = (PIECE_EVERY_BEFORE, PIECE_EVERY_SAMPLE) if every else (PIECE_BEFORE, PIECE_SAMPLES)
-    return [row for statement in statements for row in connection.execute(statement, params)]
+    return [row for statement in (PIECE_BEFORE, PIECE_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -626,8 +657,8 @@ def _not_earlier(reset: str | None, other: str | None) -> bool:
 
 def operator_rows(connection: Connection, org: UUID, query: Query) -> list[tuple[Any, ...]]:
     """The rows of an organization's token-file samples in the span as the database gives them (`(label, at, entry)`):
-    the read alone (`operator_grouped` turns them into samples), as the request read them before the course was
-    prepared; no request reads them now (module docstring)."""
+    the read alone (`operator_grouped` turns them into samples): the computation from every sample that a token
+    file's prepared series equals; no request reads them (module docstring)."""
     params = _params(query, org=org)
     return [row for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES) for row in connection.execute(statement, params)]
 

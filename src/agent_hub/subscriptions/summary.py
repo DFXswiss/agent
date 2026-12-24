@@ -72,10 +72,12 @@ bisection, `measured`; `course_charts` computes both variants from one lookup pe
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
 in the step or at most `STALE_MS` before its end and for a step that starts after now. Each row's part of a step
 depends only on the row's samples (`series_steps`), so the job `subscriptions.prepare_courses`
-(`agent_hub.subscriptions.prepared`) keeps it per record and token file and step of the web, and the request reads the
-parts of its rows (`agent_hub.subscriptions.courses`, `prepared_steps`: a record named like a token file folded as
-`sources` folds it) and computes the lines from them (`course_values`), with `prepared_at`, the oldest preparation it
-used (ADR-1191 section 4). The route reads in its transaction (`read`) and computes afterwards (`compute`).
+(`agent_hub.subscriptions.prepared`) keeps it per token file and per own record without a sample of another owner and
+step of the web, and the request reads the parts of those rows (`agent_hub.subscriptions.courses`, `prepared_steps`)
+with `prepared_at`, the oldest preparation it used (ADR-1191 section 4); every other row's parts it computes from the
+row's samples as before (`live`: a subscription of another owner, a record named like a token file - folded as
+`sources` folds it -, an own record with a sample of another owner or without a prepared series), and the lines from
+all of them (`course_values`). The route reads in its transaction (`read`) and computes afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -1591,15 +1593,13 @@ def variant(
 @dataclass(frozen=True)
 class PreparedCourse:
     """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`), the key of the series of
-    each row that verifies, in the order of the rows (`series_key`), and the series of the token files the request's
-    granted organizations list now by the key of their name (`name_key`, the fold of `sources`), the time of the last
-    pass that prepared every series with samples (`courses.filled`), and per series key the scope the request expects
-    of it (`scopes`: the owner of a record, the token file's scope now; module docstring of
-    `agent_hub.subscriptions.courses`)."""
+    each row that verifies, in the order of the rows (`series_key`; None: a row the request computes from its samples,
+    `live`), the time of the last pass that prepared every series with samples (`courses.filled`), and per series key
+    the scope the request expects of it (`scopes`: the caller for an own record, the token file's scope now; module
+    docstring of `agent_hub.subscriptions.courses`)."""
 
     series: dict[str, courses.Series]
-    keys: list[str]
-    files: dict[str, str]
+    keys: list[str | None]
     filled_at: datetime | None = None
     scopes: dict[str, str] = field(default_factory=dict)
 
@@ -1607,9 +1607,11 @@ class PreparedCourse:
 @dataclass(frozen=True)
 class Inputs:
     """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the prepared
-    series of its course (`prepared`, `agent_hub.subscriptions.courses`). The job that prepares the series
-    (`agent_hub.subscriptions.prepared`) gives instead the database's rows of the samples (`own`: per record, `files`:
-    per organization `history.operator_rows`), which `course_of` turns into samples."""
+    series of its course (`prepared`, `agent_hub.subscriptions.courses`) and the database's rows of the samples of the
+    rows whose course is not prepared (`own`: of the records, `history.own_rows` and `history.shared_rows`; `files`: per
+    granted organization the token files such a record is named like, `history.named_rows`), which `course_of` turns
+    into samples outside the transaction. The job that prepares the series (`agent_hub.subscriptions.prepared`) gives
+    the same rows of a piece (`own`: per record, `files`: per organization `history.operator_label_rows`)."""
 
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
@@ -1617,15 +1619,23 @@ class Inputs:
     prepared: PreparedCourse | None = None
 
 
-def series_key(row: Row, user: UUID | str) -> str:
-    """The prepared series of a row (`agent_hub.subscriptions.courses`): a token file's as `user` is shown it, a
-    subscription of another owner's series of every sample (as `history.SHARED_SAMPLES` read it), else the record's own
-    series (as `history.OWN_SAMPLES` read it)."""
+def series_key(row: Row, user: UUID | str, named: Iterable[str] = ()) -> str | None:
+    """The prepared series of a row (`agent_hub.subscriptions.courses`): a token file's as `user` is shown it, an own
+    record's (as `history.OWN_SAMPLES` read it); None for a row whose course is not prepared (option 3 of #2028), a
+    subscription of another owner and a record whose name is one of `named` (the keys of the names of the token files
+    the caller's granted organizations list now: the record takes the file's part where it has none of its own,
+    `sources`)."""
     if row.source == "operator":
         return courses.file_series(user, row.key.removeprefix("operator:"))
-    if row.source == "shared":
-        return courses.shared_series(row.key)
+    if row.source == "shared" or (row.name is not None and row.name in named):
+        return None
     return courses.record_series(row.key)
+
+
+def live(rows: Sequence[Row], prepared: PreparedCourse) -> list[Row]:
+    """The rows of `rows` (those that verify, in the order of `prepared.keys`) the request computes from their samples
+    (`series_key` None)."""
+    return [row for row, key in zip(rows, prepared.keys, strict=True) if key is None]
 
 
 def prepared_columns(series: courses.Series | None, span: history.Query, count: int) -> Columns:
@@ -1645,82 +1655,29 @@ def prepared_columns(series: courses.Series | None, span: history.Query, count: 
     )
 
 
-def held_steps(
-    series: courses.Series | None, span: history.Query, count: int, *, ended_by: datetime | None = None
-) -> list[bool]:
-    """Which of the `count` steps of `span` a prepared series holds (`prepared_columns` gives the others no sample);
-    with `ended_by` only those of them that ended by then (a step's end at most `ended_by`)."""
-    if series is None:
-        return [False] * count
-    first = int((span.since - series.since).total_seconds()) // span.step
-    last = len(series.codes)
-    if ended_by is not None:
-        # the steps of the series from its start that ended by `ended_by`
-        last = min(last, int((ended_by - series.since).total_seconds()) // span.step)
-    return [0 <= first + index < last for index in range(count)]
-
-
-def fold_steps(own: courses.Series, named: courses.Series, span: history.Query, count: int) -> list[bool]:
-    """The steps of `span` in which a record named like a token file may take the file's part (`_folded`): a step the
-    record's series holds and that ended by the series' preparation, unless the file's series was prepared in the same
-    pass (the same `prepared_at`: both evaluated the step that held that pass's now at the same time). The step that
-    held the record's preparation was evaluated at that time only (`series_steps`): a file's part of a later pass there
-    would mix the record's state then with the file's state of a later time, so it gets no part, as the steps after the
-    series (the fix of Review 1 pass 8 of c18aaa54)."""
-    ended_by = None if named.prepared_at == own.prepared_at else own.prepared_at
-    return held_steps(own, span, count, ended_by=ended_by)
-
-
-def _folded(own: Columns, named: Columns, held: Sequence[bool]) -> Columns:
-    """A record named like a token file (`sources`): the file's part in each step `held` names without a sample of the
-    record (`fold_steps`: a step its series does not hold - a series a pass left over its budget, prepared before the
-    steps after it - and the step that held its preparation when the file's series is of another pass have no part,
-    never the file's: whether the record measured there is not known)."""
-    use = [code == NO_SAMPLE and keep for code, keep in zip(own.codes, held, strict=True)]
-    return Columns(
-        bytes(theirs if take else mine for take, mine, theirs in zip(use, own.codes, named.codes, strict=True)),
-        [theirs if take else mine for take, mine, theirs in zip(use, own.general, named.general, strict=True)],
-        [theirs if take else mine for take, mine, theirs in zip(use, own.fable, named.fable, strict=True)],
-    )
-
-
 def prepared_steps(
     rows: Sequence[Row], prepared: PreparedCourse, span: history.Query
-) -> tuple[list[Columns], datetime | None]:
-    """Each row's `Columns` over the steps of `span` from its prepared series, as `sources` takes them, and the oldest
-    preparation of the series used (None without one). A record named like a token file the request's granted
-    organizations list now takes the file's part where it has no sample of its own; a record with a reading of its own
-    whose series is not prepared yet has no part at all, never the file's (it would take the file's figures over its
-    own samples), nor in a step its series does not hold or that had not ended by the series' preparation while the
-    file's series is of another pass (`fold_steps`). A step a series does not hold has no sample,
-    and a series of another scope than the request expects
-    (`PreparedCourse.scopes`: a record that changed its owner, a token file whose devices changed, since its
-    preparation) is none until the job computes it again. Before the first pass that prepared every series with samples
-    (`filled_at` None) no row has a part: the course would be a partial one."""
-    series = prepared.series
-    count = -(-int((span.until - span.since).total_seconds()) // span.step)
-    if prepared.filled_at is None:
-        return [prepared_columns(None, span, count) for _row in rows], None
-    found: list[Columns] = []
+) -> tuple[list[Columns | None], datetime | None]:
+    """Each row's `Columns` over the steps of `span` from its prepared series (None for a row the request computes from
+    its samples, `live`), and the oldest preparation of the series used (None without one). Each row takes the parts
+    of its own series only, never of another series: a step the series does not hold has no sample. A token file's
+    series of another scope than the request expects (`PreparedCourse.scopes`: a file whose devices changed since its
+    preparation) is none until the job computes it again; before the first pass that prepared every series with
+    samples (`filled_at` None) no token file has a part: the course would be a partial one. An own record has a key only
+    when its series of the expected scope was read (`read`), so it always has its series."""
+    count = history.steps_of(span)
+    found: list[Columns | None] = []
     times: list[datetime] = []
-
-    def expected(key: str) -> courses.Series | None:
-        return courses.of_scope(series.get(key), prepared.scopes.get(key, ""))
-
     for row, key in zip(rows, prepared.keys, strict=True):
-        own = expected(key)
-        named = None
-        if row.source != "operator" and row.name is not None and row.name in prepared.files:
-            named = expected(prepared.files[row.name])
-        if own is None and row.reading is not None and not row.by_file:
-            named = None  # its own samples are not prepared yet: not prepared, never the file's figures
-        times.extend(source.prepared_at for source in (own, named) if source is not None)
-        columns = prepared_columns(own, span, count)
-        if named is not None:
-            # without a series of its own (no sample of its own) the record takes the file's part in every step
-            held = [True] * count if own is None else fold_steps(own, named, span, count)
-            columns = _folded(columns, prepared_columns(named, span, count), held)
-        found.append(columns)
+        if key is None:
+            found.append(None)
+            continue
+        series = courses.of_scope(prepared.series.get(key), prepared.scopes.get(key, ""))
+        if row.source == "operator" and prepared.filled_at is None:
+            series = None
+        if series is not None:
+            times.append(series.prepared_at)
+        found.append(prepared_columns(series, span, count))
     return found, min(times, default=None)
 
 
@@ -1781,38 +1738,59 @@ def read(
     *,
     programs: bool = False,
 ) -> Inputs:
-    """The rows and, with a span, the prepared course of the span (module docstring): the reads of the answer, nothing
-    computed yet (`compute` runs outside the transaction). The course is the one the job prepared
-    (`agent_hub.subscriptions.courses`, ADR-1191 section 4): computing it here read 72,200 samples at 200 subscriptions
-    over 90 days. `programs`: the switch `multi_agent` is on, so the caller's own subscription logins of the second
-    agent program are rows too (`program_rows`); off, they are read not at all."""
+    """The rows and, with a span, the course of the span (module docstring): the reads of the answer, nothing computed
+    yet (`compute` runs outside the transaction). The course of a token file and of an own record without a sample of
+    another owner is the one the job prepared (`agent_hub.subscriptions.courses`, ADR-1191 section 4: computing it here
+    read 72,200 samples at 200 subscriptions over 90 days); every other row's samples are read here as the request read
+    them before #2028, restricted to those rows (`live`, option 3 of #2028: a subscription of another owner, a record
+    named like a token file with that file's samples, an own record without a prepared series of the caller - one with
+    a sample of another owner, or one the job has not prepared yet). `programs`: the switch `multi_agent` is on, so the
+    caller's own subscription logins of the second agent program are rows too (`program_rows`); off, they are read not
+    at all."""
     if query.span is not None:
         courses.checked(query.span, now)  # a span the job prepares, before any read
     found = course_rows(connection, user, query, platform, now, programs=programs)
     rows = found.rows
     if query.span is None:
         return Inputs(rows)
+    span = query.span
     countable = [row for row in rows if not unverifiable(row)]
-    keys = [series_key(row, user) for row in countable]
-    # the scope each series must have (`agent_hub.subscriptions.courses`): the caller's own record's samples of the
-    # caller, every sample of a subscription of another owner, a token file's devices that list it now, each of the
-    # rule of now (`courses.RULE`)
+    named = {name_key(label) for label in found.labels}
+    wanted = [series_key(row, user, named) for row in countable]
+    # the scope each series must have (`agent_hub.subscriptions.courses`): the caller for an own record, a token file's
+    # devices that list it now, each of the rule of now (`courses.RULE`)
     devices = {str(org): history.file_devices(connection, org) for org in found.orgs} if found.labels else {}
     scopes: dict[str, str] = {}
-    for row, key in zip(countable, keys, strict=True):
+    for row, key in zip(countable, wanted, strict=True):
+        if key is None:
+            continue
         if row.source == "operator":
             scopes[key] = courses.file_scope(found.orgs, devices, row.key.removeprefix("operator:"))
-        elif row.source == "shared":
-            scopes[key] = courses.every_scope()
         else:
             scopes[key] = courses.record_scope(user)
-    # the token files of the fold: those the granted organizations list now, the first of a name (`sources`)
-    files: dict[str, str] = {}
-    for label in found.labels:
-        key = files.setdefault(name_key(label), courses.file_series(user, label))
-        scopes.setdefault(key, courses.file_scope(found.orgs, devices, label))
-    series = courses.read(connection, [*keys, *files.values()], query.span)
-    return Inputs(rows, prepared=PreparedCourse(series, keys, files, courses.filled(connection), scopes))
+    series = courses.read(connection, [key for key in wanted if key is not None], span)
+    # an own record without its series of the caller (a sample of another owner, not prepared yet, another owner when
+    # it was prepared) is computed from its samples
+    keys = [
+        None
+        if key is not None and row.source != "operator" and courses.of_scope(series.get(key), scopes[key]) is None
+        else key
+        for row, key in zip(countable, wanted, strict=True)
+    ]
+    computed = [row for row, key in zip(countable, keys, strict=True) if key is None]
+    if not computed:
+        return Inputs(rows, prepared=PreparedCourse(series, keys, courses.filled(connection), scopes))
+    # the reads of the request before #2028, of these rows only: the caller's samples of each (`OWN_SAMPLES`, also of
+    # a subscription of another owner, as before), every sample of the subscriptions of other owners, the token files
+    # a record is named like
+    records = history.own_rows(connection, user, span, families=programs, records=[UUID(row.key) for row in computed])
+    others = [UUID(row.key) for row in computed if row.source == "shared"]
+    if others:
+        records += history.shared_rows(connection, others, span)
+    names = {row.name for row in computed if row.name is not None}
+    labels = [label for label in found.labels if name_key(label) in names]
+    files = [history.named_rows(connection, org, labels, span) for org in found.orgs] if labels else []
+    return Inputs(rows, records, files, PreparedCourse(series, keys, courses.filled(connection), scopes))
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1959,15 +1937,32 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
         return _compute(inputs, query, now)
 
 
+def course_steps(
+    inputs: Inputs,
+    prepared: PreparedCourse,
+    span: history.Query,
+    now: int,
+    *,
+    variants: tuple[bool, ...] = (False, True),
+) -> tuple[list[Columns], datetime | None]:
+    """Each row's `Columns` that verifies (`unverifiable`), in the order of the rows: from its prepared series
+    (`prepared_steps`), or from its samples read in the request's transaction (`live`: `course_of` and `series_steps`
+    of those rows, as the request computed every row before #2028), with the oldest preparation of the series used."""
+    countable = [row for row in inputs.rows if not unverifiable(row)]
+    found, prepared_at = prepared_steps(countable, prepared, span)
+    computed = live(countable, prepared)
+    rest = iter(series_steps(course_of(inputs, span), computed, span, now, variants=variants) if computed else ())
+    return [next(rest) if columns is None else columns for columns in found], prepared_at
+
+
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     if inputs.prepared is not None and query.span is not None:
-        # the course from the prepared series (`agent_hub.subscriptions.courses`): no sample is read in the request
         countable = [row for row in rows if not unverifiable(row)]
-        steps, prepared_at = prepared_steps(countable, inputs.prepared, query.span)
+        steps, prepared_at = course_steps(inputs, inputs.prepared, query.span, at, variants=query.variants)
         made = course_values(countable, lines_of(rows, at), steps, query.span, variants=query.variants)
-        # no series used (no row had a sample): the time of the last pass that prepared every series with samples
+        # no series used: the time of the last pass that prepared every series with samples
         prepared_at = prepared_at or inputs.prepared.filled_at
         if prepared_at is not None:
             for chart in made.values():

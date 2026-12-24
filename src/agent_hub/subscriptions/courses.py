@@ -4,46 +4,40 @@ request of `GET /v1/me/subscriptions/summary` reads instead of reading the sampl
 At 200 subscriptions over 90 days the course took 2.5 to 3.5 s per request on one core (the read of its 72,200
 samples alone about 1 s, their keys and times alone 95 to 129 ms), so no request that reads the samples holds 100 ms.
 
-**What is prepared** (`hub.subscription_course_series`): per series - a subscription record (`record_series`) or a
-token file as an operator is shown it (`file_series`: per user, as the granted organizations of the user merge their
-files) - and per step of `STEPS` the part of the series in its line's total at the end of every step
-(`agent_hub.subscriptions.summary.series_steps`: whether a sample was there, whether it was a fresh measurement, and
-the figure per variant). Such a part depends only on the series' own samples (`_free` reads no other field of a row
-than its verdict), so it is the same for every caller whose row shows the series. The job
-`subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
+**What is prepared** (`hub.subscription_course_series`): per series - a subscription record's own samples
+(`record_series`) or a token file as an operator is shown it (`file_series`: per user, as the granted organizations of
+the user merge their files) - and per step of `STEPS` the part of the series in its line's total at the end of every
+step (`agent_hub.subscriptions.summary.series_steps`: whether a sample was there, whether it was a fresh measurement,
+and the figure per variant). Such a part depends only on the series' own samples (`_free` reads no other field of a row
+than its verdict). The job `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
+Nothing else is prepared (option 3 of #2028): the subscriptions of other owners, a record named like a token file and
+a record with a sample stored under another owner keep the request's computation from their samples
+(`agent_hub.subscriptions.summary.read`, `live`), each one a series of two passes or of a rule beyond the token
+file's would make depend on the run.
 
-**Two series of a record, the scope of a series** (column `scope`): what its samples are, so the course stays the one
-the request computed before for every caller. A record's own series (`record_series`) holds only the samples stored
-under the record's owner at its preparation (`record_scope`; `subscription_sample.owner_id`), as the request read the
-caller's own samples (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another
-owner (an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters
-its owner's course, before the span as inside it (`history.OWN_BEFORE`, the fourth decided rule of #2028). A shared
-record (`shared.SHAREABLE`: a further one with a `hub.subscription_use` or an
-organization's login of a further program, the only ones `shared.usable_by` names to another caller) has a second
-series (`shared_series`, scope `EVERY_SAMPLE`): every sample of the record, as the request read a subscription of
-another owner (`history.SHARED_SAMPLES`, `history.SHARED_BEFORE`), also a former owner's, of every kind. A token
-file's series holds the samples of
-the devices of the operator's granted organizations that list the file (`file_scope`). An owner, a share or a file's
-devices change without a sample, so the job computes a series whose scope changed again over its whole window
-(and a shared series first when a record becomes shared), and a request reads its row's series only of the scope it
-expects - its own record's series of the caller, a shared record's every sample, the file's scope now for a token file
--, else the row has no part until the series is computed. Every scope also names the version of the rule the parts are
-computed by (`RULE`): a change of the rule computes every series again the same way.
+**The scope of a series** (column `scope`): what its samples are. A record's series (`record_series`) holds the
+samples stored under the record's owner (`record_scope`; `subscription_sample.owner_id`), and the job prepares it only
+for a record without a sample stored under another owner (`agent_hub.subscriptions.prepared.OWNERS`; an
+organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples): those are all of the
+record's samples, so the series is the course the request computes from the owner's samples (`history.OWN_SAMPLES`,
+`history.OWN_BEFORE`), wherever a span starts. A token file's series holds the samples of the devices of the operator's
+granted organizations that list the file (`file_scope`). An owner or a file's devices change without a sample, so the
+job computes a series whose scope changed again over its whole window, and a request reads its row's series only of
+the scope it expects - the caller's for an own record, the file's scope now for a token file -, else an own record is
+computed from its samples and a token file has no part until its series is computed. Every scope also names the
+version of the rule the parts are computed by (`RULE`): a change of the rule computes every series again the same way.
 
 **What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
-each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
-request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
-per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
-does not hold yet has no sample, and a record named like a token file takes the file's part there neither, nor in the
-step that held the preparation of its own series while the file's series is of another pass (`summary.fold_steps`: that
-step was evaluated at the record's preparation, the file's part at a later time).
-`prepared_at` of the answer is the oldest preparation of the series it used: steps after it are those of then; a
-course that used no series (none of its rows had a sample) has the time of the last pass that prepared every series
-with samples (`filled`). Before the first such pass (`filled` None, right after the release)
-every value of the course is null and the answer has no `prepared_at`: a pass that ran out of its budget leaves series
-unprepared, and a course of the prepared ones only would be a partial one stamped as prepared. The request reads exactly
-the series of its rows and of the token files listed now, by their keys, never a file series by its prefix (a label no
-longer listed, or one of a user who lost the role `operator`, stays stored and is never read).
+each row's parts from its series or, for a row whose course is not prepared, from its samples (`summary.series_steps`
+over the request's own reads, the rule of the request before #2028), and per line the mean of its rows' figures in
+the order of the rows, as the request computed it before. A step a series does not hold yet has no sample: no series
+of another pass enters it. `prepared_at` of the answer is the oldest preparation of the series it used: steps after it
+are those of then; a course that used no series has the time of the last pass that prepared every series with samples
+(`filled`). Before the first such pass (`filled` None, right after the release) no token file has a part and the
+answer has no `prepared_at`: a pass that ran out of its budget leaves series unprepared, and a course of the prepared
+ones only would be a partial one stamped as prepared (an own record without a series is computed from its samples).
+The request reads exactly the series of its rows by their keys, never a file series by its prefix (a label no longer
+listed, or one of a user who lost the role `operator`, stays stored and is never read).
 
 **The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
 `web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`), each prepared over the longest
@@ -93,21 +87,14 @@ FILLED = "SELECT filled_at FROM hub.subscription_course_pass WHERE id = 1"
 
 
 def record_series(record: str) -> str:
-    """The series of a subscription record: the samples stored under its owner (`record_scope`), whoever is shown
-    them."""
+    """The series of a subscription record: the samples stored under its owner (`record_scope`), prepared only for a
+    record without a sample stored under another owner (module docstring)."""
     return f"r:{record}"
 
 
 def file_series(user: UUID | str, label: str) -> str:
     """The series of a token file as `user` is shown it (the newest read of the user's granted organizations)."""
     return f"f:{user}:{label}"
-
-
-def shared_series(record: UUID | str) -> str:
-    """The series of a subscription record as a caller of another owner whose sessions may use it is shown it: every
-    sample of the record, whoever stored it (`history.SHARED_SAMPLES`), kept only for a record that is shared
-    (`agent_hub.subscriptions.shared.SHAREABLE`; module docstring)."""
-    return f"a:{record}"
 
 
 RULE = 1
@@ -121,11 +108,6 @@ figure in those steps, never one of the old rule (module docstring)."""
 def ruled(scope: str) -> str:
     """A scope with the version of the rule (`RULE`)."""
     return f"{RULE}|{scope}"
-
-
-def every_scope() -> str:
-    """The scope of a `shared_series`: every sample of the record, whatever its owner."""
-    return ruled("*")
 
 
 def record_scope(owner: UUID | str) -> str:

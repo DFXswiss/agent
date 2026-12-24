@@ -109,10 +109,6 @@ OWNER_IN_ORG = (
 ID) the use names, or is that organization itself (a subscription the organization owns, ADR-1892). The mirror is
 written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
 (ADR-788 section 1)."""
-FURTHER_RECORD = "{c}kind = 'claude_subscription' AND NOT {c}is_primary"
-"""The records the rule releases (`RELEASED`, `RELEASED_BOUNDED`): a further subscription of the first program, which
-a use (`hub.subscription_use`) releases. `{c}`: the prefix of the credential's columns (`c.` or none). One of the two
-conditions of `SHAREABLE`."""
 NAMED = (
     "ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
     " WHERE o.value = ANY(%(orgs)s::text[]) AND " + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value") + ")"
@@ -121,9 +117,8 @@ NAMED = (
 the record's owner is an active member of."""
 RELEASED_FROM = (
     " FROM hub.subscription_use u"
-    " JOIN hub.credential c ON c.id = u.credential_id AND "
-    + FURTHER_RECORD.format(c="c.")
-    + " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
+    " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+    " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
 )
 """The uses and records the rule reads (`RELEASED`, `RELEASED_BOUNDED`)."""
 RELEASED = "SELECT c.id, c.owner_id, u.pool, " + NAMED + RELEASED_FROM + " ORDER BY c.updated_at DESC, c.id DESC"
@@ -220,28 +215,12 @@ ORG_PROGRAM_FAMILIES = {"openai_subscription": "openai"}
 """The subscription kind of a further program's family that an organization holds one primary record of
 (`agent_hub.credentials.records.ORG_PRIMARY_KINDS`) -> the family (`agent_hub.subscriptions.store.FAMILY_KINDS`; a test
 keeps them equal; this module imports nothing of the subscriptions area)."""
-ORG_HELD = (
-    "{c}kind IN ("
-    + ", ".join(f"'{kind}'" for kind in sorted(ORG_PROGRAM_FAMILIES))
-    + ") AND {c}owner_kind = 'org' AND {c}is_primary"
-)
-"""The records `ORG_PROGRAM` names: an organization's primary subscription login of a further program's family
-(`ORG_PROGRAM_FAMILIES`). `{c}`: the prefix of the credential's columns. The other condition of `SHAREABLE`."""
 ORG_PROGRAM = (
-    "SELECT id, owner_id, kind FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND "
-    + ORG_HELD.format(c="")
-    + " ORDER BY owner_id, kind"
+    "SELECT id, owner_id, kind FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = ANY(%s::text[])"
+    " AND owner_kind = 'org' AND is_primary ORDER BY owner_id, kind"
 )
 """The organizations' subscription logins of a further program (`usable_by`): one probe of the unique index
 `credential_owner_primary` per organization and kind, at most one record each."""
-SHAREABLE = "(" + FURTHER_RECORD.format(c="{c}") + " AND {used}) OR (" + ORG_HELD.format(c="{c}") + ")"
-"""Whether `usable_by` can name a record as a subscription of another owner (a row with the source `shared` of the
-summary, whose course reads every sample of the record, `agent_hub.subscriptions.courses.shared_series`): a further
-subscription with a use (`{used}`: the SQL of whether it has one; `RELEASED` reads only records with a use), or an
-organization's login of a further program (`ORG_PROGRAM`). Built of the same conditions as those two statements, so the
-job that prepares the series of every sample (`agent_hub.subscriptions.prepared.OWNERS`) prepares it for every record
-the summary can ask it of; a record it prepares that no caller is shown (a use naming no organization of its owner)
-costs one series."""
 
 
 @dataclass(frozen=True)
@@ -286,7 +265,7 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
     if orgs:
         found += [
             Shared(UUID(str(record)), UUID(str(org)), False, (str(org),), family=ORG_PROGRAM_FAMILIES[str(kind)])
-            for record, org, kind in connection.execute(ORG_PROGRAM, (orgs,)).fetchall()
+            for record, org, kind in connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
         ]
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)

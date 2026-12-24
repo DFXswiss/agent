@@ -8,18 +8,20 @@ sample was stored since the last pass for an earlier step (`stored_at` of `hub.s
 `hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
 missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
 steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days. A series the
-last pass did not prepare (the series of every sample of a record not shared then, a token file of a user who was no
-operator then) is computed again over its whole window, since that pass read the samples stored meanwhile for every
+last pass did not prepare (a token file of a user who was no operator then, a record that had a sample of another
+owner then) is computed again over its whole window, since that pass read the samples stored meanwhile for every
 series (`_start`). A computation
 a pass leaves over its budget stays on its series (`redo_from`, `REDO`) and the pass moves on: the next pass computes
 those series from there, and what a pass did is done, so passes that each do part of a backlog finish it.
 
-**Scope.** A record's series reads only the samples stored under the record's owner (`history.record_rows`, as the
-request read the caller's own samples before); a shared record (`OWNERS`) has a second series of every sample of the
-record (`courses.shared_series`, as the request read a subscription of another owner); a token file's series the
-samples of the devices of the operator's
-granted organizations that list the file now. Both change without any new sample (a transfer of the record to another
-owner; a device drops or adds the file, a device is added or removed, an organization is granted or no longer granted).
+**Scope.** Only two kinds of series are prepared (option 3 of #2028): a record's own samples and a token file. A
+record's series reads only the samples stored under the record's owner (`history.record_rows`, as the request reads the
+caller's own samples), and only a record without a sample stored under another owner has one (`OWNERS`, `foreign`):
+the series of a record that has such a sample is removed (`DROP`) and the request computes that record from its
+samples, as it does the subscriptions of other owners and a record named like a token file. A token file's series
+reads the samples of the devices of the operator's granted organizations that list the file now. Both change without
+any new sample (a transfer of the record to another owner; a device drops or adds the file, a device is added or
+removed, an organization is granted or no longer granted).
 Each series keeps its scope (`courses.record_scope`, `courses.file_scope`, column `scope`); a pass that finds another
 one computes the series again over its whole window, as a first fill, and a request reads no series of another scope
 (`agent_hub.subscriptions.courses`). Every scope names the version of the rule the parts are computed by
@@ -38,13 +40,16 @@ first pass after the release, `SAMPLED`) is computed over the whole span of its 
 at most a week and at most `STEP_ROWS` steps of a record (`record_piece`; for token files `file_sizes`), so every
 statement reads at most `FILL_BATCH` records (`batch_size`) or `FILE_BATCH` token files and at most the rows of
 "Bounded reads". Fills run after the advance and stop starting once the pass has run `BUDGET_SECONDS`; what is left
-is filled by the next passes (`discovered` of the pass row stays false until every series is filled), and its course
-has no sample until then.
+is filled by the next passes (`discovered` of the pass row stays false until every series is filled); until then the
+request computes such a record from its samples, and such a token file has no part.
 
-**The parts** are those of the request before (`agent_hub.subscriptions.summary.series_steps` over the samples as
-`history.record_rows` and `history.operator_rows` give them): a record's series from the samples stored under its owner;
-the token files per operator from the granted organizations (`summary.operator_file_rows`). Reads run in a transaction
-of their own per piece, the computation after it, and each batch of series is written in a short transaction.
+**The parts** are those of the request's computation (`agent_hub.subscriptions.summary.series_steps` over the samples
+as `history.record_rows` and `history.operator_rows` give them): a record's series from the samples stored under its
+owner; the token files per operator from the granted organizations (`summary.operator_file_rows`). Reads run in a
+transaction of their own per piece, the computation after it, and each batch of series is written in a short
+transaction. A series is written whole from the step it is computed from to the window's end at the pass's now, and a
+request takes no part of another series into its steps, so each stored step is the computation from the samples at
+the series' `prepared_at` (V11).
 """
 
 from __future__ import annotations
@@ -59,7 +64,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import courses, history, shared, summary
+from agent_hub.subscriptions import courses, history, summary
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 
@@ -77,7 +82,7 @@ FILE_BATCH = 4
 STEP_ROWS = 200
 """The most rows of the samples one statement of a piece reads, one probe each, whatever autovacuum has marked
 all-visible: records times steps (`batch_size`, `record_piece`), one probe of one row of `hub.subscription_sample` each
-(`history.PIECE_SAMPLES`, `PIECE_EVERY_SAMPLE`), or `FILE_TRIPLES` triples of token file, device and step
+(`history.PIECE_SAMPLES`), or `FILE_TRIPLES` triples of token file, device and step
 (`file_sizes`), two probes of one row of `hub.operator_sample` each (`history.LABEL_SAMPLES`). On a table stored in
 the order of time each such row may be a page of the table, as each row of a page of `DIRTY_PAGE`: sized from the
 figures of the slower one-core VM of the review of 00dec346 (580 rows 31.5 to 65.2 ms cold, a page of 500 rows up to
@@ -213,18 +218,22 @@ all-visible (a table never vacuumed or restored, V11), so a page reads at most t
 pass after a load of the samples also sets the hint bits of each such row (a page of 500 took 105.5 ms right after
 2.3 million samples were loaded, 18.7 ms cold later; V11)."""
 SERIES = courses.READ
-OWNERS = (
-    "SELECT c.id, c.owner_id, "
-    + shared.SHAREABLE.format(c="c.", used="u.used IS NOT NULL")
-    + " FROM hub.credential c LEFT JOIN LATERAL (SELECT true AS used FROM hub.subscription_use s"
-    " WHERE s.credential_id = c.id LIMIT 1) u ON true WHERE c.id = ANY(%s::uuid[])"
+FOREIGN = (
+    "EXISTS (SELECT 1 FROM hub.subscription_sample s WHERE s.credential_id = c.id AND s.owner_id < c.owner_id)"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_sample s WHERE s.credential_id = c.id AND s.owner_id > c.owner_id)"
 )
+"""Whether a record has a sample stored under another owner than its owner now (a transfer moves the record, not its
+samples): two probes of the index `subscription_sample_owner_bucket` (`credential_id`, `owner_id`, `bucket`), a range
+on its first two columns each that ends at the first row, never a read of the owner's samples (`<>` would read every
+key of the record)."""
+OWNERS = f"SELECT c.id, c.owner_id, {FOREIGN} FROM hub.credential c WHERE c.id = ANY(%s::uuid[])"
 """The owners of a page of records (`_owners`, `OWNERS_PAGE`), through the primary key of `hub.credential`: the scope
-of their own series; and whether a record is shared (`shared.SHAREABLE`: a further record with a use, or an
-organization's login of a further program - the records `shared.usable_by` can name to another caller, whose rows of
-the summary read the series of every sample, `summary.series_key`): only a shared record has a series of every
-sample. The use is one probe per record (a `LIMIT 1` per row, which the planner cannot turn into a join that reads
-the whole table): through the primary key of `subscription_use` wherever that table is more than a page or two."""
+of their series; and whether a record has a sample of another owner (`FOREIGN`): such a record has no series, its
+course is computed by the request (option 3 of #2028: its own samples and a former owner's sample before the span, the
+rule of develop, would make a stored step depend on the start of the window)."""
+DROP = "DELETE FROM hub.subscription_course_series WHERE series = ANY(%s)"
+"""The series of records that have a sample of another owner (`_drop`; at most `WRITE_BATCH` keys of each step through
+the primary key): a request then computes their course from the samples."""
 STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
@@ -308,30 +317,18 @@ def batch_size(seconds: float, step: int | None = None) -> int:
     return size
 
 
-def _series_of(record: str, every: bool) -> str:
-    """A record's own series, or with `every` its series of every sample."""
-    return courses.shared_series(record) if every else courses.record_series(record)
-
-
-def _scope_of(record: str, every: bool, owners: dict[str, str]) -> str:
-    """The scope of `_series_of`: every sample, or the samples of the record's owner now."""
-    return courses.every_scope() if every else courses.record_scope(owners[record])
-
-
-def _record_steps(
-    context: Any, owners: dict[str, str], span: history.Query, now: int, *, every: bool = False
-) -> dict[str, _Parts]:
+def _record_steps(context: Any, owners: dict[str, str], span: history.Query, now: int) -> dict[str, _Parts]:
     """The parts of the records of `owners` (record -> owner) in `span`, in pieces of at most `record_piece`, of the
-    samples stored under the owner, before each piece as inside it (`history.record_rows`), or with `every` of every
-    sample: each piece starts with the sample the course of every sample takes before it, so the parts do not depend on
-    where a piece, a fill or an advance starts."""
+    samples stored under the owner, before each piece as inside it (`history.record_rows`): each piece starts with the
+    sample the course of every sample takes before it, so the parts do not depend on where a piece, a fill or an
+    advance starts."""
     ids = list(owners)
     found = {record: _parts() for record in ids}
     rows = [_plain(record) for record in ids]
     by_id = {UUID(record): UUID(owners[record]) for record in ids}
     for piece in pieces(span.since, span.until, span.step, record_piece(span.step)):
         with transaction(context.pool) as connection:
-            read = history.record_rows(connection, by_id, piece, every=every)
+            read = history.record_rows(connection, by_id, piece)
         course = summary.course_of(summary.Inputs(rows, read, []), piece)
         for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
             found[record].add(columns)
@@ -418,8 +415,8 @@ def _start(
     """Where a series is computed again: the window's start without a preparation inside it or with another scope
     (module docstring), or when the last pass (`last`, its hub time) did not prepare it and left nothing on it: such a
     pass read the samples stored since the pass before it for every series but advanced only the series it prepared (not
-    the series of every sample of a record not shared then, nor a token file of a user who was no operator or a file no
-    longer listed then), so no later pass reads them as stored since. Else the step that held its last preparation or,
+    a token file of a user who was no operator or a file no longer listed then), so no later pass reads them as stored
+    since. Else the step that held its last preparation or,
     earlier, the step of a sample stored since or the step a pass left (`REDO`: a pass that left a computation on a
     series took the samples stored since into it; `_forget` clears it on a series a later pass does not prepare)."""
     if known is None or known[1] < window.since or known[2] != scope:
@@ -453,15 +450,23 @@ def _owner_page(context: Any, records: list[str]) -> list[tuple[Any, ...]]:
 
 
 def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]:
-    """The owner of every record of `records` now, and the shared ones among them, `OWNERS_PAGE` records per statement
-    (`OWNERS`); a record that is gone is missing."""
+    """The owner of every record of `records` now, and those among them with a sample of another owner (`FOREIGN`),
+    `OWNERS_PAGE` records per statement (`OWNERS`); a record that is gone is missing."""
     found: dict[str, str] = {}
-    shareable: set[str] = set()
+    foreign: set[str] = set()
     for first in range(0, len(records), OWNERS_PAGE):
         page = _owner_page(context, records[first : first + OWNERS_PAGE])
-        found.update({str(record): str(owner) for record, owner, _shared in page})
-        shareable.update(str(record) for record, _owner, is_shared in page if is_shared)
-    return found, shareable
+        found.update({str(record): str(owner) for record, owner, _foreign in page})
+        foreign.update(str(record) for record, _owner, is_foreign in page if is_foreign)
+    return found, foreign
+
+
+def _drop(context: Any, keys: list[str]) -> None:
+    """Remove the series `keys` of every step (`DROP`), `WRITE_BATCH` keys per transaction."""
+    ordered = sorted(keys)
+    for first in range(0, len(ordered), WRITE_BATCH):
+        with transaction(context.pool) as connection:
+            connection.execute(DROP, (ordered[first : first + WRITE_BATCH],))
 
 
 def _redo(context: Any, left: dict[tuple[str, int], datetime]) -> None:
@@ -562,36 +567,35 @@ class _Scope:
 def _advance_records(
     context: Any,
     scope: _Scope,
-    records: dict[tuple[str, bool], datetime | None],
+    records: dict[str, datetime | None],
     owners: dict[str, str],
     window: history.Query,
 ) -> None:
-    """The records' series of one step (`records`: per record and kind - its own series, or with True its series of
-    every sample (`courses.shared_series`) - the earliest bucket stored since the last pass; `owners`: each record's
-    owner now, the scope of its own series): the advance first, by the start and kind they share, then the first fills
+    """The records' series of one step (`records`: per record the earliest bucket stored since the last pass; `owners`:
+    each record's owner now, the scope of its series): the advance first, by the start they share, then the first fills
     (also of a series whose record changed its owner) while the budget lasts."""
     at = summary.ms_of(scope.now)
-    by_start: dict[tuple[datetime, bool], list[str]] = {}
-    for record, every in sorted(records):
-        key = _series_of(record, every)
-        start = scope.start(key, records[(record, every)], window, _scope_of(record, every, owners))
-        by_start.setdefault((start, every), []).append(record)
+    by_start: dict[datetime, list[str]] = {}
+    for record in sorted(records):
+        key = courses.record_series(record)
+        start = scope.start(key, records[record], window, courses.record_scope(owners[record]))
+        by_start.setdefault(start, []).append(record)
     # the shortest spans first; a span longer than a piece (a first fill, a backlog, a late old sample) under the budget
-    for start, every in sorted(by_start, key=lambda item: (-item[0].timestamp(), item[1])):
-        group = by_start[(start, every)]
+    for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
+        group = by_start[start]
         seconds = (window.until - start).total_seconds()
         fill = start == window.since or seconds > PIECE_SECONDS
         size = batch_size(seconds, step=window.step)
         for first in range(0, len(group), size):
             if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
-                scope.leave([_series_of(record, every) for record in group[first:]], window.step, start)
+                scope.leave([courses.record_series(record) for record in group[first:]], window.step, start)
                 break
             batch = group[first : first + size]
             span = history.Query(start, window.until, window.step)
             mine = {record: owners[record] for record in batch}
             computed: dict[str, tuple[datetime, _Parts, str]] = {
-                _series_of(record, every): (start, parts, _scope_of(record, every, owners))
-                for record, parts in _record_steps(context, mine, span, at, every=every).items()
+                courses.record_series(record): (start, parts, courses.record_scope(owners[record]))
+                for record, parts in _record_steps(context, mine, span, at).items()
             }
             _write(context, window, scope.now, computed)
             if fill:
@@ -671,13 +675,15 @@ def prepare_courses(context: Any) -> Pass:
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))
-    owners, shareable = _owners(context, sorted(records))
+    owners, foreign = _owners(context, sorted(records))
+    # a record with a sample of another owner has no series (`OWNERS`): its course is computed by the request
+    _drop(context, sorted({courses.record_series(record) for record in foreign} & {key for key, _step in known}))
     records &= set(owners)  # a record that is gone has no row to show its series
+    records -= foreign
     scope = _Scope(began, now, known, done, devices, last=passed)
     for step in courses.STEPS:
         window = courses.window(step, now)
-        units = [(record, False) for record in records] + [(record, True) for record in records & shareable]
-        _advance_records(context, scope, {unit: dirty.get(unit[0]) for unit in units}, owners, window)
+        _advance_records(context, scope, {record: dirty.get(record) for record in records}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
     # the computations left over the budget stay on their series (`REDO`), so the pass moves on: the next pass does them

@@ -21,7 +21,9 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
-Amended 2026-12-23 by [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 (#2028): §3c and §3e - the hub keeps the course's part of every record and token file per step prepared from the samples (job `subscriptions.prepare_courses`), each part with the version of the rule it was computed by, and computes every part again after a change of the rule.
+Amended 2026-12-23 by [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 (#2028): §3c and §3e - the hub keeps the course's part of every token file and of every own record without a sample of another owner per step prepared from the samples (job `subscriptions.prepare_courses`),
+each part with the version of the rule it was computed by, and computes every part again after a change of the rule.
+Every other row the hub computes from its samples at the request (option 3 of #2028).
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -321,12 +323,12 @@ subscriptions of the operator, records measured by the central executor, and end
      is the figure the page shows.
      So the chart follows "Fable" without a second series.
      Since 2026-12-23 ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4, #2028) the hub keeps
-     each record's and token file's part of every step prepared from these samples by this rule
-     (`hub.subscription_course_series`, job `subscriptions.prepare_courses`), and the request computes the points from
-     the parts.
+     each token file's part and each own record's part (while the record has no sample of another owner) of every step
+     prepared from these samples by this rule (`hub.subscription_course_series`, job `subscriptions.prepare_courses`),
+     and the request computes the points from the parts; every other row it computes from its samples as before.
      Each part names the version of the rule it was computed by (`agent_hub.subscriptions.courses.RULE`): a change of
-     the rule raises it, the job then computes every part again from the samples, and until then a row has no part in
-     the course, never one of the old rule.
+     the rule raises it, the job then computes every part again from the samples, and until then an own record is
+     computed from its samples and a token file has no part in the course, never one of the old rule.
      A step in which no
      subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
      rounds) before its end,
@@ -537,8 +539,8 @@ subscriptions of the operator, records measured by the central executor, and end
      name|least-free|usable-again`.
    - **Old data**: the samples of §3c keep readings and states, no figure, so every stored sample is counted by the
      hub's rule; the parts of the course prepared from them (§3c, since 2026-12-23) name the version of the rule they
-     were computed by, and after a change of the rule the job computes every part again from the samples (a row has no
-     part until then).
+     were computed by, and after a change of the rule the job computes every part again from the samples (until then
+     an own record is computed from its samples and a token file has no part).
    - The figures are those of the hub's time of the answer; the page reads it again every minute (as before) and when
      the range of the chart changes.
 
