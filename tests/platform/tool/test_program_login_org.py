@@ -32,7 +32,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
         assert (device, purpose, assign) == (None, PROGRAM_LOGIN_PURPOSE, True)
         return DEVICE, ("kem", "sig"), [purpose]
 
-    def submit(_account: Any, target: Any, kind: str, body: Any, *, org: Any = None) -> dict[str, Any]:
+    def submit(_account: Any, target: Any, kind: str, body: Any, *, org: Any = None, slot: Any = None) -> dict[str, Any]:
+        assert slot is None  # `program login` names no subscription: every device takes it
         found.append((kind, body, org))
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 

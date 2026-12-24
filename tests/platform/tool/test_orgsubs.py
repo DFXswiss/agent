@@ -230,11 +230,10 @@ class Hub:
         record = body["record"]
         if to_org:
             self.own_program, self.program[item["subscription_id"]] = None, record
-            self.program_rows = [{"kind": PROGRAM, "record": record}]
         else:
             self.own_program = record
             del self.program[item["subscription_id"]]
-            self.program_rows = []
+        self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]
         item["state"] = "done"
         return {"state": "done", "version": record["header"]["version"]}
 
@@ -410,11 +409,12 @@ def _program(
     owner: str | None = None,
     kind: str = PROGRAM,
     plain: bytes | None = None,
+    rid: str | None = None,
 ) -> Json:
     """The organization's sealed record of the second program's subscription (ADR-1882 as amended), as the hub keeps
     it: `author` signs it, under the organization's key of `epoch` (a fresh key for an epoch the account does not
     hold); `plain` replaces its body."""
-    rid = uuid7()
+    rid = rid or uuid7()
     fields = new_header(
         id=rid, owner=owner or account.org, kind=kind, version=1, epoch=epoch, author=v.pid(author), ts=TS
     )
@@ -992,30 +992,36 @@ def test_an_own_login_that_does_not_open_is_unverifiable_before_any_job(
 
 def test_a_refusal_of_the_lookup_other_than_not_found_is_passed_on(account: Account) -> None:
     """A hub refusal of the person's record other than `not_found` (here `unavailable`) is no missing login: it is
-    passed on, by the transfer and by the lookup of a job's program record (`_program_id`)."""
+    passed on, by the transfer and by the lookup of a job's program record (`_program_ids`)."""
     _with_key(account)
     account.hub.credential_error = "unavailable"
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
     assert refused.value.fields["hub_error"] == "unavailable"
     with pytest.raises(PlatformError):
-        orgsubs._program_id(account, account.org, to_org=True)  # type: ignore[arg-type]
+        orgsubs._program_ids(account, account.org, to_org=True)  # type: ignore[arg-type]
     assert account.hub.jobs == {}
 
 
 def test_the_program_record_of_a_job_is_named_by_its_header_alone(account: Account) -> None:
-    """`_program_id`: none without a record (`not_found`, no row of the organization), none for a record without a
-    header or with an ID that is no text; the organization's record by its header's ID."""
+    """`_program_ids`: none without a record (`not_found`, no row of the organization), none for a record without a
+    header or with an ID that is no text; each of the organization's records by its header's ID."""
     _with_key(account)
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
-    assert orgsubs._program_id(account, account.org, to_org=False) is None  # type: ignore[arg-type]
+    caller: Any = account
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
+    assert orgsubs._program_ids(caller, account.org, to_org=False) == frozenset()
     account.hub.own_program = {"header": "sealed"}
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
     account.hub.own_program = {"header": {"id": 7}}
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
-    record = _program(account)
-    account.hub.program_rows = [{"kind": KIND, "record": "another kind"}, {"kind": PROGRAM, "record": record}]
-    assert orgsubs._program_id(account, account.org, to_org=False) == record["header"]["id"]  # type: ignore[arg-type]
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
+    first, second = _program(account), _program(account)
+    account.hub.program_rows = [
+        {"kind": KIND, "record": "another kind"},
+        {"kind": PROGRAM, "record": first},
+        {"kind": PROGRAM, "record": second},
+    ]
+    ids = {first["header"]["id"], second["header"]["id"]}
+    assert orgsubs._program_ids(caller, account.org, to_org=False) == ids
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:
@@ -1207,7 +1213,7 @@ def test_an_organization_record_that_does_not_open_ends_the_way_back_failed(acco
     _with_key(account)
     job, rid = _started(account)
     orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
-    account.hub.program_rows = [{"kind": PROGRAM, "record": _program(account, owner=v.pid("bob"))}]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": _program(account, owner=v.pid("bob"), rid=rid)}]
     back = uuid7()
     account.hub.call(
         "POST",

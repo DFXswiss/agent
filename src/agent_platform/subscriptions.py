@@ -62,6 +62,13 @@ measure only). The token is created on the device and never printed here.
   the login's own send after which it may exist all the same (its answer lost, `hub.may_have_taken_effect`) names its
   `request_id` and `resume` `subscriptions check --request <id>`, with or without a record of its own. A failed login
   of a record the device was to write left nothing behind.
+- `subscriptions add --for-org <org>` (its admins): the new subscription belongs to the organization (ADR-1892), with
+  every option above; its first subscription also makes the organization's credential key (`orgsubs.ensure_key`).
+  With `--program` it is one of the second agent program (ADR-1882, amendment of 2026-12-25; `--name` and `--note`
+  optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
+- `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
+  it what they do for a first-program one, the primary one included; `logout` keeps its name, note and address and says
+  why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -155,7 +162,7 @@ from urllib.parse import urlencode
 from agent_platform import devicereq, subaddresses, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import valid_mailbox
+from agent_platform.credentials import valid_mailbox, valid_program_subscription
 from agent_platform.devicereq import (
     Keys,
     check_wait,
@@ -182,11 +189,18 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
+PROGRAM_KIND = subaddresses.PROGRAM_KIND
+"""The kind of the second agent program's subscription; an organization holds one primary and further ones, each managed
+by its ID (ADR-1882, amendments of 2026-12-24 and 2026-12-25)."""
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 KEY_MISSING = "org_key_missing"
 """An organization's record under an epoch above every epoch of its key the caller holds (`open_own` with `org`;
 `agent_platform.orgsubs`, module docstring)."""
 REVOKE_AT = "https://claude.ai/settings"
+PROGRAM_REVOKE_AT = "https://chatgpt.com/"
+"""Where the user ends the logins of a second-program account (its settings, reached from here)."""
+FULL = frozenset({"first_program_full", "second_program_full"})
+"""The hub's reasons for a new further subscription beyond the program's limit (`size_exceeded`)."""
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
 IMAP_PORT = 993
@@ -497,9 +511,11 @@ def open_own(
     resigner: Resigner | None = None,
     *,
     org: str | None = None,
+    kind: str = KIND,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
-    organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
+    organization (ADR-1892), whose signed `kind` and body are of the program the caller expects; `Unverifiable`
+    otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
     `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
     (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
     caller lacks is `epoch_stale`, every other author `author_not_writer`."""
@@ -509,7 +525,7 @@ def open_own(
     if (
         answer.get("owner_id") != owner
         or not isinstance(header, dict)
-        or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, KIND)
+        or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, kind)
     ):
         raise Unverifiable("header_invalid")
     try:
@@ -529,9 +545,42 @@ def open_own(
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not valid_body(body):
+    valid = valid_program_subscription if kind == PROGRAM_KIND else valid_body
+    if not isinstance(body, dict) or not valid(body):
         raise Unverifiable("params_invalid")
     return checked, body
+
+
+def record_kind(account: Account, answer: dict[str, Any]) -> str:
+    """The program a record of `GET /v1/subscriptions/{id}` is managed as: `PROGRAM_KIND` for an organization's
+    subscription of the second program, else `KIND` - from the header as the hub sent it, which `open_own` then checks
+    against the record's signature."""
+    record = answer.get("record")
+    header = record.get("header") if isinstance(record, dict) else None
+    named = header.get("kind") if isinstance(header, dict) else None
+    return PROGRAM_KIND if named == PROGRAM_KIND and answer.get("owner_id") != account.user_id else KIND
+
+
+def explain(error: PlatformError) -> None:
+    """Names the reason of a hub refusal about a subscription in the failure, so its `next` says what to do: the limit
+    of a program (`FULL`), a further second-program subscription while the switch is off (`program_exists` for a move,
+    `program_further_off` for a login) and a device whose runner keeps only one of them (`program_device_outdated`). The
+    hub's `detail` itself is never printed."""
+    code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    if code == "size_exceeded" and reason in FULL:
+        error.fields["reason"] = str(reason)
+    elif code == "conflict" and reason == "exists":
+        error.fields["reason"] = "program_exists"
+
+
+def explain_login(error: PlatformError) -> None:
+    """`explain` for the send of a second-program login that names its subscription (`slot`)."""
+    explain(error)
+    code = error.fields.get("hub_error")
+    if code == "peer_outdated":
+        error.fields["reason"] = "program_device_outdated"
+    elif code == "request_invalid" and error.detail.get("pointers") == ["/slot"]:
+        error.fields["reason"] = "program_further_off"
 
 
 def _reading(meta: dict[str, Any]) -> dict[str, Any]:
@@ -863,23 +912,26 @@ def _seal_put(
     keys: dict[int, bytes],
     *,
     org: str | None = None,
+    kind: str = KIND,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use; a new record of the organization names it (`org_id`)."""
+    use (the first program's only: a second-program record has none); a new record of the organization names it
+    (`org_id`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
         owner=account.user_id if org is None else org,
-        kind=KIND,
+        kind=kind,
         version=version + 1,
         epoch=latest,
         author=account.actor,
         ts=format_time(datetime.now(UTC)),
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
-    mirror = body.get("use", {"pool": False, "orgs": []})
-    put = {"record": record, "expected_version": version, "use": mirror}
+    put: dict[str, Any] = {"record": record, "expected_version": version}
+    if kind == KIND:
+        put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
         put["org_id"] = org
     return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
@@ -896,9 +948,10 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
-def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
-    """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login. A
-    failure of its `PUT` after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
+def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | None = None) -> None:
+    """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login; with
+    `org` a record of that organization (`subscriptions add --for-org`). A failure of its `PUT`
+    after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
     that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
     body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
     for name in ("note", "mailbox"):
@@ -907,10 +960,11 @@ def _create(account: Account, record_id: str, entry: dict[str, Any]) -> None:
     if "orgs" in entry:
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
     try:
-        keys = account.cred_keys()
+        keys = account.cred_keys() if org is None else account.org_cred_keys(org)
         try:
-            _seal_put(account, record_id, 0, body, keys)
+            _seal_put(account, record_id, 0, body, keys, org=org)
         except PlatformError as error:
+            explain(error)
             if may_have_taken_effect(error):
                 resume = f"agent-platform subscriptions login --id {record_id}"
                 error.fields.update(subscription_id=record_id, resume=resume)
@@ -936,7 +990,7 @@ def _start(
     written = False  # the record exists (a failure of its own write names it in `_create` when it may)
     try:
         if entry["extended"]:
-            _create(account, record_id, entry)
+            _create(account, record_id, entry, org)
             written = True
             if "account" in entry:
                 body["account"] = entry["account"]
@@ -946,6 +1000,7 @@ def _start(
             body["email"] = entry["email"]
         return submit(account, (device, keys), "claude.login", body, org=org, slot=record_id if side else None)
     except PlatformError as error:
+        explain(error)
         sent = error.fields.get("request_id")  # set by `submit` when the login may have been sent (its answer lost)
         if isinstance(sent, str):
             # the login may run: the failure names it and the command that follows it (`check` answers `not_found`
@@ -1043,6 +1098,11 @@ def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
 
 
 def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`subscriptions add` (module docstring): an own subscription, or with `--for-org` one the organization owns, of
+    the first or with `--program` of the second agent program."""
+    owner = None if args.for_org is None else uuid_argument(args.for_org)
+    if args.program:
+        return _add_program(account, args, context, owner)
     raw: dict[str, Any] = {"name": args.name, "note": args.note, "email": args.email, "automatic": args.automatic}
     if not label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
         raise PlatformError("invalid_argument", reason="label")
@@ -1056,7 +1116,96 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
         if args.consent:
             found["consents"] = sorted(set(args.consent), key=CONSENTS.index)
         raw["account"] = found
-    return _run_login(account, args, context, uuid7(), entry_of(raw))
+    entry = entry_of(raw)
+    if owner is not None:
+        _ensure_key(account, owner)
+    return _run_login(account, args, context, uuid7(), entry, org=owner)
+
+
+def _ensure_key(account: Account, org: str) -> None:
+    """The organization has a credential key the caller holds: its first subscription may come before its first key
+    (`orgsubs.ensure_key`; `not_admin` for a caller that is no admin of it)."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
+
+    orgsubs.ensure_key(account, org)
+
+
+def _program_options(args: Any) -> None:
+    """The second program's login is the program's own device-code login: the options of the first program's login (the
+    automatic one, a mailbox, a registration, a use, the screen) do not go with it."""
+    names = ("email", "org", "mailbox_host", "mailbox_user", "mailbox_email", "mailbox_port", "register_name")
+    flags = ("automatic", "vnc", "mailbox_password_stdin", "birth_date", "consent")
+    if any(getattr(args, name, None) is not None for name in names) or any(getattr(args, name, None) for name in flags):
+        raise PlatformError("invalid_argument", reason="program_options")
+
+
+def _add_program(account: Account, args: Any, context: Context, org: str | None) -> dict[str, Any]:
+    """`subscriptions add --for-org <org> --program`: a new subscription of the second program for the organization. The
+    first one without a name is the plain login of the organization's primary record (`program login --org`), which
+    every device takes; any other one names its new ID (`slot`), which the device stores it under."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
+
+    _program_options(args)
+    if org is None:
+        raise PlatformError("invalid_argument", reason="program_org")
+    if not _optional_label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
+        raise PlatformError("invalid_argument", reason="label")
+    _wait_option(args)
+    words = {name: getattr(args, name) for name in LIMITS if getattr(args, name) is not None}
+    _ensure_key(account, org)
+    named = bool(words) or orgsubs.has_primary_program(account, org)
+    return _run_program_login(account, args, context, org, uuid7() if named else None, words)
+
+
+def _run_program_login(
+    account: Account,
+    args: Any,
+    context: Context,
+    org: str,
+    record_id: str | None,
+    words: dict[str, str] | None = None,
+    *,
+    known: bool = False,
+) -> dict[str, Any]:
+    """Send the second program's login of the organization's subscription `record_id` (None: its primary one) and follow
+    it up to `--wait`; `known`: the record exists, so a failed login starts again for it."""
+    from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
+
+    try:
+        found = creds.run_program_login(
+            account, context, device=args.device, seconds=args.wait, org=org, record_id=record_id, words=words
+        )
+    except PlatformError as error:
+        if known and error.code == "device_request_failed" and record_id is not None:
+            resume = f"agent-platform subscriptions login --id {record_id}"
+            error.fields.update(subscription_id=record_id, resume=resume)
+        error.fields.setdefault("org_id", org)
+        raise
+    result = {**({} if record_id is None else {"subscription_id": record_id}), "org_id": org, **found}
+    if found["step"] != "done":
+        result["next"] = f"agent-platform program login --request {found['request_id']} --wait 120"
+    return result
+
+
+def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
+    """`subscriptions login --id` of an organization's second-program subscription. The primary one is logged in as
+    `program login --org` does, which every device takes, unless the record holds a name or a note: only a device that
+    keeps the records by their ID leaves those on it."""
+    _program_options(args)
+    org, keys = owner_keys(account, answer)
+    if org is None:
+        raise PlatformError("not_found")
+    by_id = answer.get("primary") is not True
+    if not by_id:
+        try:
+            _header, body = open_own(account, record_id, answer, keys, org=org, kind=PROGRAM_KIND)
+        except Unverifiable:
+            by_id = True  # what it holds is unknown: only a login by its ID is certain to keep it
+        else:
+            by_id = "name" in body or "note" in body
+            body.clear()
+    found = _run_program_login(account, args, context, org, record_id if by_id else None, known=True)
+    return {"subscription_id": record_id, **found}
 
 
 def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -1072,6 +1221,8 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
     # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
     answer = fetch(account, record_id)
+    if answer is not None and record_kind(account, answer) == PROGRAM_KIND:
+        return _login_program(account, args, context, record_id, answer)
     org = None if answer is None else owner_keys(account, answer)[0]
     if answer is None or org is None or answer.get("primary") is not False:
         raise PlatformError("not_found")
@@ -1287,30 +1438,41 @@ PINNED_ANY = object()
 
 
 def change(
-    account: Account, record_id: str, edit: Any, resigner: Resigner | None = None, *, owner: object = PINNED_ANY
+    account: Account,
+    record_id: str,
+    edit: Any,
+    resigner: Resigner | None = None,
+    *,
+    owner: object = PINNED_ANY,
+    program_edit: Any = None,
 ) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
-    owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`)."""
+    owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
+    `program_edit` is the edit of an organization's second-program subscription, the primary one included (it is
+    managed by its ID like a further one); without it such a record is refused (`first_program_only`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
-        if answer.get("primary") is not False:
+        kind = record_kind(account, answer)
+        if kind == PROGRAM_KIND and program_edit is None:
+            raise PlatformError("invalid_argument", reason="first_program_only")
+        if kind == KIND and answer.get("primary") is not False:
             raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
             raise PlatformError("hub_refused", reason="owner_changed")
         org, keys = owner_keys(account, answer)
         try:
-            header, body = open_own(account, record_id, answer, keys, resigner, org=org)
+            header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
-        edit(body)
+        (edit if kind == KIND else program_edit)(body)
         version = int(str(header["version"]))
         try:
-            stored = _seal_put(account, record_id, version, body, keys, org=org)
+            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind)
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
@@ -1325,7 +1487,11 @@ def change(
 def rename(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if not label(args.name, LIMITS["name"]):
         raise PlatformError("invalid_argument", reason="label")
-    return change(account, uuid_argument(args.id), lambda body: body.update(name=args.name))
+
+    def edit(body: dict[str, Any]) -> None:
+        body["name"] = args.name
+
+    return change(account, uuid_argument(args.id), edit, program_edit=edit)
 
 
 def note(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1337,7 +1503,7 @@ def note(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         if args.note is not None:
             body["note"] = args.note
 
-    return change(account, uuid_argument(args.id), edit)
+    return change(account, uuid_argument(args.id), edit, program_edit=edit)
 
 
 def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1345,8 +1511,20 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         for name in ("token", "refresh_token", "relogin"):  # nothing left to renew (ADR-092 section 2)
             body.pop(name, None)
 
-    result = change(account, uuid_argument(args.id), edit)
-    return {**result, "status": "not_logged_in", "revoke_at": REVOKE_AT}
+    revoke_at = [REVOKE_AT]
+
+    def program_edit(body: dict[str, Any]) -> None:
+        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`)."""
+        kept = {name: body[name] for name in LIMITS if name in body}
+        email = subaddresses.program_address(body)
+        body.clear()
+        body.update(kept, relogin="logged_out")
+        if email is not None:
+            body["email"] = email
+        revoke_at[0] = PROGRAM_REVOKE_AT
+
+    result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+    return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0]}
 
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1403,12 +1581,15 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
 
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
+    answer = fetch(account, record_id)  # which program's site ends the login; a record that is gone is no failure
+    program = answer is not None and record_kind(account, answer) == PROGRAM_KIND
     try:
         account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}")
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
-    return {"subscription_id": record_id, "status": "removed", "revoke_at": REVOKE_AT}
+    revoke_at = PROGRAM_REVOKE_AT if program else REVOKE_AT
+    return {"subscription_id": record_id, "status": "removed", "revoke_at": revoke_at}
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
@@ -2059,8 +2240,12 @@ def register(tree: Tree) -> None:
         words="abo hinzufügen anmelden zentral einloggen add subscription login central",
         then="agent-platform claude login --request <request_id> --code",
     )
-    sub.add_argument("--name", required=True, help="the label (up to 64 characters)")
+    sub.add_argument("--name", help="the label (up to 64 characters); required without --program")
     sub.add_argument("--note", help="what it is for (up to 500 characters)")
+    sub.add_argument("--for-org", help="the organization that owns the new subscription (you are an admin of it)")
+    sub.add_argument(
+        "--program", action="store_true", help="with --for-org: a subscription of the second agent program (ChatGPT)"
+    )
     _login_options(sub)
     _mailbox_options(sub)
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")

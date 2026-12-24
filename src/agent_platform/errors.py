@@ -314,6 +314,49 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
         "nothing was changed."
     ),
+    ("invalid_argument", "same_account"): (
+        "The organization already holds a subscription of this account (`subscription_id`), and two logins of one "
+        "account share one quota, so nothing was moved. Keep one of them: remove the organization's with "
+        "`agent-platform subscriptions remove --id <subscription_id>` and move yours again, or keep yours as it is."
+    ),
+    ("invalid_argument", "program_org"): (
+        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
+        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ),
+    ("invalid_argument", "program_options"): (
+        "The second agent program signs in with its own code in the browser, so the options of the first program's "
+        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
+        "out. `--name`, `--note`, `--device` and `--wait` do."
+    ),
+    ("invalid_argument", "first_program_only"): (
+        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
+        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+    ),
+    ("hub_refused", "first_program_full"): (
+        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "second_program_full"): (
+        "The organization already holds the most further subscriptions of the second agent program; nothing was "
+        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
+        "subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "program_exists"): (
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
+        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
+        "environment."
+    ),
+    ("hub_refused", "program_further_off"): (
+        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
+        "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
+    ),
+    ("hub_refused", "program_device_outdated"): (
+        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
+        "command again once the device is updated."
+    ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
         "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
