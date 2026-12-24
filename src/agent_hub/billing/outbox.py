@@ -25,9 +25,7 @@
   bearer is charged; its consumption is computed all the same.
   `runtime_ms` may not exceed the interval `to - from`, the interval may not be longer than one hour
   (`MAX_INTERVAL`), and `to` may not lie after the receive time by more than the clock skew allowance; an item that
-  breaks one of them is refused (`request_invalid`) before the extension records anything. The charge itself follows
-  the event phase of the push (`charge_runtime` through `ItemContext.after_events`, ADR-1191), while the checks and the
-  consumption run in the item's place or before the event phase (`agent_hub.outbox.process.early_items`).
+  breaks one of them is refused (`request_invalid`) before the extension records anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -48,7 +46,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -249,10 +246,7 @@ def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUI
 
 
 def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
-    """The checks of one `runtime` item and its charge (module docstring). The charge writes the rows of the day
-    (`charge_daily`, `charge_person_daily`) that a holder of the scope heads writes as well (the minimum of a Mac
-    booking, `agent_hub.macbooking.outbox`), so it follows the event phase of the push (`ItemContext.after_events`,
-    ADR-1191): every check runs here, and the charge can refuse nothing of the item's content."""
+    """The runtime charge of one `runtime` item (module docstring)."""
     ids = served_bearer(item, body)
     start, end = parse_time(body.from_), parse_time(body.to)
     too_long = end - start > MAX_INTERVAL
@@ -262,20 +256,11 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
         # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
         return
-    if not platform_device(item):
-        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line, and
-        # no charge of a Mac of a booking either (`agent_hub.billing.mac`, the gating of every charge)
-        return
-    item.after_events.append(partial(charge_runtime, item, body, ids, (start, end)))
-
-
-def charge_runtime(
-    item: ItemContext, body: RuntimeBody, ids: tuple[UUID, UUID, UUID, UUID], interval: tuple[datetime, datetime]
-) -> None:
-    """The charge of a checked `runtime` item of a session of a platform device (`book_runtime`)."""
-    start, end = interval
     if booked_mac.charged_as_booking(item, ids, body):
         return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
+    if not platform_device(item):
+        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
+        return
     stored = device_class(item)
     if body.vm_kind != prices.MAC and stored is not None and not vm_size.sold(stored):
         # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
