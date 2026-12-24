@@ -14,7 +14,8 @@ in `images/harness/RULES.md`, "What a pull request tests and measures".
 `--base` it compares the checkout, also what is not committed yet, with the commit it left that branch at, and names
 each touched run with the files that touch it: `not renewed` until the branch entered a row of it, else the result of
 the row. When develop entered a newer row of the same run meanwhile, that one stays and the run still counts as renewed.
-A central file touches no run; it is named as a hint.
+But a run of the branch that failed stays a failure then, and an older row in place of the one the branch entered is no
+pass. A central file touches no run; it is named as a hint.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
 request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
@@ -131,14 +132,31 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
     return rows
 
 
-def renewed(root: Path, start: str) -> set[str]:
-    """The runs whose row a commit of the branch itself changed since `start`, or that differs in the checkout from the
-    last commit. A merge is no such commit, so a newer row that came with develop takes nothing away."""
+def renewed(root: Path, start: str) -> dict[str, Any]:
+    """The newest row the branch itself entered since `start` of each run, committed or not. A row of a commit is one of
+    the branch when none of the commit's parents holds it, so a merge brings none of develop's rows."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
-    commits = git(root, "rev-list", "--full-history", "--no-merges", f"{start}..HEAD", "--", name).split()
-    pairs = [(rows_at(root, commit), rows_at(root, f"{commit}^")) for commit in commits]
-    pairs.append((results.held(root / name), rows_at(root, "HEAD")))
-    return {run for rows, old in pairs for run in rows if rows[run] != old.get(run, results.EMPTY)}
+    listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
+    changes = [(results.held(root / name), [rows_at(root, "HEAD")])]
+    for commit in listed:
+        parents = git(root, "rev-parse", f"{commit}^@").split()
+        changes.append((rows_at(root, commit), [rows_at(root, parent) for parent in parents]))
+    own: dict[str, Any] = {}
+    for rows, before in changes:
+        for run, row in rows.items():
+            if all(row != old.get(run, results.EMPTY) for old in before):
+                own[run] = max(own.get(run, results.EMPTY), row)
+    return own
+
+
+def state_of(row: Any, own: Any | None) -> str:
+    """What the row of a touched run says, `own` being the newest one the branch entered. A run of the branch that did
+    not pass stays its result, also when a newer row of develop or an older one took its place."""
+    if own is None:
+        return "not renewed"
+    if own.result != "pass":
+        return own.result or "no result"
+    return "older than the run of the branch" if row.last_run < own.last_run else row.result or "no result"
 
 
 def touched_text(root: Path, base: str) -> tuple[str, list[str]]:
@@ -148,10 +166,7 @@ def touched_text(root: Path, base: str) -> tuple[str, list[str]]:
     touched = heavy.touched(definition, files)
     held = results.held(root / results.RESULTS.relative_to(results.ROOT))
     own = renewed(root, start)
-    states = {
-        name: (held.get(name, results.EMPTY).result or "no result") if name in own else "not renewed"
-        for name in sorted(touched.runs)
-    }
+    states = {name: state_of(held.get(name, results.EMPTY), own.get(name)) for name in sorted(touched.runs)}
     lines = [f"{len(states)} heavy test runs touched since {start[:12]}"]
     for name, state in states.items():
         by = touched.runs[name]
