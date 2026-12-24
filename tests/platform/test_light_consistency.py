@@ -227,10 +227,16 @@ STAY = {
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
 PARTS = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks
-and then the checks of a release build (`make platform-web-check`, web/scripts/build-check.mjs) and, in a lane of its
-own, the launcher check (`make launcher-check`); a push runs the platform tests alone.
+"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the launcher
+check (`make launcher-check`), then the web checks and then the checks of a release build
+(`make platform-web-check`, web/scripts/build-check.mjs); a push runs the platform tests alone.
 tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
+LANE = '  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &\n'
+"""The line of the step that starts the lane beside the platform tests: its three parts one after the other, the
+launcher check first. Beside the web part, in a lane of its own, the launcher check took the processor from the web
+and UI tests, and a hook of theirs ran into its limit of 10 s (run 51547383463)."""
+WEB_LANE = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
+"""That line without the launcher check, for the mutations of the tests below."""
 TITLES = {
     "platform": "The fast consistency tests of the platform",
     "launcher": "The check of the launcher (ADR-2020)",
@@ -353,9 +359,10 @@ def test_the_light_job_runs_every_listed_test() -> None:
     # the platform tests start in every run, the web parts and the launcher check in every run that does not take
     # the platform tests alone (a push, and a dispatch on staging)
     assert "part platform_tests &" in lines
-    web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
+    # one lane beside the platform tests: the launcher check first, so it never runs beside the web and UI tests
+    web = lines.index(LANE.strip())
     assert lines[web - 1] == 'if [ "$alone" = no ]; then'
-    assert lines[web + 1 : web + 3] == ['( cd "$tree" && part launcher ) &', "fi"]
+    assert lines[web + 1] == "fi"
     # no step runs the launcher check before the parts any more (a push would run it): the part is the one place
     assert [index for index, other in enumerate(steps) if "launcher-check" in str(other.get("run"))] == [parts]
     assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
@@ -560,6 +567,52 @@ def test_a_feature_run_and_the_merge_queue_run_the_launcher_check_in_the_copy(tm
     assert groups_of(done.stdout)[TITLES["launcher"]] == ("0", f"make launcher-check in {copy}\n")
 
 
+NPM_AFTER_LAUNCHER = """#!/bin/sh
+echo "npm $*"
+[ -f "$RUNNER_TEMP/check-parts/launcher.result" ] || { echo "the launcher check has not ended"; exit 9; }
+"""
+"""An `npm` that prints its call and fails unless the launcher part left its result already."""
+MAKE_BEFORE_WEB = """#!/bin/sh
+echo "make $*"
+if [ "$*" = launcher-check ] && [ -e "$RUNNER_TEMP/check-parts/web_static.log" ]; then
+  echo "the web part has started"
+  exit 9
+fi
+"""
+"""A `make` that prints its call and, called for the launcher check, fails when the web part has started already
+(`part` opens a part's log before it runs the part)."""
+ORDER = {"npm": NPM_AFTER_LAUNCHER, "make": MAKE_BEFORE_WEB}
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
+def test_the_launcher_check_ends_before_the_web_part_starts(tmp_path: Path, event: str) -> None:
+    """The launcher check never runs beside the web and UI tests, whose hooks have limits of seconds (run
+    51547383463): the web part starts only after the launcher part left its result, and the launcher check starts
+    before the web part does."""
+    proc, output = start_parts(tmp_path, event=event, stand_ins=ORDER)
+    done = end_parts(proc, output)
+    assert done.returncode == 0, done.stdout
+    groups = groups_of(done.stdout)
+    assert groups[TITLES["launcher"]] == ("0", LAUNCHER_OUTPUT)
+    assert groups[TITLES["web"]] == ("0", WEB_OUTPUT)
+    assert groups[TITLES["build"]] == ("0", BUILD_OUTPUT)
+
+
+def test_the_order_test_sees_a_launcher_check_after_the_web_part(tmp_path: Path) -> None:
+    """Mutation: a lane that runs the web part first starts it without the launcher's result and the launcher check
+    after it, which the test above refuses."""
+    run = parts_run()
+    assert run.count(LANE) == 1
+    late = LANE.replace("part launcher; part web_static;", "part web_static; part launcher;")
+    assert late != LANE
+    proc, output = start_parts(tmp_path, event="workflow_dispatch", run=run.replace(LANE, late), stand_ins=ORDER)
+    done = end_parts(proc, output)
+    assert done.returncode == 1, done.stdout
+    groups = groups_of(done.stdout)
+    assert groups[TITLES["web"]] == ("9", "npm ci --prefix web\nthe launcher check has not ended\n")
+    assert groups[TITLES["launcher"]] == ("9", "make launcher-check\nthe web part has started\n")
+
+
 @pytest.mark.parametrize(
     ("fail", "part"),
     [
@@ -615,10 +668,10 @@ def test_a_push_runs_the_platform_tests_alone_and_copies_nothing(tmp_path: Path)
 def test_the_push_test_sees_a_push_that_runs_the_launcher_check(tmp_path: Path) -> None:
     """Mutation: a step that starts the launcher check on every event runs it on a push, which the test above
     refuses."""
-    old = '  ( cd "$tree" && part launcher ) &\nfi\n'
+    old = LANE + "fi\n"
     run = parts_run()
     assert run.count(old) == 1
-    mutated = run.replace(old, "fi\npart launcher &\n")
+    mutated = run.replace(old, WEB_LANE + "fi\npart launcher &\n")
     done = run_parts(tmp_path, event="push", fail="launcher-check", run=mutated)
     assert done.returncode == 0, done.stdout + done.stderr
     assert (tmp_path / "temp" / "check-parts" / "launcher.log").read_text(encoding="utf-8") == LAUNCHER_OUTPUT
@@ -737,10 +790,9 @@ def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
 def test_a_launcher_check_that_never_started_fails_the_step(tmp_path: Path, event: str) -> None:
     """The launcher check has to run in a feature run and in the merge queue: a step that names the part and does
     not start it finds no result of it, shows its empty group and fails."""
-    old = '  ( cd "$tree" && part launcher ) &\n'
     run = parts_run()
-    assert run.count(old) == 1
-    done = run_parts(tmp_path, event=event, run=run.replace(old, ""))
+    assert run.count(LANE) == 1
+    done = run_parts(tmp_path, event=event, run=run.replace(LANE, WEB_LANE))
     assert done.returncode == 1, done.stdout + done.stderr
     assert groups_of(done.stdout)[TITLES["launcher"]] == ("none", "")
     assert errors_of(done.stdout) == [no_result("launcher")]
@@ -801,16 +853,17 @@ def test_the_platform_tests_learn_where_the_launcher_check_leaves_its_build_and_
                 "build": ("0", BUILD_OUTPUT),
             },
         ),
-        # the launcher check blocks, as when the job's limit ends it: its group holds what it wrote, without a result
+        # the launcher check blocks, as when the job's limit ends it: its group holds what it wrote, without a
+        # result, and the web parts, which wait for it, never started and have no output
         (
             signal.SIGTERM,
             "launcher-check",
-            ("platform", "build"),
+            ("platform",),
             {
                 "platform": ("0", PLATFORM_OUTPUT),
+                "web": ("none", ""),
+                "build": ("none", ""),
                 "launcher": ("none", LAUNCHER_OUTPUT),
-                "web": ("0", WEB_OUTPUT),
-                "build": ("0", BUILD_OUTPUT),
             },
         ),
         # `npm ci` blocks, so the web part has no result and the release build part, which never started, no output

@@ -46,7 +46,9 @@ tests (the part `launcher` of the parts step of the job `check`, .github/workflo
 names the build that part writes in `LAUNCHER_BINARY`)."""
 CHECK_WAIT = 170.0
 """The seconds `built_binary` waits for that result: under the limit of a test (180 s, tests/platform/pytest.ini),
-and about twice what the check takes alone (68 to 87 s on GitHub's runner)."""
+and about twice what the check takes alone (68 to 87 s on GitHub's runner). The part is the first of its lane: it
+starts with the tests and has only them beside it, at a lower priority. Beside the web part as well it took 120 s
+(run 51547383463)."""
 CHECK_SKIPPED = ("LAUNCHER_CHECK", "skipped")
 """The environment variable and its value by which the job `check` says that this run has no launcher check: a push
 runs none (ADR-1998, amendment of 2026-12-24), and the release suites run it on the release head."""

@@ -6962,15 +6962,15 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # same commands on the release head.
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks and
-then the release build checks and, in a lane of its own, the launcher check, so the job keeps its limit. Each part
+"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the launcher
+check, then the web checks and then the release build checks, so the job keeps its limit. Each part
 is a shell function of the step's script
 (`_part`); the rest of the script runs them, and tests/platform/test_light_consistency.py runs the whole step with
 stand-ins (a failing part fails the step, each output has a group of its own)."""
 PARTS_END = "# The parts end here; the rest runs them.\n"
 """The line of the step's script after the last part."""
 PRIORITIES = {
-    "the platform tests beside the web lane and the launcher check": "nice -n 10",
+    "the platform tests beside the launcher check and the web parts": "nice -n 10",
     "lint, format and types of the web client and the E2E harness": "nice -n 19",
     "the release build checks": "nice -n 19",
 }
@@ -6980,7 +6980,8 @@ PRIORITIES = {
 calls by a second or two, and a guard of the platform tests waits for its build). The platform tests (180 s per
 test) step back behind them, and what has no limit of its own steps back behind both. Before, a hook of
 `web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
-(run 51523928787)."""
+(run 51523928787), and again beside the launcher check in a lane of its own at the normal priority (run
+51547383463), so the launcher check runs before the web part (`LAUNCHER_START`)."""
 ALONE_RULE = [
     "alone=no",
     'if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi',
@@ -7068,7 +7069,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
         assert path in lines[0]
     # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
     runner = step["run"].partition(PARTS_END)[2].split("\n")
-    start = runner.index('  ( cd "$tree" && { part web_static; part web_build; } ) &')
+    start = runner.index('  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &')
     assert runner[start - 1] == 'if [ "$alone" = no ]; then'
     assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -7207,8 +7208,12 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
         _web_static_step(workflows)
 
 
-LAUNCHER_START = '  ( cd "$tree" && part launcher ) &'
-"""The line of the parts step that starts the launcher check: in the copy of the checkout, in a lane of its own."""
+LAUNCHER_START = '  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &'
+"""The line of the parts step that starts the lane beside the platform tests, in the copy of the checkout: the
+launcher check first, then the web part, then the release build part. The launcher check never runs beside the web
+part: in a lane of its own it took the processor from the web and UI tests, whose hook of `web/tests/ui/setup.ts`
+then ran into its 10 s (run 51547383463). First in the lane it ends early, so the guard of the platform tests that
+waits for its result (`CHECK_WAIT` of tests/platform/launcher/source.py) gets it in time."""
 
 
 def _launcher_starts(run: str) -> list[str]:
@@ -7216,7 +7221,7 @@ def _launcher_starts(run: str) -> list[str]:
     hold the start of the part `launcher`."""
     runner = run.partition(PARTS_END)[2].split("\n")
     start = runner.index(LAUNCHER_START)
-    return runner[start - 2 : start + 2]
+    return runner[start - 1 : start + 2]
 
 
 def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -> None:
@@ -7224,9 +7229,9 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     check of the launcher, as it runs no web part: no step of the job runs it outside the parts step, and the parts
     step names and starts the part only inside the condition that keeps a push out. A feature run and the merge
     queue keep it there, as the same command as the step it replaces, with no condition of its own and at the
-    normal priority, in a lane of its own beside the web lane and in the copy of the checkout, so its build never
-    appears in the checkout while the platform tests run. The release head gets it in the release suites
-    (tests/platform/test_release_gate.py)."""
+    normal priority, as the first part of the lane beside the platform tests and in the copy of the checkout, so
+    its build never appears in the checkout while the platform tests run and it never runs beside the web and UI
+    tests. The release head gets it in the release suites (tests/platform/test_release_gate.py)."""
     steps = _pr_check_steps()
     step = _web_check_step()
     assert _part(step["run"], "launcher") == f"{LAUNCHER_STEP_RUN}\n"
@@ -7236,12 +7241,13 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     assert not any("setup-go" in str(other.get("uses", "")) for other in steps)
     assert _launcher_starts(step["run"]) == [
         'if [ "$alone" = no ]; then',
-        '  ( cd "$tree" && { part web_static; part web_build; } ) &',
         LAUNCHER_START,
         "fi",
     ]
     assert step["run"].count("part launcher") == 1
     runner = step["run"].partition(PARTS_END)[2].split("\n")
+    # one lane beside the platform tests: no other line starts anything in the background
+    assert [line for line in runner if line.endswith("&")] == ["part platform_tests &", LAUNCHER_START]
     # required only where it runs: named among the parts inside the same condition, never for a push
     names = runner.index("  names+=(web_static web_build launcher)")
     assert runner[names - 1] == 'if [ "$alone" = no ]; then'
@@ -7267,18 +7273,23 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
 
 
 def test_without_the_launcher_part_the_pin_fails() -> None:
-    """Mutation: a parts step that neither holds nor starts the launcher check, or that starts it on every event (a
-    push too), is refused by the test above."""
+    """Mutation: a parts step that neither holds nor starts the launcher check, that starts it on every event (a
+    push too), in a lane of its own beside the web part or after the web part, is refused by the test above."""
     run = _web_check_step()["run"]
     body = f"launcher() {{\n  {LAUNCHER_STEP_RUN}\n}}\n"
     assert run.count(body) == 1
     with pytest.raises(AssertionError):
         _part(run.replace(body, ""), "launcher")
     assert run.count(LAUNCHER_START + "\n") == 1
-    with pytest.raises(ValueError, match="is not in list"):
-        _launcher_starts(run.replace(LAUNCHER_START + "\n", ""))
-    with pytest.raises(ValueError, match="is not in list"):
-        _launcher_starts(run.replace(LAUNCHER_START + "\nfi\n", "fi\npart launcher &\n"))
+    web_lane = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
+    for mutated in (
+        "",
+        web_lane + "fi\npart launcher &\nif true; then\n",
+        web_lane + '  ( cd "$tree" && part launcher ) &\n',
+        '  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &\n',
+    ):
+        with pytest.raises(ValueError, match="is not in list"):
+            _launcher_starts(run.replace(LAUNCHER_START + "\n", mutated))
 
 
 def _git(cwd: Path, *args: str) -> None:

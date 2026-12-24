@@ -108,7 +108,9 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 1. No push run of `check` on `develop`, `staging` or `main` runs the check of the launcher any more, as it runs no web part.
    The job needs no setup step for it either way: `scripts/launcher/go.sh` fetches the pinned Go itself.
 2. A feature pull request and the merge queue of `develop` keep the check in the job `check`, with the same command, as a part of the step that runs the parts side by side: its result is required there, its output has a group of its own, and a part that fails, is cancelled or never started fails the step.
-   It runs in a lane of its own beside the web lane, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
+   It runs beside the platform tests as the first part of the lane that then runs the web part and the release build part, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
+   It never runs beside the web part: in a lane of its own at the normal priority it took the processor from the web and UI tests, and a hook of `web/tests/ui/setup.ts` ran into its 10 s (run 51547383463 on `cf1ec199`: the web part red after 68 s, the launcher check 120 s, the release build part 111 s, the platform tests 357 s).
+   First in the lane it ends early, so the guard of decision 3 gets its result within its wait.
    It keeps the normal priority like the Vitest runs, since its Go tests bound their calls by a second or two; the platform tests step back behind both.
 3. One guard of `tests/platform/launcher` reads the build of the launcher.
    In a feature run the step names it the build of the copy and the result of the launcher part, which the guard waits for; on a push the step says that there is no launcher check, and the guard is skipped instead of fetching the Go toolchain and building inside a push run.
@@ -127,6 +129,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 
 ### Alternatives
 
+- A lane of its own for the launcher check beside the web lane: tried first, and the web and UI tests lost the processor to it (run 51547383463).
+- The launcher check after the web part, or with `nice -n 19`: its result could reach the guard of decision 3 later than that guard waits (not measured), and its Go tests bound their calls by a second or two.
 - Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
 - A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
 - A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.
