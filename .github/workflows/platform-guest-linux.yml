@@ -161,7 +161,15 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
+        # as the shards and the job `realhub` of platform-runner.yml (#2117): the data directory, with the WAL in it,
+        # lies in memory (a tmpfs of the container), not on a disk of the runner; every durability setting stays as it
+        # is, a COMMIT still flushes its WAL, to memory. Size: 6 GB of the runner's 16 GB, as the shards, whose four
+        # workers stay far below it; a full tmpfs fails a statement that extends a table ("No space left on device"),
+        # and the first WAL write that finds no room makes PostgreSQL PANIC and the server stop, so the tests after it
+        # fail on the lost server, never a hidden pass; the step "The test database's tmpfs" prints its use after the
+        # tests, or, when the container no longer runs, its state and the end of its log.
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -235,6 +243,19 @@ jobs:
             python3 scripts/junit_summary.py linux-root.xml >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
           fi
+      # observability only, as in the shards: how full the test database's tmpfs is after the tests, also after failed
+      # ones; when the container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and the end of
+      # its log
+      - name: The test database's tmpfs
+        if: always()
+        run: |
+          id="${{ job.services.postgres.id }}"
+          docker exec "$id" df -h /var/lib/postgresql/data || {
+            echo "The test database's container does not run; its state and the end of its log:"
+            docker ps -a --filter "id=$id" --format '{{ .Status }}'
+            docker logs --tail 50 "$id" 2>&1
+            exit 1
+          }
       # the report for heavy-results.yml, also of failed tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
