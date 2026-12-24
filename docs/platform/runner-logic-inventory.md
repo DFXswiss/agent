@@ -5355,7 +5355,7 @@ covers that.
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
 - Module: `src/agent_runner/crypto/deploysig/__init__.py`
-  - Items: none - docstring only
+  - Items: none - empty
 - Module: `src/agent_runner/crypto/deploysig/sshsig.py`
   - Items: none - copy of the hub's SSHSIG format and WebAuthn check of a deployment approval (crypto, format)
 - Module: `src/agent_runner/crypto/directmessage.py`
