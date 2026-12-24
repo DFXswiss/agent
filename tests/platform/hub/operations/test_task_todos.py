@@ -7,26 +7,23 @@ routes are unknown paths, the types unknown types, and `task.complete` books as 
 
 from __future__ import annotations
 
-import threading
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import TASK_TODOS
 from agent_hub.records import operations as todo_ops
 from agent_hub.records import store
 from agent_hub.records.store import Finding, NewRecord
-from agent_hub.sessions import taskstate
 from tests.platform import feature_switches
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.lock_waits import LIMIT, until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -764,26 +761,35 @@ def test_a_repetition_reads_no_todo_while_the_switch_is_off(
     assert "todo" not in again.json()
 
 
-def test_a_persons_write_takes_the_audit_lock_before_the_tasks_row(ops: Ops) -> None:
-    """The lock order of every writer of `hub.task` (02-data-model.md, `hub.core_pull`): the global audit lock, then
-    the task's row. A registration holds the audit lock and then locks the task (`agent_hub.operations.register`); a
-    person's write that meets it waits for the audit lock and holds nothing of the task meanwhile (`todos.lock_audit`),
-    so the two never wait for each other in a circle. The race is deterministic: this test holds the audit lock as the
-    registration does, sees the person's add wait for a lock (`until_waiting`), takes the task's row at once (`NOWAIT`,
-    the registration's next step) and only then lets the add go on."""
+def test_a_persons_write_the_database_ends_as_a_deadlock_victim_runs_once_more(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's write takes the task's row before the audit lock (`LOCK_ORDER` of `agent_hub.workitems.store`; the
+    race: `test_lock_order.py`), and the registration of a session's operation of the same task takes them the other
+    way round, so the two can wait in a circle the database ends. `routes._write` runs an aborted write once more; a
+    second deadlock is `409 conflict` with nothing written - no to-do, no audit row -, never a failure."""
     task, _session = ops.session()
     writer = ops.scene.writer
-    answers: list[Any] = []
     path = f"/v1/tasks/{task}/todos"
-    add = threading.Thread(target=lambda: answers.append(writer.browser.post(path, json={"todo_id": new_id()})))
-    with ops.hub.pool.connection() as holder, holder.transaction():
-        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        add.start()
-        until_waiting(ops.hub.pool, what="the person's add")
-        held = holder.execute(f"SELECT id FROM hub.task WHERE id = %s {taskstate.ROW_LOCK} NOWAIT", (task,)).fetchone()
-        assert held is not None
-    add.join(LIMIT)
-    assert not add.is_alive()
-    (answer,) = answers
+    original = store.add_todo
+    calls: list[str] = []
+
+    def once(*args: Any, **kwargs: Any) -> Any:
+        calls.append("add")
+        if len(calls) == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "add_todo", once)
+    answer = writer.browser.post(path, json={"todo_id": new_id()})
     assert answer.status_code == 200, answer.text
+    assert calls == ["add", "add"]
+
+    def always(*_args: Any, **_kwargs: Any) -> Any:
+        raise psycopg.errors.DeadlockDetected("deadlock")
+
+    monkeypatch.setattr(store, "add_todo", always)
+    refused = writer.browser.post(path, json={"todo_id": new_id()})
+    assert (refused.status_code, refused.json()["error"]) == (409, "conflict")
     assert _open(ops, task) == 1
+    assert [row[0] for row in _audits(ops, task)] == ["task.todo_add"]

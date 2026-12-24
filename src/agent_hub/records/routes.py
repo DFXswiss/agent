@@ -22,11 +22,11 @@ Each route is one transaction of a bounded number of statements, each one index 
 (`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
 store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
 or `task_todo_item_pull`), the names of the page's repositories and the task's kept count; a write reads the right and
-the task, then the store's three or four statements (module docstring of the store), one audit row and the answer's
-two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
-`todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its `params_invalid` as `400 request_invalid`. The hub
-call
-inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
+the task, then the store's three or four statements (module docstring of the store), one audit row last - the audit
+lock after the task's row (`agent_hub.records.todos`) - and the answer's two reads. The store's refusals answer as
+they are (`404`, `409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its
+`params_invalid` as `400 request_invalid`; a write the database aborts as a deadlock victim twice is `409 conflict`
+(`_write`). The hub call inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
 
 The records of a pull request (03-api.md section 4.20) belong to the feature `pull_records`; while it is off each
 answers as an unknown route:
@@ -78,6 +78,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
+import psycopg
 from pydantic import Field
 
 from agent_hub.auth.fields import Strict, Uuid7
@@ -155,14 +156,23 @@ def _write(
     context: HubContext, user: UUID, task_id: UUID, work: Callable[[Any, Any], dict[str, Any]]
 ) -> dict[str, Any]:
     """A person's write: the task is readable by a member (`404` first, `_member_task`) and writable (`403`), then
-    `work` (connection, task)."""
+    `work` (connection, task). It takes the task's row before the audit lock (`agent_hub.records.todos`), so it can
+    meet a writer that takes them the other way round - the registration of a session's operation of the same task
+    (`agent_hub.operations.register`) - in a circle the database ends: a transaction aborted as a deadlock victim is
+    run once more, like that registration does, and a second deadlock is `409 conflict`, never a failure."""
 
     def run(connection: Any) -> dict[str, Any]:
         task = _member_task(connection, user, task_id)
         writable(connection, user, task_id)
         return work(connection, task)
 
-    return _run(context, run)
+    try:
+        return _run(context, run)
+    except psycopg.errors.DeadlockDetected:
+        try:
+            return _run(context, run)
+        except psycopg.errors.DeadlockDetected:
+            raise HubError("conflict") from None
 
 
 @router.get("/v1/tasks/{task}/todos", auth="browser", right="task:read", read_resource="task.todos", feature=TASK_TODOS)

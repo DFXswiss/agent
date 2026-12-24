@@ -1,7 +1,7 @@
 """U-HUB-workitems (ADR-906 section 2, "Concurrent writes"; work package WM-03): every writer takes the locks in the
 one order of `agent_hub.workitems.store.LOCK_ORDER` - the tree lock, the keys lock, then the base's order and the audit
-lock last - so no two writers of this release wait for each other in a circle; and a write that names no field of the
-hierarchy takes neither lock.
+lock last - so no two writers of this release wait for each other in a circle; a write that names no field of the
+hierarchy takes neither lock; and a person's write of a task's to-do list takes the task's row before the audit lock.
 
 Each race is deterministic: a third connection holds a lock (a task's row, the keys lock or the tree lock) in an open
 transaction; the writers are started in threads one after the other, and each is seen waiting for a lock before the
@@ -20,7 +20,9 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.scheduler import occupancy
+from agent_hub.sessions.taskstate import ROW_LOCK
 from agent_hub.tasks import fields as task_fields_route
 from agent_hub.tasks import service
 from agent_hub.workitems import store
@@ -333,6 +335,87 @@ def test_a_deadlock_of_a_start_or_a_create_beside_the_previous_code_is_a_conflic
     conflict = (409, "conflict", {"reason": "hierarchy"})
     assert refusal(start(desk, subject)) == conflict
     assert refusal(_create(desk, subject)()) == conflict
+
+
+TODO_REPO, TODO_NUMBER, TODO_HEAD = "example-org/example-repo", 7, "a" * 40
+"""The pull request a person's to-do is done by (`_todo_write`)."""
+
+
+def _pull_of(desk: Desk, task: str) -> None:
+    """A listed and coordinated core repository `TODO_REPO` with the open pull request `TODO_NUMBER` at `TODO_HEAD`
+    whose responsible task is `task` (its link of `hub.core_pull_task`), so a to-do of the task is done by it."""
+    repo, now = new_id(), desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, %s, %s)",
+        repo,
+        desk.org,
+        TODO_REPO,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature/x', %s, %s, %s, 'waiting', true, false,"
+        " false, %s, 'reconcile')",
+        new_id(),
+        desk.org,
+        repo,
+        TODO_NUMBER,
+        TODO_HEAD,
+        now,
+        now,
+        now,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', 'operation', %s)",
+        new_id(),
+        desk.org,
+        repo,
+        TODO_NUMBER,
+        task,
+        new_id(),
+        now,
+    )
+
+
+def _todo_write(desk: Desk, task: str, kind: str) -> Callable[[], httpx.Response]:
+    """A person's write `kind` (`add`, `done`, `drop`) of the task's to-do list; for `done` and `drop` an open to-do
+    of the task is added first, for `done` the pull request of the task that does it (`_pull_of`)."""
+    browser = desk.scene.writer.browser
+    path = f"/v1/tasks/{task}/todos"
+    if kind == "add":
+        return lambda: browser.post(path, json={"todo_id": new_id()})
+    added = browser.post(path, json={"todo_id": new_id()})
+    assert added.status_code == 200, added.text
+    todo = added.json()["todo"]["id"]
+    if kind == "drop":
+        return lambda: browser.post(f"{path}/{todo}/drop", json={})
+    _pull_of(desk, task)
+    body = {"repo": TODO_REPO, "number": TODO_NUMBER, "head_sha": TODO_HEAD}
+    return lambda: browser.post(f"{path}/{todo}/done", json=body)
+
+
+@pytest.mark.parametrize("kind", ["add", "done", "drop"])
+def test_a_persons_todo_write_takes_the_tasks_row_before_the_audit_lock(desk: Desk, kind: str) -> None:
+    """A person's add, done and drop (`agent_hub.records.todos`, `LOCK_ORDER`): the task's row (3) in the store's
+    write, the audit lock last (4) with the write's one audit row. The race is deterministic: a third connection holds
+    the audit lock, the write is seen waiting for a lock, and the third connection then finds the task's row held by
+    the waiting write (`NOWAIT` refused) - the write took the row and waits for the audit lock with nothing left to
+    lock - and commits; the write goes on and appends its row."""
+    task = capture(desk)
+    write = _todo_write(desk, task, kind)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        run = _Run(write)
+        _until_waiting(desk, 1)
+        with pytest.raises(psycopg.errors.LockNotAvailable), holder.transaction():
+            holder.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} NOWAIT", (task,))
+    answer = run.done()
+    assert isinstance(answer, httpx.Response), answer
+    assert answer.status_code == 200, answer.text
+    rows = desk.rows("SELECT seq FROM hub.audit WHERE task_id = %s AND action = %s", task, f"task.todo_{kind}")
+    assert len(rows) == 1
 
 
 def test_a_new_task_counts_the_occupancy_after_the_rows_of_its_events(

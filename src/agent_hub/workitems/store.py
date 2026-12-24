@@ -106,6 +106,20 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    `task_subtask_topic` moves after it);
 4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
 
+A person's write of a task's to-do list (`agent_hub.records.todos`: `add`, `done` and `drop`, the routes
+`POST /v1/tasks/{task}/todos`, `.../todos/{todo}/done` and `.../todos/{todo}/drop`) takes none of 1 to 2c: the task's
+row (3) in the store's write, then the to-do's row and the queue row of the release count
+(`agent_hub.records.contained`), and the audit lock last (4), with its one audit row appended after the store's
+writes. The registration of a session's operation (`agent_hub.operations.register`) still takes the audit lock before
+the task's row, for every type - also one that carries a review record or to-dos: it claims its dedupe slot after the
+task's row, and the job `operations.expire` takes the audit lock before it frees the slot of an operation it ends
+(`agent_hub.operations.jobs`), so a registration that held the slot while it waited for the audit lock would close a
+circle with that job. A device's involvement row (`agent_hub.contexts.involvement.register`) takes the audit lock
+before the queue row of the release count as well. A to-do write can therefore meet such a registration of the same
+task, or such an involvement row of a linked repository, in a circle - as every writer here that takes the task's row
+first can meet the registration -, which the database ends: the registration and the to-do write each run once more,
+and a second deadlock of the to-do write is `409 conflict`.
+
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
 sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys

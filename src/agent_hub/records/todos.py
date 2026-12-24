@@ -12,9 +12,11 @@ The storage is `agent_hub.records.store`; this module adds what both ways around
   (its foreign keys).
 - `add`, `done`, `drop`: a person's writes (the routes), each the store's one transaction and one audit row of the
   task (`task.todo_add`, `task.todo_done`, `task.todo_drop`). The caller checked `task:write` without the task's row
-  lock (`agent_hub.tasks.service.writable`); each write then takes the global audit lock first and the store takes the
-  task's row after it - the lock order of every writer of `hub.task` (02-data-model.md, `hub.core_pull`), which the
-  registration of a session's operation keeps as well (`agent_hub.operations.register`: the audit lock, then the task).
+  lock (`agent_hub.tasks.service.writable`); the store takes the task's row, then the to-do's row and the queue's row
+  of the release count (`agent_hub.records.contained`), and the audit row is appended after the store's writes, so the
+  global audit lock comes last (`LOCK_ORDER` of `agent_hub.workitems.store`): the write holds it only for its own
+  append, never while it waits for a row. The audit row stays in the store's transaction, and a refused write
+  appends none.
 - `done_pull`: the pull request a done to-do names, checked against the hub's own facts before anything is written
   (`listed_repo`, then one probe of the unique key of `hub.core_pull`): the task is its responsible task
   (`core_pull.responsible_task`, the rule of ADR-1137 section 6 that the database keeps from the task's links in
@@ -39,7 +41,6 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.errors import HubError
 from agent_hub.records import outside, store
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
@@ -56,8 +57,6 @@ ADD, DONE, DROP = "task.todo_add", "task.todo_done", "task.todo_drop"
 TASK_PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s AND responsible_task = %s"
 """The stored head of the pull request when the task is its responsible task (`done_pull`; the unique key
 `(repo_id, number)` of `hub.core_pull`, one row)."""
-LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
-"""The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""
 
 
 def pull_rows(connection: Connection, org: UUID, full_name: str, number: int, *, switches: Any) -> tuple[UUID, bool]:
@@ -153,11 +152,6 @@ def _outside_pull(connection: Connection, task: TaskRow, repo: str, number: int,
     return found.id
 
 
-def lock_audit(connection: Connection) -> None:
-    """The global audit lock before the store's task row (module docstring), held to the end of the transaction."""
-    connection.execute(LOCK_AUDIT, (AUDIT_LOCK,))
-
-
 def record(
     connection: Connection,
     action: str,
@@ -185,7 +179,6 @@ def add(
 ) -> dict[str, Any]:
     """A person's new to-do at the end of the task's list (`POST /v1/tasks/{task}/todos`); `count_contained` as of
     `store.add_todo`."""
-    lock_audit(connection)
     todo = store.add_todo(
         connection,
         task.org_id,
@@ -215,7 +208,6 @@ def done(
 ) -> dict[str, Any]:
     """A person marks an open to-do done by a pull request of the task at its head (`POST .../todos/{todo}/done`);
     `beyond` as of `done_pull`, `count_contained` as of `store.finish_todo`."""
-    lock_audit(connection)
     repo_id, pull_id = done_pull(connection, task, repo, number, head, beyond=beyond)
     todo = store.finish_todo(
         connection,
@@ -239,7 +231,6 @@ def drop(
 ) -> dict[str, Any]:
     """A person drops an open to-do, named as the one who dropped it (`POST .../todos/{todo}/drop`); `count_contained`
     as of `store.drop_todo`."""
-    lock_audit(connection)
     todo = store.drop_todo(connection, task.org_id, task.id, todo_id, by=user, now=now, count_contained=count_contained)
     _audit(connection, DROP, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}

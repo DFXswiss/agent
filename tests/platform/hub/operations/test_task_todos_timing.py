@@ -26,8 +26,9 @@ the job summary of the GitHub Actions run (`timing_links.job_summary`; CI captur
 printed for `pytest -s`, for the pull request and the inventory; a failure names each request over the bound.
 
 Not measured here: the append of the audit chain at a production-sized `hub.audit` (the hub's existing append, the same
-for every audited write) and the calls while another writer holds the global audit lock (they wait for it by design:
-`test_task_todos.test_a_persons_write_takes_the_audit_lock_before_the_tasks_row`).
+for every audited write) and the calls while another writer holds the global audit lock (they wait for it by design,
+the task's row taken before it: `tests/platform/hub/workitems/test_lock_order.py`,
+`test_a_persons_todo_write_takes_the_tasks_row_before_the_audit_lock`).
 
 Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
