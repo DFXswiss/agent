@@ -71,7 +71,10 @@ from agent_hub.release import text as release_text
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.merge_request"
 READ_AUDIT = "read.workgroup.merge_requests"
-AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator"})
+OUTSIDE = policy.OUTSIDE
+"""The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
+switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
+AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator", OUTSIDE})
 LIVE_SHOWN = 500
 """The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
@@ -143,6 +146,15 @@ PULL = (
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137): state, base, head and whether
 a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
 the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
+OUTSIDE_PULL = (
+    "SELECT p.state, p.merge_base, p.head_sha, p.wg_id = %(wg)s FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_base IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
+    " AND r.unlisted_at IS NULL)"
+)
+"""`PULL` of a pull request outside the core repositories (origin `OUTSIDE`): the state the hub's own read keeps, the
+base of its last build of the facts (`agent_hub.records.outside_merge`), the head and whether the row's workgroup is the
+request's (`pull_record_pull_key`); no row once the organization lists the repository (`core_repo_listed_name`)."""
 
 
 @dataclass(frozen=True)
@@ -155,10 +167,11 @@ class Pull:
     linked: bool
 
 
-def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> Pull | None:
-    """The facts of `repo#number` as the hub's reader keeps them; None when the organization has no such pull
-    request."""
-    row = connection.execute(PULL, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+def pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, outside: bool = False) -> Pull | None:
+    """The facts of `repo#number` as the hub's reader keeps them (`OUTSIDE_PULL` for a request of origin `OUTSIDE`);
+    None when the organization has no such pull request."""
+    statement = OUTSIDE_PULL if outside else PULL
+    row = connection.execute(statement, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     return None if row is None else Pull(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
 
 
@@ -270,9 +283,11 @@ def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) ->
     return (row[3], row[4], row[5], row[6]) == (repo, number, base, head)
 
 
-def _checked_pull(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str) -> None:
+def _checked_pull(
+    connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int, base: str, head: str, outside: bool = False
+) -> None:
     """The pull request's facts admit the request (module docstring), else the refusal."""
-    found = pull(connection, org=org, wg=wg, repo=repo, number=number)
+    found = pull(connection, org=org, wg=wg, repo=repo, number=number, outside=outside)
     if found is None or not found.linked:
         raise HubError("not_found")
     if found.state != "open":
@@ -709,7 +724,8 @@ def enqueue_automatic(
         if not _same(again, name, number, base, head_sha):
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         return view(again)
-    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
+    outside = origin == OUTSIDE
+    _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha, outside=outside)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
     row = _insert(

@@ -1,0 +1,433 @@
+"""The hub's merge of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "The hub
+acts outside the core repositories"; migration `20261224121328_pull_record_pull_merge`), behind the switch
+`pull_records_outside_hub` (`outside_read.acting`) and only while the merge executor runs (`merge_executor`,
+`merge_inputs.enabled`).
+
+This module adds no condition of its own: the rule and the conditions of the core repositories decide such a merge, and
+the one merge executor carries it out.
+
+1. **The facts** (`build_due`, at the end of each pass of the reader `pulls.read`, after `outside_read.read_due`): a row
+   whose last read names it open, no draft, its checks `success` and GitHub able to merge its head, with no open merge
+   blocker and a Review 1 and a Review 2 record of its head without one (`BUILD_DUE`, one range of
+   `pull_record_pull_merge_due`), gets the facts of auto-merge of its head from the builder of the core repositories
+   (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
+   docs/platform/github-request-inventory/hub.md) over the reader's client of the outside read, which shares the
+   reader's rate guard. At most `PER_PASS` rows per pass and
+   `HOUR_MAX` in any hour are built (`BUILDS`); the build, or why there is none, is kept on the row (`KEEP`), and it is
+   built again once the row changed after it or the build is older than `hubfacts.MAX_AGE_S`.
+2. **The assessment** (`judged`): the kept build becomes `conditions.Facts` as for a core pull request
+   (`hubfacts.facts_of`), with Review 1 and Review 2 from the review records of the row's head (`clean` without a merge
+   blocker, `defects` with one, `missing` without a record), and the guard counted as the gate's (`guard_source`
+   `approval`) where the head has no guard status at all, since there the records stand in for the comments a guard
+   would count. `assess.assess` judges it with `conditions()` - the hub's merge of every finished pull request
+   (`Conditions.self_merge`, switch `hub_self_merge`) - and with the merge blockers of the head's records;
+   `engine.passes` and `engine.failing` read the verdict as for a core pull request. A head without any check run or
+   status fails the rule `checks` and is named `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub
+   never asks for such a merge, and a person merges it.
+3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
+   current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
+   primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
+   list it, its base is no release base (`merging.is_release`, which `requests.enqueue_automatic` refuses as well) and
+   the assessment passes, the merge executor is asked once per head (`requests.enqueue_automatic`, origin
+   `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`, `held:<reason>`) until its next build.
+4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
+   (`requests.OUTSIDE_PULL`), its assessment is `assessed` (the executor's assessor routes the origin here, after the
+   workgroup's kept criteria), and the writer of the shared provider admits such a repository only while the switch is
+   on (`access`). A request into `main` of `dfxswiss/agent` is refused by `requests._insert` in any case.
+
+`selfmerge.worked_on` of #2550 is not asked here: it reads `hub.core_pull_task`, which holds no row of a pull request
+outside the core repositories, and such a pull request leaves draft only by the Ready check H3e on a session's request
+(`agent_hub.records.outside_ready`), never by the hub's own decision.
+
+Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
+`Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
+direct call once #2550 is merged.
+
+Statements (none while GitHub is called; ADR-1191): `BUILD_DUE` and `KEEP` per pass of the reader, `CANDIDATES`,
+`HELD`, `outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the
+job, and `ROW` with the workgroup's criteria per assessment of the executor.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import logging
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
+from typing import Any, LiteralString
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from agent_hub import github_access
+from agent_hub.automerge import hubfacts
+from agent_hub.automerge.conditions import Conditions, Facts
+from agent_hub.automerge.rules.read import is_holding
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.jobs import Job
+from agent_hub.mergepolicy import assess as merge_assess
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy import inputs as merge_inputs
+from agent_hub.mergepolicy.constraints import UNREAD
+from agent_hub.merging import is_release, requests
+from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.records import outside, outside_read, outside_ready
+
+LOG = logging.getLogger("agent_hub.records")
+PER_PASS = 1
+"""The most rows one pass of the reader builds (`BUILD_DUE`)."""
+HOUR_MAX = 30
+"""The most builds in any hour of this process (`BUILDS`): each reads GitHub as a build of a core pull request does."""
+INTERVAL_SECONDS = 10.0
+LIMIT = 20
+"""The most rows with a build one pass of the job reads (`CANDIDATES`)."""
+NO_CHECKS = outside_ready.NO_CHECKS
+"""The name of the failing rule `checks` of a head without any check run or status (module docstring, step 2)."""
+SELF_MERGE = "agent_hub.automerge.selfmerge"
+"""The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
+HELD_PREFIX = "held:"
+_BLOCKERS_1: LiteralString = (
+    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
+    " AND r.kind = 'review' AND r.run = 1)"
+)
+_BLOCKERS_2: LiteralString = (
+    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
+    " AND r.kind = 'review' AND r.run = 2)"
+)
+BUILD_DUE: LiteralString = (
+    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
+    " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
+    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR p.merge_built_at < %(stale)s)"
+    " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
+    " ORDER BY p.updated_at, p.id LIMIT %(limit)s"
+)
+"""The rows of one organization due for a build (module docstring, step 1), the least recently changed first: one range
+of `pull_record_pull_merge_due`, each record one probe of `pull_record_outside_review`."""
+KEEP: LiteralString = (
+    "UPDATE hub.pull_record_pull SET merge_head = COALESCE(%(head)s, merge_head),"
+    " merge_base = COALESCE(%(base)s, merge_base), merge_facts = COALESCE(%(facts)s, merge_facts),"
+    " merge_failure = %(failure)s, merge_built_at = %(now)s WHERE id = %(id)s"
+)
+"""A build on the row by its primary key, or its failure beside the last build (as `hubfacts.keep` keeps it)."""
+ROW: LiteralString = (
+    "SELECT p.state, p.head_sha, p.merge_head, p.merge_base, p.merge_facts, p.merge_failure, p.merge_built_at,"
+    " p.updated_at, p.id, p.number, p.facts, " + _BLOCKERS_1 + ", " + _BLOCKERS_2 + " FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
+)
+"""The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
+Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record)."""
+CANDIDATES: LiteralString = (
+    "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
+    " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
+    " ORDER BY merge_built_at, id LIMIT %(limit)s"
+)
+"""The rows with a build of their head not asked yet (module docstring, step 3), the oldest build first: one range of
+`pull_record_pull_merge_ready`."""
+HELD: LiteralString = (
+    "SELECT id, org_id, wg_id, repo, number, head_sha, merge_base, merge_head, merge_asked, merge_failure"
+    " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
+)
+"""One row by its primary key, held to the end of the job's claim; none while another process holds it."""
+ASKED: LiteralString = (
+    "UPDATE hub.pull_record_pull SET merge_asked = %(head)s WHERE id = %(id)s AND merge_head = %(head)s"
+)
+"""The head the merge executor was asked for, on the row by its primary key."""
+HOLD: LiteralString = (
+    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s WHERE id = %(id)s AND merge_head = %(head)s"
+)
+"""Why the job asks nothing for the build of the row's head, until its next build (`KEEP`)."""
+
+
+def _code(text: object) -> str:
+    """A code of `merge_failure`'s form (`^[a-z][a-z0-9_:]{0,63}$`); `failed` for anything else."""
+    found = str(text).lower()[:64]
+    valid = found[:1].isalpha() and all(char.isalnum() or char in "_:" for char in found)
+    return found if valid and found.isascii() else "failed"
+
+
+def self_merge() -> bool:
+    """Whether the hub merges every finished pull request by itself (`selfmerge.on` of #2550, switch
+    `hub_self_merge`); False while the base branch has no such module (module docstring)."""
+    try:
+        module = importlib.import_module(SELF_MERGE)
+    except ModuleNotFoundError:
+        return False
+    return bool(module.on())
+
+
+def conditions() -> Conditions:
+    """The conditions of an outside pull request's merge: none of a link (it has none), with `self_merge` while the hub
+    merges every finished pull request by itself (`self_merge`) and `Conditions` names it."""
+    if not self_merge() or "self_merge" not in Conditions.__dataclass_fields__:
+        return Conditions()
+    changes: dict[str, Any] = {"self_merge": True}
+    return dataclasses.replace(Conditions(), **changes)
+
+
+def _word(blockers: object) -> str:
+    """Review 1 or Review 2 of the head in the words of `Facts`: `missing` without a record, `clean` without a merge
+    blocker, `defects` with one."""
+    if not isinstance(blockers, int) or isinstance(blockers, bool):
+        return "missing"
+    return "clean" if blockers == 0 else "defects"
+
+
+def facts_of(row: Any, now: datetime) -> Facts | None:
+    """The `Facts` of the row's build (module docstring, step 2); None while it has no build of its current head
+    without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's last change."""
+    state, head, built, _base, kept, failure, built_at, updated_at = row[:8]
+    if built != head or not isinstance(kept, Mapping) or failure is not None or built_at is None:
+        return None
+    if built_at < now - timedelta(seconds=hubfacts.MAX_AGE_S) or built_at < updated_at:
+        return None
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), dict(kept), False), conditions())
+    guarded = found.guard == "missing" and found.guard_source != "approval"
+    return dataclasses.replace(
+        found,
+        open=found.open is True and state == "open",
+        review1=_word(row[11]),
+        review2=_word(row[12]),
+        guard_source="approval" if guarded else found.guard_source,
+    )
+
+
+def _blockers(row: Any) -> int | None:
+    """The merge blockers of the head's review records (`engine.HEAD_BLOCKERS`); None without a record."""
+    found = [value for value in (row[11], row[12]) if isinstance(value, int) and not isinstance(value, bool)]
+    return sum(found) if found else None
+
+
+def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
+    """The assessment's inputs of the row of `repo` (module docstring, step 2), as `engine.inputs_of` builds them for a
+    core pull request."""
+    facts = facts_of(row, now)
+    kept = row[4] if isinstance(row[4], Mapping) else {}
+    read = row[10] if isinstance(row[10], Mapping) else {}
+    kept_inputs = kept.get(merge_inputs.KEY) if facts is not None else None
+    config = kept_inputs.get("config") if isinstance(kept_inputs, Mapping) else None
+    gate = kept_inputs.get("release_gate") if isinstance(kept_inputs, Mapping) else None
+    return merge_assess.Inputs(
+        repo=repo,
+        number=int(row[9]),
+        head_ref=str(read.get("head_ref") or ""),
+        base_ref=str(row[3] or ""),
+        default_branch=str(read.get("default_branch") or ""),
+        config=config if isinstance(config, dict) else None,
+        policy=merge_engine._policy(),
+        facts=facts,
+        now=now,
+        conditions=conditions(),
+        unread=None if facts is not None else str(row[5] or "not_read_yet"),
+        release_gate=gate if isinstance(gate, str) else None,
+        classes=True,
+        open_blockers=_blockers(row),
+    )
+
+
+def judged(row: Any, repo: str, now: datetime) -> tuple[merge_assess.Assessment, tuple[str, ...]]:
+    """The assessment of the row of `repo` and its failing rules in its order, `checks` named `NO_CHECKS` for a head
+    without any check (module docstring, step 2)."""
+    found = merge_assess.assess(inputs_of(row, repo, now))
+    read = row[10] if isinstance(row[10], Mapping) else {}
+    facts = facts_of(row, now)
+    none = read.get("checks") == "none" or (facts is not None and facts.checks == "none")
+    codes = tuple(NO_CHECKS if code == "checks" and none else code for code in merge_engine.failing(found))
+    return found, codes
+
+
+def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.Criteria, switches: Any) -> Assessment:
+    """The executor's assessment of a request of the origin `requests.OUTSIDE` (module docstring, step 4), with the
+    reasons of `engine.HubAssessor`: `pull_unknown` while the switch is off or without a row, `FACTS_PENDING` while the
+    build is not fresh, the workgroup's kept criteria first, else the first failing rule."""
+    if switches is None or not outside_read.acting(switches):
+        return Assessment(False, "", merge_engine.VERSION, None, ("pull_unknown",))
+    with pool.connection() as connection:
+        row = connection.execute(ROW, (UUID(request.org), request.repo, request.number)).fetchone()
+        refused = None if row is None else criteria(connection, request)
+    if row is None:
+        return Assessment(False, "", merge_engine.VERSION, None, ("pull_unknown",))
+    found, codes = judged(row, request.repo, now)
+    if found.verdict == "unknown" and found.first_failing == "facts" and refused in (None, UNREAD):
+        return Assessment(False, "", merge_engine.VERSION, None, (FACTS_PENDING,))
+    if refused is not None:
+        return Assessment(False, "", merge_engine.VERSION, None, (refused,), blockers=(refused, *codes))
+    if merge_engine.passes(found, request, request.origin):
+        method = found.provenance.get("merge_method")
+        return Assessment(True, request.head_sha, merge_engine.VERSION, method, ())
+    reason = codes[0] if codes else found.verdict
+    return Assessment(False, found.head_sha or "", merge_engine.VERSION, None, (reason,), blockers=codes or (reason,))
+
+
+def access(scope: Any, switches: Any) -> Callable[[Any, str | None], bool]:
+    """The merge writer's scope (`github_writer.AppWriter`, `access`): the organization's scope (`Scope.permits`), and
+    while the hub acts outside the core repositories also a repository its installation reaches and the organization
+    does not list (`outside_ready.reached`), from memory."""
+
+    def permitted(org_id: Any, repo: str | None) -> bool:
+        if scope.permits(org_id, repo):
+            return True
+        if repo is None or switches is None or not outside_read.acting(switches):
+            return False
+        return outside_ready.reached(scope, org_id, repo) and not scope.lists(org_id, repo)
+
+    return permitted
+
+
+BUILDS = outside_read.Budget(HOUR_MAX)
+"""The builds of this process (`build_due`; tests make their own)."""
+
+
+def _build_due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
+    """The rows `BUILD_DUE` names, at most `limit`."""
+    stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+    params = {"org": UUID(str(scope.org_id)), "stale": stale, "limit": limit}
+    with transaction(context.pool) as connection:
+        return list(connection.execute(BUILD_DUE, params).fetchall())
+
+
+async def _build(read: Any, scope: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | None, str | None]:
+    """The build of one row (module docstring, step 1), or why there is none; a hold of the budget is raised."""
+    from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
+
+    repo, number = str(row[1]), int(row[2])
+    if not outside_ready.reached(scope, row[4], repo) or scope.lists(scope.org_id, repo):
+        return None, outside_read.OUT_OF_SCOPE
+    try:
+        built = await hubfacts.build(read, repo, number, protected=PROTECTED_PATHS, now=now)
+        built = await merge_inputs.with_inputs(read, repo, built)
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        return None, _code(error.code)
+    except hubfacts.Unbuilt as error:
+        return None, _code(error.code)
+    except hubfacts.Moved:
+        return None, "moved"
+    return built, None
+
+
+def keep_params(row: Any, built: hubfacts.Built | None, failure: str | None, now: datetime) -> dict[str, Any]:
+    """The parameters of `KEEP` for one row `BUILD_DUE` named and its build."""
+    return {
+        "id": row[0],
+        "head": None if built is None else built.head_sha,
+        "base": None if built is None else built.base_ref,
+        "facts": None if built is None else Jsonb(built.facts),
+        "failure": failure,
+        "now": now,
+    }
+
+
+async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Budget = BUILDS) -> int:
+    """One pass of the build (module docstring, step 1) with the reader's client of the outside read and the
+    installation's `scope`; the number of rows built, each counted against `budget` (`HOUR_MAX`). Nothing while the
+    switches are off, without a client, before GitHub named the installation's repositories or while the hour's budget
+    is spent."""
+    if app is None or scope is None or not outside_read.acting_in(context) or not scope.known:
+        return 0
+    if not merge_inputs.enabled(context.config.features):
+        return 0
+    now = context.clock()
+    limit = min(PER_PASS, budget.room(now))
+    rows = _build_due(context, scope, now, limit) if limit > 0 else []
+    read = hubfacts.AppRead(app, context.clock)
+    for row in rows:
+        budget.spend(now)
+        built, failure = await _build(read, scope, row, now)
+        with transaction(context.pool) as connection:
+            connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
+    return len(rows)
+
+
+def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None:
+    """Why the job asks the merge executor for nothing for the held `row` (module docstring, step 3), None when it
+    asks."""
+    org, repo, base, head = UUID(str(row[1])), str(row[3]), str(row[6]), str(row[5])
+    if not outside_ready.reached(scope, org, repo) or outside.listed(connection, org, repo) is not None:
+        return outside_read.OUT_OF_SCOPE
+    if is_release(base):
+        return "release_base"
+    found = connection.execute(ROW, (org, repo, int(row[4]))).fetchone()
+    if found is None:
+        return "pull_unknown"
+    assessment, codes = judged(found, repo, now)
+    if assessment.verdict == "merge" and assessment.head_sha == head:
+        return None
+    return codes[0] if codes else assessment.verdict
+
+
+def _enqueued(connection: Any, row: Any, now: datetime) -> str | None:
+    """Ask the merge executor for the held `row`'s head once (`requests.enqueue_automatic`); its refusal's reason, None
+    when it was asked."""
+    head = str(row[5])
+    key = f"o{UUID(str(row[0])).hex}{head[:20]}"
+    try:
+        requests.enqueue_automatic(
+            connection,
+            UUID(str(row[2])),
+            origin=requests.OUTSIDE,
+            repo=str(row[3]),
+            number=int(row[4]),
+            base=str(row[6]),
+            head_sha=head,
+            key=key,
+            now=now,
+        )
+    except HubError as error:
+        return _code((error.detail or {}).get("reason") or error.code)
+    return None
+
+
+def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
+    """Step 3 of the module docstring for a held row: `asked`, the reason it keeps, or `gone` when the build or the ask
+    changed since the pass read it."""
+    head = str(row[5])
+    if row[7] != head or row[8] == head or row[9] is not None:
+        return "gone"
+    reason = _refusal(connection, row, now, scope) or _enqueued(connection, row, now)
+    if reason is not None:
+        connection.execute(HOLD, {"id": row[0], "head": head, "failure": _code(HELD_PREFIX + reason)})
+        return reason
+    connection.execute(ASKED, {"id": row[0], "head": head})
+    return "asked"
+
+
+def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
+    """Step 3 of the module docstring for one row; the name it is counted by."""
+    try:
+        with transaction(pool) as connection:
+            row = connection.execute(HELD, (pending[0],)).fetchone()
+            return "locked" if row is None else _ask(connection, row, now, scope)
+    except Exception:  # one row's failure is logged and never stops the others
+        LOG.exception("records.outside_merge row=%s failed", pending[0])
+        return "error"
+
+
+def run_pass(pool: Any, now: datetime, scope: Any) -> dict[str, int]:
+    """One pass of the job (module docstring, step 3); the count of each outcome."""
+    fresh = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+    with transaction(pool) as connection:
+        rows = connection.execute(CANDIDATES, {"fresh": fresh, "limit": LIMIT}).fetchall()
+    counted: dict[str, int] = {}
+    for pending in rows:
+        name = _one(pool, pending, now, scope)
+        counted[name] = counted.get(name, 0) + 1
+    if counted:
+        LOG.info("records.outside_merge %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
+    return counted
+
+
+def sweep(context: Any) -> dict[str, int]:
+    """The job: one pass while the hub acts outside the core repositories and its merge executor runs (module
+    docstring); off, nothing."""
+    if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
+        return {}
+    return run_pass(context.pool, context.clock(), github_access.scope_for(context.config))
+
+
+JOBS = (Job("records.outside_merge", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)

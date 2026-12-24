@@ -879,8 +879,20 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
-- Not built yet, each a later pull request behind the same switch: the merge of such a pull request by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.
-  Until then a person merges it.
+- The merge (#2558): the hub's one merge executor merges such a pull request on the rule and the conditions of a core pull request, never on a list of its own (`agent_hub.records.outside_merge`, migration `20261224121328_pull_record_pull_merge`), and only while the merge executor runs (`merge_executor`).
+  The facts: at the end of each pass the reader builds the facts of auto-merge of at most one row whose read names it open, no draft, its checks green and GitHub able to merge it, with a Review 1 and a Review 2 record of its head without a merge blocker.
+  It builds them with the builder of the core repositories (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of the hub's request inventory) over the reader's client, so the reader's one rate guard holds it as well.
+  It builds at most 30 rows in any hour (`outside_merge.HOUR_MAX`), again once the row changed or the build is older than ten minutes, and keeps the build, or why there is none, on the row.
+  The assessment: `assess.assess` judges the kept build as for a core pull request, with Review 1 and Review 2 from the review records of the row's head and the merge blockers of those records.
+  Its conditions are those of the hub's merge of every finished pull request (`Conditions.self_merge`, switch `hub_self_merge`, #2550) once #2550 is on the base branch, and none of a link before it.
+  A head in no class therefore waits for a person until #2550 lifts the class, exactly as for a core pull request.
+  A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
+  The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation still reaches the repository, the organization does not list it, its base is no release base and the assessment's verdict is `merge`; otherwise the row keeps why (`held:<reason>`) until its next build.
+  The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), and its assessor judges it on the row's build after the workgroup's kept criteria.
+  It writes with the writer of the shared provider, which admits such a repository only while the switch acts; with an installation token per organization the provider refuses a repository outside the organization's scope, so nothing merges there.
+  The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write), which an admin grants for the Ready already; nothing more is granted.
+  Never into `main`, `staging` or a release base: `enqueue_automatic` refuses those for every automatic origin.
+- Not built yet, a later pull request behind the same switch: the installations of further organizations of the same account.
 
 ### The one activation
 
