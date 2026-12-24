@@ -1,6 +1,6 @@
 # The macOS of a runner device: inventory and moves
 
-Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22.
+Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a.
 Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
 All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
 This inventory lists everything the platform runs or changes on the macOS of a runner device today, read from the code: processes and daemons, databases, accounts, packet filter, sudo rules, volumes, files, periodic jobs, and every place where code on the host looks up a user or a group or starts a process.
@@ -298,11 +298,12 @@ The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D
 ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and ML-02 (#2031) waited for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
-State on 2026-12-23 (`develop` 614fd22), the order unchanged:
-- Merged: ML-01, ML-02, ML-03, ML-14, ML-19, ML-20, ML-21, ML-22 and the first two parts of ML-18; ML-03, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
-- Open in the placement step: ML-17 (#2046, a draft that waits for its acceptance), the rest of ML-18 (its stream and the runner's wiring) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work as drafts: ML-04, ML-05, ML-06 (first part), ML-15 and ML-16 by the task of ADR-2020, and the stream of ML-18.
-- Not started, no pull request: ML-07 to ML-13.
+State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
+- Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
+- In work as drafts: ML-15 (#2232, defect b), ML-16 (#2233) and #2579 for ML-05 by the task of ADR-2020.
+- Not started, no pull request: the second part of ML-05, the rest of ML-06, defect a of ML-15 and ML-07 to ML-13.
+- What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
 
 - Package: ML-01
@@ -326,19 +327,21 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
   - Owner: no
 - Package: ML-04
   - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), the watchdog's snapshot of a stall included (D-2020-17), built and signed by the release, installed nowhere
-  - State: in work, draft #2230 of the task of ADR-2020
+  - State: merged (#2230, `develop` 4f878b1), with the follow-ups of its stall rehearsal #2470 (`develop` 042a382) and #2564 (`develop` e131a36); installed on no device until ML-08
   - Depends on: ML-03
   - Release first: no
   - Owner: no; the language is D-2020-1
 - Package: ML-05
   - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
-  - State: in work, draft #2231 of the task of ADR-2020
+  - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); open draft #2579 shortens the audit-lock span of its place pass (ADR-1191)
+  - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`) and the release step ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)); not started
   - Depends on: ML-03; with ADR-538 section 4c and WP-02
   - Release first: yes
   - Owner: no
 - Package: ML-06
   - Title: The guest speaks to the hub itself: control, jobs, outbox and results of a VM no longer pass the runner (`guestlink/client.py`, `workvm/shell.py` `VmShell`)
-  - State: the first part (the guest's own link to the hub and its health report) in work, draft #2235 of the task of ADR-2020; the rest not started
+  - State: the first part (the work VM's guest links itself to the hub and reports its health) merged, behind the switch `guest_hub_link` (its environments in `src/agent_hub/features.json`): #2235 (`develop` 6a86e41) and its follow-up #2336 (`develop` 53e725a)
+  - Left: the session VMs, the test-run and CI polls and the guests' control, jobs, outbox and results ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md)); not started
   - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
   - Release first: yes, golden, runner and hub
   - Owner: no
@@ -387,7 +390,8 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: in work, draft #2232 of the task of ADR-2020
+  - State: defect b in work, draft #2232 of the task of ADR-2020
+  - Left, defect a: the runner gives the disk of an idle work VM to no start, so it needs a runner package (#2232 names it); not started
   - Depends on: none
   - Release first: no, the hub only; a fix of the admission, not behind a switch
   - Owner: no
@@ -399,10 +403,11 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
   - Owner: no
 - Package: ML-17
   - Title: A child session is placed by the hub's order alone on any eligible device with room, never preferred on or bound to its parent's device or its parent's shared VM (ADR-1774 V5)
-  - Covered by: #2046 (open, draft), which brings back #1845 after its revert on develop by #2036 (d5d3322): `agent_hub/operations/placement.py` with a new `order` beside `device_for`, both without the parent, and `other_mover`, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`; develop b50f61f has none of them
-  - On develop 614fd22 `placement.py` has no `order` and no `other_mover` either
-  - State on 2026-12-23: #2046 is open, a draft, its head eab43ec unchanged since 2026-12-22 and free of conflicts; its last comment says it waits for the owner's acceptance on two `dev` devices, which that task cannot run itself
-  - Left by its own text: a signed merge of develop into its branch with #1988's versions of `placement.py`, ADR-1774 V5 (d), its KONZEPT note and its tests, then Review 1 and Review 2 of that head, then the four runs of ADR-1774 section 6 on `dev` by an operator
+  - Covered by: #2046 (merged, `develop` 5271206), which brings back #1845 after its revert on develop by #2036 (d5d3322): `agent_hub/operations/placement.py` with a new `order` beside `device_for`, both without the parent, and `other_mover`, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`
+  - Follow-up: #2466 (merged, `develop` f73f4c8)
+  - Switch: `child_anywhere` (its environments in `src/agent_hub/features.json`)
+  - On develop 0081b9a `placement.py` has `order`, `device_for` and `other_mover`
+  - State on 2026-12-24: the text of #2046 makes switching `child_anywhere` on wait for the acceptance of ADR-1774 section 6 on two devices
   - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other; (b) the child of a test workgroup's shared task VM (ADR-112)
   - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882), which ends with (a)
   - Depends on: none; a child needs no workspace of its parent
@@ -418,11 +423,13 @@ State on 2026-12-23 (`develop` 614fd22), the order unchanged:
     - `agent_hub/workplace/`: the placements in their own table `hub.work_placement`, the answer `placed`, the routes `POST /v1/device/work-placements/report` and `cancel`, the section `work_placements` of the desired state
     - `agent_hub/capacity/stuck.py` places such a stuck start anew instead of moving the session
     - `agent_runner/workvm/remote.py` (`RemoteShell`, `RemoteServer`, the sealed and numbered call records over an abstract `Link`) with the acceptance test on one device and two (`tests/platform/runner/workvm/test_remote_shell.py`)
-  - Left, after the second part (read on develop 614fd22: `agent_runner` names no `work.placed` and no `work_placements`, `Link` of `agent_runner.workvm.remote` is a `Protocol` without an implementation, `RemoteShell` is used nowhere outside its module, and `agent_hub.runplace.stream` knows only the phases `workspace` and `result`):
-    - the stream that carries the call records between the devices: the `Link` of `agent_runner.workvm.remote` over #1776's stream (its phase `calls` in `agent_hub.runplace.stream`, its contract and `agent_runner.runplace.stream`); in work, draft #2236
+  - Covered by, third part: pull request #2236 (merged, `develop` 1afbc07), behind the same switch ([contracts/changes/ML-18-CALLS-STREAM.md](../../contracts/changes/ML-18-CALLS-STREAM.md))
+    - the phase `calls` of `agent_hub.runplace.stream`, an end admitted against `hub.work_placement` (`agent_hub/workplace/stream.py`) and the hint `work.call`
+    - `agent_runner/workvm/calls.py`, the `Link` of `agent_runner.workvm.remote`
+  - Left, after the third part (read on develop 0081b9a: `agent_runner` names no `work.placed` and no `work_placements`, and nothing of the runner outside `agent_runner.workvm.calls` and `agent_runner.workvm.remote` uses `RemoteShell` or `agent_runner.workvm.calls`):
     - the runner's wiring: `HubLink.start_request` taking `placed`, `_central_start` without a local `attempt()`, `Deps.shell_for` returning a `RemoteShell`, the target carrying out `work_placements` through `WorkVms._obtain`, the announcement of `work.placed`
     - the screencast and the SSH agent relay of a placed VM (long-lived processes, outside the closed list)
-    - the end-to-end test of real runners on the hub over the device sockets
+    - the end-to-end test of real runners on the hub over the device sockets, and its acceptance run on `dev` with three devices (#2236 names it)
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
@@ -548,25 +555,25 @@ Tests:
 
 The packages above take up this work instead of repeating it.
 
-State of the pull requests read on 2026-12-23 at `develop` 614fd22; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
+State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
 
-- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2058 (ML-14), #2097, #2142 and #2172 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
+- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 (ML-05), #2235 and #2336 (ML-06), #2058 (ML-14), #2046 and #2466 (ML-17), #2097, #2142, #2172 and #2236 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
 - ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1938 (WP-29a), #1939 (WP-29b) and #1967 (WP-29c) are merged; the minimum rises for VM operation only, which is all the launcher does.
 - runner-coordination-inventory.md P1 to P12: P3 (#1968, with its follow-up #2084), P9a (#1965) and P9b (#1970) are merged; P11a and P11b take the CI controller off the device, and #2009, which changed the controller meanwhile, is merged.
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.
 - ADR-1774: #1776 (merged) places every test run on the least loaded eligible device behind the switch `placed_test_runs` and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
-- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (open, draft) brings it back; ML-17 is #2046 with the acceptance and four open points.
+- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (merged) brings it back behind the switch `child_anywhere`; ML-17 is #2046 with the acceptance and four open points.
 - The device state's children (#1894, open, draft, also the repair of the violation V1) go into ML-18.
 - Pull request #1865 (disk use of every VM) and #1849 (a hard lifetime of every test and CI VM) are merged; #1865 changes the runner's VM handling that ML-09 moves.
 
-The dependencies of the packages, read on 2026-12-23 in their inventories and on develop 614fd22:
+The dependencies of the packages, read on 2026-12-23 in their inventories and on develop 614fd22; the pull requests of P8 and of the violations read again on 2026-12-24:
 
 - WP-01, WP-02, WP-03, WP-04, WP-05, WP-06, WP-07, WP-10, WP-11, WP-13, WP-20 and WP-34 (runner-logic-inventory.md): each `planned`, and no open pull request builds one of them.
 - Of their files `tests/platform/runner_decisions/<package>.json`, WP-03 (16 to 15, #1046), WP-11 (17 to 16, #1042) and WP-20 (22 to 19, #1397) have a lower ceiling than at the inventory's start (e6999e0).
 - Their common foundation WP-00 is merged (#1966); WP-LOAD and WP-SUB are tasks of their own.
 - P8 (runner-coordination-inventory.md): partly built.
   - First slice: #2178 (merged, `develop` a07378f) compares the outcomes of covered links from the hub's state behind the switch `pr_outcomes_compare` and books nothing, so `P8.json` keeps its entries.
-  - Second slice: booking those outcomes from the hub's state, the open draft #2242 of session 01a2a109.
+  - Second slice: booking those outcomes from the hub's state, #2242 (merged, `develop` b65a759).
   - Left after it: the review facts and the instruction of an obligation from the hub, the links of other repositories (D-2) and the removal of the device's round.
 - P10, P11a and P12: not built, their files `P10.json`, `P11a.json` and `P12.json` unchanged since 2026-12-15; P10 and P11a wait for the owner's decision D-1; no open pull request builds them.
 - P9: P9a and P9b are merged; `P9.json` keeps the watch (`github_pr_watch`) and `github/pullbatch.py`, and nobody builds that rest.
