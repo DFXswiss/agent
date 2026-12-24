@@ -15,7 +15,7 @@
 #   --no-service-restart  skip the restart of the client's system service (step 6)
 #   --vm NAME             also run the continuous prober inside this running work VM of the rehearsal slot
 #
-# Steps: 1 save the state; 2 arm the timer; 3 `workvm install --plan`, then `install` with one slot; 4 check (main
+# Steps: 1 save the state, and check how pfctl reports a listing cut off by a load (`cut_listing`); 2 arm the timer; 3 `workvm install --plan`, then `install` with one slot; 4 check (main
 # ruleset unchanged, client anchor still hooked, our anchor hooked before it, watcher state, `firewall check`,
 # `egress-check.sh` for the slot); 5 disconnect and reconnect the client, checking fail-closed and recovery; 6 restart
 # the client's service and check again; 7 `workvm uninstall` and compare with the saved state. One line per check
@@ -117,6 +117,44 @@ wait_connected() { # seconds
 }
 slot_internet() { sudo -n -u "$account" curl -s -m 10 https://cloudflare.com/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p'; }
 main_rules() { pfctl -sr 2>/dev/null | grep -v '^anchor "com.cloudflare'; }
+# A load during `pfctl -sr` cuts the listing off. The runner reads such a listing again only when pfctl says so on
+# stderr (`firewall.py`); a short listing without that text would cost every work VM of the device. Here the cut is
+# provoked in a scratch anchor no ruleset refers to, so pf never evaluates its rules: one loop loads it, the other
+# lists it until 20 listings were cut. Every short listing must carry the text.
+cut_listing() { # number of listings at most
+  scratch=agent-workvm-cut-probe
+  awk 'BEGIN { for (port = 20001; port <= 20300; port++) print "block drop quick on lo0 proto tcp from any to any port " port }' >"$log/cut-rules.txt"
+  pfctl -q -a "$scratch" -f "$log/cut-rules.txt" 2>/dev/null
+  whole=$(pfctl -a "$scratch" -sr 2>/dev/null | grep -c .)
+  rm -f "$log/cut-stop"
+  # ends with the listings below, or with the rehearsal itself
+  while [ ! -e "$log/cut-stop" ] && kill -0 $$ 2>/dev/null; do pfctl -q -a "$scratch" -f "$log/cut-rules.txt" 2>/dev/null; done &
+  loader=$!
+  reads=0 cut=0 unnamed=0 codes=
+  while [ "$whole" -gt 0 ] && [ "$reads" -lt "$1" ] && [ "$cut" -lt 20 ]; do
+    reads=$((reads + 1))
+    pfctl -a "$scratch" -sr >"$log/cut-out.txt" 2>"$log/cut-err.txt"
+    code=$?
+    lines=$(grep -c . "$log/cut-out.txt")
+    [ "$lines" -lt "$whole" ] || continue
+    cut=$((cut + 1))
+    case " $codes " in *" $code "*) ;; *) codes="${codes:+$codes }$code" ;; esac
+    grep -Eiq '^pfctl: DIOCGET[A-Z]+: (.*[^[:alnum:]_])?busy[[:space:]]*$' "$log/cut-err.txt" || unnamed=$((unnamed + 1))
+    { echo "== listing $reads: $lines of $whole rules, exit $code"; cat "$log/cut-err.txt"; } >>"$log/cut-listings.txt"
+  done
+  : >"$log/cut-stop"
+  wait "$loader"
+  pfctl -q -a "$scratch" -F all 2>/dev/null
+  if [ "$whole" = 0 ]; then
+    report cut_listing fail "scratch anchor not loaded"
+  elif [ "$cut" = 0 ]; then
+    report cut_listing fail "no listing cut in $reads reads, nothing proven"
+  elif [ "$unnamed" != 0 ]; then
+    report cut_listing fail "$unnamed of $cut cut listings without the expected error, see cut-listings.txt"
+  else
+    report cut_listing pass "$cut of $reads listings cut, each with the expected error, exit codes: $codes"
+  fi
+}
 
 # 1. Save the state before anything changes.
 say "1 state before"
@@ -125,6 +163,7 @@ say "1 state before"
 printf 'table <wvm_probe> persist { ::, ::1 }\n' | pfctl -q -a com.apple/zzz.agent-workvm-probe -f - 2>/dev/null
 pfctl -a com.apple/zzz.agent-workvm-probe -t wvm_probe -T show >"$log/pf-table-probe.txt" 2>/dev/null
 pfctl -q -a com.apple/zzz.agent-workvm-probe -F all 2>/dev/null
+cut_listing 3000
 # pfctl prints ALTQ notices on stderr: every saved pf state takes stdout only, like the comparisons later
 pfctl -s info >"$log/before.info" 2>/dev/null
 pfctl -sr >"$log/before.rules" 2>/dev/null

@@ -32,9 +32,63 @@ def test_parses_is_executable_and_never_touches_the_main_ruleset(script: Path) -
     )
     assert not re.search(r"pfctl[^\n|;]*-f\s+/etc/pf\.conf", code)
     assert not re.search(r"pfctl[^\n|;]*\s-d\b", code)
-    # the rehearsal flushes only through `workvm uninstall`, and its own scratch probe table (a child without rules)
+    # the rehearsal flushes only through `workvm uninstall`, its own scratch probe table (a child without rules) and
+    # the scratch anchor of `cut_listing`, which no ruleset refers to
     flushes = re.findall(r"pfctl[^\n|;]*\s-F\b[^\n]*", code)
-    assert all("com.apple/zzz.agent-workvm-probe" in line for line in flushes)
+    assert all("com.apple/zzz.agent-workvm-probe" in line or '-a "$scratch"' in line for line in flushes)
+
+
+BUSY = "pfctl: DIOCGETRULE: Resource busy"
+
+
+@pytest.mark.parametrize(
+    ("listed", "error", "result", "detail"),
+    [
+        (120, BUSY, "pass", "20 of 40 listings cut, each with the expected error, exit codes: 0"),
+        (0, "pfctl: DIOCGETRULES: Device busy", "pass", "20 of 40 listings cut, each with the expected error"),
+        (120, "", "fail", "20 of 20 cut listings without the expected error"),
+        (120, "pfctl: DIOCGETRULE: Invalid argument", "fail", "20 of 20 cut listings without the expected error"),
+        (300, "", "fail", "no listing cut in 50 reads, nothing proven"),
+    ],
+)
+def test_rehearsal_checks_how_pfctl_reports_a_cut_listing(
+    tmp_path: Path, listed: int, error: str, result: str, detail: str
+) -> None:
+    """`cut_listing` with a pfctl that cuts every second listing after `listed` rules, as a load does. The runner
+    recognises a cut only by the error text: a short listing without it fails, and so does a run without any cut."""
+    text = REHEARSAL.read_text(encoding="utf-8")
+    start = text.index("cut_listing() {")
+    function = text[start : text.index("\n}\n", start) + 3]
+    script = f"""set -u
+log=$1
+turn=0
+report() {{ echo "$1 $2 $3"; }}
+pfctl() {{
+  echo "$*" >>"$log/calls"
+  case "$*" in *-sr*) ;; *) return 0 ;; esac
+  echo "No ALTQ support in kernel" >&2
+  if [ ! -e "$log/first" ]; then : >"$log/first"; cat "$log/cut-rules.txt"; return 0; fi
+  turn=$((turn + 1))
+  if [ $((turn % 2)) = 1 ]; then cat "$log/cut-rules.txt"; return 0; fi
+  head -n {listed} "$log/cut-rules.txt"
+  [ -z "{error}" ] || echo "{error}" >&2
+}}
+{function}
+cut_listing 50
+"""
+    done = subprocess.run(
+        ["/bin/sh", "-c", script, "rehearsal", str(tmp_path)], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.startswith(f"cut_listing {result} {detail}")
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert all("-a agent-workvm-cut-probe " in call for call in calls)  # never the main ruleset nor a child of Apple's
+    assert calls[-1] == "-q -a agent-workvm-cut-probe -F all"  # nothing is left behind, and no load comes after it
+
+
+def test_rehearsal_provokes_the_cut_before_it_saves_the_anchors() -> None:
+    text = REHEARSAL.read_text(encoding="utf-8")
+    assert text.index("\ncut_listing 3000\n") < text.index('pfctl -sA >"$log/before.anchors"')
 
 
 @pytest.mark.parametrize("script", [REHEARSAL, EGRESS], ids=["rehearsal", "egress"])
