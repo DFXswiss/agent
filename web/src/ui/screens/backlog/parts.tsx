@@ -5,7 +5,7 @@
 // board's choice of a sprint and the sprint of a task (`task/work/SprintField.tsx`) use them.
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { formatNumber, type Locale } from '../../../core/i18n';
-import { ORG } from '../../../core/log/state';
+import { ORG, USER } from '../../../core/log/state';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { Unit } from '../../../core/work/board';
 import {
@@ -102,11 +102,12 @@ export function useOpenSprints(
   return { sprints: read.sprints, error: read.of === of ? read.error : null, reload };
 }
 
-/** Whether the signed-in person plans in `org`: a member of the organization (the hub's `org:member` of the sprint
- *  routes, D-906-2: planning stays with everyone who may write the tasks). */
+/** Whether the signed-in person plans in `org`, exactly as the hub checks it (`_member` of `agent_hub.workplan.store`:
+ *  `org:member`, an active person of the organization, admin or member; its `write` only makes a refusal `403`). A
+ *  task's own move still needs the write of its workgroup (`Item` of `BacklogScreen.tsx`, as on the board). */
 export function usePlanner(org: string): boolean {
   const { state, userId } = useOrgView(org);
-  return state !== null && userId !== null && state.canRead(userId, ORG, org);
+  return state !== null && userId !== null && state.canRead(userId, ORG, org) && state.member(userId)?.kind === USER;
 }
 
 /** A figure of the hub in the board's unit: story points, time, or tasks (singular and plural). */
