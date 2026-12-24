@@ -262,7 +262,8 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 13. **Review 2 of #2335.**
     The device reads the acceptance and the turn of a continuation in one statement, so no acceptance is read as a newer turn without it.
     The acceptance of a newer turn withdraws a superseded continuation at once, so a working session is never told of it as a waiting instruction (point 5).
-    The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`), counts a lost answer of the guest as registered, registers a listed continuation again while it is not settled, and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome (point 15).
+    The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`) and counts a lost answer of the guest as registered.
+    It registers a listed continuation again while it is not settled and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome (point 15).
     Each attempt records the form of acknowledgement it expects, so an acknowledgement that names less than its start expects changes nothing and is logged (point 6).
     Before "nur" class (4) reads a German verb only in its imperative forms and never as the first part of a compound, still as version 3, which no released hub has sent (`contracts/changes/EARLY-STOP-RULE-3.md`).
 14. **Review 1 of #2335 at 69f0b7e.**
@@ -274,7 +275,8 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     A start records one of three forms of acknowledgement from its guest's changes, and a record that names neither field acknowledges only a start of a guest that names neither, because a guest that must name its attempt or rule and does not has not acknowledged that start (point 6).
     Every definitive answer of the guest below `500` to a registration is a refusal, also `401`, because the client raises another class for it while the guest holds nothing in either case.
     A registration again of a bound continuation keeps its refusal and is sent only while the binding is undecided, because a refusal crossing that registration must not be erased.
-    The registration again is marked `again`, and the guest takes it only while the unused row of exactly that prompt still holds its turn, creating nothing, because a continuation the guest refused, withdrew or accepted must never come back, while a new hand-over after the runner settled it `held` must be taken again (Review 1 of #2335 at 820195a, finding 2).
+    The registration again is marked `again`, and the guest takes it only while the unused row of exactly that prompt still holds its turn, creating nothing, because a continuation the guest refused, withdrew or accepted must never come back (Review 1 of #2335 at 820195a, finding 2).
+    A registration without the mark is taken as before, because a new hand-over after the runner settled the continuation `held` must be taken again.
     No state of the refusal is kept on the guest, because a marker that outlives its row would refuse that new hand-over for good and turn a passing typing failure into a final one.
     A continuation the guest withdraws for a resume is refused like one it could not type, because the resume hands only instructions again, and its registration again would find no row.
     A registration again goes only to a guest of the change that carries the mark, and to any other guest nothing is sent, because without the guest's turn guard a refused continuation could run (Review 1 of #2335 at 820195a, finding 3).

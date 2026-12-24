@@ -34,7 +34,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   Once the runner settled a refused continuation `held` and the hub took that, the binding is gone, and the hub's next listing of the same prompt is a new hand-over that clears the refusal and is registered without `again`.
   The binding goes once the hub took the outcome or answered `404`, or the guest refused the registration; no count of the device gives it up, and the hub's `Retry-After` of a refused report is kept with it (`notice_not_before`), so a restart of the daemon keeps that time as well (Review 2 of #2335 at 80407f6, findings 7 and 8).
   A bound continuation that never settles - the guest neither accepts nor refuses it and the session begins no newer turn - stays bound until the task's wipe removes its row, read once per cycle of `BOUND_LIMIT`.
-  A fetch reads the bindings of the listed notices by their platform prompts and the next page of the others after the page before, from the oldest again once a page is not full, so a listed notice is never handed again and every binding is read again within one fetch more than there are full pages (`BOUND_LIMIT`, Review 1 of #2335 at 69f0b7e, finding 1).
+  A fetch reads the bindings of the listed notices by their platform prompts and the next page of the others after the page before, from the oldest again once a page is not full (`BOUND_LIMIT`, Review 1 of #2335 at 69f0b7e, finding 1).
+  So a listed notice is never handed again, and every binding is read again within one fetch more than there are full pages.
   A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
 - Every start of a main session is an attempt of its own (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`): a new UUID stored with the reasons that start hands, null for none, and the form of acknowledgement its guest gives (`ack_form`).
   The form is `attempt` for a guest of this change, `rule` for a guest of `WORK-THROUGH-ACCEPTED` without it, and `none` for an older guest.
@@ -43,7 +44,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   A record that names `question_rule` alone counts only for the newest outstanding attempt of the form `rule` that handed exactly that rule.
   A record that names neither field counts only while the newest outstanding attempt is of the form `none` (Review 2 of #2335 at 80407f6, findings 3 and 4).
   That attempt and every older one go; `pending` stays only while a start prepared later is outstanding, and is never promoted by itself.
-- An acknowledgement no outstanding attempt matches in its form - an attempt never issued or already acknowledged, a null or a list no outstanding attempt handed, a value out of form, a record that names less than its guest's form, a record that names neither after a start an older runner prepared - changes nothing and is logged (`runner.rules question_ack_unmatched session=<id> attempt=<id or empty>`).
+- An acknowledgement no outstanding attempt matches in its form changes nothing and is logged (`runner.rules question_ack_unmatched session=<id> attempt=<id or empty>`).
+  Such are an attempt never issued or already acknowledged, a null or a list no outstanding attempt handed, a value out of form, a record that names less than its guest's form, and a record that names neither after a start an older runner prepared.
 - One raise file, `runner_raises/PR-2335.json` in `agent_runner` and the same bytes in `agent_hub`, kind `rule` (ADR-1299, amendment of 2026-12-22); `MINIMUM` stays as it is (ADR-1932).
 
 ## Guarantees and their limits
@@ -53,7 +55,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start.
   After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
   The runner keeps that record on purpose: an acknowledgement it cannot match never loosens or tightens the check (Review 1 of #2335 at 5706a02, finding 4; Review 2 of #2335 at 80407f6, finding 3).
-- A guest of `WORK-THROUGH-ACCEPTED` without this change: the question record is exact as well, because its named rule counts only against an outstanding attempt of its form; its continuations are handed as by #2310, so a turn it accepts after the runner's last check under the delivery lock and before the registration lets the continuation run after that turn.
+- A guest of `WORK-THROUGH-ACCEPTED` without this change: the question record is exact as well, because its named rule counts only against an outstanding attempt of its form.
+  Its continuations are handed as by #2310, so a turn it accepts after the runner's last check under the delivery lock and before the registration lets the continuation run after that turn.
 - A guest of `WORK-THROUGH` alone names neither attempt nor rule: the start prepared last becomes the record, so after a lost answer and a retry with another rule the record can differ from what the guest holds until its next start, in both directions - from on to off the session is left unchecked, from off to on a question it passes on is refused.
 
 ## Compatibility

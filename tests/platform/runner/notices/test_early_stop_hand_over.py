@@ -573,15 +573,15 @@ def test_again_sends_nothing_to_a_guest_without_the_change(
 
 
 class Answering(Counting):
-    """The guest answers the registration with `failure`, the exception the runner's client raises
-    (`guestlink.client.GuestClient._check`)."""
+    """The guest answers the registration with `raised`, the exception the runner's client raises
+    (`guestlink.client.GuestClient._check`); an attribute of its own, because `Env.failure` may be `None`."""
 
     def __init__(self, pool: AsyncConnectionPool[Any], failure: Exception) -> None:
         super().__init__(pool)
-        self.failure = failure
+        self.raised = failure
 
     async def client(self, _row: Any) -> Any:
-        failure = self.failure
+        failure = self.raised
 
         class Guest:
             async def __aenter__(self) -> Guest:
