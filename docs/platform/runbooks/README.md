@@ -28,6 +28,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [platform-release.md](platform-release.md)
   - Covers: How a commit reaches the hub and the runner devices of an environment: DEV and STG follow their branch and the merge is the release today (a two-key gate for all environments is planned), production only after one valid approval from an allowlisted key (the hub's release step by step and what a failure of each step means), the release command that brings the devices along,
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)
+- Runbook: [production-release-without-ssh.md](production-release-without-ssh.md)
+  - Covers: The production release of the hub without SSH (ADR-849): from the merged release pull request through the device's proposal, the approval page and one allowlisted key to the running commit; what an approver needs in order, reading what the device did, known limits, the device side
 - Runbook: [release-gate-trust.md](release-gate-trust.md)
   - Covers: The trusted configuration of the release gate of DFXswiss/agent (ADR-1821): the setting, the files of the device's allowlist, device key and target, their owner and mode, what counts and how an operator changes it
 - Runbook: [hub-operation.md](hub-operation.md)

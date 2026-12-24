@@ -30,7 +30,10 @@ that fails one point is no candidate, whatever its score:
    for a session whose access may be a subscription, a device that holds the key of none of the subscriptions it may
    run on (for `auto` also the owner's own API key), or whose runner refused each of them, is no candidate while
    another candidate the scheduler could choose opens one (`agent_hub.scheduler.load.with_reach`) - the session then
-   waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`;
+   waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`; for a
+   session of an admin's private organization, while the switch `admin_private_accesses` is on, each candidate is
+   judged by device by the one rule, with the subscriptions of the admin organizations served there and also for a pin
+   to the second program's subscription (`agent_hub.scheduler.reach`, "An admin's private organization", ADR-1907);
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
@@ -127,12 +130,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import counters, diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
+
+if TYPE_CHECKING:
+    from agent_hub.sessions.effects import Effects
 
 ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
@@ -778,6 +785,29 @@ class NoPlacement:
 
 
 Decision = Placement | NoPlacement
+
+AFTER_ANSWER = NoPlacement("")
+"""The decision of a new session that a request creates and leaves for the scheduler's worker right after its answer
+(ADR-2431): the session waits without a device, its task `scheduling` without a reason (`state_reason` null, the
+situation view's `queued`), until the worker places it by the rule of every waiting session
+(`agent_hub.scheduler.reschedule`) or gives it the scheduler's reason. The empty reason is stored as null
+(`agent_hub.sessions.lifecycle.place`); `after_answer` records the worker's signal."""
+WAITING_SIGNAL = "sessions.waiting"
+"""The internal signal `{wg_id}` of a request that left waiting sessions of the workgroup for the scheduler's worker
+(`after_answer`; its subscriber is `agent_hub.scheduler.signals.on_waiting`)."""
+RETRY_SIGNAL = "sessions.model_retry"
+"""The internal signal `{owner_id}` of a credential write that left attempts of the owner's tasks for the scheduler's
+worker (`agent_hub.sessions.model_retry.after_credential` beyond its `IN_REQUEST`; its subscriber is
+`agent_hub.scheduler.signals.on_model_retry`, ADR-2431)."""
+
+
+def after_answer(effects: Effects, wg_id: Any) -> None:
+    """Leave the placement of the workgroup's waiting sessions for the scheduler's worker right after the answer
+    (ADR-2431): the signal `WAITING_SIGNAL` goes out with the request's other effects after its commit, once per
+    workgroup and request, and its subscriber queues the re-scheduling of the workgroup on the worker."""
+    ids: dict[str, UUID | int | str] = {"wg_id": UUID(str(wg_id))}
+    if (WAITING_SIGNAL, ids) not in effects.signals:
+        effects.signal(WAITING_SIGNAL, **ids)
 
 
 @dataclass(frozen=True)

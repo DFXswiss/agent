@@ -343,3 +343,6 @@ Still nothing about the pull
 request itself is in clear: no repository, number, branch, path, title or URL; a stale or `checking` state of a link
 without an outcome is read fresh through a device as before (a link with an outcome shows it, and no client reads
 it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md).
+Amended 2026-12-22 by decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): a link a device or member
+names keeps its repository and number in the clear in `hub.pr_link_pull`, with the hub's own read of its state; the tag
+and the sealed body stay as above, and no branch, path, title or URL is kept.

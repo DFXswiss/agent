@@ -303,13 +303,15 @@ def _newest_status(
 def release_rollout(account: Account, wg: str, pull: int, now: datetime | None = None) -> dict[str, Any]:
     """`release rollout` (module docstring): `request_id` null (`flow` `not_ordered`) while the hub ordered no release
     of the pull request, `target` null (`unbound`) while it names no bound target; `unopened` for one whose record does
-    not open here or is not the release's, and `reported` null (`unreported`) while no status of the device is read."""
+    not open here or is not the release's, and `reported` null (`unreported`) while no status of the device is read.
+    `device` says how many entries of its mailbox were read and when the newest of them arrived, as `release request`
+    does (null while no mailbox was read)."""
     org = _org_of(account, wg)
     requests, bound = deploy.release_approvals(account, wg, pull)
     # the hub answers the newest request first
     ordered = next((item for item in requests if item["state"] == "ordered"), None)
     shown: dict[str, Any] = {"target": bound, "request_id": None, "reported": None, "flow": "not_ordered"}
-    shown.update(why=None, steps=[], lost=0, cut=False, note=None)
+    shown.update(why=None, steps=[], lost=0, cut=False, note=None, device=None)
     if ordered is None:
         return shown
     shown["request_id"] = ordered["request_id"]
@@ -318,8 +320,9 @@ def release_rollout(account: Account, wg: str, pull: int, now: datetime | None =
     target = deploy._target(account, org, wg, bound)
     if target.reader is None or not deploy.is_release(target.shown["repository"], target.shown["target"]):
         return {**shown, "flow": "unopened"}
-    entries, cut = deploy._entries(account, bound)
+    entries, cut, received = deploy._entries(account, bound)
     shown.update(flow="unreported", cut=cut, note=CUT_NOTE if cut else None)
+    shown["device"] = {"entries": len(entries), "last_received": received}
     status = _newest_status(target, target.reader, entries)
     if status is not None:
         shown["reported"] = status[0]

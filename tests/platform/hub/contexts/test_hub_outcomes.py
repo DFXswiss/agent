@@ -20,8 +20,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.contexts import jobs
+from agent_hub.contexts.watch import BOUND_S
 from agent_hub.db.pool import transaction
 from agent_hub.features import PR_OUTCOMES_COMPARE, Switches
+from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.tasks import hub_outcomes
 from agent_hub.tasks.hub_outcomes import Prior, Row, Seen
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -117,6 +119,8 @@ def seen_of(state: str | None = "merged", *, opened: bool = True, **changes: Any
         booked=NIL,
         booked_seen_at=None,
         prior=None,
+        watched=state,  # the device's watch reported the hub's state (`hub_outcomes.seen_end`)
+        as_of=NOW,  # the reader read the row at the pass's time (`hub_outcomes.current`)
     )
     return replace(found, **changes)
 
@@ -146,7 +150,7 @@ def test_a_link_never_covered_or_already_left_is_neither_compared_nor_written() 
 def test_an_unchanged_link_is_compared_and_not_written() -> None:
     """Not written, and still named for the booking: the comparison's row stays while the booking is behind."""
     decision = hub_outcomes.decide(seen_of(prior=prior()), NOW)
-    assert decision == hub_outcomes.Decision("hub_ahead", None, (KEY, ("merged", MERGED_AT)))
+    assert decision == hub_outcomes.Decision("hub_ahead", None, (KEY, ("merged", MERGED_AT)), NIL)
 
 
 @pytest.mark.parametrize(
@@ -162,6 +166,29 @@ def test_an_unchanged_link_is_compared_and_not_written() -> None:
         ({"own_open": False}, None),  # an adopted link of a closed task
         ({"merged_at": None}, None),  # a merge without GitHub's time: nothing to book it at
         ({"opened": False, "prior": "kept"}, None),  # the last comparison of a link whose task closed
+        # ADR-2032: an end waits until the device's watch reported it, so the device saw it before the booking takes
+        # the link out of its assignment; a new time of the booked end and a reopen wait for nothing
+        ({"watched": "clean"}, None),
+        ({"watched": None}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "clean"}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "closed"}, (KEY, ("closed", CLOSED_AT))),
+        ({"watched": "clean", "booked": ("merged", MERGED_AT + timedelta(minutes=3))}, (KEY, ("merged", MERGED_AT))),
+        ({"state": "open", "watched": "closed", "booked": ("closed", CLOSED_AT)}, (KEY, NIL)),
+        # nor when no device's watch can report the end (`hub_outcomes.unwatched`): the device the assignment names
+        # cannot open the link, or no report for more than `BOUND_S`; a missing time of the newest report waits
+        ({"watched": "clean", "watch_reason": "unopened", "polled_at": NOW}, (KEY, ("merged", MERGED_AT))),
+        ({"watched": "clean", "watch_reason": "pending", "polled_at": NOW}, None),
+        ({"watched": "clean", "polled_at": NOW - timedelta(seconds=BOUND_S + 1)}, (KEY, ("merged", MERGED_AT))),
+        ({"watched": "clean", "polled_at": NOW - timedelta(seconds=BOUND_S)}, None),
+        ({"watched": "clean", "polled_at": None}, None),
+        ({"watched": "clean", "watch_reason": "unopened", "as_of": None}, None),
+        # only from a current reader's row (`hub_outcomes.current`): served, at most FRESH_S old, not older than the
+        # booked end
+        ({"as_of": None}, None),
+        ({"as_of": NOW - timedelta(seconds=FRESH_S + 1)}, None),
+        ({"as_of": NOW - timedelta(seconds=FRESH_S)}, (KEY, ("merged", MERGED_AT))),
+        ({"state": "open", "booked": ("closed", CLOSED_AT), "booked_seen_at": NOW + timedelta(seconds=1)}, None),
+        ({"state": "open", "booked": ("closed", CLOSED_AT), "booked_seen_at": NOW}, (KEY, NIL)),
     ],
 )
 def test_which_links_a_pass_names_for_the_booking(changes: dict[str, Any], book: Any) -> None:
@@ -173,6 +200,22 @@ def test_which_links_a_pass_names_for_the_booking(changes: dict[str, Any], book:
         changes["prior"] = prior()
     state = changes.pop("state", "merged")
     assert hub_outcomes.decide(seen_of(state, opened=opened, **changes), NOW).book == book
+
+
+def test_an_open_booking_is_booked_over_only_from_a_row_read_since_the_comparison_kept_it() -> None:
+    """`hub_outcomes.current` for a booked open state, which has no time of its own: a reopen reported since the last
+    pass (the comparison still keeps the booked close) changed at a time the pass does not know, so nothing is booked;
+    once kept, the reader's row must be read since the pass that wrote the comparison. Red before: a reader's row that
+    still showed the close was booked over the reported reopen."""
+    closed = ("closed", CLOSED_AT)
+
+    def book(**changes: Any) -> Any:
+        return hub_outcomes.decide(seen_of("closed", closed_at=CLOSED_AT, **changes), NOW).book
+
+    assert book(prior=prior(booked=closed)) is None
+    kept_open = prior(changed_at=NOW - timedelta(seconds=10))
+    assert book(prior=kept_open, as_of=NOW - timedelta(seconds=11)) is None
+    assert book(prior=kept_open, as_of=NOW - timedelta(seconds=10)) == (KEY, closed)
 
 
 def test_only_a_time_changes_keeps_the_kind_since() -> None:

@@ -27,7 +27,8 @@ client's anchor and before any `pass quick`, and the anchor's rules loaded. Whil
 pass rule on the tunnel interface when the client is connected, the fail-closed text otherwise; when the hook is
 missing or comes too late (something replaced the main ruleset) it kills every process of the slot accounts at once
 - their VMs with them - and keeps doing so until the hook is back (it never reloads the main ruleset itself). `check`
-reads the same facts (through `sudo -n` with the exact read commands of `READ_COMMANDS`); a failed check makes the
+reads the same facts (through `sudo -n` with the exact read commands of `READ_COMMANDS`; a listing a load cut off is
+no fact and is read again, `_listing`); a failed check makes the
 runner tear down every work VM and answer requests "not ready". `preflight` refuses an installation on a device whose
 main ruleset has no hook. `install_plan` / `uninstall_plan` / `apply` install and remove everything (run by
 `agent-runner workvm install|uninstall` as root); the watcher is reloaded only through `reload_watcher` (boot out,
@@ -48,6 +49,9 @@ root and changes the machine; `images/workvm/host-rehearsal.sh` checks every ass
   client's anchor ends with `block drop in all` / `block return out all` and passes the private networks with
   `pass out quick`; the client binary is `/usr/local/bin/warp-cli` and `warp-cli --accept-tos status` prints
   `Status update: Connected` while the tunnel is up.
+- verified in the sources (xnu `bsd/net/pf_ioctl.c`: `DIOCGETRULE`, `pf_commit_rules`; the BSD `pfctl.c` Apple's comes
+  from: `pfctl_show_rules`), not provoked on a device: a load during `-sr` cuts the listing off with
+  `pfctl: DIOCGETRULE: … busy` on stderr and exit code 0 (`_listing`).
 - assumed: a wildcard anchor evaluates every child of `com.apple` that has rules, so a child loaded at runtime is
   evaluated (INF-07 runs the network guard of a test device the same way, `com.apple/wp-guard`).
 - assumed: when the client reconnects or updates itself it appends its anchor to the running main ruleset again
@@ -594,13 +598,55 @@ def _redundant(rendered: Sequence[Signature]) -> collections.Counter[Signature]:
     return found
 
 
-def _equivalent(live: Sequence[Signature], rendered: Sequence[Signature]) -> bool:
-    """The live rules are the rendered ones, each exactly as often, except rendered rules the optimizer may leave out
-    (`_redundant`); a live rule that is not rendered, or a missing rule that decides something, fails."""
+Rules = collections.Counter[Signature]
+
+
+def _deviation(live: Sequence[Signature], rendered: Sequence[Signature]) -> tuple[Rules, Rules]:
+    """The rendered rules the live ones lack and the live rules that are not rendered, each counted; a rendered rule
+    the optimizer may leave out (`_redundant`) is not missing. Both empty: the live filter decides as rendered."""
     have, want = collections.Counter(live), collections.Counter(rendered)
-    if have - want:
-        return False
-    return not (want - have) - _redundant(rendered)
+    return (want - have) - _redundant(rendered), have - want
+
+
+DEVIATION_KINDS = 6
+"""How many kinds of rules `Status.anchor_missing` and `Status.anchor_additional` name each; the rest is counted."""
+
+
+def _kind(signature: Signature, slots: Sequence[Slot]) -> str:
+    """A rule for a log line: what it does, never an address, an interface's number, an account, a UID or a port of
+    the device (`pass-out-quick-tunnel-tcp-slot`)."""
+    action, answer, interface, proto, port, user, table, direction, quick, flags = signature
+    negated, name = interface.startswith("!"), interface.lstrip("!")
+    where = "" if not name else "lo0" if name == "lo0" else "tunnel" if _EGRESS_RE.fullmatch(name) else "interface"
+    if port and port != "25":
+        port = "ssh" if port in {str(slot.ssh_port) for slot in slots} else "other"
+    if user and user != UNATTRIBUTED_USER:
+        user = "slot" if user in {str(slot.uid) for slot in slots} else "other"
+    words = (
+        action,
+        answer,
+        direction,
+        quick,
+        f"not_{where}" if negated and where else where,
+        proto if proto in ("", "tcp", "udp") else "proto",
+        f"port_{port}" if port else "",
+        ("blocked_table" if table == TABLE else "other_table") if table else "",
+        ("syn" if flags == "S/SA" else "flags") if flags else "",
+        user or "any_user",
+    )
+    return "-".join(word for word in words if word)
+
+
+def _kinds(rules: Rules, slots: Sequence[Slot]) -> tuple[str, ...]:
+    """`<count>*<kind>` of the rules, the most frequent kinds first, at most `DEVIATION_KINDS` and the count of the
+    rules beyond them (`<count>*more`)."""
+    counted: collections.Counter[str] = collections.Counter()
+    for signature, count in rules.items():
+        counted[_kind(signature, slots)] += count
+    ordered = sorted(counted.items(), key=lambda item: (-item[1], item[0]))
+    named = [f"{count}*{kind}" for kind, count in ordered[:DEVIATION_KINDS]]
+    rest = sum(count for _kind_name, count in ordered[DEVIATION_KINDS:])
+    return (*named, f"{rest}*more") if rest else tuple(named)
 
 
 def egress_of(live_rules: str) -> str | None:
@@ -668,6 +714,10 @@ class Status:
     egress: str | None
     table_missing: tuple[str, ...] = ()
     """With `table_stale`: the blocked networks the live table does not cover (`unreadable`: no table output)."""
+    anchor_missing: tuple[str, ...] = ()
+    """With `anchor_mismatch`: the rendered rules the live anchor lacks, as `<count>*<kind>` (`_kinds`)."""
+    anchor_additional: tuple[str, ...] = ()
+    """With `anchor_mismatch`: the live rules that are not rendered, in the same form."""
 
     @property
     def internet(self) -> bool:
@@ -694,32 +744,83 @@ def _without_retired(live: list[Signature], slots: Sequence[Slot]) -> list[Signa
     ]
 
 
+LISTING_READS = 5
+"""How often `_listing` reads the rules until a listing is whole; a load is one commit, so the next read is whole
+unless another load falls into it as well."""
+_CUT_RE = re.compile(r"^pfctl: DIOCGET[A-Z]+: .*\bbusy\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _listing(
+    run: Run, command: Sequence[str], refuted: Callable[[str], bool]
+) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """The rules `command` (`pfctl … -sr`) prints, and whether that listing decides: it is whole, or already shows a
+    rule that must not be there (`refuted`).
+
+    pfctl asks the kernel for one rule after the other. The kernel swaps a loaded ruleset in one commit under pf's
+    lock, so every packet is decided by the old rules or by the new ones, never by a part; but it refuses the next
+    rule of a listing begun before the commit (`DIOCGETRULE`: EBUSY). pfctl then prints only this error, ends the
+    listing there and still exits 0 (`_CUT_RE`). The watcher loads the anchor every `WATCH_REFRESH` rounds and on
+    every change of the tunnel, and the Cloudflare client changes the main ruleset. Such a cut listing says nothing
+    about the rules after the cut, so the rules in effect are read again at once: nothing is passed over, the filter
+    holds only by a whole listing. A listing cut `LISTING_READS` times decides nothing (fail-closed)."""
+    for _read in range(LISTING_READS):
+        done = run(command, PFCTL_TIMEOUT)
+        if _CUT_RE.search(done.stderr or "") is None or refuted(done.stdout):
+            return done, True
+    return done, False
+
+
+def _unhooked_so_far(main_rules: str) -> bool:
+    """Whether a cut listing of the main ruleset already shows that the hook does not come first (`hooked`)."""
+    lines = [line.strip() for line in main_rules.splitlines()]
+    decides = any(line.startswith("anchor ") or (line.startswith("pass") and " quick" in line) for line in lines)
+    return decides and not hooked(main_rules)
+
+
 def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] | None = None) -> Status:
     """The live filter against the rendered anchor for the live egress interface (or none), fail-closed. Without
     `retired` the block-all rules of other accounts are left out of the comparison (`_without_retired`); with it (the
     install's own check, `verify`) they must be exactly the rendered ones. The unattributed guard is part of every
-    rendering: an anchor without it (loaded by an older installation) is `anchor_mismatch`."""
+    rendering: an anchor without it (loaded by an older installation) is `anchor_mismatch`.
+
+    A listing a load cut off is read again (`_listing`); one that stays cut is `anchor_unread` or `main_unread`. A
+    whole listing that deviates fails at once, and so does a cut one with a rule that is not rendered."""
+
+    def compared(listing: str) -> tuple[list[Signature], list[Signature], str | None]:
+        tunnel = egress_of(listing)
+        found = _rule_signatures(listing)
+        text = render(slots, tunnel, bandwidth_mbit, () if retired is None else retired)
+        return (_without_retired(found, slots) if retired is None else found), _rule_signatures(text), tunnel
+
+    def foreign(listing: str) -> bool:
+        live, expected, _tunnel = compared(listing)
+        return bool(_deviation(live, expected)[1])
+
     info = run(READ_COMMANDS[0], PFCTL_TIMEOUT)
     if info.returncode != 0:
         return Status(("pfctl_failed",), None)
     problems: list[str] = []
     if "Status: Enabled" not in info.stdout:
         problems.append("pf_disabled")
-    anchor = run(READ_COMMANDS[1], PFCTL_TIMEOUT)
-    egress = egress_of(anchor.stdout) if anchor.returncode == 0 else None
-    rendered = render(slots, egress, bandwidth_mbit, () if retired is None else retired)
-    live = _rule_signatures(anchor.stdout)
-    live = _without_retired(live, slots) if retired is None else live
-    expected_rules = _rule_signatures(rendered)
-    if anchor.returncode != 0 or (expected_rules and not live):
+    anchor, decided = _listing(run, READ_COMMANDS[1], foreign)
+    live, expected_rules, egress = compared(anchor.stdout if anchor.returncode == 0 else "")
+    # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) and leaves out block rules a later block
+    # covers, without changing what they decide: the live rules are compared as signatures, each exactly as often as
+    # rendered, less only what the optimizer may leave out (`_deviation`)
+    lacking, additional = _deviation(live, expected_rules)
+    deviation: tuple[tuple[str, ...], tuple[str, ...]] = ((), ())
+    if not decided:
+        egress = None
+        problems.append("anchor_unread")
+    elif anchor.returncode != 0 or (expected_rules and not live):
         problems.append("anchor_missing")
-    elif not _equivalent(live, expected_rules):
-        # pfctl's ruleset optimizer regroups the rules of a slot (by protocol) and leaves out block rules a later block
-        # covers, without changing what they decide: the live rules are compared as signatures, each exactly as often
-        # as rendered, less only what the optimizer may leave out (`_equivalent`)
+    elif lacking or additional:
         problems.append("anchor_mismatch")
-    main = run(READ_COMMANDS[2], PFCTL_TIMEOUT)
-    if main.returncode != 0 or not hooked(main.stdout):
+        deviation = (_kinds(lacking, slots), _kinds(additional, slots))
+    main, decided = _listing(run, READ_COMMANDS[2], _unhooked_so_far)
+    if not decided:
+        problems.append("main_unread")
+    elif main.returncode != 0 or not hooked(main.stdout):
         problems.append("not_hooked")
     children = run(READ_COMMANDS[5], PFCTL_TIMEOUT)
     if children.returncode != 0 or not first_child(children.stdout):
@@ -731,7 +832,7 @@ def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequenc
     missing = tuple(sorted(str(entry) for entry in _missing(_table_entries(), _live_entries(table.stdout))))
     if table.returncode != 0 or missing:
         problems.append("table_stale")
-    return Status(tuple(problems), egress, missing if table.returncode == 0 else ("unreadable",))
+    return Status(tuple(problems), egress, missing if table.returncode == 0 else ("unreadable",), *deviation)
 
 
 def without_legacy_lines(current: str) -> str:

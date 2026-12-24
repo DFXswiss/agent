@@ -422,6 +422,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.linked",
         "pr.outcome",
         "pr.involved",
+        "pr.named",
         "pr.same",
         "pr.unlinked",
         "prompt.withdraw",
@@ -575,6 +576,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.org.pr_intents",  # ADR-1661: the read-only view of the orchestration's intents
         "read.workgroup.merge_constraints",  # ADR-1316 D-7, amendment of 2026-12-19
+        "read.workgroup.merge_conditions",  # HUB-MERGE-REQUESTS.md "The tree of the merge conditions"
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",

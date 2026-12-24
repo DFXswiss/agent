@@ -3,7 +3,7 @@
 // violation of impact "serious" or "critical". Each check returns readable problems instead of failing, so a sweep
 // lists every problem of every route at once.
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /** The phone viewport every screen must fit (06-web.md section 1, principle 4). */
 export const NARROW = { width: 360, height: 640 } as const;
@@ -143,4 +143,11 @@ export async function layoutProblems(page: Page): Promise<string[]> {
   if (overflow !== null) problems.push(`scrolls horizontally at 360 px: ${overflow.join(', ')}`);
   await page.setViewportSize(own);
   return [...new Set(problems)];
+}
+
+/** `layoutProblems` of the page at `path` once `ready` shows. */
+export async function problemsOf(page: Page, path: string, ready: string): Promise<string[]> {
+  await page.goto(path);
+  await expect(page.getByTestId(ready)).toBeVisible();
+  return layoutProblems(page);
 }

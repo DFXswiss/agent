@@ -315,9 +315,9 @@
     },
     "test_run_files": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
@@ -644,8 +644,8 @@
     "pr_outcomes_book": {
       "environments": {
         "dev": false,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },

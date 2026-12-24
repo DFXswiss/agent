@@ -40,6 +40,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/rule-runs':
+    'the full list of the runs of the rules on a task (work management, WM-15b), below its task page: "Show all runs"',
   '/o/:org/t/:task/todos':
     'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
@@ -111,7 +113,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
-  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
+  // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest
@@ -573,6 +575,12 @@ const VIEW_NAME =
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
+  // the approval page of a production deploy request (ADR-849 section 7): from the open request of a deploy target in
+  // the workgroup's settings, and the way back from its sub-page /deploy/:target/:request/keys
+  '/deploy/:target/:request': [
+    'src/ui/release/DeployTargetsSection.tsx',
+    'src/ui/screens/deploy/DeployApprovalScreen.tsx',
+  ],
   '/subscriptions': [
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
@@ -839,6 +847,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
+  // every run of the rules on a task (WM-15b): the detail column shows the newest five
+  '/o/:org/t/:task/rule-runs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/RuleRunsScreen.tsx',
+  },
   // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
   '/o/:org/t/:task/todos': {
     landing: '/o/:org/t/:task',
@@ -1004,6 +1017,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
+  approvalPath: 'src/core/deploy/openRequest.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

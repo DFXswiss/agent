@@ -266,10 +266,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
+            # the device of a child's parent on the child's row (ADR-1191, migration
+            # 20261224133000_session_parent_device_kept): written into the children on a move, read from the parent
+            ("session_children_device",),
             ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
             # V57, migration 20261222182519_session_active_order: the open sessions' delta rows and their fold
             ("session_open_delta",),
             ("session_open_fold",),
+            ("session_parent_device",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             # the current address of a subscription per organization (ADR-1892 section 6c, migration
             # 20261224090137_subscription_address_head)
@@ -629,6 +633,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
+        "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
+        "session_children_device",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )

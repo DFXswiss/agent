@@ -570,6 +570,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.named",
+      "group": "pr"
+    },
+    {
       "action": "pr.same",
       "group": "pr"
     },
@@ -1519,6 +1523,10 @@
     },
     {
       "action": "read.workgroup.merge_constraints",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_conditions",
       "group": "read"
     },
     {

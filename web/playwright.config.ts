@@ -20,7 +20,8 @@ const PHONES: [string, (typeof devices)[string]][] = [
 ];
 /** Specs that also run on the phones (outside `e2e/devices/`). */
 const MOBILE_SPECS = [
-  'notfound.spec.ts',
+  // what a visitor sees without sign-in, also run against the running systems (playwright.environments.config.ts)
+  'shared/*.spec.ts',
   'landing.spec.ts',
   // the public page of the offers and prices (KONZEPT E-84 point 8): its table becomes cards on a phone
   'offers.spec.ts',
@@ -57,6 +58,8 @@ const MOBILE_SPECS = [
   'topic-settings.spec.ts',
   // the automation rules (ADR-906 section 8, WM-15a): their pages, the rule's page and its dialogs on a phone
   'automation.spec.ts',
+  // the rules on the task page (ADR-906 section 8, WM-15b): the offer, the runs, their full list and the history
+  'automation-task.spec.ts',
   // the status board of a topic and its sub-pages (ADR-906 sections 3 and 10, WM-20): one column at a time on a phone
   'board.spec.ts',
 ].map((name) => `**/e2e/${name}`);
@@ -124,6 +127,7 @@ const SUITE: Project[] = [
     testMatch: VOLUME_SPECS,
     // live load and scaling run on the desktop only (`PHONE_EXEMPT` of e2e/volume/completeness.ts, ADR-086 §4)
     testIgnore: '**/volume/live.spec.ts',
+    grepInvert: / scale:/,
     workers: 1,
     timeout: 600_000,
     expect: { timeout: 120_000 },
