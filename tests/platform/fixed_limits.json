@@ -3043,6 +3043,9 @@
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
+  },
+  "src/agent_hub/subscriptions/stepcourse.py": {
+   "LIMIT 2": "integer"
   }
  },
  "contracts": {

@@ -1,5 +1,5 @@
-"""The steps of the course of "net free" (migration 20261224091001_subscription_step; slice 1 of 3: written here, read
-by no one yet).
+"""The steps of the course of "net free" (migration 20261224091001_subscription_step; written here, read by the course
+of the summary, `agent_hub.subscriptions.stepcourse`).
 
 The course of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3c) shows per
 subscription and step the figure of its newest sample before the step's end, evaluated at that end. One function
@@ -7,7 +7,7 @@ defines that sample: the newest sample that counts for the subscription before a
 newest one (`RECORD_BEFORE`; `summary.Series.before`), per device and token file the newest read one, else the newest
 one of a device that never read the file (`FILE_BEFORE`; `summary.FileSeries.before`). A step row is that function at
 the step's end with the figure the course computes from it (`summary.sample_free`, before the row's verdict); a step
-the read cuts at `until` will be the same function at `until` (slice 3).
+the read cuts at `until` is the same function at `until`, read by a probe of the samples (`stepcourse`).
 
 - `write_record(connection, record, owner, at, values)`: in the transaction that keeps a record's sample
   (`agent_hub.subscriptions.history.store_sample`), the steps of every length (`STEPS`) whose end comes after the

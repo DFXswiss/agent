@@ -33,6 +33,7 @@ from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
@@ -584,6 +585,9 @@ def ninety_days(keys: Keys) -> tuple[list[str], datetime]:
             until - timedelta(hours=6),
             writer.id,
         )
+    # the samples written straight into the table have no steps yet: the hub's backfill writes them, as its job
+    # `subscriptions.fill_steps` does for the samples kept before the write path (hub work, never fixture setup)
+    filled(meter.hub)
     return ids, until
 
 

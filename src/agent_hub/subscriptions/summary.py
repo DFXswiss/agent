@@ -114,7 +114,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history, orgowned
+from agent_hub.subscriptions import history, orgowned, stepcourse
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1574,6 +1574,9 @@ class Inputs:
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
+    steps: stepcourse.Read | None = None
+    """The course read from the step tables (`agent_hub.subscriptions.stepcourse`) where they hold the span; then
+    `own` and `files` stay None."""
 
 
 def read(
@@ -1600,6 +1603,9 @@ def read(
     if query.span is None:
         return Inputs(rows)
     span = query.span
+    if stepcourse.readable(connection, span, now):
+        # the steps hold the span: their rows and a probe per subscription instead of every sample (ADR-1191)
+        return Inputs(rows, steps=stepcourse.read(connection, user, rows, orgs, span=span, now=now))
     files = [history.operator_rows(connection, org, span) for org in orgs]
     records = history.own_rows(connection, user, span, families=programs)
     if usable:
@@ -1752,7 +1758,13 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
     course = None if query.span is None else course_of(inputs, query.span)
-    if course is not None and query.span is not None:
+    if inputs.steps is not None:
+        countable = [row for row in rows if not unverifiable(row)]
+        charts = {
+            **charts,
+            **stepcourse.charts(inputs.steps, countable, lines_of(rows, at), variants=query.variants),
+        }
+    elif course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
         charts = {
             **charts,
