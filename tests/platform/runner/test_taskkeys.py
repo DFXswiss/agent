@@ -209,6 +209,8 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
+        ("github.push", "sha"),  # `involvement.head_of`
+        ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
     }
     source = Path(involvement.__file__).read_text(encoding="utf-8")

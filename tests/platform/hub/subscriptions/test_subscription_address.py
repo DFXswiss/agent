@@ -33,11 +33,13 @@ from agent_hub.errors import HubError
 from agent_hub.http.timing import TIMINGS
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.sessions import SERVED_MAX
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
@@ -987,11 +989,20 @@ def _measured(method: str, route: str, call: Callable[[], object]) -> tuple[floa
 
 HISTORY = 10
 """Earlier addresses of each record: far more than a record gathers (a login with a new account, a rotation)."""
+SEEDED = (
+    "hub.credential",
+    "hub.subscription_transfer",
+    "hub.subscription_transfer_item",
+    "hub.subscription_use",
+    "hub.subscription_address",
+    "hub.subscription_address_head",
+)
+"""The tables the seed of the timing test fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
+def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any, migrated_db: HubDatabase) -> None:
     studio = Studio(desk)
     scene, admin = studio.scene, studio.scene.admin
     _first_key(studio)
@@ -1011,8 +1022,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
             " SELECT r, %s, %s, %s, 'written', %s, now() FROM unnest(%s::uuid[]) r, generate_series(0, %s) i",
             (studio.org, epoch, text, admin.id, ids, HISTORY),
         )
-    owner.execute("ANALYZE hub.subscription_address")
-    owner.execute("ANALYZE hub.subscription_address_head")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call (CONTRIBUTING.md)
     figures: dict[str, float] = {}
     at_hub: dict[str, float] = {}
     base = f"/v1/orgs/{studio.org}/subscriptions"
@@ -1064,7 +1074,8 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
             seconds = time.perf_counter() - started
         figures["clear_for_login"] = max(figures.get("clear_for_login", 0.0), seconds)
     report(figures)
-    report({f"{name} at the hub": seconds for name, seconds in at_hub.items()})
+    judged = {**figures, **{f"{name} at the hub": seconds for name, seconds in at_hub.items()}}
+    report({name: seconds for name, seconds in judged.items() if name not in figures})
     # every call at the hub (ADR-1191's measure) and at the client, and every statement group (ADR-1191: no call
-    # unasserted)
-    assert all(seconds < BOUND for seconds in [*figures.values(), *at_hub.values()]), (figures, at_hub)
+    # unasserted); a failure names each one over the bound alone, so a shortened output still tells which
+    assert {name: seconds for name, seconds in judged.items() if not seconds < BOUND} == {}
