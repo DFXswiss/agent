@@ -100,7 +100,7 @@ The hub's own records count what the measurement script of the phase-2 task read
   The start on push in parallel with Review 1 is no exception to [ADR-902](902-no-ci-before-review-1.md) any more.
 - The switch `coordinator_light_on_push` (`src/agent_hub/features.json`) alone decides whether the code of sections 1 and 2 runs.
   While it is off, no `review_1` job names light checks, check H4c refuses every light dispatch of a session with `light_not_coordinated`, and a red light check does not end the wait for the reviews.
-- No pull request is left without light checks by that: in a coordinated core repository the hub starts them on the Review 1 record without a merge blocker with its job `prflow.dispatch`, whatever the working mode of the task ([docs/a38.md](../../a38.md#review-records)).
+- No pull request is left without light checks by that: in a coordinated core repository the hub starts them on the Review 1 record without a merge blocker with its job `prflow.dispatch`, whatever the working mode of the task (`docs/a38.md`, section "Review records").
 - A red light check then goes to `fix_checks`, or to `rerun` where ADR-1467 allows it, once both reviews of the head are there ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3).
 - What stays of this ADR: only the hub's check H4c decides on a session's light dispatch, the light checks stay marked in `$defs/light` of `contracts/workflow-dispatch.json`, no fork's branch is ever dispatched, the gate reuses a matching dispatch (section 3), and heavy suites start only by hand.
 - The code of the start on push stays behind the switch; its removal is a change of its own.
