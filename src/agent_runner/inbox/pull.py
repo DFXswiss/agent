@@ -57,15 +57,17 @@ for it itself. A key a wraps run stored wakes the loop (`keys_stored`, called by
 scope held for it goes on at once. A scope that became pullable - a workgroup the device got during a pull, or one a
 reconcile run's verified logs added or gave back (`scopes_added`, called by `reconcile.engine.Engine.run_once`) - wakes
 it too; a scope a pull that raised set out to cover counts as covered, so it waits for the retry below instead. A pull
+that ended at `MAX_ROUNDS` while the hub still had more, every round having moved, wakes it for the rest. A pull
 that raised, or that left a scope blocked by a failing consumer or begin, is tried again after `RETRY_FIRST_S`, then
 after twice the wait before, up to `PERIOD_S` (`sync.backoff.Backoff` without jitter); a pull without either forgets
 the wait. That holds for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for
 itself): each pull sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in
-(`Inbox.rearm`). A held
-scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key or a reconcile run wakes
-them. So a failure that lasts is asked about at most once a second at first and then ever more rarely, never faster
-than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the added wait after the
-cause ended is less than the time the failure lasted plus one second and never more than `PERIOD_S`.
+(`Inbox.rearm`). A held scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key
+or a reconcile run wakes them. So a failure that lasts is asked about at most once a second at first and then ever more
+rarely, never faster than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the
+added wait after the cause ended is never more than `PERIOD_S`. While only the loop pulls, it is also less than the time
+the failure lasted plus one second; a failing pull of another caller moves the same series on, so then only the bound
+of `PERIOD_S` holds.
 """
 
 from __future__ import annotations
@@ -353,6 +355,10 @@ class Inbox:
                     break
                 if advanced == 0:
                     break
+            else:
+                # every round moved and the hub still has more: the rest is pulled at once, not with the next consumed
+                # hint or `PERIOD_S` (module docstring)
+                self.request()
             self.pulls += 1
             now = book.pull_scopes()
             # a workgroup the device got during this pull is begun by the next one, which starts at once (docstring)

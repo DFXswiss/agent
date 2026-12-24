@@ -784,6 +784,34 @@ def test_only_a_scope_the_hub_has_nothing_left_of_counts_as_drained(rig: Rig, mo
     asyncio.run(body())
 
 
+def test_a_pull_that_ends_at_the_round_limit_with_more_left_asks_for_the_next(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: a pull that ends at `MAX_ROUNDS` while the hub still answers `more` and every round moved wakes the
+    inbox at once (`Inbox.trigger`), so the rest - and the drain `subagents.remote` waits for - does not wait for a
+    consumed hint or `PERIOD_S`; the pull that drains the scope wakes nothing."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        for seq in range(1, 4):
+            world.add_event(spec.default_wg, seq, prompt(spec, label=f"p{seq}"))
+        world.pull_page = 1
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 2)
+            inbox.trigger.clear()
+            assert await inbox.pull_all() == 2
+            assert inbox.trigger.is_set()
+            assert inbox.drained == {}
+            monkeypatch.setattr(pull, "MAX_ROUNDS", 10)
+            inbox.trigger.clear()
+            assert await inbox.pull_all() == 1
+            assert not inbox.trigger.is_set()
+            assert inbox.drained.get(spec.default_wg) == 2
+
+    asyncio.run(body())
+
+
 def test_a_blocked_scope_never_counts_as_drained(rig: Rig) -> None:
     """ADR-631 section 7: a scope whose consumer fails is blocked for the pull and stays out of `Inbox.drained`, while
     the other scopes of the same pull are drained."""

@@ -513,6 +513,44 @@ def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_
     asyncio.run(body())
 
 
+def test_a_begin_that_stops_its_org_starts_no_retry_series_and_the_org_acting_again_wakes_it(rig: Rig) -> None:
+    """ADR-1191: a begin whose state event names a log head the hub rolls back stops the org (`_Stopped`) and waits like
+    a stopped org of the pull: no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait stays `PERIOD_S`;
+    once the org acts again, a reconcile run's `scopes_added` wakes the inbox and the next pull begins the scope."""
+
+    async def body() -> None:
+        world = standard_world("a")
+        world.heads = True
+        spec = next(iter(world.orgs.values()))
+        wg = spec.default_wg
+        world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="ahead", lh=9, body=SETTINGS))
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            world.served[spec.org] = spec.log.entries[:2]
+            await inbox.pull_all()
+            book = env.context.org_book
+            assert book.stopped == {spec.org: "log_rollback"}
+            assert wg not in await cursors(env)  # nothing moved
+            assert "runner.inbox begin_failed" not in env.log()
+            assert not inbox.failing
+            assert (inbox.next_wait, inbox.retry.failures) == (pull.PERIOD_S, 0)
+            assert wg not in inbox.pulled
+            # the org acts again, its log served whole and its setting at the verified head
+            del world.served[spec.org]
+            world.events[wg] = []
+            world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="s1", body=SETTINGS))
+            book.stopped.clear()
+            inbox.trigger.clear()
+            pull.scopes_added(env.context, book)
+            assert inbox.trigger.is_set()
+            await inbox.pull_all()
+            assert (await cursors(env))[wg] == 1
+            assert [e.kind for e in recorder.seen] == ["settings.workgroup"]
+
+    asyncio.run(body())
+
+
 def test_a_device_in_operation_keeps_its_cursors(rig: Rig) -> None:
     """A scope with a cursor (every scope of a device in operation) is never begun again."""
 
