@@ -31,7 +31,7 @@ no copy: it reads the section of the desired state of the last reconcile (`Sessi
 - `context_limits(found, current_guest, waiting)`: `get_context.limits`; for a guest before ADR-088 (`guest_features`)
   the values are clamped into its former contract (depth at most 2, parallel at most 3, total at most 10, no nulls, no
   runtime; 0 or unknown is the former maximum), so the guest's own validation of the answer passes. The waiting
-  bounds go only to a guest with `guest_features.WAITING_LIMITS` (`waiting`; an older guest's contract refuses
+  bounds go only to a guest with `guest_features.WAITING_BOUNDS` (`waiting`; an older guest's contract refuses
   further fields) and only when the hub sent them.
 - `OLD_GUEST_MAX_DEPTH`: such a guest also refuses a session deeper than 2 (its `POST /v1/sessions` contract), so the
   pre-check refuses a deeper child on its VM.
@@ -198,7 +198,7 @@ def _clamped(value: int | None, maximum: int) -> int:
 
 
 def context_limits(found: SubagentLimits | None, current_guest: bool, waiting: bool = False) -> dict[str, int | None]:
-    """`get_context.limits` (module docstring); `waiting`: the guest has `guest_features.WAITING_LIMITS`."""
+    """`get_context.limits` (module docstring); `waiting`: the guest has `guest_features.WAITING_BOUNDS`."""
     depth, running, total, runtime, task_live, device_waiting = values(found)
     if not current_guest:
         return {

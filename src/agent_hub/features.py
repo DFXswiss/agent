@@ -342,7 +342,7 @@ section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
 the background job reads at most a batch of them per pass from where its last pass stopped
 (`agent_hub.scheduler.reschedule.end_leftovers`, `agent_hub.sessions.child_retry.leftovers`: one statement that reads at
-most the batch of index entries), and ends each `stopped` - with the reason `child_anywhere_off` while its request lives
+most the batch of index entries), and ends each `stopped` - with the reason `capacity_exhausted` while its request lives
 -, never placing it; that request re-runs the scheduler for its workgroup inside itself, as before. The acceptance of
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""

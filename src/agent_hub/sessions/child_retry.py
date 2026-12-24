@@ -67,11 +67,13 @@ waiting from a time the switch was on is then never placed and read by no reques
 batch of them per pass from where its last pass stopped, oldest first (`leftovers`, one bounded statement, which it
 also sends while the switch is on for the children older than `OVERDUE`,
 `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended, else
-with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
-writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls between that
-read and the decision; the sweep only tries that lock and leaves a child for a later pass while another transaction
-holds it. It only tries a leftover's task and session rows as well (`agent_hub.sessions.taskstate.try_lock_task`,
-`agent_hub.sessions.transitions.try_lock_session`) and passes over one whose row another transaction holds.
+with the reason `REASON` (`capacity_exhausted` of the closed list of session failure reasons: no device with room
+took it, the same code as for an overdue child). Whether a request lives is read only after the global audit lock,
+which every writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls
+between that read and the decision; the sweep only tries that lock and leaves a child for a later pass while another
+transaction holds it. It only tries a leftover's task and session rows as well
+(`agent_hub.sessions.taskstate.try_lock_task`, `agent_hub.sessions.transitions.try_lock_session`) and passes over one
+whose row another transaction holds.
 """
 
 from __future__ import annotations
@@ -414,12 +416,6 @@ caller's transaction checks per child (`reschedule._turn`) -, so the statement r
 whatever the number of children left and of other sessions."""
 BEGINNING = (datetime(1970, 1, 1, tzinfo=UTC), UUID(int=0))
 """The position before every first child (`leftovers`): the oldest come first."""
-
-SWITCHED_OFF = "child_anywhere_off"
-"""The reason a first child left without a device ends with once the switch `child_anywhere` is off and its request
-still lives (`agent_hub.scheduler.reschedule`): its parent's runner follows it as a child on another device and starts
-no child it did not request itself (`subagent_not_requested`, ADR-1774 gap V5 (a)), so it cannot start beside its
-parent, and with the switch off nothing places a child after its registration but an attempt."""
 
 OVERDUE = timedelta(hours=12)
 """How long a first child waits for a device at most while the switch `child_anywhere` is on (rule E-92, Review 2 of

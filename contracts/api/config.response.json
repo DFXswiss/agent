@@ -365,7 +365,7 @@
         },
         "child_anywhere": {
           "type": "boolean",
-          "description": "ADR-2020 package ML-17, ADR-1774 gap V5: on, the hub places a subagent's VM on the first usable eligible device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request; off, the decision of before, stated in 03-api.md section 4.6.2 with every case in which the parent's device keeps the child, another device takes it or the request is denied; a first child left waiting without a device from a time it was on is ended stopped (reason child_anywhere_off while its request lives), never placed; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2020 package ML-17, ADR-1774 gap V5: on, the hub places a subagent's VM on the first usable eligible device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request; off, the decision of before, stated in 03-api.md section 4.6.2 with every case in which the parent's device keeps the child, another device takes it or the request is denied; a first child left waiting without a device from a time it was on is ended stopped (reason capacity_exhausted while its request lives), never placed; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "coordinator_default": {
           "type": "boolean",

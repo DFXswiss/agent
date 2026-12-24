@@ -1696,7 +1696,7 @@ def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason
     off: never placed by the rules of a main session and never beside its parent - its parent's runner follows it as
     a child on another device and refuses a child it did not request itself (`subagent_not_requested`), so a start
     there would only fail. Whether the parent's device has room (`parent_has_room`, with room on the other device as
-    well) or no device has (`no_room`), the sweep ends it `stopped` with `child_retry.SWITCHED_OFF`, so its parent's
+    well) or no device has (`no_room`), the sweep ends it `stopped` with `child_retry.REASON`, so its parent's
     request fails and its task is free."""
     task, _operation, child = _first_child_waiting(ops)
     if parent_room:
@@ -1709,7 +1709,7 @@ def test_with_the_switch_off_a_first_child_left_waiting_is_ended_with_its_reason
     jobs.sweep(ops.hub.app.state.hub)
     assert read == [child]
     assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
-        ("stopped", child_retry.SWITCHED_OFF, None)
+        ("stopped", child_retry.REASON, None)
     ]
     with ops.hub.pool.connection() as connection:
         assert remote.busy(connection, task) is None
@@ -1986,7 +1986,7 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
     reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
     plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with
-    `child_retry.SWITCHED_OFF`; the rest at its next pass, which goes on after the last one it handled."""
+    `child_retry.REASON`; the rest at its next pass, which goes on after the last one it handled."""
     parent = _leftover_parent(ops)
     children = _requested(ops, parent, 1, monkeypatch)
     hub, wg = ops.hub.app.state.hub, [UUID(ops.desk.wg)]
@@ -2018,7 +2018,7 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     jobs.sweep(hub)
     assert _states(ops, children) == ["stopped"] * 3
     reasons = ops.desk.rows("SELECT state_reason FROM hub.session WHERE id = ANY(%s::uuid[])", children)
-    assert {str(row[0]) for row in reasons} == {child_retry.SWITCHED_OFF}
+    assert {str(row[0]) for row in reasons} == {child_retry.REASON}
 
 
 def test_with_the_switch_off_a_leftover_that_always_fails_holds_up_no_later_one(
@@ -2418,7 +2418,7 @@ def test_the_waiting_bound_of_a_device_keeps_its_listing_within_the_contract() -
         if "remote_children" in form.get("properties", {})
     ]
     assert most == 10_000
-    assert config.MAX_SUBAGENT_DEVICE_WAITING * 10 == most
+    assert most == config.MAX_SUBAGENT_DEVICE_WAITING * 10
     assert config.DEFAULT_SUBAGENT_MAX_DEVICE_WAITING <= config.MAX_SUBAGENT_DEVICE_WAITING
 
 
@@ -2439,7 +2439,7 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     (`reschedule.end_leftovers`, whose position does not pass it). Every writer of an operation's state takes the lock
     first (`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`): the holder ends the request and
     commits, and the next pass reads the ended request under the lock and ends the child `stopped` without a reason -
-    on never placed on a device with room, off never with the reason of a live request (`child_retry.SWITCHED_OFF`)."""
+    on never placed on a device with room, off never with the reason of a live request (`child_retry.REASON`)."""
     task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=5)

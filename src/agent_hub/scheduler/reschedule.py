@@ -38,7 +38,7 @@ from a time it was on: the reads of the waiting sessions and of their workgroups
 SQL (`FIRSTS_OUT`), so it is never placed and no request reads it. Only the background job ends them
 (`end_leftovers`): at most `LEFTOVERS_PER_PASS` per pass, from where its last pass stopped (`child_retry.leftovers`,
 one statement on the partial index `session_waiting_first` that reads at most that many entries), each `stopped` -
-with the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose transaction fails is logged and
+with the reason `child_retry.REASON` while its request lives. A leftover whose transaction fails is logged and
 passed over, and the next pass goes on after it, so none holds up the others or the waiting sessions; one left for
 the lock ends the pass, and the next pass begins with it again. Its task and session rows are only tried as well
 (`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose row another transaction
@@ -197,7 +197,7 @@ def end_leftovers(context: Any) -> int:
     `child_retry.Waiting.overdue`)."""
     anywhere = load.child_anywhere()
     cutoff = context.clock() - child_retry.OVERDUE if anywhere else None
-    act: Turn = partial(_leftover, reason=child_retry.REASON) if anywhere else _leftover
+    act: Turn = _leftover
     with transaction(context.pool) as connection:
         left = child_retry.leftovers(connection, _position(context), LEFTOVERS_PER_PASS)
     handled = 0
@@ -256,25 +256,17 @@ def _locked(connection: Any, task_id: UUID, session_id: UUID, *, tried: bool) ->
     return None if task is None or session is None else (task, session)
 
 
-def _leftover(
-    connection: Any,
-    task: TaskRow,
-    session: SessionRow,
-    now: datetime,
-    effects: Effects,
-    *,
-    reason: str = child_retry.SWITCHED_OFF,
-) -> int:
+def _leftover(connection: Any, task: TaskRow, session: SessionRow, now: datetime, effects: Effects) -> int:
     """End a first child left from a time the switch `child_anywhere` was on (`child_retry.leftovers`), never placed:
-    without a reason once its `subagent.request` ended (`Waiting.orphaned`); while it lives with its reason
-    (`child_retry.SWITCHED_OFF`), which fails the parent's request - its parent's runner follows it as a child elsewhere
-    and starts no child it did not request itself, so it cannot start beside its parent either. With the switch on the
-    same for a first child that waited longer than `child_retry.OVERDUE`, with the `reason` `child_retry.REASON`
-    (`end_leftovers`). Whether the request lives is read after the global audit lock, only tried (`AuditHeld` while
-    another transaction holds it, module docstring). 0: nothing placed."""
+    without a reason once its `subagent.request` ended (`Waiting.orphaned`); while it lives with the reason
+    `child_retry.REASON`, which fails the parent's request - its parent's runner follows it as a child elsewhere and
+    starts no child it did not request itself, so it cannot start beside its parent either. With the switch on the same
+    for a first child that waited longer than `child_retry.OVERDUE` (`end_leftovers`). Whether the request lives is read
+    after the global audit lock, only tried (`AuditHeld` while another transaction holds it, module docstring). 0:
+    nothing placed."""
     try_audit_lock(connection)
     child = child_retry.waiting(connection, session.id)
-    return _end_first(connection, task, session, child, reason=reason, now=now, effects=effects)
+    return _end_first(connection, task, session, child, reason=child_retry.REASON, now=now, effects=effects)
 
 
 def _end_first(
@@ -289,9 +281,9 @@ def _end_first(
 ) -> int:
     """The one ending of a first child that is never placed, whose rows and the global audit lock the caller holds and
     which it read under them (`child`): `stopped` without a reason once its `subagent.request` ended
-    (`Waiting.orphaned`, or no child at all), else `stopped` with `reason` (`child_retry.SWITCHED_OFF` for a leftover
-    while the switch `child_anywhere` is off, `child_retry.REASON` for one that waited `child_retry.OVERDUE`), which
-    fails its parent's request. Called by `_leftover` and by `_waiting` for an overdue child. 0: nothing placed."""
+    (`Waiting.orphaned`, or no child at all), else `stopped` with `reason` (`child_retry.REASON`, for a leftover while
+    the switch `child_anywhere` is off and for one that waited `child_retry.OVERDUE`), which fails its parent's request.
+    Called by `_leftover` and by `_waiting` for an overdue child. 0: nothing placed."""
     if child is None or child.orphaned:
         hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
     else:

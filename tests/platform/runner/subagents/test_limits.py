@@ -106,7 +106,7 @@ def test_get_context_limits_carry_the_waiting_bounds_only_when_sent_and_known() 
     assert one["subagent_max_device_waiting"] == 100
     assert "subagent_max_device_waiting" not in limits.context_limits(both, False, waiting=True)
     parsed = limits.of({"limits": {**SECTION, "subagent_max_task_live": 20, "subagent_max_device_waiting": 100}})
-    assert parsed == both
+    assert parsed == SubagentLimits(5, 0, 0, 20, 100)
     assert limits.of({"limits": {**SECTION, "subagent_max_device_waiting": 0}}) == SubagentLimits(5, 0, 0)
 
 
