@@ -433,6 +433,40 @@ def test_a_review_the_guard_does_not_parse_is_refused_locally_with_the_guard_s_r
     with_double(store_dsn, handle, run)
 
 
+def test_broken_json_of_a_record_that_names_its_model_is_refused_with_the_json_error(store_dsn: str) -> None:
+    """Test (a) of 2026-12-23, gap 4: a review comment with broken JSON was refused under the vendor-name rule, because
+    the comment gate ran first and a block that does not parse lets no verified model name through. The guard's reason
+    comes first now, with the real comment gate, and nothing is read at GitHub or at the hub for it."""
+    named = {**SECOND_LANES[0], "result": "pass", "provider": "Anthropic", "model": "Claude Opus 5.5"}
+    named["model_number"] = "claude-opus-5-5"
+    data = {"schema": "a38-review/v1", "head": HEAD, "passes": 2, "defects": 0, "lanes": [named]}
+    block = json.dumps(data, separators=(",", ":"))
+    whole = (
+        "EN:\nSecond review with Claude Opus 5.5\nReady.\n\n<!-- A38-REVIEW:v1 -->\n```json\n"
+        f"{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+    )
+    body = whole.replace("}\n```", "\n```")  # the closing brace is missing: the JSON does not parse
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        answers = {"/user": {"id": AUTHOR, "login": "octo-user"}, f"/repos/{REPO}": {"full_name": REPO}}
+        found = answers.get(request.url.path)
+        return httpx.Response(200, json=found) if found is not None else httpx.Response(404, json={})
+
+    async def run(env: Any) -> None:
+        params = {"repo": REPO, "number": 1105, "body": body, "a38_review": True}
+        with pytest.raises(CheckFailed) as failed:
+            await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert failed.value.code == "params_invalid", failed.value.message
+        message = str(failed.value.message)
+        assert message.startswith(review_once.REFUSED + "JSON is invalid"), message
+        assert "vendor_names" not in message
+        assert not any("/pulls/" in path or "/comments" in path for path in seen)
+
+    with_double(store_dsn, handle, run)
+
+
 def test_the_guard_s_reasons_of_a_block() -> None:
     assert review_once.unreadable(review_body()) is None
     assert review_once.unreadable(review_body(defects=3)) is None

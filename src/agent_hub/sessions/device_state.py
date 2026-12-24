@@ -93,7 +93,12 @@
     nor one whose own session failed `context_overflow` (`context_refused {object_id, reason: "context_overflow"}`,
     ADR-064 section 1a, `start_failures.overflowed`); the task's sessions that failed so are named in
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
-    restores none of their checkpoints, cached ones included.
+    restores none of their checkpoints, cached ones included;
+  - `pull_repos`, only when there is one, in every state: the repositories (lower-case `owner/name`) in which the task
+    has an open pull request the hub knows (`agent_hub.sessions.pull_repos`: the open pull requests of the core
+    repositories whose responsible task it is, read in one statement driven from the open pull requests), which the
+    runner hands to every start and resume of the session, so a session on a new VM is not told to open a pull request
+    its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
   subagent has none) and `task_closed: true` while its task is closed (the runner deletes
@@ -182,7 +187,7 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, question_rule, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, pull_repos, question_rule, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -399,6 +404,18 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     return item
 
 
+def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
+    """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
+    the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
+    found = pull_repos.of_tasks(
+        request.connection, {item["org_id"] for item in mains}, {item["task_id"] for item in mains}
+    )
+    for item in mains:
+        repos = found.get(item["task_id"])
+        if repos:
+            item["pull_repos"] = repos  # the guest of a new VM knows the task's open pull requests
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
@@ -460,6 +477,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             }
             for p in found.pending
         )
+    _pull_repos(request, mains)
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
     # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
