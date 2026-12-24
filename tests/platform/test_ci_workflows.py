@@ -7,6 +7,7 @@ first tests check the real repository; the others prove each rule with a table o
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -469,3 +470,99 @@ def test_a_platform_check_is_linked_by_its_status_name_to_the_ci_file() -> None:
     has([str(cw.files_of("[lint](../.agent/ci.json)", {})[1])], "is not")
     has([str(cw.files_of("[agent/lint](.agent/ci.json)", {})[1])], "link .agent/ci.json is not")
     has(check(replaced("lint", f"({C})", "(ci.json)")), "link ci.json is not")
+
+
+# #2117: every job that hands its tests a PostgreSQL for the statement guard (AGENT_HUB_TEST_POSTGRES, read by
+# tests/platform/conftest.py) keeps that server's write-ahead log in a tmpfs of an explicit size - its data directory,
+# which holds the WAL, or initdb's WAL directory (POSTGRES_INITDB_WALDIR) - and shows that mount after the tests, also
+# after failed ones, with the container's state and log tail when it no longer runs.
+GUARD_DATABASE = "AGENT_HUB_TEST_POSTGRES"
+PG_DATA = "/var/lib/postgresql/data"
+TEST_RUNS = ("pytest", "make platform-volume", "e2e/shards/run.ts")
+"""What starts the tests of a guard lane in one of its steps."""
+AFTER_TESTS = ("always()", "${{ always() }}", "${{ !cancelled() }}")
+
+
+def guard_jobs(files: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    """Every job that sets GUARD_DATABASE for its tests: in its own env, its workflow's or one of its steps'."""
+    found: list[tuple[str, str, dict[str, Any]]] = []
+    for file, doc in files.items():
+        for name, job in (doc.get("jobs") or {}).items():
+            steps = [step.get("env") or {} for step in job.get("steps", [])]
+            envs = [doc.get("env") or {}, job.get("env") or {}, *steps]
+            if any(GUARD_DATABASE in env for env in envs):
+                found.append((file, name, job))
+    return found
+
+
+def wal_tmpfs_errors(job: dict[str, Any]) -> list[str]:
+    """Why the job's PostgreSQL does not keep its WAL in a sized tmpfs that a step after the tests shows, or nothing."""
+    starts = [str(service.get("options", "")) for service in (job.get("services") or {}).values()]
+    starts += [str(step.get("run", "")) for step in job.get("steps", []) if "docker run" in str(step.get("run", ""))]
+    mounts: list[tuple[str, str]] = []
+    for text in starts:
+        waldir = re.search(r"POSTGRES_INITDB_WALDIR=(\S+)", text)
+        for path, options in re.findall(r"--tmpfs\s+([^\s:]+):(\S+)", text):
+            if path == PG_DATA or (waldir and waldir.group(1) == path):
+                mounts.append((path, options))
+    if not mounts:
+        return [f"no tmpfs holds the WAL (neither {PG_DATA} nor the POSTGRES_INITDB_WALDIR of the server)"]
+    errors = [f"the tmpfs {path} has no explicit size" for path, options in mounts if "size=" not in options]
+    steps = job.get("steps", [])
+    tests = [i for i, step in enumerate(steps) if any(run in str(step.get("run", "")) for run in TEST_RUNS)]
+    if not tests:
+        return [*errors, "no step runs the tests"]
+    for path, _ in mounts:
+        shown = [
+            i
+            for i, step in enumerate(steps)
+            if i > max(tests)
+            and str(step.get("if", "")) in AFTER_TESTS
+            and f"df -h {path}" in str(step.get("run", ""))
+            and "docker logs --tail 50" in str(step.get("run", ""))
+            and "exit 1" in str(step.get("run", ""))
+        ]
+        if not shown:
+            errors.append(f"no step after the tests, also after failed ones, shows the tmpfs {path}")
+    return errors
+
+
+def test_every_guard_lane_keeps_its_write_ahead_log_in_a_sized_tmpfs_and_shows_it_after_the_tests() -> None:
+    jobs = guard_jobs(repo_files())
+    assert {(file, name) for file, name, _ in jobs} >= {
+        ("platform-hub-volume.yml", "volume"),
+        ("platform-runner.yml", "realhub"),
+        ("platform-runner.yml", "runner"),
+        ("platform-runner.yml", "timing"),
+        ("platform-web-e2e.yml", "shard"),
+    }
+    assert {f"{file} {name}": wal_tmpfs_errors(job) for file, name, job in jobs} == {
+        f"{file} {name}": [] for file, name, _ in jobs
+    }
+
+
+SHOWN = {"if": "always()", "run": f"docker exec pg df -h {PG_DATA} || {{ docker logs --tail 50 pg; exit 1; }}"}
+TESTS = {"run": "pytest tests/platform"}
+
+
+def test_a_guard_lane_on_disk_without_a_size_or_without_the_step_after_the_tests_fails() -> None:
+    on_disk = {"env": {GUARD_DATABASE: "x"}, "steps": [{"run": "docker run postgres:16"}, TESTS, SHOWN]}
+    assert guard_jobs({"a.yml": {"jobs": {"j": on_disk, "k": {"steps": [TESTS]}}}}) == [("a.yml", "j", on_disk)]
+    has(wal_tmpfs_errors(on_disk), "no tmpfs holds the WAL")
+    unsized = {"services": {"postgres": {"options": f"--tmpfs {PG_DATA}:rw,mode=0700"}}, "steps": [TESTS, SHOWN]}
+    assert wal_tmpfs_errors(unsized) == [f"the tmpfs {PG_DATA} has no explicit size"]
+    sized = {"services": {"postgres": {"options": f"--tmpfs {PG_DATA}:rw,size=6g"}}, "steps": [TESTS, SHOWN]}
+    assert wal_tmpfs_errors(sized) == []
+    before = {**sized, "steps": [SHOWN, TESTS]}
+    has(wal_tmpfs_errors(before), f"no step after the tests, also after failed ones, shows the tmpfs {PG_DATA}")
+    passed_only = {**sized, "steps": [TESTS, {**SHOWN, "if": "success()"}]}
+    has(wal_tmpfs_errors(passed_only), "also after failed ones")
+    other_mount = {"services": {"postgres": {"options": "--tmpfs /tmp:rw,size=1g"}}, "steps": [TESTS, SHOWN]}
+    has(wal_tmpfs_errors(other_mount), "no tmpfs holds the WAL")
+    wal = "/var/lib/postgresql/wal"
+    wal_only = f"docker run --env POSTGRES_INITDB_WALDIR={wal} --tmpfs {wal}:rw,mode=0700,size=4g postgres:16"
+    wal_shown = {**SHOWN, "run": f"docker exec pg df -h {wal} {PG_DATA} || {{ docker logs --tail 50 pg; exit 1; }}"}
+    assert wal_tmpfs_errors({"steps": [{"run": wal_only}, TESTS, wal_shown]}) == []
+    has(wal_tmpfs_errors({"steps": [{"run": wal_only}, TESTS, SHOWN]}), f"shows the tmpfs {wal}")
+    no_tests = {**sized, "steps": [SHOWN]}
+    has(wal_tmpfs_errors(no_tests), "no step runs the tests")
