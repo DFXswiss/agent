@@ -2159,7 +2159,7 @@ A change of the steps changes the file in the same pull request.
   With `AGENT_CORE_E2E_REQUIRED=1` a missing Chromium
   also fails the run instead of skipping it.
 - The job runs like `pytest`: on a manual run (`workflow_dispatch`, ADR-863) and in the run of `heavy-results.yml` a
-  person orders on a commit of `develop`, whose results the releases need (ADR-2559); no
+  person orders on a commit of `develop`, whose results the release into `main` needs (ADR-2559); no
   pull request event, no label and no push starts it.
 
 ## 15. Dependencies and configuration
