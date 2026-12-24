@@ -2209,7 +2209,9 @@ A row without it gets no line.
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not.
   The first change of a
-  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  repository for which no pull request of the session's task is known to the guest (a repository the start's
+  `pull_repos` named - the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by
+  `agent_guest.draftpr.seed` when the guest accepts a create or a resume - or a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
   the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
   instruction to open the draft now - in the same hook answer, for a commit in the answer of that
@@ -5974,12 +5976,20 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
   (running with room, restarted, or new).
   That is the choice within its
-  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the parent's
-  device while it has room for the child and is not strained, else the least strained device with room, else the parent's device as
-  before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): while the hub
+  switch `child_anywhere` is off the decision of `placement._beside_parent` (`03-api.md` §4.6.2); a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
-  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
+  While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), the hub instead places the child on the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5).
+  With none, no device is named: the child is accepted as a child on another device that waits (`child_elsewhere`, listed `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room, never its parent's, which starts only children it requested itself.
+  The hub ends such a child `stopped` once its request ended, whether the switch is on or off, and while the switch is on with the reason `capacity_exhausted` once it waited 12 hours (`child_retry.OVERDUE`), well before this runner drops the request's parameters (`KEEP_PARAMS`, a day), so its parent's request fails.
+  When the switch is turned off while such a child waits with its request still open, the hub's 15 s background job ends it `stopped` with the reason `capacity_exhausted` (at most 20 such children per pass, never inside a request): its parent's runner follows it as a child on another device and starts no child it did not request itself, and with the switch off nothing else places it.
+  Where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the workgroup did that the scheduler could take for the task and that runs the program the task is pinned to), the request is denied with `workvm_unavailable`.
+  Where its task has as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2), it is denied with `limit_exceeded`, whose sentence names the setting `subagent_max_task_live` (`agent_runner.subagents.limits.denied_message`).
+  It is denied the same way where as many first children of the sessions of the parent's device wait without a device as the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000), whose sentence names `subagent_max_device_waiting`; each setting is named only when the hub sent it.
+  Both reach the session in `get_context.limits` (to a guest with the change `E-92-V5-WAITING-LIMITS`) and in the harness line, apart from the other limits.
+  A review subagent of its own program (ADR-1882) that no device of its program takes now gets its fallback model instead of waiting.
+  The preference for the parent's device and the fallback to it while `child_anywhere` is off, and a child that stays with its parent, are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,

@@ -9,14 +9,17 @@ clients.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 
+from agent_hub.agents.combinations import CODEX, RUNTIME_FEATURES
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import children, placement
-from agent_hub.scheduler import jobs, settings
+from agent_hub.scheduler import jobs, load, settings
+from agent_hub.sessions import child_retry
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
@@ -260,10 +263,44 @@ def test_no_attempt_for_a_closed_task_or_an_ending_parent(ops: Ops) -> None:
     assert task != task2
 
 
-def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_device(ops: Ops) -> None:
+SWITCH = pytest.mark.parametrize("anywhere", [True, False], ids=["switch_on", "switch_off"])
+"""A waiting-attempt scene of the sweep in both states of the hub switch `child_anywhere`, set once the attempt waits
+(Review 2 of #2046, defect 3): on, the sweep reads the attempt through `child_retry.waiting_candidates`; off, through
+`child_retry.candidates` with the lookups of before the switch (`_switched`)."""
+
+
+def _switched(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> list[str]:
+    """The switch `child_anywhere` as `anywhere` from now on; the names of the candidate lookups of a waiting child the
+    sweep makes from now on, in their order."""
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    used: list[str] = []
+    for name in ("candidates", "waiting_candidates"):
+        monkeypatch.setattr(child_retry, name, _spied(getattr(child_retry, name), name, used))
+    return used
+
+
+def _spied(real: Callable[..., Any], name: str, used: list[str]) -> Callable[..., Any]:
+    """`real`, writing `name` down in `used` at each call."""
+
+    def spied(*args: Any, **kwargs: Any) -> Any:
+        used.append(name)
+        return real(*args, **kwargs)
+
+    return spied
+
+
+def _lookup(anywhere: bool) -> set[str]:
+    """The candidate lookup of a waiting attempt the sweep makes with the switch `anywhere`."""
+    return {"waiting_candidates" if anywhere else "candidates"}
+
+
+@SWITCH
+def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_device(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
     """The refusing device counts as full until its next heartbeat; the parent's device takes no attempt at all (its
     runner starts only the children it requested itself): the attempt waits, listed to the parent's device with the
-    reason, and the sweep places it only on another device."""
+    reason, and the sweep places it only on another device - with the switch on or off."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
     ops.desk.offline(other)
@@ -276,6 +313,7 @@ def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_
     attempt = found[0][0]
     listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
     assert (listed[attempt]["state"], listed[attempt]["reason"]) == ("requested", "capacity_exhausted")
+    used = _switched(monkeypatch, anywhere)
     ops.hub.clock.advance(1)
     ops.desk.online(ops.device, CAPACITY)  # its next heartbeat: free again, but the parent's device
     jobs.sweep(ops.hub.app.state.hub)
@@ -287,11 +325,15 @@ def test_without_another_device_the_attempt_waits_and_never_goes_to_the_parents_
     _room(ops, other, 3)  # now with room: the sweep places the attempt there
     jobs.sweep(ops.hub.app.state.hub)
     assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(other.id,)]
+    assert set(used) == _lookup(anywhere), used
 
 
-def test_the_sweep_places_a_setting_child_only_on_a_device_that_runs_the_setting(ops: Ops) -> None:
+@SWITCH
+def test_the_sweep_places_a_setting_child_only_on_a_device_that_runs_the_setting(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
     """The sweep filters as the creation does (`child_retry.fitting`): a child that took its owner's setting for
-    subagents goes only to a device that announced `model.access_order`."""
+    subagents goes only to a device that announced `model.access_order` - with the switch on or off."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
     ops.desk.offline(other)
@@ -299,6 +341,7 @@ def test_the_sweep_places_a_setting_child_only_on_a_device_that_runs_the_setting
     ops.desk.execute("UPDATE hub.session SET subagent_setting_model = 'claude-sonnet-5-5' WHERE id = %s", child)
     _refuse(ops, child)
     attempt = _attempts(ops, child)[0][0]
+    used = _switched(monkeypatch, anywhere)
     ops.desk.online(other, CAPACITY)
     _room(ops, other, 3)
     ops.desk.execute(
@@ -311,6 +354,39 @@ def test_the_sweep_places_a_setting_child_only_on_a_device_that_runs_the_setting
     )
     jobs.sweep(ops.hub.app.state.hub)
     assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(other.id,)]
+    assert set(used) == _lookup(anywhere), used
+
+
+@SWITCH
+def test_the_sweep_places_an_attempt_of_its_own_program_only_on_a_device_that_runs_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
+    """The sweep filters as the creation does (`child_retry.device_for`, ADR-1882): a waiting attempt with its own
+    program (its `hub.session_combination`, as a review child of the second program has one) goes only to a device
+    that announced that program's runtime - with the switch on or off."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    ops.desk.offline(other)
+    _task, _parent, _operation, child = _child(ops)
+    _refuse(ops, child)
+    attempt = _attempts(ops, child)[0][0]
+    ops.desk.execute(
+        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+        " created_at) VALUES (%s, %s, 'openai', 'subscription', 'gpt-6.3-astra', now())",
+        attempt,
+        CODEX,
+    )
+    used = _switched(monkeypatch, anywhere)
+    ops.desk.online(other, CAPACITY)
+    _room(ops, other, 3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", attempt) == [(None,)]
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", RUNTIME_FEATURES[CODEX], other.id
+    )
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(other.id,)]
+    assert set(used) == _lookup(anywhere), used
 
 
 def test_the_moved_request_reaches_the_attempt_after_its_operation_finished(ops: Ops) -> None:

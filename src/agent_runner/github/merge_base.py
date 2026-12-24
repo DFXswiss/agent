@@ -148,6 +148,9 @@ NO_HISTORY = "The head and the base of the pull request have no common history."
 MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
+LISTING_QUERY = {"recursive": "1"}
+"""The query of a recursive listing of a commit's tree (`commit_listing`), also of the one `github.commit` keeps of its
+own commit (`commit.own_listing`)."""
 WHAT_TO_DO = (
     " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
     " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
@@ -297,7 +300,7 @@ async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str)
     **commit** in the answer's `sha`, not the tree (seen on 2026-12-24); the entries are the tree's. The answer is kept
     by the response cache like every answer of an object named by its SHA. An ID of another format than `fmt` is an
     invalid answer (`upstream_error`)."""
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params={"recursive": "1"})
+    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params=LISTING_QUERY)
     listing = ops.obj(answer.data)
     named = ops.text(listing.get("sha"), ops.SHA_RE)
     if gitobj.object_format(named) != fmt:

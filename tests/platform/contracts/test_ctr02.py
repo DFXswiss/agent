@@ -71,10 +71,11 @@ SPEC_GUEST = {
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule and
         # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json; question_attempt and accepted_turns:
-        # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
+        # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); pull_repos:
+        # src/agent_guest/contract_changes/PULL-REPOS.json
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
         " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule question_attempt"
-        " accepted_turns",
+        " accepted_turns pull_repos",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -498,7 +499,7 @@ SPEC_NESTED = {
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent"): "kind handle name name_source main parent",
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent/properties/main"): "handle name",
     ("mcp/objects.json", "/$defs/output_get_context/properties/limits"): "subagent_max_depth subagent_max_parallel"
-    " subagent_max_total subagent_max_runtime_seconds",
+    " subagent_max_total subagent_max_runtime_seconds subagent_max_task_live subagent_max_device_waiting",
     ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
     # HOT-52: why a pending operation waits for GitHub and until when

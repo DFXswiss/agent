@@ -9,6 +9,8 @@ import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/inv
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { MemberRow } from '../../src/core/org/members';
+import { setConfig } from '../../src/core/store/slices/config';
+import { WORK_MANAGEMENT } from '../../src/core/work/features';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import type { PeopleCounts } from '../../src/core/tasks/people';
 import { ActionDialog, advance, NO_PROGRESS, Progress } from '../../src/ui/screens/members/ActionDialog';
@@ -16,6 +18,7 @@ import { Dialog } from '../../src/ui/screens/members/Dialog';
 import { expiryLabel } from '../../src/ui/screens/members/InviteSection';
 import { MemberList, MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { I18nProvider } from '../../src/ui/i18n';
+import { CONFIG } from '../core/account/hub';
 import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
@@ -419,6 +422,21 @@ describe('dialog and progress', () => {
     expect(screen.getByTestId('a.cancel')).toBeDisabled();
     await act(async () => release());
     expect(done).toHaveBeenCalled();
+  });
+});
+
+describe("the hub's counts per member while the hub counts them (KEPT-COUNTS)", () => {
+  it('says calmly that the tasks per person are being counted, with no column and no figure meanwhile', async () => {
+    const { w } = await membersWorld();
+    setConfig(w.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: true } });
+    w.client.on(`GET /v1/orgs/${w.org}/tasks/counts`, () => ({ counting: { reason: 'building' } }));
+    mount(w, at('/x'), `/o/${w.org}/members`);
+    expect(await screen.findByTestId('tasks.group.person.counting')).toHaveTextContent(
+      'The tasks per person are being counted. The figures appear shortly.',
+    );
+    expect(screen.getAllByTestId('members.item').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('members.item.open')).toBeNull();
+    expect(screen.queryByTestId('tasks.group.person.failed')).toBeNull();
   });
 });
 

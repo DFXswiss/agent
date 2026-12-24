@@ -21,8 +21,9 @@ stored), is left out. Runs of one name in two named workflows both count. A comm
 - `release`: the head branch is `develop` or `staging`;
 - `counted`: no release pull request, and its base is the repository's counting base (`develop` where the repository
   lists it, else its default branch);
-- `merge_ready`: open, no draft, `mergeable` `clean` and current, CI `success`, and a Review 1 and a Review 2 that
-  name the current head without defects - or only the Review 1 where the one-review waiver applies (`one_review`);
+- `merge_ready`: open, no draft, `mergeable` `clean` and current, CI `success`, and the reviews of every merge
+  (`reviewed`): a Review 1 and a Review 2 that name the current head without defects, for every author - the
+  one-review waiver of `one_review_authors` lets no pull request merge (ADR-1153), so it makes none ready to merge;
 - the class: the first of `release`, `superseded` (a label or the title contains "supersed", any case), `draft`,
   `conflict` (`mergeable` `conflict`), `red` (CI `failure`), `merge_ready` and `waiting`.
 
@@ -131,22 +132,32 @@ def superseded(title: str, labels: Iterable[str]) -> bool:
     return any("supersed" in text.lower() for text in (title, *labels))
 
 
-def derive(facts: Facts, counting_base: str | None, *, one_review: bool = False) -> Derived:
+def reviewed(facts: Facts) -> bool:
+    """The reviews of every merge (ADR-1153, `agent_hub.automerge.rules.review`): a Review 1 and a Review 2 that name
+    exactly the current head and report no defect, whoever opened the pull request (`one_review_authors` waives
+    nothing). `merge_ready` reads them so; the A38 guard's waiver stays the Ready rule's alone."""
+    return all(
+        result == "no_defect" and head == facts.head_sha
+        for result, head in (
+            (facts.review1_result, facts.review1_head_sha),
+            (facts.review2_result, facts.review2_head_sha),
+        )
+    )
+
+
+def derive(facts: Facts, counting_base: str | None) -> Derived:
     """The derived fields of `facts` (module docstring); `counting_base` is the repository's counting base (None while
     the hub knows none: nothing is counted)."""
     release = facts.head in RELEASE_HEADS
     on1 = facts.review1_head_sha == facts.head_sha
     on2 = facts.review2_head_sha == facts.head_sha
-    reviewed = (
-        facts.review1_result == "no_defect" and on1 and (one_review or (facts.review2_result == "no_defect" and on2))
-    )
     merge_ready = (
         facts.state == "open"
         and not facts.draft
         and facts.mergeable == "clean"
         and facts.mergeable_current
         and facts.ci == "success"
-        and reviewed
+        and reviewed(facts)
     )
     if release:
         pull_class = "release"

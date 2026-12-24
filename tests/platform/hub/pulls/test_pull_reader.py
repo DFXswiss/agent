@@ -982,13 +982,14 @@ def test_a_pull_request_github_does_not_have_is_left_alone(scene: Scene) -> None
     assert scene.writer.execute("SELECT count(*) FROM hub.core_pull WHERE number = 99").fetchone() == (0,)
 
 
-def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene) -> None:
+def test_no_author_is_waived_review_2_and_the_guard_file_every_ten_minutes(scene: Scene) -> None:
+    # the author `one_review_authors` lists has Review 1 alone: not ready to merge, as no merge waives Review 2
     pull = scene.github.repos[NAME].pulls[11]
     pull.author = "dev-one"
     pull.comments = [comment(102, review(1))]
     scene.run()
-    assert scene.pull(11, "merge_ready, review2_count") == (True, 0)
-    # the list is kept for the webhook hand-off; a repository without the file keeps an empty list
+    assert scene.pull(11, "merge_ready, class, review2_count") == (False, "waiting", 0)
+    # the list is kept as a fact of the repository; a repository without the file keeps an empty list
     assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == (["dev-one"],)
     assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE alias = 'api'") == (None,)
     scene.run(30)
@@ -1005,7 +1006,7 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
     scene.run(30)
     scene.run(540)
     assert guard_reads() == [True, False, True]
-    # an author the file does not name needs Review 2
+    # a changed list is written and changes no pull request's state
     scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
     pull.updated = "2026-11-21T12:20:00Z"
     scene.run(600)
@@ -1013,112 +1014,27 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
     assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
 
 
-def test_a_changed_waiver_list_derives_the_unchanged_pull_requests_again(scene: Scene) -> None:
+def test_a_row_ready_to_merge_under_the_waiver_of_before_heals_at_the_next_reconciliation(scene: Scene) -> None:
+    """A row written before ADR-1153 reached `merge_ready` (the waiver of a listed author, Review 1 alone): its stored
+    class and `merge_ready` are no longer what its facts give, so the next reconciliation reads it once and writes the
+    rule of every merge, with the change row; then it reads it no more."""
     pull = scene.github.repos[NAME].pulls[11]
     pull.author = "dev-one"
     pull.comments = [comment(102, review(1))]
     scene.run()
-    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
-    # only the guard file changes at GitHub; no pull request does
-    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
-    scene.run(600)
-    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
-    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
-    assert ("class", "merge_ready", "waiting", "reconcile") in scene.changes(11)
-    # the same list read again reads no pull request
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "UPDATE hub.core_pull SET merge_ready = true, class = 'merge_ready' WHERE repo_id = %s AND number = 11",
+            (scene.repo().id,),
+        )
     count = len(scene.github.queries)
-    scene.run(600)
-    assert [
-        variables["guard"]
-        for operation, variables in scene.github.queries[count:]
-        if operation == "reconcile" and variables["name"] == "invented-core"
-    ] == [True]
-    assert "pull" not in scene.operations()[count:]
-
-
-def test_a_changed_waiver_list_whose_reads_were_lost_with_the_process_heals(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pull = scene.github.repos[NAME].pulls[11]
-    pull.author = "dev-one"
-    pull.comments = [comment(102, review(1))]
-    scene.run()
-    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
-    # the guard file changes; the reconciliation writes the new list, but the process ends before it reads the queue
-    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
-
-    async def ended(*args: Any) -> None:
-        return None
-
-    with monkeypatch.context() as patch:
-        patch.setattr(scene.reader, "_read_queue", ended)
-        scene.run(600)
-    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
-    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
-    # a new hub process: the reader's memory and queue are gone; it reads the guard file again in its first pass
-    scene.reader.queue = DirtyQueue(clock=scene.now)
-    scene.reader.due.clear()
-    scene.reader.guard_read.clear()
-    scene.reader.waivers.clear()
-    scene.reader.retries.clear()
-    count = len(scene.github.queries)
-    for _ in range(12):
-        scene.run(60)
-    assert True in [
-        variables["guard"]
-        for operation, variables in scene.github.queries[count:]
-        if operation == "reconcile" and variables["name"] == "invented-core"
-    ]
-    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
-    assert ("class", "merge_ready", "waiting", "reconcile") in scene.changes(11)
-    # healed once: the next reconciliations read it no more
-    assert scene.operations()[count:].count("pull") == 1
-
-
-def test_a_changed_waiver_list_whose_read_failed_heals_at_the_next_reconciliation(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pull = scene.github.repos[NAME].pulls[11]
-    pull.author = "dev-one"
-    pull.comments = [comment(102, review(1))]
-    scene.run()
-    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
-
-    async def unavailable(*args: Any) -> bool:
-        raise GitHubAppError("unavailable", 502)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(scene.reader, "read_pull", unavailable)
-        scene.run(600)
-    # the failed read is dropped from the queue; the stored row still rests on the old list
-    assert scene.reader.queue.stats()["waiting"] == 0
-    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
     scene.run(60)
     assert scene.pull(11, "merge_ready, class") == (False, "waiting")
-
-
-def test_a_reader_that_has_not_read_the_guard_file_derives_with_the_stored_list(scene: Scene) -> None:
-    # a new hub process reads a pull request before its first reconciliation of the repository: the list the database
-    # keeps decides the waiver, matched without case
-    pull = scene.github.repos[NAME].pulls[11]
-    pull.author = "dev-one"
-    pull.comments = [comment(102, review(1))]
-    scene.run()
-    repo = scene.repo().id
-    for stored, ready in ((["DEV-ONE"], True), ([], False)):
-        scene.reader.waivers.clear()
-        with scene.writer.transaction():
-            scene.writer.execute("UPDATE hub.core_repo SET one_review_authors = %s WHERE id = %s", (stored, repo))
-        scene.reader.queue.enqueue(Key.pull(repo, 11), "comment")
-        scene.run(3)
-        assert scene.pull(11, "merge_ready") == (ready,)
-    # never read: no waiver
-    scene.reader.waivers.clear()
-    with scene.writer.transaction():
-        scene.writer.execute("UPDATE hub.core_repo SET one_review_authors = NULL WHERE id = %s", (repo,))
-    scene.reader.queue.enqueue(Key.pull(repo, 11), "comment")
-    scene.run(3)
-    assert scene.pull(11, "merge_ready") == (False,)
+    assert ("class", "merge_ready", "waiting", "reconcile") in scene.changes(11)
+    healed = scene.operations()[count:].count("pull")
+    assert healed == 1
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == healed
 
 
 def test_without_the_app_every_repository_is_not_configured(

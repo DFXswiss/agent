@@ -946,7 +946,12 @@ export function OverviewScreen() {
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
           {mode !== 'board' && groupBy === PERSON && (
-            <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+            <PeopleStatus
+              people={people.people}
+              failed={people.failed}
+              narrowed={narrowed}
+              counting={people.counting !== undefined}
+            />
           )}
           {mode === 'list' || mode === 'board' ? (
             <TaskTable

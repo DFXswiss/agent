@@ -11,11 +11,11 @@
 ## Items
 
 ### AR-01  How often the device pulls its events from the hub
-- where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (767), `PERIOD_S` (105), `RETRY_FIRST_S` (106), `Inbox._wait_after` (758), `Inbox._settle` (296)
+- where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (858), `PERIOD_S` (125), `RETRY_FIRST_S` (126), `Inbox._wait_after` (849), `Inbox._settle` (359)
 - names: `agent_runner.inbox.pull:PERIOD_S`, `agent_runner.inbox.pull:RETRY_FIRST_S`
 - kind: schedule, retry-policy
-- decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key, a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
-- inputs: the device's clock, the pull trigger of the connection, the wakes of a stored key and of a new scope, the outcome of the last pull of any caller.
+- decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key (`keys_stored` -> `Inbox.key_arrived`), a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
+- inputs: the device's clock, the pull trigger of the connection, a key a wraps run stored, the wake of a new scope, the outcome of the last pull of any caller.
 - hub knows today: nothing of the period; it answers each `POST /v1/device/pull` and sends hints over the connection (the hub code was not searched for a matching constant).
 - two devices differ: a device with another period receives prompts and settings later or earlier when a hint was lost, so the same event takes effect at different times.
 - verdict: stays

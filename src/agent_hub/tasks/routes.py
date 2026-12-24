@@ -413,8 +413,22 @@ def _people(value: str | None) -> bool:
 def _with_people(
     connection: Any, body: dict[str, Any], wgs: list[UUID], *, state: str | None, ticket: read.TicketFilter, more: Any
 ) -> dict[str, Any]:
-    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`)."""
+    """`body`, the counters, with `people` over the same workgroups and filters (`agent_hub.tasks.people`): from the
+    counts the hub keeps without a query, a person, a topic and "My tasks" (ADR-108 section 1b, part 2), else, or while
+    they cannot answer exactly, by the present read. `wgs` are the workgroups the caller reads, in both. While they
+    cannot answer exactly and the workgroups hold more than `kept.PRESENT_MAX` tasks, the answer is `counting` alone,
+    as the counters' own (`read.count_tasks`; Review 2 of #2239 at b4948d6, finding 1)."""
+    if "counting" in body:
+        return body
     where = more.get("where", read.NO_CONDITION)
+    alone = not where[0] and ticket.assignee is None and ticket.topic is None and ticket.mine is None
+    rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
+    if rows is not None:
+        return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
+    # a grouped request reads every task for its counters and groups (`read.count_tasks`): `counting` would drop the
+    # groups it has, so its `people` take the present read beside them (Review 2 of #2239 at 3168418, finding 2)
+    if alone and more.get("group") is None and not kept.present_fits(connection, wgs):
+        return {"counting": kept.counting(connection, wgs, by=True)}
     found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
     return {**body, "people": found}
 
@@ -672,8 +686,9 @@ def _counts_status(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]
 )
 async def task_counts_status(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     """The state of the counts the hub keeps for the counters (ADR-108 section 1b, `agent_hub.tasks.kept.status`): the
-    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it (the counters
-    of such a workgroup read every task meanwhile), `ready` after."""
+    job's, and that of each workgroup of the org the caller reads - `building` while the job counts it, `ready` after.
+    Meanwhile a counter request the kept counts serve reads every task of its workgroups only while they hold at most
+    `kept.PRESENT_MAX` tasks, and above that answers `counting` instead of figures (`read.count_tasks`)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_counts_status, context, user, path_id(org))
 
