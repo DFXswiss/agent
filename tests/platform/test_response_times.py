@@ -1,0 +1,152 @@
+"""`scripts/response_times.py`: the hub's `hub.request` lines merged into the response-time file, the newest
+measurement of every endpoint, never an older value over a newer one."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("response_times_under_test", ROOT / "scripts" / "response_times.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+times = load()
+
+HEADER = "endpoint,duration_ms,measured_at\n"
+
+
+def line(at: str, method: str, route: str, ms: str, *, budget: str = "ok") -> str:
+    """A line of `docker logs --timestamps` of the hub, as `agent_hub.http.timing` writes it."""
+    return (
+        f"{at} INFO:     hub.request method={method} route={route} kind=plain status=200 ms={ms}"
+        f" budget={budget} statements=2 db_ms=1.0\n"
+    )
+
+
+def run(tmp_path: Path, held: str | None, *lines: str) -> tuple[int, str, Path]:
+    path = tmp_path / "response-times.csv"
+    if held is not None:
+        path.write_text(held, encoding="utf-8")
+    code = times.main(["--file", str(path)], stdin=io.StringIO("".join(lines)))
+    return code, path.read_text(encoding="utf-8") if path.exists() else "", path
+
+
+def test_a_newer_measurement_replaces_the_row_and_the_others_stay(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    code, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00.123456789Z", "GET", "/v1/config", "7.5"))
+    assert code == 0
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.123Z\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+
+
+def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\n"
+    older = line("2026-12-24T08:00:00.000000000Z", "GET", "/v1/config", "1.0")
+    same = line("2026-12-24T08:58:08.537000000Z", "GET", "/v1/config", "2.0")
+    code, text, _ = run(tmp_path, held, older, same)
+    assert code == 0
+    assert text == held
+
+
+def test_the_newest_line_of_an_endpoint_wins_whatever_the_order_of_the_input(tmp_path: Path) -> None:
+    lines = (
+        line("2026-12-24T10:00:02.000Z", "GET", "/v1/me", "3.0"),
+        line("2026-12-24T10:00:03.000Z", "GET", "/v1/me", "4.0"),
+        line("2026-12-24T10:00:01.000Z", "GET", "/v1/me", "9.0"),
+    )
+    _, text, _ = run(tmp_path, HEADER, *lines)
+    assert text == HEADER + "GET /v1/me,4.0,2026-12-24T10:00:03.000Z\n"
+
+
+def test_new_endpoints_are_added_sorted_by_path_then_method(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z\n"
+    lines = (
+        line("2026-12-24T10:00:00Z", "POST", "/v1/device/pr-watch", "482.6"),
+        line("2026-12-24T10:00:00Z", "GET", "/v1/device/pr-watch", "266.6"),
+        line("2026-12-24T10:00:00Z", "POST", "(unmatched)", "0.8"),
+    )
+    code, text, _ = run(tmp_path, held, *lines)
+    assert code == 0
+    assert text.splitlines()[1:] == [
+        "POST (unmatched),0.8,2026-12-24T10:00:00.000Z",
+        "GET /v1/device/pr-watch,266.6,2026-12-24T10:00:00.000Z",
+        "POST /v1/device/pr-watch,482.6,2026-12-24T10:00:00.000Z",
+        "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z",
+    ]
+
+
+def test_every_request_counts_not_only_the_slow_ones(tmp_path: Path) -> None:
+    lines = (
+        line("2026-12-24T10:00:00Z", "GET", "/v1/health", "1.1"),
+        line("2026-12-24T10:00:01Z", "POST", "/v1/tasks", "1084.6", budget="over"),
+        "2026-12-24T10:00:01Z WARNING:  hub.slow method=POST route=/v1/tasks ms=1084.6 db_ms=12.0\n",
+    )
+    _, text, _ = run(tmp_path, None, *lines)
+    assert (
+        text == HEADER + "GET /v1/health,1.1,2026-12-24T10:00:00.000Z\nPOST /v1/tasks,1084.6,2026-12-24T10:00:01.000Z\n"
+    )
+
+
+def test_an_offset_is_turned_into_utc(tmp_path: Path) -> None:
+    _, text, _ = run(tmp_path, None, line("2026-12-24T11:00:00.5+01:00", "GET", "/v1/me", "2.0"))
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.500Z\n"
+
+
+def test_lines_without_a_timestamp_or_with_a_broken_field_are_skipped_and_counted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    lines = (
+        "INFO:     hub.request method=GET route=/v1/me kind=plain status=200 ms=1.0 budget=ok\n",
+        line("2026-12-24T10:00:00", "GET", "/v1/me", "1.0"),  # no time zone
+        line("2026-12-24T10:00:00Z", "GET", "/v1/me", "fast"),
+        line("2026-12-24T10:00:00Z", "GET", "/v1/me", "-1.0"),
+        '2026-12-24T10:00:00Z INFO:     127.0.0.1:1 - "GET /v1/me HTTP/1.1" 200 OK\n',  # no hub.request line
+    )
+    code, text, _ = run(tmp_path, held, *lines)
+    assert code == 0
+    assert text == held
+    assert "0 rows replaced, 0 added, 4 hub.request lines skipped" in capsys.readouterr().err
+
+
+def test_feeding_the_same_log_twice_changes_nothing(tmp_path: Path) -> None:
+    lines = (line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"), line("2026-12-24T10:00:01Z", "GET", "/v1/a", "3.0"))
+    _, first, path = run(tmp_path, None, *lines)
+    _, second, _ = run(tmp_path, first, *lines)
+    assert first == second
+    assert not path.with_name(path.name + ".tmp").exists()
+
+
+def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    new = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")
+    for held in (
+        "measured_at,duration_ms,endpoint\n2026-12-24T08:58:08.685Z,60.9,GET /v1/me\n",
+        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,extra\n",
+        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\nGET /v1/me,1.0,2026-12-24T08:58:09.000Z\n",
+    ):
+        code, text, _ = run(tmp_path, held, new)
+        assert code == 2
+        assert text == held
+        assert "nothing was written" in capsys.readouterr().err
+
+
+def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
+    """The file `docs/platform/measurements/response-times.csv` is of the script's shape: reading and writing it
+    without a new line gives the same text."""
+    if not times.FILE.exists():
+        pytest.skip("the response-time file is not on this branch yet")
+    text = times.FILE.read_text(encoding="utf-8")
+    assert times.text_of(times.merged(times.read(text), {})) == text
