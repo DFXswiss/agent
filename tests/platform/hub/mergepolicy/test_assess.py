@@ -183,7 +183,7 @@ def test_the_words_of_the_contract_are_closed() -> None:
 
 def test_every_rule_has_a_source_a_record_and_a_sentence() -> None:
     codes = {code for code, _test in CHECKS if code != "not_eligible"} | set(RELEASE_ORDER) | set(MAIN_DIRECT_ORDER)
-    codes |= {"stage", "facts"}
+    codes |= {"stage", "facts", "merge_blockers"}
     assert codes == set(SOURCES)
     assert set(SOURCES) >= PERMANENT
     for source, record, sentence in SOURCES.values():
@@ -275,6 +275,44 @@ def test_a_failing_permanent_rule_blocks_and_names_it() -> None:
     found = assess(_inputs(facts=feature_facts(APP, protected=True, draft=True)))
     assert (found.verdict, found.first_failing) == ("blocked", "draft")
     assert found.explanation == "The head can never merge as it is: protected_path: " + SOURCES["protected_path"][2]
+
+
+FEATURE_CODES = [code for code, _test in CHECKS if code != "not_eligible"]
+
+
+@pytest.mark.parametrize("blockers", [None, 0, 3])
+def test_with_the_switch_off_the_merge_blockers_are_no_rule(blockers: int | None) -> None:
+    """Switch `finding_classes` off (ADR-2294): the count of open merge blockers changes nothing."""
+    found = assess(_inputs(open_blockers=blockers))
+    assert [rule.code for rule in found.rules] == FEATURE_CODES
+    assert (found.verdict, found.first_failing) == ("merge", None)
+
+
+@pytest.mark.parametrize(
+    ("blockers", "outcome", "verdict"),
+    [(0, "pass", "merge"), (1, "fail", "wait"), (4, "fail", "wait"), (None, "unknown", "wait")],
+)
+def test_with_the_switch_on_an_open_merge_blocker_holds_the_merge(
+    blockers: int | None, outcome: str, verdict: str
+) -> None:
+    """Switch on: `merge_blockers` follows `review2`; one open merge blocker of a review record at the head waits, a
+    count the hub did not read is `unknown` and waits as well, none merges."""
+    found = assess(_inputs(classes=True, open_blockers=blockers))
+    at = FEATURE_CODES.index("review2") + 1
+    assert [rule.code for rule in found.rules] == [*FEATURE_CODES[:at], "merge_blockers", *FEATURE_CODES[at:]]
+    rule = found.rule("merge_blockers")
+    assert rule is not None
+    assert (rule.outcome, rule.record, found.verdict) == (outcome, "ADR-2294", verdict)
+    assert found.first_failing == (None if outcome == "pass" else "merge_blockers")
+
+
+def test_with_the_switch_on_the_blockers_change_no_release_stage() -> None:
+    """Open to-dos and merge blockers hold no release: the release stage asks no such rule in either state."""
+    release = _inputs(head_ref="develop", base_ref="staging", facts=release_facts(APP))
+    off = assess(release)
+    on = assess(replace(release, classes=True, open_blockers=2))
+    assert [rule.code for rule in on.rules] == [rule.code for rule in off.rules] == list(RELEASE_ORDER)
+    assert on.verdict == off.verdict
 
 
 def test_the_wishes_of_ready_and_dispatch_follow_auto_merge() -> None:

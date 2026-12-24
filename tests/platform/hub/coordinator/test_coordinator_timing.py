@@ -7,7 +7,8 @@ whole ASGI stack. Each task also keeps an older open pull request with an undeli
 state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
 job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
 the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
-the statements and the decision of a task with several open pull requests (the addendum's own test)."""
+the statements and the decision of a task with several open pull requests (the addendum's own test) and the closing
+record a pass writes (its own test)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import REPO, _now, _on, _session, _sweep, _tied
+from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO, _now, _on, _pull, _session, _sweep, _tied
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -472,3 +473,62 @@ def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
     _timed(
         (("carried_runs (before #1958)", before, unchanged), ("carried_runs (a kept pull request)", runs, unchanged))
     )
+
+
+RECORDS = 200_000
+"""Closing records of other pull requests of the measured task's repository in `hub.pull_record` (the closing
+record's timing test)."""
+
+
+@pytest.mark.timing
+def test_the_closing_record_of_a_pass_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The closing record of a pass (`store._closing_records`, docs/platform/pull-request-records.md, "Closing and
+    notice records"), with the switches of the test hub (every one on): a new closing job at a new head each call
+    writes its record (`hub_records.INSERT_BY_NAME`, by the repository's listed name, the pull request's key and the
+    task's primary key), and the same job at a head that has its record writes none (`ON CONFLICT DO NOTHING` on
+    `pull_record_closing_once`), each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured
+    with the wait for the pool's connection), beside `RECORDS` closing records of other pull requests and `LINKS` links
+    of other tasks in the repository."""
+    task, _session_id = _on(ops)
+    repo = _pull(ops, task)
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, task_id, at, codes)"
+        " SELECT gen_random_uuid(), t.org_id, t.wg_id, %s, 1000 + n, 'closing', lpad(to_hex(n), 40, '0'), t.id,"
+        " now(), ARRAY['finished'] FROM hub.task t, generate_series(1, %s) n WHERE t.id = %s",
+        (repo, RECORDS, task),
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "pull_record")))
+    pool, task_id, now = ops.hub.pool, UUID(task), _now(ops)
+    switches = ops.hub.app.state.hub.config.features
+    heads = iter(f"{n:040x}" for n in range(1, CALLS + 1))
+    head = ""  # each written call takes the next head in its reset; the calls after them repeat the last one
+
+    def decided(at: str) -> list[store.Decision]:
+        job = machine.Order(id=UUID(uuid7()), kind=machine.CLOSING, head=at, at=now, recorded=True)
+        state = machine.State(step=machine.CLOSING, repo=REPO, number=NUMBER, head=at, order=job)
+        return [store.Decision(None, {}, machine.State(), state)]
+
+    def recorded() -> None:
+        with transaction(pool) as connection:
+            store._closing_records(connection, task_id, decided(head), switches, now)
+
+    def new_head() -> None:
+        nonlocal head
+        head = next(heads)
+
+    def kept() -> None:
+        return None
+
+    _timed((("_closing_records (written)", recorded, new_head), ("_closing_records (head recorded)", recorded, kept)))
+    [(count,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = %s AND kind = 'closing'", repo, NUMBER
+    )
+    assert count == CALLS  # one record per new head, none for the head that has its record

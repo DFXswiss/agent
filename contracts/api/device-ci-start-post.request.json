@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-start-post.request.json",
+  "title": "POST /v1/device/ci-starts/{start} request",
+  "description": "Body of POST /v1/device/ci-starts/{start} (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): the CI controller took the start (taken, reason null) or refused it with the one reason only it judges (refused: unknown_check, a name the definition of the head does not hold). The hub ends an open start of the device's workgroups whose head is still the head of the open pull request once; the same end again by the same device answers the same state; any other end is 409 conflict with the reason ended, a start whose pull request closed, whose head was pushed over or that is older than an hour 409 conflict with the reason not_open, not_the_head or expired, a start of another workgroup 404 not_found. Exists only while the feature ci_start_action is on.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "const": "taken"
+        },
+        "reason": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "outcome",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "const": "refused"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "unknown_check"
+          ]
+        }
+      },
+      "required": [
+        "outcome",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

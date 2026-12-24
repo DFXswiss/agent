@@ -12,7 +12,7 @@ of the changed files stay allowed. Three places of the platform start a full sui
   the release pull request of a repository's release rule (spec 16 section 18.2, since 2026-12-06), which is not held.
 
 **Full suite** (`is_full_suite`): a command of the shell line runs `agent a38 run` (the local CI report) or
-`agent a38 job` (one job of the A38 manifest), in every form `public_ci.is_a38_run` recognises (`python -m
+`agent a38 job` (one job of the A38 manifest), in every form `a38_command.is_a38_run` recognises (`python -m
 agent_cli.a38 ...`, wrappers, `bash -c`, `eval`, command substitutions). Those are the commands that produce or
 reproduce the A38 evidence, and they are recognised by what they run, not by a file name. A CI script under any name
 (`scripts/ci.sh`, `ci/stage2.sh`, a copy of it) cannot be told apart from a targeted run in general (`pytest
@@ -22,7 +22,7 @@ evidence, because the A38 guard refuses a local CI report whose run started befo
 
 **Head** (`bundle_heads`): the run measures the head the task fetched with `github.bundle` (`docs/a38.md`, "Author
 procedure": the A38 run of a platform session runs in a clone of that bundle). The repository is the `--repository`
-of the run, else the repositories the command or its working directory names (`public_ci.concerned`) that the task
+of the run, else the repositories the command or its working directory names (`a38_command.concerned`) that the task
 fetched as a bundle, else the repository of the task's newest bundle. The head of a repository is the `head_sha` of
 the task's newest succeeded `github.bundle` of it. A run for which no head is known is refused with `NO_HEAD`: the
 platform never lets a full suite through on data it cannot read.
@@ -34,15 +34,33 @@ which is no Review 1 of the new head), in any task of this runner. `github.comme
 `a38_review` true and for every body with the review marker, so both count. A first run counts only with `defects` 0
 (`docs/a38.md`, "Review completion"), so the comment is the defect-free Review 1. A Review 1 comment posted outside
 the platform is unknown here; the message says to post it through `github.comment`.
+
+**Review 1 from the records** (docs/platform/pull-request-records.md, switch `records_decide`): `test.run` and
+`workvm_exec` first read the hub's review facts of the head (`refusal` with `reviews`, `review_records.read`). While
+the hub answers that the review records decide for the repository, the comment counts for nothing: the run may start
+only when the hub counts a defect-free Review 1 record of exactly that head (`held_by_records`, `HELD_RECORD`), and a
+read of the hub that failed holds it with its reason (`UNREAD`). Without the head's pull request the hub answers no
+review, so the head of an earlier bundle whose pull request moved on is held as well. A repository outside the
+coordinated core list answers the same way while the hub keeps its pull requests (switch
+`pull_records_all_repositories`, `agent_hub.pulls.device_reviews`): the Review 1 record of the head of its row decides
+there, and `HELD_RECORD` names review.verdict, never a comment. While the hub answers that the comments decide - the
+switch off, a repository outside the coordinated core list whose pull request the hub keeps no row of at that head -
+the comment decides as above. The CI controller's `review` (`ci.area`) takes the same answer of the hub first and
+asks `reviewed` only while the comments decide.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from agent_cli.a38_review import ReviewError, parse_review_block
-from agent_runner.workvm import public_ci
+from agent_runner.github import review_records
+from agent_runner.workvm import a38_command
+
+ReviewFacts = Callable[[str, str, int | None], Awaitable[review_records.Reviews]]
+"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context);
+number None where the caller knows no pull request, as the bundled head of a full suite."""
 
 FULL_SUITE = frozenset({"run", "job"})
 """The A38 subcommands that run manifest jobs: the local CI report and a single job."""
@@ -58,13 +76,27 @@ NO_HEAD = (
     " start the full suite. Targeted tests of the changed files, named by file, stay allowed."
 )
 """The sentence of a refusal when the task fetched no bundle of the run's repository."""
-MESSAGE_LIMIT = public_ci.MESSAGE_LIMIT
+HELD_RECORD = (
+    "The full test suite of {repo} at {head} is held: the review records decide for this repository, and it runs only"
+    " after the hub counts the defect-free Review 1 record of this head (docs/platform/pull-request-records.md); a"
+    " review comment without a record counts for nothing. Give Review 1 of this head with review.verdict and its"
+    " record first, then start the full suite again. Targeted tests of the changed files, named by file, stay allowed."
+)
+"""The sentence of a refusal while the review records decide and the hub counts no defect-free Review 1 of the head."""
+UNREAD = (
+    "The full test suite of {repo} at {head} is held: {why}, and no Review 1 counts without the hub while the review"
+    " records may decide (docs/platform/pull-request-records.md). Start the full suite again when the hub answers."
+    " Targeted tests of the changed files, named by file, stay allowed."
+)
+"""The sentence of a refusal when the hub's review facts could not be read (`review_records.Reviews.unread`)."""
+MESSAGE_LIMIT = 1024
+"""The longest message of an operation error or a tool error."""
 SHORT_HEAD = 12
 
 
 def is_full_suite(command: str) -> bool:
     """Whether the shell line runs a full suite (module docstring)."""
-    return public_ci.is_a38_run(command, subcommands=FULL_SUITE)
+    return a38_command.is_a38_run(command, subcommands=FULL_SUITE)
 
 
 async def bundle_heads(conn: Any, task_id: str) -> dict[str, str]:
@@ -109,10 +141,10 @@ def declared_head(body: object) -> str | None:
 
 def targets(command: str, cwd: str, heads: Mapping[str, str]) -> list[str]:
     """The repositories whose head the run measures (module docstring), in a stable order; empty when unknown."""
-    named = public_ci.a38_target(command)
+    named = a38_command.a38_target(command)
     if named is not None:
         return [named]
-    concerned = sorted(repo for repo in public_ci.concerned(command, cwd) if repo in heads)
+    concerned = sorted(repo for repo in a38_command.concerned(command, cwd) if repo in heads)
     if concerned:
         return concerned
     return list(heads)[:1]
@@ -122,8 +154,19 @@ def held(repo: str, head: str) -> str:
     return HELD.format(repo=repo, head=head[:SHORT_HEAD])[:MESSAGE_LIMIT]
 
 
-async def refusal(conn: Any, task_id: str, command: str, cwd: str) -> str | None:
-    """The refusal message of a full suite before its Review 1, or None when it may run (module docstring)."""
+def held_by_records(repo: str, head: str, found: review_records.Reviews) -> str | None:
+    """The refusal while the review records decide (module docstring, "Review 1 from the records"), or None when the
+    hub counts a defect-free Review 1 of the head."""
+    if found.unread is not None:
+        return UNREAD.format(repo=repo, head=head[:SHORT_HEAD], why=found.unread)[:MESSAGE_LIMIT]
+    if found.clean(1):
+        return None
+    return HELD_RECORD.format(repo=repo, head=head[:SHORT_HEAD])[:MESSAGE_LIMIT]
+
+
+async def refusal(conn: Any, task_id: str, command: str, cwd: str, *, reviews: ReviewFacts | None = None) -> str | None:
+    """The refusal message of a full suite before its Review 1, or None when it may run (module docstring); `reviews`
+    reads the hub's review facts of a head (`review_records.read` with the runner's context), None: the comments."""
     if not is_full_suite(command):
         return None
     heads = await bundle_heads(conn, task_id)
@@ -131,6 +174,11 @@ async def refusal(conn: Any, task_id: str, command: str, cwd: str) -> str | None
     if not repos or any(repo not in heads for repo in repos):
         return NO_HEAD
     for repo in repos:
-        if not await reviewed(conn, repo, heads[repo]):
+        found = review_records.COMMENTS if reviews is None else await reviews(repo, heads[repo], None)
+        if found.records:
+            refused = held_by_records(repo, heads[repo], found)
+            if refused is not None:
+                return refused
+        elif not await reviewed(conn, repo, heads[repo]):
             return held(repo, heads[repo])
     return None

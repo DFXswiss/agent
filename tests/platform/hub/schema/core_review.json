@@ -14,7 +14,14 @@
     ["read_at", "timestamp with time zone"],
     ["model", "text"],
     ["model_read", "boolean"],
-    ["blocks_merge", "boolean"]
+    ["blocks_merge", "boolean"],
+    ["record_id", "uuid"]
+  ],
+  "indexes": [
+    "(record_id) WHERE (record_id IS NOT NULL)"
+  ],
+  "checks": [
+    ["core_review_source", "CHECK ((num_nonnulls(comment_id, record_id) = 1))"]
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -30,7 +37,9 @@
       "the model of a Review 2 and whether it was read (migration 20261221172108_core_review_model): a model number",
       "and a flag, no personal data",
       "whether a valid Review 2 record blocks the merge (ADR-1882 decision 8, migration",
-      "20261221221500_core_pull_order_review2): a flag, no personal data"
+      "20261221221500_core_pull_order_review2): a flag, no personal data",
+      "the record a review row comes from instead of a comment, exactly one of the two (docs/platform/",
+      "pull-request-records.md, migration 20261223134000_pull_records)"
     ],
     "plaintext_allowed": [
       "closed list no_defect/defects/invalid"

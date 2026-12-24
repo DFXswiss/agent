@@ -143,7 +143,7 @@ def test_retryable_sso_and_access_refusals_keep_their_own_answers() -> None:
 def test_the_log_line_names_what_is_unknown_as_none() -> None:
     ctx: Any = SimpleNamespace(operation=SimpleNamespace(id="op"))
     assert ops.refused_line(ctx, GitHubError("invalid_response")) == (
-        "runner.github github_refused operation_id=op type=none call=none status=none kind=invalid_response\n"
+        "runner.github github_refused operation_id=op type=none call=none status=none kind=invalid_response at=none\n"
     )
 
 
@@ -178,7 +178,8 @@ def test_the_executor_fails_with_the_refusal_and_logs_it(monkeypatch: pytest.Mon
     assert raised.value.code == "upstream_error"
     assert raised.value.message is not None
     assert raised.value.message.startswith("GitHub refused the request: POST /repos/{r}/issues/*/comments answered")
-    assert log == [
+    assert len(log) == 1
+    assert log[0].startswith(
         "runner.github github_refused operation_id=op type=github.comment call=POST_/repos/{r}/issues/*/comments"
-        " status=403 kind=forbidden\n"
-    ]
+        " status=403 kind=forbidden at=client."
+    )

@@ -77,6 +77,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.device import row as device_row
 from agent_hub.sessions.derive import STARTUP
 
 Connection = psycopg.Connection[Any]
@@ -237,7 +238,11 @@ def withheld(below: bool, state: str) -> bool:
 
 
 def device_below(connection: Connection, device_id: object) -> bool:
-    """The stored runner of the device is below `MINIMUM` or unknown; an unknown device counts as below."""
+    """The stored runner of the device is below `MINIMUM` or unknown; an unknown device counts as below. From the row
+    `agent_hub.device.row` keeps, when kept: `meets_sql` is `COALESCE(runner_version >= MINIMUM, false)`."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.runner_version is None or kept.runner_version < MINIMUM
     row = connection.execute(f"SELECT {meets_sql('d')} FROM hub.device d WHERE d.id = %s", (device_id,)).fetchone()
     return row is None or not row[0]
 

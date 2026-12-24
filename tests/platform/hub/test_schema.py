@@ -85,22 +85,54 @@ def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str 
     return [(str(row[0]), str(row[1]), None if row[2] is None else str(row[2])) for row in rows]
 
 
+NOT_PULL_REQUEST_PREFIXES = (
+    # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link rows a
+    # milestone holds, ADR-1049)
+    "pr_link",
+    "pr_involvement",
+    "milestone_pr",
+    # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
+    # 20261214110324_core_pulls); every other repository keeps only the opaque tag
+    "core_pull",
+    # the mirror of GitHub's facts of every hooked owner, written from the deliveries the hub stores in the clear since
+    # the owner's decision of 2026-12-21 (E-94, ADR-1937 section 4.4; ADR-2032 S3a, migration
+    # 20261222201947_github_mirror); who may read them the owner decided on 2026-12-23 (O-2), each row is bound to the
+    # owner whose hook spoke for it (ADR-2032 S3b, 20261223224127_github_mirror_owner), and no route reads them before
+    # the packages that serve them
+    "gh_",
+    # the records of a core pull request and their findings, in the clear facts of the owner's order of 2026-12-23
+    # (docs/platform/pull-request-records.md, migration 20261223134000_pull_records); each names a pull request of a
+    # listed core repository, their texts are sealed; `pull_record_pull` and its indexes the pull requests outside them
+    # (migration 20261223213000_pull_record_pull)
+    "pull_record",
+    "pull_finding",
+    # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
+    # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
+    "pr_fix",
+)
+"""The prefixes of names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
+
+NOT_PULL_REQUEST_NAMES = frozenset(
+    {
+        # the index of the to-dos a pull request left, with the records above (migration 20261223134000_pull_records)
+        "task_todo_item_pull",
+        # the auto-fix order's pull request, with `pr_fix` above (ADR-1088, ADR-1137, E-83); also the row of
+        # `hub.pull_record_pull` a record or to-do names outside the core repositories (20261223213000_pull_record_pull)
+        "pull_id",
+        # the row of `hub.pull_record_pull` a to-do was done by outside the core repositories, the done counterpart of
+        # `task_todo_item.pull_id` (migration 20261223213000_pull_record_pull): an ID, the clear facts are that row's
+        "done_pull_id",
+    }
+)
+"""The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
+
+
 def _names_pull_request(name: str) -> bool:
     """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
-    exceptions named below. No index has an exception of its own: the one index that had one, `audit_pr_outcome` on
-    `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by migration
-    `20261215201500_audit_link_outcome`."""
-    if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
-        # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
-        # rows a milestone holds, ADR-1049)
-        return False
-    if name.startswith("core_pull"):
-        # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
-        # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
-        return False
-    if name.startswith("pr_fix") or name == "pull_id":
-        # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
-        # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
+    exceptions of `NOT_PULL_REQUEST_PREFIXES` and `NOT_PULL_REQUEST_NAMES`. No index has an exception of its own: the
+    one index that had one, `audit_pr_outcome` on `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by
+    migration `20261215201500_audit_link_outcome`."""
+    if name in NOT_PULL_REQUEST_NAMES or name.startswith(NOT_PULL_REQUEST_PREFIXES):
         return False
     return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
 
@@ -200,11 +232,23 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
             ("core_pull_title_task",),
+            # the revision of the columns of a core repository the stored decision reads (#2383, migration
+            # 20261223230115_core_repo_decision_revision)
+            ("core_repo_decision_revision",),
+            # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
+            # 20261223172212_subscription_transfer_item_further)
+            ("credential_ends_transfer_items",),
             ("device_presence_kept",),
+            # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
+            # 20261224012514_request_binding_kept)
+            ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
             ("keep_row",),
+            # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
+            # 20261223215905_merge_freeze_revision)
+            ("merge_freeze_revision",),
             ("nonce_owner",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
@@ -227,7 +271,27 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_delta",),
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
+            # the current address of a subscription per organization (ADR-1892 section 6c, migration
+            # 20261224090137_subscription_address_head)
+            ("subscription_address_head",),
+            # the completion order of a record's done moves (ADR-1882 amendment, migration
+            # 20261223200001_transfer_login_replay_order)
+            ("subscription_transfer_item_done_seq",),
+            # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
+            # 20261223172212_subscription_transfer_item_further; of either program since
+            # 20261224093007_org_program_subscriptions)
+            ("subscription_transfer_item_further",),
+            # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
+            # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
+            ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)
+            ("task_attention_count_mark",),
+            ("task_attention_count_unmark",),
+            ("task_count_mark",),
+            # a write of the kept counts' state by other code than this release's job (ADR-108 section 1b part 2,
+            # Review 2 of #2239, migration 20261223162335_task_counts_by)
+            ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
@@ -247,7 +311,13 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
+            # ADR-906 section 2, migration 20261223132236_topic_type_list_version: a list's version counted once per
+            # transaction that wrote it, also by the previous hub code
+            ("topic_type_list_version",),
             ("vault_send_subject",),
+            # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
+            # trigger `workflow_status_archive_noted`)
+            ("workflow_status_archive_noted",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
@@ -265,10 +335,11 @@ def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connectio
 
 @pytest.mark.parametrize(("table", "key"), sorted(PRIMARY_KEYS.items()))
 def test_composite_primary_keys(owner: psycopg.Connection[Any], table: str, key: tuple[str, ...]) -> None:
+    """The key's own columns; the ones a covering key only carries (`INCLUDE`) are named by its index definition."""
     rows = owner.execute(
-        "SELECT a.attname FROM pg_index i"
-        " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey)"
-        " WHERE i.indrelid = %s::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)",
+        "SELECT a.attname FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ordinality)"
+        " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum"
+        " WHERE i.indrelid = %s::regclass AND i.indisprimary AND k.ordinality <= i.indnkeyatts ORDER BY k.ordinality",
         (f"hub.{table}",),
     ).fetchall()
     assert tuple(row[0] for row in rows) == key
@@ -276,7 +347,7 @@ def test_composite_primary_keys(owner: psycopg.Connection[Any], table: str, key:
 
 def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connection[Any]) -> None:
     rows = owner.execute(
-        "SELECT c.relname, i.indnatts FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid"
+        "SELECT c.relname, i.indnkeyatts FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid"
         " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub' AND i.indisprimary"
     ).fetchall()
     primary = dict(rows)
@@ -459,7 +530,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
     # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
     # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
-    # (E-66; inventory V39, migration 20261222125420_task_follow);
+    # (E-66; inventory V39, migration 20261222125420_task_follow); the move of a topic's tasks likewise by the
+    # next change, the job's steps and a retry (E-66; inventory V-PR2190-b, migration 20261223205700_topic_move);
     # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
     # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
     # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
@@ -492,7 +564,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
-    # 20261219165512_org_access_totals)
+    # 20261219165512_org_access_totals), as is the place of the round of the job workflows.moves over every topic
+    # (inventory V-PR2190-b, migration 20261223205700_topic_move)
     # the migrations' own record carries no flag: the writer reads it, nothing else
     assert WRITER["schema_version"] == {"SELECT"}
     for table in EXPECTED:
@@ -557,6 +630,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_changed",
         "core_pull_changed_by",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
+        "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

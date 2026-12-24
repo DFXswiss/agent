@@ -13,9 +13,12 @@ from typing import Any
 import pytest
 from websockets.exceptions import InvalidStatus
 
+from agent_hub.device import features
 from agent_hub.stream import presence
-from agent_hub.stream.publish import hint
+from agent_hub.stream.bus import decode, encode
+from agent_hub.stream.publish import UNCONSUMED, Audience, Published, hint, publish
 from agent_hub.stream.ws import FrameInvalid, parse_heartbeat
+from agent_runner.sync.ws import FEATURES_HEADER
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -110,6 +113,48 @@ def test_hints_reach_only_the_addressed_device(scene: Scene, hub: HubHarness, li
     with pytest.raises(TimeoutError):
         first.hint(timeout=0.3)
     hint(uuid.UUID(new_id()), "reconcile")  # a device that is not connected: dropped, never queued
+
+
+def test_the_hint_of_an_unconsumed_kind_reaches_only_runners_without_self_pull(hub: HubHarness, live: LiveHub) -> None:
+    """ADR-1191: the `events` hint marked with the internal field `UNCONSUMED` (an event of a kind no device consumes)
+    goes to a runner that did not announce `wait.self_pull` - one with other features or with no `Agent-Features`
+    header at all - which still waits for any pull to settle a remote subagent, as the same frame as before, without
+    the field; it goes to no runner that announced it. The feature is the one the socket holds, so no statement reads
+    it. The hint of a consumed kind reaches every runner. On the bus the marked hint stays an `events` frame, which a
+    hub process of an earlier release decodes and delivers like any other."""
+    path = "/v1/device/ws"
+    announced = {
+        "self_pull": f"log.admit,{features.SELF_PULL}",
+        "other": "log.admit",
+        "none": None,
+    }
+    clients: dict[str, Any] = {}
+    ids: dict[str, uuid.UUID] = {}
+    for name, value in announced.items():
+        key = hub.keys.device()
+        headers = signed_headers(key, live.clock, path)
+        clients[name] = live.device(key, headers=headers if value is None else headers | {FEATURES_HEADER: value})
+        assert clients[name].hint() == HELLO
+        device = key.principal.principal_id
+        assert device is not None
+        ids[name] = device
+    assert [live.service.devices[ids[name]].self_pull for name in announced] == [True, False, False]
+    scope = new_id()
+    for seq, marked in ((1, True), (2, False)):
+        data: dict[str, object] = {"scope_id": scope, "scope_seq": seq} | ({UNCONSUMED: True} if marked else {})
+        for name in announced:
+            publish(Audience("device", ids[name]), "events", data)
+    for name in ("other", "none"):
+        assert clients[name].hint() == {"type": "events", "scope_id": scope, "scope_seq": 1}  # without the field
+        assert clients[name].hint() == {"type": "events", "scope_id": scope, "scope_seq": 2}
+    assert clients["self_pull"].hint() == {"type": "events", "scope_id": scope, "scope_seq": 2}  # seq 1 left out
+    with pytest.raises(TimeoutError):
+        clients["self_pull"].hint(timeout=0.3)
+    # over the bus to another process: an `events` frame like any other, which `decode` (and its `check`) of a process
+    # of an earlier release, which knows no `UNCONSUMED`, accepts as well
+    sent = Published(Audience("device", ids["none"]), "events", {"scope_id": scope, "scope_seq": 1, UNCONSUMED: True})
+    message = decode(encode("other-instance", sent))
+    assert (message.item.frame, dict(message.item.data), message.oversized) == ("events", dict(sent.data), False)
 
 
 def test_refused_keys_and_devices(hub: HubHarness, live: LiveHub) -> None:

@@ -1,7 +1,9 @@
 {
   "views.label": "Views of the topic {topic}",
   "view.summary": "Summary",
+  "view.board": "Board",
   "view.timeline": "Timeline",
+  "view.automation": "Automation",
   "view.settings": "Settings",
   "sidebar.topics": "Topics",
   "sidebar.all": "All topics",

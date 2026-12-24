@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-tasks-counts-status.response.json",
+  "title": "GET /v1/orgs/{org}/tasks/counts/status response",
+  "description": "The state of the counts the hub keeps for the task counters (ADR-108 section 1b; inventory V67): the job tasks.counts, and each workgroup of the organization the caller reads. Once a workgroup is ready its counters read the kept counts; while one of the request's workgroups is building, a counter request the kept counts serve reads every task of its workgroups when they hold at most 5,000 tasks (agent_hub.tasks.kept.PRESENT_MAX) and above that answers counting instead of figures (contracts/changes/KEPT-COUNTS.md).",
+  "type": "object",
+  "properties": {
+    "job": {
+      "type": "object",
+      "description": "The health of the job that keeps the counts - its failed steps, never a figure other tenants' writes move - and the marked tasks of the caller's workgroups.",
+      "properties": {
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the job's failed steps in a row (0 again after a step that did not fail); it waits longer after each"
+        },
+        "failed_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the job's last failed step; null when none failed"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the class of the error of the last failed step (a code, never a message); null when none failed"
+        },
+        "marked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1001,
+          "description": "the tasks of the readable workgroups of the organization written since the job's last round, counted up to 1,001; a counter request corrects the kept counts by at most 1,000 of them; with more it reads every task of its workgroups when they hold at most 5,000 tasks and above that answers counting (reason marked)"
+        }
+      },
+      "required": [
+        "attempts",
+        "failed_at",
+        "error",
+        "marked"
+      ],
+      "additionalProperties": false
+    },
+    "workgroups": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/workgroup"
+      },
+      "description": "the readable workgroups of the organization, in the order of their IDs"
+    }
+  },
+  "required": [
+    "job",
+    "workgroups"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "workgroup": {
+      "type": "object",
+      "properties": {
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "enum": [
+            "building",
+            "ready"
+          ],
+          "description": "building: the job counts the workgroup's tasks; meanwhile its counters read every task when the request's workgroups hold at most 5,000 tasks and above that answer counting (reason building); ready: its counters read the kept counts"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1 for the first count; one more for each count again after a check found a difference"
+        },
+        "built": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the tasks the count of this generation went through so far"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the count of this generation began; null before it"
+        },
+        "ready_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when a count of the workgroup became ready last; null before"
+        },
+        "checked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the last full count that was compared with the kept counts; null before the first"
+        },
+        "drifts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "how often a check found a difference"
+        },
+        "drift_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the last check that found a difference; null when none did"
+        },
+        "catch_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the rounds of this generation's catch-up (the tasks written while its count ran) that ended without the workgroup becoming ready, because the round found more marked tasks than one step takes; a number that keeps rising while it is building has one of two causes: its writes mark more tasks per round than one step takes, or a long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the writes stopped; it becomes ready with the first round after the writes ease and the transaction ended"
+        }
+      },
+      "required": [
+        "wg_id",
+        "state",
+        "generation",
+        "built",
+        "started_at",
+        "ready_at",
+        "checked_at",
+        "drifts",
+        "drift_at",
+        "catch_rounds"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

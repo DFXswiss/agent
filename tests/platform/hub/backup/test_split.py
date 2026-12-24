@@ -55,8 +55,17 @@ from tests.platform.hub.orgs.support import new_id
 
 Change = Callable[[list[Json]], None]
 Files = dict[str, bytes]
-CHANGED_ON_EXPORT = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
-"""The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`)."""
+CHANGED_ON_EXPORT = {
+    "agent",
+    "ceremony",
+    "device_presence",
+    "device_vm_queue",
+    "launcher_order",
+    "row_history",
+    "topic_type_list",
+}
+"""The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`; the versions of
+the lists of topic types only by `xact`, exported as 0)."""
 
 
 class _Kept(io.BytesIO):
@@ -324,6 +333,10 @@ def test_a_split_backup_of_two_orgs_restores_every_table(
     for rule in RULES:
         if rule.table not in CHANGED_ON_EXPORT:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
+    lists = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY 1"
+    with target.admin() as connection, migrated_db.admin() as source:
+        restored_lists, source_lists = connection.execute(lists).fetchall(), source.execute(lists).fetchall()
+    assert restored_lists == [(*row[:3], 0) for row in source_lists] != []
     assert table_rows(target, "audit") == table_rows(migrated_db, "audit") != []
     assert audit_verifies(target)
 
@@ -416,7 +429,7 @@ def test_no_org_file_holds_a_row_of_another_org(
       a principal or device row) that names a principal names one the org selects (`agent_hub.backup.export.select`
       on the source: its members at any time, the users of its invitations, its own devices and the platform devices,
       which every org file carries by design);
-    - every `device_response` answers a `device_request` of the same file.
+    - every `device_response` answers a `device_request` of the same file, and every `request_binding` binds one.
 
     So a rule of any of these tables that selected every row puts a row of the estate's org into the other org's file;
     a narrower over-selection shows only in the columns above (a condition on another column, such as
@@ -454,7 +467,7 @@ def test_no_org_file_holds_a_row_of_another_org(
                 for column in columns:
                     if row.get(column) in everyone:
                         assert row[column] in principals, (org, table, column)
-                if table == "device_response":
+                if table in ("device_response", "request_binding"):
                     assert row["request_id"] in requests, (org, table)
     for table in sorted(own - HUB_WIDE):
         mine, theirs = keys[estate.org].get(table, set()), keys[estate.other_org].get(table, set())

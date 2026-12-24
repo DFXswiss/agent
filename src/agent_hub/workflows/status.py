@@ -97,11 +97,11 @@ class Place:
         return status if status is not None and self.statuses.get(status) == (category, False) else None
 
 
-def place(connection: Connection, topic: UUID | None, *, hold: bool = False) -> Place:
-    """The workflow of `topic` (None, or a topic without an own workflow: the built-in default workflow). `hold`
-    keeps the workflow's row `FOR SHARE` until the commit and answers `503 unavailable` while a change of the
-    configuration holds it or has given the topic another workflow meanwhile."""
-    workflow = store.topic_workflow(connection, topic)
+def place(connection: Connection, org: UUID, topic: UUID | None, *, hold: bool = False) -> Place:
+    """The workflow of `topic` of the organization `org` (None, or a topic without an own workflow: the built-in
+    default workflow). `hold` keeps the workflow's row `FOR SHARE` until the commit and answers `503 unavailable` while
+    a change of the configuration holds it or has given the topic another workflow meanwhile."""
+    workflow = store.topic_workflow(connection, org, topic)
     if workflow is None:
         return Place()
     if hold:
@@ -109,7 +109,7 @@ def place(connection: Connection, topic: UUID | None, *, hold: bool = False) -> 
             connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE NOWAIT", (workflow,))
         except psycopg.errors.LockNotAvailable:
             raise busy() from None
-        if store.topic_workflow(connection, topic) != workflow:
+        if store.topic_workflow(connection, org, topic) != workflow:
             raise busy()
     return Place(workflow, store.live_statuses(connection, workflow))
 
@@ -155,10 +155,10 @@ def settle(
     if not any(name in changes for name in NAMES):
         return dict(changes)
     topic = changes.get(TOPIC, current[TOPIC])
-    where = place(connection, topic, hold=True)
+    where = place(connection, task.org_id, topic, hold=True)
     before = current[STATUS]
     # a task whose move a change of configuration left to the job stands in its final status already
-    own = store.final_status(connection, current[TOPIC], current[STATUS_ID])
+    own = store.final_status(connection, task.org_id, current[TOPIC], current[STATUS_ID])
     held = where.keeps(before, own) if topic != current[TOPIC] else own
     category, target = changes.get(STATUS, before), held
     if changes.get(STATUS_ID) is not None:
@@ -207,10 +207,10 @@ def transitions(connection: Connection, user: UUID, task_id: UUID) -> dict[str, 
         raise HubError("not_found")
     task = TaskRow(*row)
     current = fields.stored(connection, task_id)
-    where = place(connection, current[TOPIC])
+    where = place(connection, task.org_id, current[TOPIC])
     category = current[STATUS]
     # a task whose move waits for the job is answered in its final status, where every move takes it
-    source = where.effective(category, store.final_status(connection, current[TOPIC], current[STATUS_ID]))
+    source = where.effective(category, store.final_status(connection, task.org_id, current[TOPIC], current[STATUS_ID]))
     moves: list[dict[str, Any]] = []
     if where.workflow is None:
         moves = [

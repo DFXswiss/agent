@@ -93,6 +93,10 @@ along `develop` -> `staging` -> `main` only through the two **release pull reque
   identity of the workflow token).
   The check refuses; it blocks a merge only once the branch protection of `staging`
   and `main` requires it, a setting of the repository's administrators (Consequences).
+  It reads the facts of the pull request fresh from GitHub, not from the event.
+  GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number (`actions: write` of the workflow token).
+  The dispatched run fails when the pull request's head is no longer the commit it checks, and marking the draft ready for review starts no run of the check.
+  GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run reports its result as the commit status `release source branch` on that commit (addendum of [ADR-943](943-release-pull-request-within-seconds.md)).
 - The release pull request `develop` -> `main` that the automation opened before this decision is closed with this
   change by a person who may close it; it is no release pull request any more and must never be merged.
 - Merging a release pull request is a person's decision; nobody merges into `main` except the owner.
@@ -357,5 +361,6 @@ Everything else of the correction of 2026-12-14 holds, as the points below resta
 - Open: no tool for the approval exists yet.
   Until it does, a production release is a manual step of an operator after the approval.
 - Two approvals are to return later, by a new decision of the owner; until then one is enough.
-- Designs that are proposed and not in operation keep their two approval keys ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
+- The one-step release of this repository ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md)) needs one approval as well (amended on 2026-12-24).
+- The other proposed designs keep their two approval keys ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
 - DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all environments is planned.

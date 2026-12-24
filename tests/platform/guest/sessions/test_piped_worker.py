@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_guest import codex_runtime, relay, sessions
+from agent_guest import prompts as guest_prompts
 from agent_guest.codex_stdio import (
     CodexStdioSession,
     FailureCode,
@@ -210,11 +211,11 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
     registry = PromptRegistry
 
     class Refusing(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
             return False, None
 
     class Broken(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
             raise StateError("not_found")
 
     for double in (Refusing, Broken):
@@ -227,7 +228,7 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
         assert state_of(context) == "working"
 
     class Accepting(registry):  # type: ignore[misc,valid-type]
-        def decide(self, session_id: str, text: str) -> Any:
+        def decide(self, session_id: str, text: str, prompt_id: str | None = None) -> Any:
             return True, None
 
     monkeypatch.setattr(sessions, "PromptRegistry", Accepting)
@@ -251,6 +252,48 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
             Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
             ("p", "x"),
         )
+
+
+class Spy(Protocol):
+    """A piped session double that records the prompt of every turn it runs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.turns: list[str] = []
+
+    def turn(self, prompt_id: str, text: str) -> TurnResult:
+        self.turns.append(prompt_id)
+        return self.result
+
+
+INSTRUCTION = "01a1ee56-5e00-700b-8f1b-340691d99f0b"
+
+
+def test_a_queued_continuation_the_turn_before_it_superseded_never_runs(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 1: a person's instruction and the hub's continuation registered at turn 3
+    are queued for the worker in that order. The instruction's acceptance counts turn 4 and withdraws the continuation
+    (`prompt_refused unregistered`); when the worker reaches it, its registration is gone, so it is neither run nor
+    accepted as typed text, and nothing more is journaled."""
+    created(manager)
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state="idle"))
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION, INSTRUCTION, "Fix the bug.", None)
+    registry.register(SESSION, PROMPT, "Go on.", None, 3)
+    found = running(manager)
+    found.prompts.put((INSTRUCTION, "Fix the bug."))
+    found.prompts.put((PROMPT, "Go on."))
+    spy = Spy()
+    assert manager._codex_prompt_loop(SESSION, found, Process(None, 0), spy) is True  # type: ignore[arg-type]
+    assert spy.turns == [INSTRUCTION]
+    states = records(context, "session.state")
+    decided = [(body["state"], body["prompt_id"]) for body in states if "prompt_id" in body]
+    assert decided == [("prompt_accepted", INSTRUCTION), ("prompt_refused", PROMPT)]
 
 
 def test_submit_and_interrupt_of_a_piped_session(manager: sessions.SessionManager, context: ControlContext) -> None:

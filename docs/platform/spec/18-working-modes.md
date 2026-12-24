@@ -61,7 +61,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
   the quote must be a part of it with white space collapsed and case folded.
   Otherwise `rejected`
-  `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question.").
+  `mode_not_instructed` ("Only a person's instruction can switch on a mode: work on without it and name in your last
+  answer, as a remaining point, that a person switches it on in the task page."; ADR-2194: the session asks no question
+  for it).
   A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
   (`runner.session.turn_typed`, migration `20261210131326_session_turn_typed`, stamped on the operation at its receipt as
@@ -150,6 +152,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
   For the coordinator the hub sends the mode's turn rules in `turns` instead: no turn end is answered (the hub's moved-target decision, `agent_hub.movedtarget.store`, since ADR-1316 P9b), and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
   While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the hub answers its turn ends (`agent_hub.movedtarget.store` reads the same condition) and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
+  The hub's continuation of an early stop (ADR-2194, `agent_hub.earlystop.store`, the switch `work_through`) reads the same condition: while the machine drives an open pull request of the task an early stop is `final` `unanswered`, and after a hand-back it is decided like that of any other task.
 
 ## 8. The mode `auto_merge`
 

@@ -18,9 +18,11 @@ This is the only way a session of this device gets a model access:
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
-    organization's subscription, `shared`, only in the relay form, KONZEPT E-95);
+    organization's subscription, `shared`, opened with the organization's key on this device like the organization's
+    first-program subscriptions, `_program_org`, ADR-1882 amendment of 2026-12-23);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
-    those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
+    those a live session is bound to or holds as its installed holder, `operator._installed` - a binding alone proves
+    no delivery -, whose sealed use is checked while its gateway may hold the token); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
@@ -28,7 +30,8 @@ This is the only way a session of this device gets a model access:
     (the checks of `operator.Pool.scan`);
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
-    production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3);
+    production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3: DFX access
+    is outside the permitted provider families, `provision.LOG_PROVIDERS`);
   * and the catalog of the ordered access serves the session's model (a required model is never replaced).
   A failed check raises `Refused`: nothing is provisioned, the refusal is reported once (`access_refused`) and no
   other access is taken in its place. The session then takes the hub's next order, for up to `NEXT_S` - the hub
@@ -55,6 +58,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Any
 
+from agent_runner.credentials import cache
 from agent_runner.loki import claims as log_claims
 from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
@@ -127,47 +131,123 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
-    status = await access.owner_status(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
-    if isinstance(status, str):
-        raise Refused(orders.ABSENT if status == access.MISSING else orders.UNREADABLE)
-    secret, version = status
+    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
+    if isinstance(found, str):
+        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = provision.owner_credential(
-        kind=kind, secret=secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
+        kind=kind, secret=found.secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
     )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=version)
+    # the record it opened from: a resume delivers it only while exactly that record is cached (`access.record_present`)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, opened=found.source)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 
 async def _program_own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
     """The owner's own record of a further program's family on the direct path (owner decision of 2026-12-14): opened
     under the owner's `CK` like the first program's (`access.owner_opened`), provisioned with the family's upstream,
-    wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family on this path - no
-    token file and no DFX access, and the organization's subscription of the family (an order `shared`, ADR-1882 as
-    amended on 2026-12-21) only in the relay form, which a central executor opens (`_relay`; KONZEPT E-95: no runner
-    device reads an organization's key) -, so any other order is `order_invalid`. Its models are not
-    Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
-    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it."""
+    wire and the hub's allow-list (`access.own_body`). No token file and no DFX access exists for such a family on this
+    path; the organization's subscription of the family (an order `shared` of the kind `subscription`, ADR-1882 as
+    amended on 2026-12-21 and 2026-12-23) is opened here as well, with the organization's credential key, exactly as
+    this device opens the organization's first-program subscriptions (`_program_org`); any other order is
+    `order_invalid`. Its family is one of the permitted provider families (`provision.LOG_PROVIDERS`, ADR-775 section 3
+    as amended on 2026-12-23): a start makes no check of production logs, exactly as a start on the first program's own
+    access; a family outside the list would make it as a start on DFX access does (`outside`). Its access key is none:
+    the first program's own limits
+    (`limits.own_key`) do not measure it; the hub keeps the limits of either record."""
     family = provision.family_of(desired.agent_program)
-    if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
+    shared = order.source == orders.SHARED and order.kind == "subscription"
+    if family is None or order.kind not in provision.ACCESS_KINDS or (order.source != orders.OWN and not shared):
         raise Refused(orders.ORDER_INVALID)
     kind = str(order.kind)
-    if start and not access.anthropic(kind, family):
+    if start and not access.logs_permitted(kind, family):
         await outside(env, desired)
+    if shared:
+        return await _program_org(env, desired, order, choice, family)
     found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    # the record it opened from: another record of the owner at the same version is a new provisioning
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
+async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
+    """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
+    2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
+    organization's primary record of the family's subscription kind, opened with the organization's credential key
+    this device holds (`cache.opened_header`), only when it is exactly the ordered record (`subscription_id`); else
+    `unreadable` - never another record and never the owner's own. Without an organization or a record ID the order is
+    `order_invalid`. For a session of an admin's private organization while the hub's switch `admin_private_accesses`
+    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
+    (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
+    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
+    org = getattr(desired, "org_id", None)
+    record = order.subscription_id
+    if not org or record is None:
+        raise Refused(orders.ORDER_INVALID)
+    kind = provision.credential_kind(family, "subscription")
+    context = env.context
+    if context is None:
+        raise Refused(orders.ABSENT)
+    try:
+        holder, (secret, account_id, version) = str(org), await _org_opened(context, str(org), kind, str(record))
+    except Refused as refused:
+        holder, opened = await _served_opened(env, desired, str(org), kind, str(record))
+        if opened is None:
+            raise refused from None
+        secret, account_id, version = opened
+    found = access.Opened(secret, version, account_id)
+    body = access.own_body(env, desired, "subscription", found, family)
+    # the stamp names the organization as the owner and the record: a move between the owner's own record and the
+    # organization's is a new provisioning, whatever their versions, and so is another record of the organization at
+    # the same version (a login moved back and another one moved in before this device renewed)
+    stamp = Stamp(access="subscription", owner_id=holder, version=version, record=str(record))
+    return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
+
+
+async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[str, str | None, int]:
+    """`(secret, account, version)` of the organization's record `record` of `kind`, opened with its credential key
+    this device holds (`_program_org`); `Refused` when it is not exactly that record or does not open."""
+    try:
+        async with cache.opened_header(context, org, kind) as (header, opened):
+            if header.get("id") != record:
+                raise Refused(orders.UNREADABLE)
+            secret = provision.owner_secret(kind, opened)
+            account_id = provision.owner_account(kind, opened)
+            version = int(header.get("version", access.UNKNOWN_VERSION))
+    except cache.CredentialUnavailable as exc:
+        raise Refused(orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE) from None
+    if secret is None:
+        raise Refused(orders.UNREADABLE)
+    return secret, account_id, version
+
+
+async def _served_opened(
+    env: Any, desired: Desired, org: str, kind: str, record: str
+) -> tuple[str, tuple[str, str | None, int] | None]:
+    """The ordered record of an organization a session of an admin's private organization is served for
+    (`_program_org`, ADR-1907): the first of `hosted.private_served` (this device's verified logs, the hub's switch in
+    the desired state), in the order of their IDs, whose record is exactly the ordered one; `(org, None)` without
+    any."""
+    served = hosted.private_served(env.context, org, getattr(desired, "owner_id", None), getattr(env, "desired", None))
+    for other in sorted(served):
+        try:
+            return other, await _org_opened(env.context, other, kind, record)
+        except Refused:
+            continue
+    return org, None
+
+
 async def outside(env: Any, desired: Desired) -> None:
-    """The check of a start or resume on an access outside Anthropic (DFX access; ADR-775 section 3): `Refused` with
+    """The check of a start or resume on an access outside the permitted provider families (DFX access, a family
+    without a direct path; ADR-775 section 3 as amended on 2026-12-23, `access.logs_permitted`): `Refused` with
     `logs_read` when the session's task has read production logs (`access.logs_read`: the hub's mark, or a query of
     the task on this device) or when the hub refuses the claim of the start (`loki.claims`: a query on another device
     this device has not heard of yet); `access.ClaimUnanswered` when the hub does not answer the claim - the start or
-    resume is tried again, nothing leaves Anthropic on a guess. Nothing is asked without `outside_claims`."""
+    resume is tried again, nothing leaves the permitted families on a guess. Nothing is asked without
+    `outside_claims`."""
     if await access.logs_read(env, desired):
         raise Refused(orders.LOGS_READ)
     answer = await log_claims.claim(env.context, env.desired, desired.session_id)
@@ -197,40 +277,41 @@ async def _platform(env: Any, desired: Desired, choice: selection.Choice, *, sta
 
 def _missing(pool: operator.Pool, record: str, name: str) -> str:
     """Why the ordered record is no entry of the pool: its token expired, it does not verify, or it does not open."""
-    expiry = pool.expires.get(name)
-    if expiry is not None and pool.wall() >= expiry - operator.EXPIRY_MARGIN_S:
+    if pool.lapses(name):
         return orders.TOKEN_EXPIRED
     return orders.RECORD_INVALID if pool.reported.get(f"shared:{record}") == "invalid" else orders.UNREADABLE
 
 
 async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, operator.Identity]:
     """`(name, token, identity)` of the ordered subscription of the organization after the runner's own check (module
-    docstring); `Refused` with the reason when a check fails."""
+    docstring); `Refused` with the reason when a check fails. The token is read where it is handed out
+    (`operator.Pool.current`): one that lapsed while the refresh read other records is refused (`token_expired`) after
+    the release decisions of the verified record (Review 2 of #2371 at aadebc80, finding 3)."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
     orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
+    missing = orders.UNREADABLE
     if order.source == orders.FILE:
-        found = pool.files.get(name)
         if not any(pool.allows(org) for org in orgs):
             raise Refused(orders.NOT_RELEASED)
-        if found is None:
+        if name not in pool.files:
             raise Refused(orders.ABSENT)
     else:
-        record = str(order.subscription_id)
-        found = pool.shared.get(name)
+        missing = _missing(pool, str(order.subscription_id), name)
         released = [org for org in orgs if pool.lists(name, org)]
         if not released:
             raise Refused(orders.NOT_RELEASED)
-        if found is None or name not in pool.uses:
-            raise Refused(_missing(pool, record, name))
+        if name not in pool.shared or name not in pool.uses:
+            raise Refused(missing)
         if not any(pool.seals(name, org) for org in released):
             raise Refused(orders.SEALED_USE)
-    if found.token is None or found.identity is None:
-        raise Refused(orders.UNREADABLE)
-    return name, found.token, found.identity
+    current = pool.current(name)
+    if current is None:
+        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+    return name, current[0], current[1]
 
 
 async def _relayed(env: Any, desired: Desired) -> bool:
@@ -247,14 +328,15 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     """The ordered access in the relay form: nothing is opened and no secret is built - the check of the order (the
     sealed use, the record, the token) is the central executor's, which reports `access_refused` itself. The
     provisioning carries the policy of the access (`relay.placeholder`); the start or renewal puts the hub's grant in
-    (`relay.ready`). A start on an access outside Anthropic (`access.anthropic`: DFX access, and every access of a
-    further program's family, also its own API key or login) still makes the check of production logs, and a start
-    on DFX access the check of the budget, which need no credential (ADR-775 section 3)."""
+    (`relay.ready`). A start on an access outside the permitted provider families (`access.logs_permitted`: DFX
+    access, and every access of a family outside `provision.LOG_PROVIDERS`, such as the relayed third program's) still
+    makes the check of production logs, and a start on DFX access the check of the budget, which need no credential
+    (ADR-775 section 3 as amended on 2026-12-23)."""
     kind = str(order.kind)
     policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
-    if start and not access.anthropic(kind, provision.family_of(getattr(desired, "agent_program", None))):
-        # outside Anthropic: DFX access, and every access of a further program's family (an own API key or login of
-        # the second program has the first program's kind names) - the check of production logs, ADR-775 section 3
+    if start and not access.logs_permitted(kind, provision.family_of(getattr(desired, "agent_program", None))):
+        # outside the permitted provider families: DFX access, and every access of a family without a direct path
+        # (the kind names are the same on every family) - the check of production logs, ADR-775 section 3
         await outside(env, desired)
     if kind == "platform":
         found, budget = await access.platform_body(env, desired.org_id, None)
@@ -397,9 +479,13 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
 
 
 async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -> Resolved:
-    """Keep what was provisioned (`access.Provisions`, the label and the access key of the session) and the order it
-    was provisioned under; a main session whose order waits gets its pause (`_waits`). A provisioning is a new one: a
-    withdrawal of the session's former access (`model.gateways`) no longer applies to it."""
+    """Keep what was resolved (`access.Provisions.proposed`, the label and the access key of the session) and the order
+    it was resolved under; a main session whose order waits gets its pause (`_waits`). The stamp is proposed only: the
+    start or resume publishes it as installed once its guest confirmed the delivery
+    (`sessions.start.Starter._provision`) and drops it on every other outcome, and the stamp of a former guest session
+    no longer says what this one holds - until then the holder the session's row keeps decides (`access.held`). A
+    provisioning is a new one: a withdrawal of the session's former access (`model.gateways`) no longer applies to
+    it."""
     if order.until is not None and desired.depth == 0:
         found = replace(found, wait=Wait(until=order.until, choice=order.choice))
     context = env.context
@@ -407,9 +493,11 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     if context is None:
         return found
     kept = access.provisions(context)
-    kept.stamps[desired.session_id] = found.stamp
-    orders.provisioned(context, desired.session_id, found.stamp.operator, env.wall())
+    kept.stamps.pop(desired.session_id, None)
+    kept.proposed[desired.session_id] = found.stamp
     kept.withdrawn.discard(desired.session_id)
+    # the store part of a former withdrawal (`gateways.finish_withdrawal`) is never carried out on this new guest
+    kept.transitions.pop(desired.session_id, None)
     if found.stamp.grant is None:
         # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)
         orders.memory(context).held[desired.session_id] = order.seq

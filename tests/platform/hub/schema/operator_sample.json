@@ -8,7 +8,15 @@
   ],
   "primary_key": ["device_id", "label", "bucket"],
   "indexes": [
-    "(bucket)"
+    "(bucket)",
+    "(label, device_id, bucket) WHERE ((entry ->> 'fetched_at'::text) IS NOT NULL)"
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "indexes": [
+      "(label, device_id, bucket) of the samples read: a token file's newest and next read sample around a kept sample",
+      "(steps.FILE_BEFORE_READ, steps.FILE_AFTER_READ; 20261224091002_subscription_step_indexes, built concurrently),",
+      "in an order the primary key does not have, so only this index answers that probe"
+    ]
+  }
 }

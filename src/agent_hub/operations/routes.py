@@ -55,6 +55,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 subagent_limits=context.config.subagent_limits,
                 online_seconds=context.config.device_online_seconds,
                 switches=context.config.features,
+                origin=context.config.public.origin,
             )
 
     # the registration of a `person.request`, which may capture a task (ADR-906 section 3, WM-05): a deadlock after the

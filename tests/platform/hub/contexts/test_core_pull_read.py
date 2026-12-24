@@ -8,7 +8,11 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from agent_hub import features
+from agent_hub.contexts.routes import router
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import Switches
+from agent_hub.http.routing import off_parameters
 from agent_hub.pulls import device_pull
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, ops, pull_row, repo
@@ -41,13 +45,13 @@ def kept(ops: Ops, repo_id: str) -> None:
     )
 
 
-def operation(ops: Ops, task: str, session: str, op_type: str, *, state: str, finished: float | None) -> None:
-    """An operation of the task, finished `finished` seconds after the hub's time (None: not finished)."""
-    now = ops.hub.clock()
+def operation(ops: Ops, task: str, session: str, op_type: str, *, state: str, finished: float | None) -> str:
+    """An operation of the task, finished `finished` seconds after the hub's time (None: not finished); its ID."""
+    now, op_id = ops.hub.clock(), new_id()
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " created_at, finished_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        new_id(),
+        op_id,
         ops.scene.org,
         ops.desk.wg,
         task,
@@ -59,6 +63,7 @@ def operation(ops: Ops, task: str, session: str, op_type: str, *, state: str, fi
         now - timedelta(minutes=5),
         None if finished is None else now + timedelta(seconds=finished),
     )
+    return op_id
 
 
 def test_a_fresh_core_pull_request_is_answered_from_the_hub(ops: Ops, core_org: CoreOrg) -> None:
@@ -179,3 +184,92 @@ def test_a_write_of_the_task_the_hub_has_not_read_goes_to_github(ops: Ops, core_
     assert reason() is None  # the reader read the pull request after the push
     operation(ops, task, session, "github.workflow_dispatch", state="succeeded", finished=1)
     assert reason() == "written"
+
+
+# ------------------------------------------------------------------------------- the facts of a write (ADR-2032 B)
+
+
+def test_the_facts_of_a_write_come_from_the_hub_without_the_merge_state(ops: Ops, core_org: CoreOrg) -> None:
+    """With `operation` the hub answers what the checks around a write read of the pull request - draft, labels,
+    author, node ID, head, base, the count of changed files of the current head, the release flag and the default
+    branch - under the same freshness rules as the brief read, but without the merge state, which they do not read."""
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    repo_id = repo(ops, REPO.lower())
+    core_org(ops.scene.org)
+    kept(ops, repo_id)
+    asking = operation(ops, task, session, "github.update_pull_request", state="executing", finished=None)
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo_id)
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET labels = '{bug,ci}', node_id = 'PR_kwDO7', changed_files = 3,"
+        " changed_files_head = %s, mergeable_current = false WHERE repo_id = %s",
+        SHA,
+        repo_id,
+    )
+    facts = {
+        "number": 7,
+        "title": "01a29973 - Fewer GitHub requests",
+        "state": "open",
+        "draft": True,
+        "labels": ["bug", "ci"],
+        "author": "someone",
+        "node_id": "PR_kwDO7",
+        "head": {"ref": "feature", "sha": SHA},
+        "base": "develop",
+        "changed_files": 3,
+        "release": False,
+        "default_branch": "develop",
+        "as_of": format_time(ops.hub.clock()),
+    }
+    # the asking operation itself runs while its checks read: it is no write the hub looks for
+    assert error(client.get(path(session) + f"&operation={asking}")) == (200, {"kept": True, "facts": facts})
+    # the brief read still needs the merge state of the current head, and sees the running update as a write
+    assert error(client.get(path(session))) == (200, {"kept": False, "reason": "mergeable"})
+    # a count of another head is no count of this one; no node ID or default branch kept: null, the device reads GitHub
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_files_head = %s, node_id = NULL WHERE repo_id = %s", "c" * 40, repo_id
+    )
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = NULL WHERE id = %s", repo_id)
+    found = error(client.get(path(session) + f"&operation={asking}"))[1]["facts"]
+    assert (found["changed_files"], found["node_id"], found["default_branch"]) == (None, None, None)
+    # stale facts are no facts
+    old = ops.hub.clock() - timedelta(seconds=device_pull.FRESH_S + 1)
+    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s", old, repo_id)
+    ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", old, repo_id)
+    assert error(client.get(path(session) + f"&operation={asking}")) == (200, {"kept": False, "reason": "stale"})
+    # a malformed operation is refused with its pointer
+    refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/operation"]}})
+    assert error(client.get(path(session) + "&operation=x", extensions=NOT_CONTRACT)) == refused
+
+
+def test_another_write_of_the_task_and_a_comment_send_the_facts_to_github(ops: Ops, core_org: CoreOrg) -> None:
+    """The facts of a write look for the brief read's writes and for a comment (which may add the label `ci`), each of
+    the task other than the asking operation; the brief read does not look for a comment."""
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    repo_id = repo(ops, REPO.lower())
+    core_org(ops.scene.org)
+    kept(ops, repo_id)
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo_id)
+    asking = operation(ops, task, session, "github.comment", state="executing", finished=None)
+
+    def reason(facts: bool = True) -> Any:
+        return error(client.get(path(session) + (f"&operation={asking}" if facts else "")))[1].get("reason")
+
+    assert (reason(), reason(facts=False)) == (None, None)  # its own comment counts for neither
+    other = operation(ops, task, session, "github.comment", state="succeeded", finished=0)
+    assert (reason(), reason(facts=False)) == ("written", None)
+    earlier = ops.hub.clock() - timedelta(minutes=1)
+    ops.desk.execute("UPDATE hub.operation SET finished_at = %s WHERE id = %s", earlier, other)
+    assert reason() is None  # the reader read the pull request after it
+    operation(ops, task, session, "github.push", state="executing", finished=None)
+    assert reason() == "written"
+
+
+def test_the_query_of_the_facts_belongs_to_the_switch() -> None:
+    """While `hub_pull_facts` is off the query `operation` is no parameter of the route: the pipeline refuses it
+    `400 request_invalid` like any unknown one, and the device reads GitHub as before."""
+    route_path = "/v1/device/core-pulls/{owner}/{name}/{number}"
+    [route] = [found for found in router.routes if getattr(found, "path", "") == route_path]
+    assert off_parameters(route, Switches("prd")) == frozenset({"operation"})
+    assert off_parameters(route, Switches("prd", frozenset({features.HUB_PULL_FACTS}))) == frozenset()

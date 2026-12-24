@@ -1,11 +1,8 @@
 {
-  "ceiling": 4,
+  "ceiling": 3,
   "names": {
     "agent_runner.workvm.manager": {
       "UNCLAIMED_SECONDS": "WV-42"
-    },
-    "agent_runner.workvm.public_ci": {
-      "decide": "WV-38"
     },
     "agent_runner.workvm.resources": {
       "choose": "WV-03"

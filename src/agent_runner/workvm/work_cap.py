@@ -16,13 +16,12 @@ of the scopes the hub caps.
 before the switch: it takes no new job, but every tool that collects results or files (`workvm_output`, `workvm_kill`,
 `workvm_sync`, `workvm_status`) and `workvm.release` stay.
 
-While the hub names the scope `run` among the capped scopes (ADR-2054, the switch `work_vm_one_core_all`), the test VM
-of one `test.run` is held to the cap on the same paths - `size_for` of `agent_runner.workvm.testrun` and `obtain`. A
-runner of an older release caps the scope `run` already by the hub's list.
+The hub names no scope `run`: the test VM of one `test.run` is no work VM of the rule (counted in by a wrong reading of
+the owner's words, corrected on 2026-12-24, ADR-2054). An older hub with the switch `work_vm_one_core_all` on still
+names it, and the runner applies what the hub names.
 
 No sentence offers a larger work VM (the owner's decision of 2026-12-22, in the owner's words: "es sollen nur 1 core
-arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden"): none points to `test.run` for more
-cores, whether the hub caps the scope `run` yet or not; each names the rule and the open decision (`tests`).
+arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden"); each names the rule (`CLOSING`).
 """
 
 from __future__ import annotations
@@ -58,13 +57,11 @@ MISSING = (
 """The sentence of the refusal while the cap is unreadable (printable ASCII)."""
 
 
-def tests(cap: int) -> str:
-    """The closing sentence of every refusal: no larger work VM is offered, the test VM of `test.run` included, and a
-    test that needs more is the owner's open decision (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054)."""
-    return (
-        f" No larger work VM is offered, also not for test.run (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054):"
-        f" a test that cannot run on {cap} core and its 2 GiB of RAM is an open decision of the owner."
-    )
+CLOSING = (
+    " No larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); tests run in a test VM of"
+    " test.run."
+)
+"""The closing sentence of every refusal: the rule, and where tests run (ADR-1594)."""
 
 
 def of(desired: Mapping[str, object] | None) -> Cap | None:
@@ -114,7 +111,7 @@ def refusal(cap: int, asked: str) -> str:
     return resources.printable(
         f"Work VMs have exactly {cap} CPU core (the platform's one-core rule for work VMs); {asked}."
         f" Call again without cpus, or with cpus {cap}, and lower the resource declaration (agent-resources) to"
-        f" cpus={cap} or remove it.{tests(cap)}"
+        f" cpus={cap} or remove it.{CLOSING}"
     )
 
 
@@ -124,5 +121,5 @@ def drain(cap: int, workvm_id: str, cpus: int) -> str:
         f"Work VMs have exactly {cap} CPU core (the platform's one-core rule for work VMs), and your"
         f" work VM {workvm_id} has {cpus}: it starts no new job. Its running jobs go on and its files stay: follow"
         f" them with workvm_output, bring files back with workvm_sync direction from_vm, then release it with"
-        f" request_operation type workvm.release; the next call gets a {cap}-core work VM.{tests(cap)}"
+        f" request_operation type workvm.release; the next call gets a {cap}-core work VM.{CLOSING}"
     )

@@ -1,0 +1,13 @@
+-- 20261223180457_session_held_holder: the holder of a session's credential, written once a delivery succeeded and, while empty, also before one (ADR-1882 amendment)
+--
+-- `runner.session.held_holder`: who holds the credential the session's guest took last - written once a delivery
+-- succeeded (the start's or resume's `PUT .../credential`, a renewal, a reprovisioning;
+-- `model.access.keep_held`), and while it is empty also before a delivery (`model.gateways._deliver`: the guest holds
+-- nothing or exactly that holder after it): `entry:<name>` for an entry of the organization's pool, `owner:<owner ID>`
+-- for an owner's record of the first program, `owner:<owner ID>:<record ID>` for a further family's login, `relay` for
+-- the relay form (no secret on the device). Empty when the guest provably holds no credential (its gateway reported
+-- `credential_missing`, it took the withdrawal, or it explicitly refused the delivery written before it). NULL:
+-- unknown - a session provisioned before this migration.
+-- It never holds a secret. A renewal whose stamp the daemon lost (a restart) and whose delivery fails compares with it
+-- (`model.gateways._same_holder_kept`): the same holder or none is kept, another or an unknown one withdrawn.
+ALTER TABLE runner.session ADD COLUMN held_holder text NULL CHECK (char_length(held_holder) <= 200);

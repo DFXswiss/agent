@@ -38,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    comments_decide,
 )
 from tests.platform.hub.installation import ORG_B
 from tests.platform.hub.operations.support import Ops
@@ -50,6 +51,7 @@ MB, MOVED = "3" * 40, "4" * 40
 CUT = '<https://api.github.test/x?page=2>; rel="next"'
 ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
 SCOPE_ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
+__all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 BASE = "develop"
 PREFIX = f"/repos/{REPO}"
 
@@ -281,6 +283,47 @@ def test_review_2_of_the_policy_s_model_and_a_comment_that_is_no_record(
     assert shapeless.outcome == "unproven"
 
 
+def record_due(model: str | None, *, fell_back: bool = False) -> carry.Due:
+    """Review 2 of `OLD` as a review record (`records_decide` on): its lanes name `model` (None for several)."""
+    found = carry.Candidate(2, None, OLD, AT, UUID(int=9), model)
+    return carry.Due(UUID(int=1), REPO, UUID(int=2), NUMBER, BASE, HEAD, (found,), fell_back=fell_back)
+
+
+Case = tuple[str | None, str | None, str | None, bool, bool]
+"""The model the record's lanes name, the policy's model, the fallback, whether the task fell back, and whether the
+record counts."""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("model-a", "model-a", None, False, True),
+        ("model-b", None, None, False, True),  # no model named for the base: every record counts
+        ("model-b", "model-a", None, False, False),
+        (None, "model-a", None, False, False),  # lanes of several models
+        ("model-f", "model-a", "model-f", True, True),  # the task fell back to the base's model
+        ("model-f", "model-a", "model-f", False, False),
+    ],
+)
+def test_review_2_of_a_record_is_judged_from_its_clear_facts_without_a_read(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding": a Review 2 record carries over by the model
+    its lanes name (the review row's `model`) against the policy's model and the fallback, read from no comment; the
+    judgement names the record and no comment."""
+    named, policy_model, fallback, fell_back, counts = case
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
+    monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
+    if counts:  # a Review 2 that does not count is `unproven` before any comparison is read
+        compared(github, HEAD, [changed_file()])
+        compared(github, OLD, [changed_file()])
+        commit(github, HEAD, TREE)
+        commit(github, OLD, TREE)
+    [found] = judge(app, record_due(named, fell_back=fell_back), AT) or []
+    assert (found.outcome == "carried", found.comment_id, found.record_id) == (counts, None, str(UUID(int=9)))
+    assert not [path for path in github.paths() if "/issues/comments/" in path]
+
+
 def test_the_model_comes_from_the_approval_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     assert carry._model(REPO, BASE) == policy.load().review2_model(REPO, BASE)
 
@@ -446,11 +489,14 @@ def test_a_task_never_reads_a_core_pull_request_of_another_organization(
         assert scope.due(connection) == ([], store.FIRST)
 
 
+@pytest.mark.usefixtures("comments_decide")
 def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
     ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The switch on: the head waits for the judgement, the pass keeps it in the driver state, and the machine gives
-    no review job for the carried runs; the head's light checks ran, so the closing job names both carried records."""
+    no review job for the carried runs; the head's light checks ran, so the closing job names both carried records.
+    The comments decide, in the reader's pass (`ON`) and in the hub's sweep (`comments_decide`): `records_decide`
+    is off in both."""
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
     task, session, repo, now = _observed(ops)
     _session(ops, session, "idle")
@@ -516,6 +562,92 @@ def test_a_judgement_is_kept_only_at_its_head_and_once_per_run(ops: Ops) -> None
     assert _state(ops, task).carry == (first,)
     [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
     assert value[store.OTHERS] == older  # Review 1 of #1958: the other pull requests' states stay
+
+
+def _record(
+    ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime, row: bool = True
+) -> str:
+    """A review record of `head` (its task and session of `ids`, with the repository) with its review row, as
+    `agent_hub.records.store.decide_review` writes it while `records_decide` is on; the record's ID. As there, the
+    review row names the model only for Review 2 and marks it read (constraints `core_review_model`,
+    `core_review_model_read` of `20261221172108_core_review_model`). Without `row`, the record alone, as one stored
+    while the switch was off."""
+    task, session, repo = ids
+    record = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
+        " ARRAY['model-a', 'model-a'], %s, 0, 0)",
+        record,
+        ops.desk.org,
+        ops.desk.wg,
+        repo,
+        NUMBER,
+        head,
+        session,
+        task,
+        at,
+        run,
+        blockers,
+    )
+    if not row:
+        return record
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, 'dev-one', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        record,
+        run,
+        head,
+        "defects" if blockers else "no_defect",
+        blockers,
+        "model-a" if run == 2 else None,
+        at,
+        at,
+    )
+    return record
+
+
+def test_with_the_records_deciding_a_judgement_of_a_comment_is_judged_again_from_the_records(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 with the records): a head whose
+    driver state keeps judgements of comments from before the activation is due again while `records_decide` is on
+    (`RECORD_DUE`), its candidates are the review records, and the judgements of the records replace those of the
+    comments (the history keeps them); without the switch the head is judged and due as before. The merge obligation
+    counts a carried run as today (`carried_runs`)."""
+    task, session, repo, now = _observed(ops)
+    comments = [machine.Carry(run, "carried", OLD, 300 + run, store.in_ms(now), "tree", TREE) for run in (1, 2)]
+    records = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert carry.keep(connection, UUID(task), HEAD, comments, now)
+        assert carry.due(connection) == ([], store.FIRST)  # off: both runs judged
+        [item], _after = carry.due(connection, records=True)
+        assert [(found.run, found.comment_id, found.record_id) for found in item.runs] == [
+            (run, None, UUID(records[run])) for run in (1, 2)
+        ]
+        judged = [
+            machine.Carry(run, "carried", OLD, None, store.in_ms(now), "tree", TREE, records[run]) for run in (1, 2)
+        ]
+        assert carry.keep(connection, UUID(task), HEAD, judged, now)
+        assert not carry.keep(connection, UUID(task), HEAD, judged, now)  # judged from the records before
+        assert carry.due(connection, records=True) == ([], store.FIRST)
+        assert carry.carried_runs(connection, UUID(repo), NUMBER) == frozenset({1, 2})
+    assert _state(ops, task).carry == tuple(judged)
+
+
+def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:
+    """Review 2 of #2429: a record stored while `records_decide` was off has no review row. As the newest record of
+    its run on another head it names no result, so the run has no candidate, and the older clean record with its row
+    does not carry over in its place; the other run keeps its candidate."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    clean = {run: _record(ops, ids, run, OLD, blockers=0, at=now - timedelta(minutes=2)) for run in (1, 2)}
+    _record(ops, ids, 1, "e" * 40, blockers=1, at=now - timedelta(minutes=1), row=False)
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one", records=True)
+    assert {run: candidate.record_id for run, candidate in found.items()} == {2: UUID(clean[2])}
 
 
 def replace_outcome(found: machine.Carry) -> machine.Carry:

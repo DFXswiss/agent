@@ -9,12 +9,14 @@ import json
 import ssl
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from agent_guest import profiler
+from agent_guest.schema import SchemaSet
 from agent_runner import httpshare
 from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import FOLDER_KEY_HEADER, GuestClient, Health, JournalPage
@@ -754,3 +756,42 @@ def test_a_prompt_registered_first_names_it_and_no_other_does() -> None:
     speaker = "agent.dfx.swiss instruction from: x"
     assert json.loads(seen[0].content) == {"prompt_id": "p1", "text": "fix", "speaker": speaker, "first": True}
     assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}
+
+
+def test_a_prompt_registered_with_a_turn_names_it_and_no_other_does() -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): the hub's continuation of an early stop goes to the guest with
+    its `turn`; a prompt without one sends no field, so an older guest never sees it."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.register_prompt(SESSION, "p1", "Go on.", "agent.dfx.swiss instruction from: x", turn=3)
+            await client.register_prompt(SESSION, "p2", "plain", turn=None)
+
+    run(body())
+    speaker = "agent.dfx.swiss instruction from: x"
+    assert json.loads(seen[0].content) == {"prompt_id": "p1", "text": "Go on.", "speaker": speaker, "turn": 3}
+    assert json.loads(seen[1].content) == {"prompt_id": "p2", "text": "plain"}
+
+
+def test_a_registration_again_names_its_mark_and_no_other_does() -> None:
+    """Review 1 of #2335 at 820195a, finding 1: the runner's registration again of a continuation goes to the guest
+    with its `turn` and `again`; a registration without the mark sends no `again` field. Both bodies are requests of
+    the guest's contract (`guest/session-prompts.request.json`)."""
+    seen, client = recorder()
+    again = "01a1ee56-5e00-7005-8f1b-340691d99f05"
+    plain = "01a1ee56-5e00-7005-8f1b-340691d99f06"
+
+    async def body() -> None:
+        async with client:
+            await client.register_prompt(SESSION, again, "Go on.", turn=3, again=True)
+            await client.register_prompt(SESSION, plain, "Go on.", turn=3)
+
+    run(body())
+    sent = [json.loads(request.content) for request in seen]
+    assert sent == [
+        {"prompt_id": again, "text": "Go on.", "turn": 3, "again": True},
+        {"prompt_id": plain, "text": "Go on.", "turn": 3},
+    ]
+    schemas = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+    assert [schemas.errors("guest/session-prompts.request.json", request) for request in sent] == [[], []]

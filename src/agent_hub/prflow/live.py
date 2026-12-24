@@ -8,7 +8,10 @@ mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_ru
 intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
 newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
 `hub_pr_live` is on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a
-head planned before keeps its shadow record and is written from its next change.
+head planned before keeps its shadow record and is written from its next change. The one exception is the start of the
+light checks while the review records decide (`plan.hub_starts`): it is always recorded `live`, and the job
+`prflow.dispatch` alone carries it out, through this module's claim (`_one`) and without `hub_pr_live`; this job's
+pending read leaves it out (`_PENDING`), so it runs at most once and only through the role `coordinator`.
 
 Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
 clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
@@ -133,10 +136,13 @@ _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
     " FROM hub.core_pull_intent i"
     " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.kind = ANY(%s) AND i.mode = 'live'"
+    " AND (i.detail ->> 'records') IS DISTINCT FROM 'true'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
-"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass."""
+"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass; never a start of the light
+checks marked while the review records decide (`plan.RECORDS`), which only `prflow.dispatch` carries out, so this job
+cannot claim it first with its own writer (Review 2 of #2441)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
@@ -156,7 +162,8 @@ class WriteRefused(Exception):
 class Write:
     """One recorded intent to carry out: the repository, the number, the head branch and the head it is for, and the
     organization the repository belongs to (None: no organization, which no `OrgWriters` writes for) and the base the
-    reader's row names at the revalidation (`base`; only an approval reads it)."""
+    reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
+    takes it, `_inputs`)."""
 
     repo: str
     number: int
@@ -252,6 +259,11 @@ _NOT_WAITING = 403
 """GitHub's answer to the approval of a run that no longer waits (also of one that may not be approved): the run is
 read again to tell them apart (`GitHubWriter._released`)."""
 _PER_PAGE = 100
+PLATFORM_CI = "platform_ci"
+"""The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
+(`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
+PLATFORM_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
+"""The writes that start a workflow again (`GitHubWriter.write`); a cancellation or approval starts none."""
 
 
 _LIFECYCLE = frozenset({"reopened", "base_ref_changed", "base_ref_force_pushed"})
@@ -289,8 +301,9 @@ def _held(run: Mapping[str, Any]) -> bool:
 
 class GitHubWriter:
     """The writer over the agent's App installation (module docstring). `light` names the light workflow files of
-    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
-    of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
+    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr` (and `base`
+    where the workflow takes it, `_inputs`), as the CI gate of ADR-902 dispatches them, and the only runs a re-run
+    starts again; a repository it does not name refuses both
     (`no_light_workflows`). An approval (`ci_approve`) first reads the pull request: it must be open at exactly the
     write's head and branch (`head_moved`) and base (`base_moved`), name its fork (`no_head_repo`), and be the only
     open pull request of that fork's branch (`head_shared`); then it approves every initial `pull_request` run GitHub
@@ -360,6 +373,9 @@ class GitHubWriter:
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
         if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
             raise WriteRefused("manual_retry")
+        # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
+        if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
+            raise WriteRefused(PLATFORM_CI)
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")
@@ -525,8 +541,17 @@ class GitHubWriter:
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)
-        body: dict[str, Any] = {"ref": write.head_ref, "inputs": {"head": write.head_sha, "pr": str(write.number)}}
-        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body) for name in files)
+        self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", _inputs(write, name)) for name in files)
+
+
+def _inputs(write: Write, name: str) -> dict[str, Any]:
+    """The dispatch of the light workflow `name` for `write`: on the head branch with the inputs `head` and `pr`, and
+    `base` - the base the reader's row names at the revalidation (`Write.base`) - where the workflow takes it as its
+    repository's gate passes it (`light.takes_base`: DFXswiss/app's `pr.yml` otherwise runs its whole suite)."""
+    inputs = {"head": write.head_sha, "pr": str(write.number)}
+    if write.base and light.takes_base(write.repo, name):
+        inputs["base"] = write.base
+    return {"ref": write.head_ref, "inputs": inputs}
 
 
 def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool | None:

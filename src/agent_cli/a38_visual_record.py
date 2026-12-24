@@ -5,6 +5,11 @@ alone (no build, no test, no network), refuses a range the gates would not carry
 modes of `a38_visual.modes_hold` and the PNG check of `a38_visual.png_valid`), writes the images of both heads into a
 directory for the reviewer to look at, and writes the comment text with `a38_visual.record_body` once the reviewer
 gives the result. The gates read every fact again from GitHub; this command decides nothing.
+
+With the result it also prints `visual` (`verdict_visual`): the `outcome` and the parameter `visual` of the
+`review.verdict` that records the visual review (docs/platform/pull-request-records.md, "The visual review as a
+record"). The reviewing session gives that verdict; while the hub's answer names `decides` (switches `records_decide`
+and `pull_records_visual_review`) the record alone counts and the comment text is not posted.
 """
 
 from __future__ import annotations
@@ -143,6 +148,23 @@ def export_images(repo: Path, entries: list[dict[str, Any]], directory: Path) ->
     return written
 
 
+def verdict_visual(reviewed: str, changes: list[a38_visual.Change], *, approved: bool, defects: int) -> dict[str, Any]:
+    """The parameters `outcome` and `visual` of the `review.verdict` that records this visual review
+    (`contracts/ops/objects.json#/$defs/visual_review`, docs/platform/pull-request-records.md, "The visual review as a
+    record"): `passed` for an approval without a defect, `rejected` with at least one, and the changed baselines as the
+    comment lists them."""
+    files = []
+    for change in sorted(changes):
+        entry: dict[str, str] = {"status": change.status, "path": change.path, "sha": change.sha}
+        if change.status == "renamed":
+            entry["previous"] = change.previous
+        files.append(entry)
+    return {
+        "outcome": "passed" if approved else "rejected",
+        "visual": {"base_sha": reviewed, "defects": 0 if approved else max(defects, 1), "files": files},
+    }
+
+
 def _cmd(args: argparse.Namespace) -> int:
     repo = Path(args.repo)
     try:
@@ -152,12 +174,13 @@ def _cmd(args: argparse.Namespace) -> int:
     except RangeRefused as refused:
         sys.stderr.write(f"visual-record: {refused}\n")
         return 2
+    visual = None
     if args.result is not None:
         approved = args.result == "approved"
-        body = a38_visual.record_body(
-            head, reviewed, changes, approved=approved, defects=0 if approved else max(args.defects, 1)
-        )
+        defects = 0 if approved else max(args.defects, 1)
+        body = a38_visual.record_body(head, reviewed, changes, approved=approved, defects=defects)
         Path(args.output).write_text(body, encoding="utf-8")
+        visual = verdict_visual(reviewed, changes, approved=approved, defects=defects)
     json.dump(
         {
             "reviewed": reviewed,
@@ -165,6 +188,7 @@ def _cmd(args: argparse.Namespace) -> int:
             "changes": [change.__dict__ for change in changes],
             "images": images,
             "record": args.output if args.result is not None else None,
+            "visual": visual,
         },
         sys.stdout,
         indent=2,

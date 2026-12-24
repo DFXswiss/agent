@@ -75,6 +75,46 @@ def test_create_renders_the_personal_rules_into_the_harness_file(
     assert text.endswith("\n\n# Personal rules of the task owner\n\n# Mine\n\n- Answer in German.\n")
 
 
+SWITCHED_RULES = (
+    "# agent.dfx.swiss session rules\n\n"
+    "<!-- switch: !records_decide -->\nPost the comment.\n<!-- switch end -->\n"
+    "<!-- switch: records_decide -->\nGive the record.\n<!-- switch end -->\n"
+    "You must not run programs.\n"
+)
+"""Rules with blocks of a switch of the review records (`agent_guest.harness.switched`)."""
+
+
+@pytest.mark.parametrize(
+    ("switches", "kept", "dropped"),
+    [(None, "Post the comment.", "Give the record."), (["records_decide"], "Give the record.", "Post the comment.")],
+    ids=["absent", "records_decide"],
+)
+def test_create_renders_the_rules_as_the_switches_of_the_request_state_them(
+    manager: sessions.SessionManager,
+    control_client: ControlClient,
+    schemas: SchemaSet,
+    session_paths: sessions.Paths,
+    tmp_path: Path,
+    *,
+    switches: list[str] | None,
+    kept: str,
+    dropped: str,
+) -> None:
+    """Guest change RECORDS-RULES: the guest renders the rules file with the blocks of `harness.rule_switches`
+    (`SessionManager._prepare`); without the field every switch is off, and no marker line reaches the session."""
+    Path(session_paths.rules_file).write_text(SWITCHED_RULES, encoding="utf-8")
+    body = request()
+    if switches is not None:
+        body["harness"] = {**body["harness"], "rule_switches": switches}
+    assert schemas.errors("guest/sessions-create.request.json", body) == []
+    reply = control_client.request("POST", "/v1/sessions", body)
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")
+    text = (tmp_path / "run" / "harness" / f"{SESSION}.md").read_text(encoding="utf-8")
+    assert text.startswith(f"# agent.dfx.swiss session rules\n\n{kept}\nYou must not run programs.\n\n")
+    assert dropped not in text
+    assert "<!-- switch" not in text
+
+
 @pytest.mark.parametrize("rules", [" \n", "a\x00b", "\ud800"])
 def test_unusable_personal_rules_are_refused(
     manager: sessions.SessionManager, control_client: ControlClient, schemas: SchemaSet, rules: str

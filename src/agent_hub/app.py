@@ -34,6 +34,7 @@ from starlette.routing import BaseRoute
 
 from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
+from agent_hub.automerge import review_columns
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_served_pool
@@ -58,6 +59,7 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
+from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
     JOBS,
@@ -71,8 +73,10 @@ from agent_hub.registry import (
 )
 from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
+from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
 from agent_hub.tasks import query as task_query
@@ -126,6 +130,13 @@ def _configure_registries(config: HubConfig) -> None:
     session_rows.bind(config.features)
     # the device of a workgroup's booked Mac is the scheduler's preference only while the switch is on (ADR-1106)
     scheduler_load.bind(config.features)
+    # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path
+    # has no switches at hand)
+    review_columns.bind(config.features)
+    # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
+    completion.bind(config.features)
+    # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
+    scheduler_occupancy.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
     # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first
@@ -185,6 +196,9 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
+    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
+    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    ready_writer.register(config)
     return run_jobs and merge_engine.install(context)
 
 
@@ -201,6 +215,7 @@ def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
+    ready_writer.unregister()
 
 
 def _context_started(app: FastAPI, context: HubContext) -> None:

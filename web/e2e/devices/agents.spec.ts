@@ -48,6 +48,11 @@ async function subagent(session: string, purpose: string): Promise<string> {
   return child;
 }
 
+/** The device of each test: it reports its free memory as a current runner does (`cpuUsePct`), because the hub places
+ *  a subagent only on a device whose free RAM covers it (switch `child_anywhere`, `capacity.room.has_room`); a device
+ *  without that figure has no room, and the request of a subagent is denied. */
+const DEVICE = { cpuUsePct: 10 };
+
 const agentRow = (page: Page, task: string) => page.locator(`[data-testid="agents.item"][data-task="${task}"]`);
 
 /** The height of each visible element of `testIds` is at least `MIN_TARGET` below `md` (from `md` the design's sizes
@@ -66,7 +71,7 @@ test('groups the situation by person with the agents, their handles, identities 
   baseURL,
 }) => {
   test.setTimeout(180_000);
-  const user = await freshUser(page, baseURL!);
+  const user = await freshUser(page, baseURL!, DEVICE);
   const api = await PageUser.open(page, user.recoveryCode);
   await home(page);
   const login = await sendPrompt(page, LOGIN_TITLE);
@@ -156,7 +161,7 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   baseURL,
 }) => {
   test.setTimeout(180_000);
-  const user = await freshUser(page, baseURL!);
+  const user = await freshUser(page, baseURL!, DEVICE);
   const api = await PageUser.open(page, user.recoveryCode);
   const task = await sendPrompt(page, 'Prepare the quarterly report');
   await page.getByTestId('task.tabs.details').click();

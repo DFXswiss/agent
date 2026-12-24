@@ -102,6 +102,8 @@ class Creator:
 
     user: UUID
     root_key: bytes
+    admin_on: bool = False
+    """The switch `admin_private_accesses` of the request's configuration (ADR-1907, `defaults.current_access`)."""
 
 
 def for_new_task(
@@ -141,7 +143,9 @@ def for_new_task(
         # a field the request leaves out is no known value: `checked` names it among the pointers
         combination, chosen = defaults.checked(catalog, {**requested.values, "model_id": model_id})
     else:
-        combination, model = defaults.within(connection, wg, creator.user, creator.root_key, programs)
+        combination, model = defaults.within(
+            connection, wg, creator.user, creator.root_key, programs, admin_on=creator.admin_on
+        )
         chosen = model if model_id is None else model_id
         if not combinations.model_allowed(catalog, combination, chosen):
             raise HubError("request_invalid", detail={"pointers": ["/model_id"]})

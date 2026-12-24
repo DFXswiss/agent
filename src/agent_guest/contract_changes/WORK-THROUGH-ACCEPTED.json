@@ -1,0 +1,6 @@
+{
+  "summary": "The guest names in the session.state sandbox_ready record of a main session the question rule of the start that record accepts (question_rule, null when that start handed none; pull request #2310), so the runner checks the session's questions by exactly the start its guest accepted.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

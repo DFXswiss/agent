@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["outcome", "text"],
+    ["name", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["day", "outcome", "name"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the projector's and the comparison's counts per UTC day (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ],
+    "primary_key": [
+      "one count per UTC day, outcome and name (ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ],
+    "writer": [
+      "a fact is replaced by its newer one, a reason closed once, a count added to, a position moved; nothing is",
+      "deleted (E-66, ADR-2032 S3a, migration 20261222201947_github_mirror)"
+    ]
+  }
+}

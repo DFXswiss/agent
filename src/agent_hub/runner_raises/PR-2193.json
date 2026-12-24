@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner's catalog lacks the two 5.6 models, so it refuses a required model order for one of them with model_not_served instead of starting the session"}

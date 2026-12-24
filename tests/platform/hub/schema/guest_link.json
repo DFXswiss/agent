@@ -1,0 +1,55 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["device_id", "uuid"],
+    ["vm_kind", "text"],
+    ["vm_id", "text"],
+    ["enroll_hash", "bytea"],
+    ["enroll_expires_at", "timestamp with time zone"],
+    ["public_key", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["enrolled_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"],
+    ["seq", "bigint"],
+    ["heard_at", "timestamp with time zone"],
+    ["uptime_s", "bigint"],
+    ["jobs_running", "integer"],
+    ["helper_ok", "boolean"],
+    ["ended_at", "timestamp with time zone"],
+    ["end_reason", "text"]
+  ],
+  "unique": [
+    "enroll_hash"
+  ],
+  "indexes": [
+    "(device_id, seen_at)",
+    "(device_id, created_at)",
+    "(device_id, vm_id) WHERE ((ended_at IS NULL) AND (enrolled_at IS NOT NULL))",
+    "(device_id, vm_id, enroll_expires_at) WHERE ((ended_at IS NULL) AND (enrolled_at IS NULL))"
+  ],
+  "closed": [
+    ["vm_kind", ["work"]],
+    ["end_reason", ["deleted", "superseded"]]
+  ],
+  "defaults": [
+    ["seq", "0"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the guest's own link to the hub of a work VM: the hash of its single-use enrollment code, its own key, its",
+      "newest health report and its end with the VM (ML-06, first part; migration 20261223113814_guest_link)"
+    ],
+    "unique": [
+      "a code signs in once, found by its hash (ML-06, 20261223113814_guest_link)"
+    ],
+    "indexes": [
+      "ML-06, migrations 20261223113814_guest_link and 20261223194408_guest_link_vm_indexes: the recent links of",
+      "one device, the links it made lately and the live links of one VM of a device (its enrolled link, and its",
+      "codes that may still sign in), each one probe"
+    ],
+    "writer": [
+      "a link stays, also after its end (E-66, migration 20261223113814_guest_link)"
+    ]
+  }
+}

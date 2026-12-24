@@ -17,8 +17,9 @@ decides whether the row may stand in for GitHub (E-76: the hub decides, the devi
 organization). For every other device, a session of another organization (a device may serve several) and a
 repository that is not a listed, coordinated core repository of that organization the answer is `{kept: false,
 reason: "not_core"}`, for another device's or an unknown session `session` - the device then reads GitHub as before.
-Nothing is written; three indexed statements (the session's primary key, `core_repo_listed_name` with the unique key
-`(repo_id, number)` of `hub.core_pull`, and `operation_task`).
+Nothing is written; one statement of three indexed reads (`READ`: the session's primary key, `core_repo_listed_name`
+with the unique key `(repo_id, number)` of `hub.core_pull`, and `operation_task`) after the device's view
+(`contexts.routes._device_read`), each on its own, without a transaction (ADR-1191).
 
 **When the hub answers** (`kept` true), else `{kept: false, reason}` and the device reads GitHub as before:
 
@@ -38,12 +39,22 @@ Nothing is written; three indexed statements (the session's primary key, `core_r
 **The answer**: `{kept: true, pull: {number, title, state, draft, head: {ref, sha}, base: {ref, sha}, mergeable, ci,
 as_of}}` with `state` `open`, `merged` or `closed`, `mergeable` `clean`, `conflict` or null (a closed pull request) and
 `ci` the state of the head's checks (`success`, `failure`, `pending`, `none`, `pulls.derive`).
+
+**The facts of a write** (ADR-2032, pull request B; only while the switch `hub_pull_facts` is on, else the query is
+refused `400` like any unknown one and the device reads GitHub): with `operation=<id>` the device asks for what the
+checks of `github.update_pull_request` read of the pull request where no decision GitHub does not guard rests on it
+(`agent_runner.github.pull_update.hub_may_answer`), and the answer is `{kept:
+true, facts: {number, title, state, draft, labels, author, node_id, head: {ref, sha}, base, changed_files, release,
+default_branch, as_of}}`. The same rules hold as above except the merge state, which these checks do not read; the
+writes looked for are `FACT_WRITES` (a comment may add the label `ci`), without the asking operation itself, whose own
+pre-check and executor ask while it runs. `changed_files` is null unless the hub counted them for the current head,
+`node_id` and `default_branch` null when the hub keeps none; the device then reads GitHub for what needs them.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -71,26 +82,73 @@ WRITES = (
 )
 """Operation types that change what the answer names on GitHub (head, state, draft, title, merge state, checks);
 `github.merge_base` and `github.commit` change nothing there until the push."""
+FACT_WRITES = (*WRITES, "github.comment")
+"""The writes the facts of a write look for: also a comment, which may add the label `ci`
+(`agent_runner.github.comments`, ADR-1145)."""
 OPEN = ("received", "accepted", "executing")
 WINDOW = timedelta(days=1)
 """How far back the task's writes are looked for: an older one still running is the platform's defect, not this
 read's."""
 REASONS = ("not_core", "session", "reader", "not_kept", "stale", "mergeable", "written")
-_SESSION = "SELECT task_id, org_id FROM hub.session WHERE id = %s AND device_id = %s"
-_PULL = (
+_PULL_OF = (
     "SELECT r.reader, r.read_error, p.number, p.title, p.state, p.draft, p.head, p.head_sha, p.base, p.mergeable,"
-    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.ci, GREATEST(p.read_at, r.reconciled_at)"
-    " FROM hub.core_repo r LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %s"
-    " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated"
+    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.ci,"
+    " GREATEST(p.read_at, r.reconciled_at) AS as_of, p.labels, p.author, p.node_id, p.changed_files,"
+    " p.changed_files_head, p.release, r.default_branch, r.id AS repo_id"
+    " FROM hub.core_repo r LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = {number}"
+    " WHERE r.org_id = {org} AND r.full_name = {name} AND r.unlisted_at IS NULL AND r.coordinated"
 )
-_WRITTEN = (
-    "SELECT EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s AND created_at > %(from)s"
-    " AND type = ANY(%(writes)s) AND (state = ANY(%(open)s) OR finished_at > %(since)s))"
+_PULL = _PULL_OF.format(number="%s", org="%s", name="%s")
+"""The row of the pull request (`PULL_COLUMNS` columns, the repository's ID last): the listed coordinated core
+repository of the organization (`core_repo_listed_name`) with the pull request by its key (`(repo_id, number)` of
+`hub.core_pull`); no row for another repository."""
+_PULL_NAMES = (
+    "reader",
+    "read_error",
+    "number",
+    "title",
+    "state",
+    "draft",
+    "head",
+    "head_sha",
+    "base",
+    "mergeable",
+    "mergeable_head_sha",
+    "mergeable_base_sha",
+    "mergeable_current",
+    "ci",
+    "as_of",
+    "labels",
+    "author",
+    "node_id",
+    "changed_files",
+    "changed_files_head",
+    "release",
+    "default_branch",
+    "repo_id",
 )
+"""The names of the columns of `_PULL_OF` in its order, as `READ` selects them from its lateral by name."""
+PULL_COLUMNS = len(_PULL_NAMES)
+READ = (
+    "SELECT s.task_id, s.org_id, "
+    + ", ".join(f"x.{name}" for name in _PULL_NAMES)
+    + ", x.as_of IS NOT NULL AND EXISTS (SELECT 1 FROM hub.operation o"
+    " WHERE o.task_id = s.task_id AND o.created_at > %(from)s AND o.type = ANY(%(writes)s)"
+    " AND (o.state = ANY(%(open)s) OR o.finished_at > x.as_of - make_interval(secs => %(skew)s))"
+    " AND o.id IS DISTINCT FROM %(asking)s)"
+    " FROM hub.session s LEFT JOIN LATERAL ("
+    + _PULL_OF.format(number="%(number)s", org="%(org)s", name="%(name)s")
+    + ") x ON true WHERE s.id = %(session)s AND s.device_id = %(device)s"
+)
+"""Everything the answer reads, in one statement (ADR-1191): the session on the asking device (its primary key), the
+row of the pull request (`_PULL`, null columns for another repository) and whether the session's task has a write
+running or finished after `as_of` less `SKEW_S` (`operation_task`; `written` of the module docstring). No row for
+another device's or an unknown session."""
 
 
-def _why(row: tuple[Any, ...] | None, now: datetime) -> str | None:
-    """Why the hub does not answer the pull request of `row` (`_PULL`), None when it does (module docstring)."""
+def _why(row: tuple[Any, ...] | None, now: datetime, *, merge: bool = True) -> str | None:
+    """Why the hub does not answer the pull request of `row` (`_PULL`), None when it does (module docstring); `merge`
+    False: the facts of a write, which need no merge state."""
     if row is None:
         return "not_core"
     reader, read_error, found, state, head_sha = row[0], row[1], row[2], row[4], row[7]
@@ -101,21 +159,58 @@ def _why(row: tuple[Any, ...] | None, now: datetime) -> str | None:
         return "not_kept"
     if as_of is None or now - as_of > timedelta(seconds=FRESH_S):
         return "stale"
+    if not merge:
+        return None
     stale_merge = state == "open" and (mergeable is None or not current or mergeable_head != head_sha)
     return "mergeable" if mergeable_base is None or stale_merge else None
 
 
-def _written(connection: Connection, task: Any, as_of: datetime, now: datetime) -> bool:
-    """Whether the task has a write running or finished after `as_of` less `SKEW_S` (module docstring)."""
+def _read(
+    connection: Connection,
+    asker: tuple[UUID, str],
+    pull: tuple[str, int, UUID],
+    *,
+    now: datetime,
+    asking: UUID | None,
+) -> tuple[Any, ...] | None:
+    """The row of `READ` for the device and the core organization `asker`, None for another device's or an unknown
+    session; `asking`: the operation that asks for the facts of its write, left out of the writes looked for, which are
+    then `FACT_WRITES`."""
+    device, core_org = asker
+    repo, number, session = pull
     values = {
-        "task": task,
+        "session": session,
+        "device": device,
+        "number": number,
+        "org": core_org,
+        "name": repo.lower(),
         "from": now - WINDOW,
-        "writes": list(WRITES),
+        "writes": list(WRITES if asking is None else FACT_WRITES),
         "open": list(OPEN),
-        "since": as_of - timedelta(seconds=SKEW_S),
+        "skew": SKEW_S,
+        "asking": asking,
     }
-    found = connection.execute(_WRITTEN, values).fetchone()
-    return bool(found and found[0])
+    return cast(tuple[Any, ...] | None, connection.execute(READ, values).fetchone())
+
+
+def _facts(row: tuple[Any, ...]) -> dict[str, Any]:
+    """The facts of a write (module docstring) from `row` (`_PULL`)."""
+    labels, author, node_id, changed, changed_head, release, default_branch = row[15:22]
+    return {
+        "number": row[2],
+        "title": row[3],
+        "state": row[4],
+        "draft": row[5],
+        "labels": list(labels),
+        "author": author,
+        "node_id": node_id,
+        "head": {"ref": row[6], "sha": row[7]},
+        "base": row[8],
+        "changed_files": changed if changed_head == row[7] else None,
+        "release": release,
+        "default_branch": default_branch,
+        "as_of": format_time(row[14]),
+    }
 
 
 def device_pull(
@@ -126,25 +221,28 @@ def device_pull(
     pull: tuple[str, int, UUID],
     *,
     now: datetime,
+    operation: UUID | None = None,
 ) -> dict[str, Any]:
-    """The answer of the route (module docstring); `pull` is `(owner/name in any case, number, session)`."""
-    repo, number, session = pull
+    """The answer of the route (module docstring); `pull` is `(owner/name in any case, number, session)`, `operation`
+    the operation that asks for the facts of its write (None: the brief read)."""
     org = None if core_org is None else view.org(core_org)
-    if org is None or not org.wgs:
+    if core_org is None or org is None or not org.wgs:
         return {"kept": False, "reason": "not_core"}
-    placed = connection.execute(_SESSION, (session, device)).fetchone()
-    if placed is None:
-        return {"kept": False, "reason": "session"}
-    if str(placed[1]) != core_org:  # a pull request in the clear only for a session of the core organization
-        return {"kept": False, "reason": "not_core"}
-    row = connection.execute(_PULL, (number, core_org, repo.lower())).fetchone()
-    reason = _why(row, now)
+    read = _read(connection, (device, core_org), pull, now=now, asking=operation)
+    # a pull request in the clear only for a session of the core organization
+    if read is None or str(read[1]) != core_org:
+        return {"kept": False, "reason": "session" if read is None else "not_core"}
+    columns = read[2 : 2 + PULL_COLUMNS]
+    row = None if columns[-1] is None else columns  # no listed coordinated core repository of that name
+    reason = _why(row, now, merge=operation is None)
     if row is None or reason is not None:
         return {"kept": False, "reason": reason}
     _reader, _error, found, title, state, draft, head, head_sha, base, mergeable = row[:10]
     mergeable_base, ci, as_of = row[11], row[13], row[14]
-    if _written(connection, placed[0], as_of, now):
+    if read[2 + PULL_COLUMNS]:
         return {"kept": False, "reason": "written"}
+    if operation is not None:  # the facts of a write (module docstring)
+        return {"kept": True, "facts": _facts(row)}
     return {
         "kept": True,
         "pull": {

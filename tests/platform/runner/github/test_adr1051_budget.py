@@ -52,7 +52,14 @@ def shared(
 
 
 def local(remaining: int, *, reset: float = 3600.0) -> quota.Budget:
-    return quota.Budget(limit=LIMIT, remaining=remaining, reset=reset, window=reset)
+    return quota.Budget(limit=LIMIT, remaining=remaining, reset=reset)
+
+
+def floors_of(budget: quota.Budget, now: float) -> dict[str, float]:
+    """The floors the scheduler goes by (`Budget.basis`, the one place that decides them)."""
+    found = budget.basis(now)
+    assert found is not None
+    return found.floors
 
 
 # -- lanes -----------------------------------------------------------------------------------------------------------
@@ -155,22 +162,23 @@ def test_a_view_that_ran_out_or_whose_window_ended_is_not_used() -> None:
 
 def test_the_floors_are_the_hub_s_while_its_view_holds() -> None:
     budget = local(4000)
-    assert budget.floors(LIMIT, 100.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 100.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     budget.shared = shared(4000, floors={"read": 1234, "background": 4321})
-    assert budget.floors(LIMIT, 100.0) == {"read": 1234.0, "background": 4321.0}
+    assert floors_of(budget, 100.0) == {"read": 1234.0, "background": 4321.0}
     budget.shared = shared(4000, floors={})
-    assert budget.floors(LIMIT, 100.0) == {"read": 0.0, "background": 0.0}
+    assert floors_of(budget, 100.0) == {"read": 0.0, "background": 0.0}
 
 
 def test_after_the_reset_the_floors_of_the_following_window_hold_until_the_next_view() -> None:
-    """The operations held to the reset go on all at once; they must not use the new window's write reserve."""
-    budget = local(4000, reset=3600.0)
+    """The operations held to the reset go on all at once; they must not use the new window's write reserve. The word
+    is the new window's (reset 7 200), heard after the view of the window that ended."""
+    budget = local(4000, reset=7200.0)
     budget.shared = shared(100, reset=3600.0, until=3650.0, following={"read": 2500, "background": 5000})
-    assert budget.floors(LIMIT, 3600.0) == {"read": 2500.0, "background": 5000.0}
-    assert budget.floors(LIMIT, 3649.0) == {"read": 2500.0, "background": 5000.0}
-    assert budget.floors(LIMIT, 3650.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 3600.0) == {"read": 2500.0, "background": 5000.0}
+    assert floors_of(budget, 3649.0) == {"read": 2500.0, "background": 5000.0}
+    assert floors_of(budget, 3650.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     budget.shared = shared(100, reset=3600.0, until=3650.0, following={})
-    assert budget.floors(LIMIT, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
 
 
 def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> None:
@@ -206,7 +214,7 @@ def test_a_finished_pull_request_s_ready_and_dispatch_go_while_reads_are_held() 
 
     limit, now, reset = 7850, 1800.0, 3600.0
     floors = view.floors(limit, reset, {"write": 6000.0, "read": 2500.0}, now)
-    budget = quota.Budget(limit=limit, remaining=2704, reset=reset, window=reset)
+    budget = quota.Budget(limit=limit, remaining=2704, reset=reset)
     budget.shared = quota.Shared(
         limit=limit, remaining=2704, reset=reset, sessions=40, floors=floors, low=False, until=now + 60.0
     )
@@ -261,11 +269,11 @@ def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_
 
 
 def test_after_the_hub_s_window_ended_without_following_floors_the_own_floor_is_checked_again() -> None:
-    """The floors are then the daemon's own (`Budget.floors`): their hold lasts at most `OWN_FLOOR_RECHECK_S`."""
+    """The floors are then the daemon's own (`Budget.basis`): their hold lasts at most `OWN_FLOOR_RECHECK_S`."""
     now = 3610.0
     budget = local(1000, reset=7200.0)
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={})
-    assert budget.floors(LIMIT, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert floors_of(budget, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
     assert budget.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S
     budget.shared = shared(1000, reset=3600.0, until=now + 40.0, following={"read": 2000, "background": 4000})
     assert budget.hold("read", "s", now) == 40.0  # the hub's floors of the following window: the next view decides
@@ -300,7 +308,7 @@ def test_the_window_left_is_the_view_s_and_a_gate_open_since_now_is_not_low() ->
 def test_the_fair_share_counts_the_sessions_of_every_daemon() -> None:
     now = 2000.0  # 44 % of the window left
     budget = local(2000)  # 30 % of the budget left: behind the window, below half
-    budget.spent.update({"busy": 1500, "quiet": 10})
+    budget.spent[3600.0] = {"busy": 1500, "quiet": 10}
     budget.shared = shared(2000, sessions=2, until=3000.0, floors={"read": 500, "background": 3000})
     assert budget.fair(now) == LIMIT * 0.85 / 2
     assert budget.hold("read", "busy", now) is None  # 1 500 is less than its even part of two sessions
@@ -333,7 +341,7 @@ def test_a_session_s_writes_never_use_up_the_fair_share_that_holds_its_reads() -
         budget.spend("github.get_checks", "writer", "read")
     assert budget.hold("read", "writer", now) is None  # before: held behind its own writes
     assert budget.hold("write", "writer", now) is None
-    assert budget.spent == {"writer": 10}
+    assert budget.spent == {3600.0: {"writer": 10}}
 
 
 def test_a_limit_raised_within_a_window_is_paired_with_its_own_remaining_by_the_daemon_too() -> None:
@@ -341,27 +349,43 @@ def test_a_limit_raised_within_a_window_is_paired_with_its_own_remaining_by_the_
     its last word before a raise (5 000 with 200 left) lent its remaining to the view's 7 850 with 3 040 left, and a
     read waited 60 s again and again - a held read gets no answer that would renew the word. Red on the state before."""
     now = 100.0
-    budget = quota.Budget(limit=5000, remaining=200, reset=3600.0, window=3600.0)  # 4 800 used of the old limit
+    budget = quota.Budget(limit=5000, remaining=200, reset=3600.0)  # 4 800 used of the old limit
     budget.shared = dataclasses.replace(shared(3040), limit=7850)  # 4 810 used of the new one
     assert budget.current(now) == (7850, 3040, 3600.0)
     assert budget.hold("read", "s", now) is None
     assert budget.fair(now) == pytest.approx(7850 * 0.85)  # the limit `current` goes by
     # the other way: the daemon's own newer word wins over a view still at the old limit
-    fresh = quota.Budget(limit=7850, remaining=3040, reset=3600.0, window=3600.0)
+    fresh = quota.Budget(limit=7850, remaining=3040, reset=3600.0)
     fresh.shared = dataclasses.replace(shared(200), limit=5000)
     assert fresh.current(now) == (7850, 3040, 3600.0)
     assert fresh.hold("read", "s", now) is None
     # equally used (a 304 counts nothing): the higher limit is the word after the raise, both ways
-    tie = quota.Budget(limit=5000, remaining=200, reset=3600.0, window=3600.0)
+    tie = quota.Budget(limit=5000, remaining=200, reset=3600.0)
     tie.shared = dataclasses.replace(shared(3050), limit=7850)
     assert tie.current(now) == (7850, 3050, 3600.0)
-    tied = quota.Budget(limit=7850, remaining=3050, reset=3600.0, window=3600.0)
+    tied = quota.Budget(limit=7850, remaining=3050, reset=3600.0)
     tied.shared = dataclasses.replace(shared(200), limit=5000)
     assert tied.current(now) == (7850, 3050, 3600.0)
     # while the limits agree, the lower remaining wins as before
     agree = local(4000)
     agree.shared = shared(3000)
     assert agree.current(now) == (LIMIT, 3000, 3600.0)
+
+
+def test_a_word_of_the_view_s_window_with_a_higher_limit_meets_the_view_s_floors_scaled_to_it() -> None:
+    """Review 2 of #2416 at ee6cea21, finding 1: a counted write answered a raised limit in the view's own window, the
+    word won as the higher limit at equal use, and the view's read floor of the old limit admitted a read below the
+    write reserve of the new one. Red on that state: the read at 2 282 went against the floor of 2 280."""
+    now = 1800.0
+    budget = quota.Budget(limit=7800, remaining=2233, reset=3600.0, seen=now)
+    viewed = shared(2233, until=now + 60, floors={"read": 2280, "background": 5000})
+    budget.shared = dataclasses.replace(viewed, limit=7800)
+    budget.limit, budget.remaining = 7850, 2282  # GitHub's answer to the write, noted before it is counted
+    budget.spend("github.comment", "s", "write")  # taken from the view of the same window: 5 568 used on both
+    assert budget.current(now) == (7850, 2282, 3600.0)
+    assert floors_of(budget, now)["read"] == 2295  # 2 280 x 7 850 / 7 800, rounded up
+    assert budget.hold("read", None, now) == pytest.approx(60.0)  # until the view runs out
+    assert budget.hold("write", None, now) is None
 
 
 def test_holds_and_counts_are_kept_for_the_next_report() -> None:
@@ -379,7 +403,7 @@ def test_holds_and_counts_are_kept_for_the_next_report() -> None:
         {"read": 30.0, "write": 5.0},
     )
     assert budget.drained() == ({}, {}, {})
-    assert budget.spent == {"s": 1}  # the read alone: a write is no part of the fair share
+    assert budget.spent == {3600.0: {"s": 1}}  # the read alone: a write is no part of the fair share
     budget.waited("read", 0.4)  # a hold shorter than a second is kept as it was
     assert budget.drained()[2] == {"read": 0.4}
 
@@ -389,16 +413,73 @@ def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_
     reopened = local(100)  # below the read floor
     reopened.blocked_until = now
     assert reopened.hold("read", "s", now) == quota.OWN_FLOOR_RECHECK_S  # the own floor, checked again
-    even = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)  # behind its window, below half
-    even.spent.update({"a": 425, "b": 1})  # 850 for two sessions: 425 each
+    even = quota.Budget(limit=1000, remaining=300, reset=3600.0)  # behind its window, below half
+    even.spent[3600.0] = {"a": 425, "b": 1}  # 850 for two sessions: 425 each
     assert even.fair(now) == 425.0
     assert even.hold("read", "a", now) is None
-    even.spent["a"] = 426
+    even.spent[3600.0]["a"] = 426
     assert even.hold("read", "a", now) is not None
-    crowded = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)
+    crowded = quota.Budget(limit=1000, remaining=300, reset=3600.0)
     crowded.shared = quota.Shared(1000, 300, 3600.0, 1000, {"read": 150, "background": 400}, False, 500.0)
     assert crowded.fair(now) < 1  # a thousand sessions: less than a request each
     assert crowded.hold("read", "new", now) is None  # a session that spent nothing is never over its part
+
+
+def test_the_fair_share_holds_only_below_the_hub_s_floor_of_it() -> None:
+    """ADR-1051 addendum of 2026-12-23: in the hour from 11:00 UTC the DFX App installation (`core`, 7 850) had at most
+    4 495 used, yet the fair share held 365 reads, up to 565 s - the budget was `behind` its window, judged on every
+    lane, while the reads' own demand until the reset was covered. Red on the old state: a session over its even part
+    was held although the remaining was above the hub's floor of the fair share."""
+    now = 2000.0  # 44 % of the window left
+    budget = local(2000)  # 30 % of the budget left: behind the window, below half
+    budget.spent[3600.0] = {"busy": 1500, "quiet": 10}
+    paced = (1600 / 3600 - 2000 / LIMIT) * 3600
+    lanes = {"read": 500, "background": 3000}
+    # above the hub's floor of the fair share: nobody waits for another session
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={**lanes, "fair": 2000})
+    assert budget.fair(now) == LIMIT * 0.85 / 4
+    assert budget.hold("read", "busy", now) is None
+    # below it: the fair share as before, its wait bounded by the pace and by the view that named the floor
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={**lanes, "fair": 2001})
+    assert budget.hold("read", "busy", now) == pytest.approx(paced)
+    assert budget.hold("read", "quiet", now) is None  # a session within its even part never waits
+    budget.shared = shared(2000, sessions=4, until=now + 60.0, floors={**lanes, "fair": 2001})
+    assert budget.hold("read", "busy", now) == 60.0  # the floor falls with the time left: the next view decides
+    # an older hub names no floor of the fair share: exactly the hold of before (`test_the_fair_share_counts_...`)
+    budget.shared = shared(2000, sessions=4, until=now + 60.0, floors=lanes)
+    assert budget.hold("read", "busy", now) == pytest.approx(paced)
+    # without a view at all: the daemon's own floors and the fair share of before
+    alone = local(2000)
+    alone.spent[3600.0] = {"busy": 3000, "quiet": 10}
+    assert floors_of(alone, now) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    assert alone.hold("read", "busy", now) == pytest.approx(paced)
+    # not behind, or at least half left: no hold whatever the floor says
+    ahead = local(2000)
+    ahead.spent[3600.0] = {"busy": 1500}
+    ahead.shared = shared(2000, sessions=4, until=3500.0, floors={**lanes, "fair": 6000})
+    assert ahead.hold("read", "busy", 3000.0) is None  # 17 % of the window left, 30 % of the budget: on pace
+
+
+def test_the_floor_of_the_fair_share_leaves_writes_and_background_as_they_were() -> None:
+    """A write never waits; background work waits below its own floor, whatever the hub's `fair` says; the read
+    floor (the write reserve) holds every read below it, also above `fair`'s condition."""
+    now = 2000.0
+    for fair in (None, 0, 2001, 6000):
+        floors = {"read": 500, "background": 3000} | ({} if fair is None else {"fair": fair})
+        budget = local(2000)
+        budget.spent[3600.0] = {"busy": 1500}
+        budget.shared = shared(2000, sessions=4, until=3000.0, floors=floors)
+        assert budget.hold("write", "busy", now) is None
+        assert budget.hold("background", None, now) == 1000.0  # below its floor: until the view runs out
+        starved = local(400)
+        starved.shared = shared(400, sessions=4, until=3000.0, floors=floors)
+        assert starved.hold("read", "quiet", now) == 1000.0  # below the read floor: held, the write reserve stays
+        assert starved.hold("write", "quiet", now) is None
+    following = local(4000, reset=7200.0)  # after the reset: the following window's `fair`
+    following.shared = shared(
+        100, reset=3600.0, until=3650.0, following={"read": 2000, "fair": 3000, "background": 4000}
+    )
+    assert floors_of(following, 3610.0) == {"read": 2000.0, "fair": 3000.0, "background": 4000.0}
 
 
 def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
@@ -428,6 +509,29 @@ def test_a_write_is_sent_once_while_the_gate_is_closed(github: GitHub) -> None:
         assert (answer.status, read.status) == (201, 200)
         assert sleeps.calls == []
         assert gate.budget("core").counted == {"write": 2}
+
+    run(body)
+
+
+def test_a_streamed_download_counts_in_the_window_its_own_answer_names(github: GitHub) -> None:
+    """Review 2 of #2416 at 77dcb471, finding 2: the streaming paths counted a request before they noted its answer, so
+    it went to the window of the answer before. Red on that state: the read counted in the earlier window."""
+
+    async def body() -> None:
+        gate = RateGate()
+        earlier = github.clock() + 600.0  # the window of the last word before the download
+        gate.budgets["core"] = quota.Budget(limit=LIMIT, remaining=4000, reset=earlier)
+        client, _ = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_checks", "s"))
+        try:
+            async with client:
+                with pytest.raises(GitHubError):  # this double's redirect is no allowed host: counted all the same
+                    await client.download(f"/repos/{REPO}/tarball/main", lambda _chunk: None, max_bytes=1 << 20)
+        finally:
+            quota.CALLER.reset(token)
+        budget = gate.budget("core")
+        assert budget.reset != earlier  # the double names its own window
+        assert budget.spent == {budget.reset: {"s": 1}}
 
     run(body)
 
