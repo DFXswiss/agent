@@ -64,3 +64,5 @@ Roll-out: update the hub and the runners together, then the agent tool.
 - After a rollback the previous hub code's repeat of a login write that names another record than the request's binding fails and stores nothing (hub migration `20261224012514_request_binding_kept`), also after the person deleted the record, so the request keeps its first record ID; no deletion changes.
 - That code answers such a repeat `500`, which the runner does not repeat (it repeats only `hub_unreachable`, after 1, 2 and 4 s), so the login ends as failed and the person logs in again.
 - A repeat of the same sealed write (the same record ID) after a deletion can store that record again under the previous hub code, as before this change.
+- A runner below the raise `runner_raises/PR-2375.json` drops a purge whose task failed before it decided the session, so a deleted login can stay live; no body, code or field of a contract changes.
+- An older tool reports its own error for a late failure of an item that had already failed, while the job's items name the stored reason; the answer of `PUT {failed}` is unchanged.
