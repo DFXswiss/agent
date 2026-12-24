@@ -5773,6 +5773,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Under the lock of the log query's admission the hub answers `granted: false` while a log query of the task answered or is open (the session stays on the permitted access), else it records the claim (`session.outside_claimed_at`, `outside_claim_position`) and `granted: true`;
     the admission then counts the session as outside until the hub applies a transition of it that changes its state, other than `resuming`, that the device wrote after the claim (a resync report of the current state closes nothing) (an outbox item above `position`).
     A claim the hub does not answer is tried again by the start or resume (a start up to 4 times, a resume up to 10), never answered by a start outside.
+    The hub takes the global audit lock while the claim holds no row and then the session row without waiting: while another writer holds that row (a transition of the session) the claim answers `503 unavailable` with `Retry-After: 1` at once and changes nothing (ADR-1191, `agent_hub.loki.claims`, "Locks").
     A session that is not the device's, unknown or ended is `404 not_found`
 - Endpoint: `POST /v1/device/host/request` **(ADR-904 stage S4a, §4 and decisions 5 and 13)**
   - Right: device:session
