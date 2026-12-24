@@ -307,9 +307,9 @@ def _targets(opener: Opener, entry: dict[str, Any], email: str | None) -> list[s
 
 def _refusal(error: PlatformError) -> str:
     """The code that says why a request or a log read failed: the hub's code (`hub_error`) where the hub answered with
-    one, else the error's reason - a log or an answer that does not verify (`LogUnverifiable` and `unverified`: a crypto
-    code, `log_genesis`, `log_chain`, `founder_untrusted`, `response_invalid`) or a missing platform root key - and only
-    without either the error's own code (for example `hub_unreachable`)."""
+    one, else the error's reason - a crypto code, `log_genesis`, `log_chain`, `founder_untrusted` or `response_invalid`
+    for a log or an answer that does not verify (`LogUnverifiable`, `unverified`, the hub client), or
+    `platform_root_key_missing` - and only without either the error's own code (for example `hub_unreachable`)."""
     return str(error.fields.get("hub_error") or error.fields.get("reason") or error.code)
 
 
@@ -466,7 +466,7 @@ STEPS = {
     ),
     "unsealed": "its address could not be sealed here: run the command again; if it stays, the code names why",
     "stale": "a login stored a newer version meanwhile: run the command again",
-    "failed": "the hub refused or did not answer: run the command again; if it stays, the error names why",
+    "failed": "the hub refused or did not answer: run the command again; if it stays, the code names why",
 }
 """The next step of each reason a record's address was not stored (`store`)."""
 
@@ -506,8 +506,9 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     `skipped` each record whose address it could not store, with the reason and the next step (`STEPS`: `unreadable`
     its record does not open, `no_key` the caller holds no current member key of an organization it is due in, `no_log`
     the log of an organization it is due in cannot be read or verified here - one entry per such organization (`org`)
-    with the `code`, its other organizations written -, `unsealed` its address could not be sealed (`code`), `stale` a
-    login stored a newer version, `failed` the hub refused); a refused record or organization never stops the others.
+    with the `code` (`_epoch`), its other organizations written -, `unsealed` its address could not be sealed (`code`),
+    `stale` a login stored a newer version, `failed` the hub refused or did not answer (`code`, `_refusal`)); a refused
+    record or organization never stops the others.
     Each write names the version and the signature of the record the command opened and verified, never the `version`
     of the entry beside it.
     A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
