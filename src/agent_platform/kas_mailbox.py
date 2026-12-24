@@ -16,8 +16,10 @@ org_kas_login_missing`. While the switch is off the KAS login is the user's `kas
 user's own subscriptions, exactly as before; without a login the command is `invalid_argument` with `reason:
 kas_missing`. The changes of existing answers whatever the switch says (`agent_platform.orgsubs`, module docstring:
 an organization's record under an epoch above every one the caller holds is `org_key_missing`, and the `next` of
-`not_in_session`) concern only an organization's records and the refusal in a session, so they leave this command's
-path with the switch off as before.
+`not_in_session`) concern only an organization's records and the refusal in a session; with the switch off this command
+reads the switch after checking its arguments, so a failure of that read is its answer where before the next call to
+the hub failed (point 3 there). Everything else of its path with the switch off is as before, a `store_failed` row of
+the user's own login included (no `error_reason`, which only the organization's path names).
 
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
@@ -452,7 +454,8 @@ def _take_over(
         subscriptions.change(account, entry["id"], edit, owner=org if org is not None else subscriptions.PINNED_ANY)
     except PlatformError as error:
         why = error.fields.get("reason")
-        named = {"error_reason": why} if isinstance(why, str) else {}
+        # the organization's path only: the user's own row of `store_failed` keeps its fields of before
+        named = {"error_reason": why} if org is not None and isinstance(why, str) else {}
         return {"result": "failed", "reason": "store_failed", "error": error.code, **named, "password_replaced": True}
     finally:
         box.clear()

@@ -123,9 +123,17 @@ def held(connection: Connection, org: UUID) -> bool:
     return connection.execute(_HELD, (org, KIND)).fetchone() is not None
 
 
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+"""The first statement of a read of the KAS login: the admin right and the record come from one snapshot, as
+`orgs.routes.log_page` and `costs.routes` read theirs."""
+
+
 def read(connection: Connection, *, org: UUID, user: UUID, session: bool = False) -> records.Identity:
     """The organization's record for an active admin, `404 not_found` otherwise and without one; `403 forbidden`
-    `human_only` for an admin's agent paired to a session (`admit`)."""
+    `human_only` for an admin's agent paired to a session (`admit`). Called first in its transaction: it sets the
+    transaction to `REPEATABLE READ` (`SNAPSHOT`), so the right and the record are one snapshot - a record stored after
+    the caller's demotion committed is never served on a right read before it."""
+    connection.execute(SNAPSHOT)
     admit(connection, org=org, user=user, session=session)
     found = stored(connection, org)
     if found is None:

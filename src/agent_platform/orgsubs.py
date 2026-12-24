@@ -64,8 +64,16 @@ The changes of the answers of existing commands whatever the switch `org_kas` sa
 2. The `next` of `not_in_session` (`relay.not_in_session_next`) also names the new commands a session refuses and ends
    with `relay.ORG_KAS_IN_SESSION`, also while the switch is off: the text is built without an account, so it cannot
    read the switch without a call to the hub in the refusal's path.
+3. With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`)
+   after their own checks of the arguments (an invalid login of `set-kas` keeps `invalid_argument` `kas` when that read
+   fails, `orgkas._store_switch`): a failure of that read is answered where before their next call to the hub failed.
+   `credentials list` keeps its answer when it fails (`orgkas.mark_own`), and `subscriptions mailbox --org` without
+   `--from-kas` is `invalid_argument` `kas_org_option` (before, the parser refused the unknown option).
 
-A third answer exists only once an organization holds its KAS login, which a hub stores only while the switch is on:
+`subscriptions org-rotate` names its organization (`org_id`) only in `org_key_missing` and `not_in_session`
+(`NAMED_FAILURES`); every other failure of it is field for field the one of before.
+
+A further answer exists only once an organization holds its KAS login, which a hub stores only while the switch is on:
 `github connect --org` is `hub_refused` `org_rotate_first` while that login's author left (`agent_platform.identities`).
 """
 
@@ -80,7 +88,7 @@ from agent_platform import relay, subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError, for_org
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.identities import fetch_identity, list_identities
@@ -717,11 +725,21 @@ def key_behind(account: Account, org: str, used: int) -> bool:
 
 
 def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`subscriptions org-rotate` (module docstring); every failure names the organization (`for_org`), so the command
-    of its `next` - for example the rotation by an admin who stays of `org_key_missing` - names `--org` with it."""
+    """`subscriptions org-rotate` (module docstring). Only the failures this change adds name the organization
+    (`org_id`, `NAMED_FAILURES`), so the command of their `next` - the rotation by an admin who stays of
+    `org_key_missing` - names `--org` with it; every other failure is the one of before, field for field."""
     org = uuid_argument(args.org)
-    with for_org(org):
+    try:
         return _org_rotate(account, org)
+    except PlatformError as error:
+        if error.code in NAMED_FAILURES or error.fields.get("reason") in NAMED_FAILURES:
+            error.fields.setdefault("org_id", org)
+        raise
+
+
+NAMED_FAILURES = frozenset({KEY_MISSING, "not_in_session"})
+"""The failures of `org_rotate` that name the organization: the key case and the refusal in a session while the
+organization holds its KAS login (module docstring); a `not_in_session` of the relay never reaches `org_rotate`."""
 
 
 def _org_rotate(account: Account, org: str) -> dict[str, Any]:

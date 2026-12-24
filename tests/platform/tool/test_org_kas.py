@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,7 +37,7 @@ from agent_platform import (
     subscriptions,
     upkeep,
 )
-from agent_platform.account import Account
+from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, format_time
@@ -388,7 +389,8 @@ class Person:
         return self.hub.log
 
     def wraps(self) -> list[Json]:
-        return cast(list[Json], self.hub.call(self, "GET", "/v1/wraps")["wraps"])
+        """The real read (`Account.wraps`): an answer of another shape is `hub_refused` `response_invalid`."""
+        return Account.wraps(cast(Any, SimpleNamespace(_wraps=None, call=self.call)))
 
     def org_cred_keys(self, org: str) -> dict[int, bytes]:
         """The real rule (`Account.org_cred_keys`): each wrap to this person checked against the verified log
@@ -957,7 +959,7 @@ def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_lea
     hint = str(no_rotation.value.to_json()["next"])
     assert "passes it on" in hint
     assert "removed or demoted" in hint
-    # the rotation's own refusal names its organization in the command (`for_org`), never the placeholder
+    # the rotation's own refusal names its organization in the command (`orgsubs.NAMED_FAILURES`), never the placeholder
     assert no_rotation.value.fields["org_id"] == hub.org
     assert f"an admin who stays runs `agent-platform subscriptions org-rotate --org {hub.org}` before" in hint
     assert "<org_id>" not in hint
@@ -1222,6 +1224,148 @@ def test_switched_off_the_tool_behaves_as_before(hub: Hub, monkeypatch: pytest.M
     with pytest.raises(PlatformError) as old:
         orgkas.show(cast(Any, person(hub, "bob", role="member")), _args())
     assert old.value.fields["reason"] == "org_kas_missing"
+
+
+# The complete failures of the existing commands this change touches, as develop `8ca3a37` serializes the same raise
+# (`PlatformError.to_json` of that tree, printed by a script there): every field, not only `next`.
+DEV_HUB_REFUSED = "The hub refused the request or sent an answer that does not verify; see `hub_error`/`reason`."
+DEV_KAS_ARGUMENT = {
+    "ok": False,
+    "error": "invalid_argument",
+    "next": "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters "
+    "on stdin.",
+    "reason": "kas",
+}
+DEV_KAS_MISSING = {
+    "ok": False,
+    "error": "invalid_argument",
+    "next": "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
+    "set-kas --login <login>`, then run the command again.",
+    "reason": "kas_missing",
+}
+DEV_KAS_TARGET = {
+    "ok": False,
+    "error": "invalid_argument",
+    "next": "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+    "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it.",
+    "reason": "kas_target",
+}
+DEV_UNREACHABLE = {
+    "ok": False,
+    "error": "hub_unreachable",
+    "next": "Check the network connection and the hub address, then run the command again.",
+}
+
+
+def _failure(call: Any) -> Json:
+    with pytest.raises(PlatformError) as failed:
+        call()
+    return cast(Json, failed.value.to_json())
+
+
+def test_switched_off_every_failure_of_the_existing_commands_is_the_one_of_before(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `org_kas` off, the failures of `credentials set-kas`, `subscriptions mailbox --from-kas` of the user's own
+    login and of `subscriptions org-rotate` outside the key case are field for field the ones of develop
+    (`DEV_*`, `OWN_KAS_*`): no `org_id`, no `error_reason` of a `store_failed` row; `credentials list` keeps its answer
+    when the switch cannot be read."""
+    hub.features = {}
+    alice = person(hub, "alice")
+    assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
+    assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))) == DEV_KAS_MISSING
+    both = SimpleNamespace(id=uuid7(), all_missing=True, dry_run=False, wait=0, device=None, org=None)
+    assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
+    _own_record(alice)  # a password the mocked provider refuses
+    assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))) == {
+        "ok": False,
+        "error": "kas_refused",
+        "next": OWN_KAS_REFUSED,
+        "reason": "kas_password_incorrect",
+    }
+    # a `store_failed` row: the record does not open any more when the mailbox is written
+    _own_record(alice, PASSWORD)
+    rid = _own_subscription(alice, "cy@example.org")
+    kas_api.accounts = [mail_account("m0000003", "cy@example.org")]
+    # the row's name as the unchanged `subscriptions list` gives it
+    name = kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))["subscriptions"][0]["name"]
+    original = kas.Kas.set_password
+
+    def set_then_sealed_otherwise(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        owner, record = hub.own_subs[rid]
+        version = int(record["header"]["version"]) + 1
+        fields = new_header(id=rid, owner=owner, kind=SUB, version=version, epoch=1, author=alice.actor, ts=TS)
+        plain = body_json({"email": "cy@example.org", "kind": "oauth_login", "name": "own"})
+        hub.own_subs[rid] = (owner, seal_credential(alice.ck[1], fields, plain, v.identity("bob").sig))
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_sealed_otherwise)
+    incomplete = _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None)))
+    (row,) = incomplete["subscriptions"]
+    assert list(row) == [
+        "subscription_id",
+        "name",
+        "email",
+        "mail_login",
+        "imap_host",
+        "result",
+        "reason",
+        "error",
+        "password_replaced",
+    ]
+    assert incomplete == {
+        "ok": False,
+        "error": "kas_incomplete",
+        "next": OWN_KAS_INCOMPLETE,
+        "failed": 1,
+        "subscriptions": [
+            {
+                "subscription_id": rid,
+                "name": name,
+                "email": "cy@example.org",
+                "mail_login": "m0000003",
+                "imap_host": f"{KAS_LOGIN}.kasserver.com",
+                "result": "failed",
+                "reason": "store_failed",
+                "error": "hub_refused",
+                "password_replaced": True,
+            }
+        ],
+    }
+    # `subscriptions org-rotate` outside the key case: a concurrent rotation and an unreachable hub
+    carol = person(hub, "carol")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)
+    rotate = SimpleNamespace(org=hub.org)
+    hub.before_write = [lambda: orgsubs.org_rotate(cast(Any, carol), rotate, cast(Any, None))]
+    concurrent = _failure(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None)))
+    assert concurrent == {"ok": False, "error": "hub_refused", "next": DEV_HUB_REFUSED, "hub_error": "version_conflict"}
+    real = hub.call
+
+    def unreachable(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if path.endswith("/credentials/rotate"):
+            raise PlatformError("hub_unreachable")
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", unreachable)
+    assert _failure(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == DEV_UNREACHABLE
+
+    # `credentials list`: a switch that cannot be read leaves the list as before
+    def no_config(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if path == "/v1/config":
+            raise PlatformError("hub_unreachable")
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", no_config)
+    hub.features = {"org_kas": True}
+    listed: list[Json] = [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
+    orgkas.mark_own(cast(Any, alice), listed)
+    assert listed == [{"kind": "kas", "status": "verified", "login": KAS_LOGIN}]
+    # `credentials set-kas`: an invalid login is checked before any call, as before, also when the switch cannot be
+    # read; a valid one answers the failure of that read (the declared exception of ORG-KAS.md)
+    assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login="NOT-A-LOGIN"), SECRET)) == DEV_KAS_ARGUMENT
+    assert _failure(lambda: orgkas.store(cast(Any, alice), _args(login=KAS_LOGIN), SECRET)) == DEV_UNREACHABLE
+    # `subscriptions mailbox --from-kas`: its own checks of the arguments still come first
+    assert _failure(lambda: kas_mailbox.from_kas(cast(Any, alice), both, cast(Any, None))) == DEV_KAS_TARGET
 
 
 def test_a_refusal_of_the_hub_names_its_reason() -> None:
@@ -2555,3 +2699,128 @@ def test_delete_kas_stops_at_a_failure_that_is_no_refusal_of_the_record(
         orgkas.delete(cast(Any, alice), _args())
     assert failed.value.fields["hub_error"] == "unavailable"
     assert (hub.org_record, hub.deletes) == (record, [])
+
+
+OPEN_FAILURES = {
+    "invalid-signed-response": "response_signature_invalid",
+    "malformed-wraps": "response_invalid",
+    "unverifiable-log": "log_chain",
+}
+"""Failures of obtaining what opens the organization's record, each with the reason the real client gives it: the
+signed client's answer whose signature does not verify (`hub.Hub._request`: `hub_refused` with the transport's reason,
+no `hub_error`), a wraps answer of another shape (`Account.wraps`: `response_invalid`) and a log that does not verify
+(`Account._verify`: `LogUnverifiable`)."""
+
+
+def _fail_once_while_opening(hub: Hub, who: Person, failure: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next opening of the organization's record by `who` fails where it obtains the log or the wraps
+    (`OPEN_FAILURES`), once."""
+    if failure == "unverifiable-log":
+        read_log = who.org_log
+        pending = [LogUnverifiable("hub_refused", reason="log_chain")]
+
+        def log(org: str) -> VerifiedLog:
+            if pending:
+                raise pending.pop()
+            return read_log(org)
+
+        monkeypatch.setattr(who, "org_log", log)
+        return
+    real = hub.call
+    once = [failure]
+
+    def call(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if (method, path) == ("GET", "/v1/wraps") and caller is who and once:
+            once.clear()
+            if failure == "malformed-wraps":
+                return {"wraps": {"epoch": 1}}
+            raise PlatformError("hub_refused", reason="response_signature_invalid")
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", call)
+
+
+@pytest.mark.parametrize("failure", list(OPEN_FAILURES))
+def test_a_failure_of_reading_the_log_or_the_wraps_never_drops_or_deletes_a_live_reservation(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """`set-kas` and `delete-kas` while another run holds the record: a failure of obtaining what opens it - an answer
+    whose signature does not verify, a wraps answer of another shape, a log that does not verify - is no record that
+    does not open (`orgkas.RecordUnopened`): the command answers that failure with the organization, and neither a
+    replacement without the reservation nor a delete is sent; a following store keeps the reservation."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    held = _reserve(hub, carol, timedelta(minutes=10))
+    record = hub.org_record
+    assert record is not None
+    base = f"/v1/orgs/{hub.org}/kas"
+
+    def writes() -> list[tuple[str, str, str]]:
+        return [call for call in hub.calls if call[1] in ("PUT", "DELETE") and call[2].startswith(base)]
+
+    before = writes()
+    commands_run: dict[str, Callable[[], object]] = {
+        "set-kas": lambda: store(alice, "KASCANARY-new-login-password"),
+        "delete-kas": lambda: orgkas.delete(cast(Any, alice), _args()),
+    }
+    for command, run in commands_run.items():
+        _fail_once_while_opening(hub, alice, failure, monkeypatch)
+        with pytest.raises(PlatformError) as failed:
+            run()
+        assert not isinstance(failed.value, orgkas.RecordUnopened), command
+        found = failed.value.to_json()
+        assert (found["error"], found["reason"], found["org_id"]) == ("hub_refused", OPEN_FAILURES[failure], hub.org)
+        assert "hub_error" not in found, command
+        assert (hub.org_record, writes(), hub.deletes) == (record, before, []), command
+    assert store(alice, "KASCANARY-new-login-password")["version"] == record["header"]["version"] + 1
+    assert _kas_body(hub, alice)["takeover"] == held
+
+
+def test_a_record_that_does_not_open_is_a_refusal_of_the_record_itself(hub: Hub) -> None:
+    """The refusals of the record by `orgkas.opened` - its header, its author - are `RecordUnopened` with the reason of
+    before, so `_held_by_run` reads no reservation from them and `delete-kas` removes such a record by its header."""
+    alice = person(hub, "alice")
+    store(alice)
+    forged = _forged(hub, "device", 1, 4)
+    with pytest.raises(orgkas.RecordUnopened) as author:
+        orgkas.opened(cast(Any, alice), hub.org, forged)
+    assert (author.value.code, author.value.fields) == ("hub_refused", {"reason": "author_not_writer"})
+    with pytest.raises(orgkas.RecordUnopened) as header:
+        orgkas.opened(cast(Any, alice), hub.org, {"header": {"owner": OTHER_ORG, "kind": "kas"}})
+    assert header.value.to_json()["reason"] == "header_invalid"
+    assert orgkas._held_by_run(cast(Any, alice), hub.org, forged) is None
+
+
+def test_a_store_whose_read_of_the_own_login_fails_writes_nothing_and_says_so(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`set-kas` reads the caller's own login from before (its `own_kas`) before it writes: when that read fails, the
+    command answers the failure and nothing is written, so a repeat never replaces a login another admin stored after a
+    write this command could not report; once the read works, one write stores it and names the own login."""
+    alice = person(hub, "alice")
+    store(alice)
+    _own_record(alice)
+    assert hub.org_record is not None
+    version = hub.org_record["header"]["version"]
+    put = ("alice", "PUT", f"/v1/orgs/{hub.org}/kas")
+    puts = hub.calls.count(put)
+    real = hub.call
+
+    def own_unanswered(caller: Person, method: str, path: str, body: Any = None) -> Json:
+        if (method, path) == ("GET", "/v1/me/credentials/kas"):
+            raise refused("unavailable")
+        return real(caller, method, path, body)
+
+    monkeypatch.setattr(hub, "call", own_unanswered)
+    with pytest.raises(PlatformError) as failed:
+        store(alice, "KASCANARY-new-login-password")
+    assert (failed.value.code, failed.value.fields["hub_error"], failed.value.fields["org_id"]) == (
+        "hub_refused",
+        "unavailable",
+        hub.org,
+    )
+    assert (hub.calls.count(put), hub.org_record["header"]["version"]) == (puts, version)
+    monkeypatch.setattr(hub, "call", real)
+    stored = store(alice, "KASCANARY-new-login-password")
+    assert (stored["version"], hub.calls.count(put)) == (version + 1, puts + 1)
+    assert stored["own_kas"] == {"version": 1, "next": f"agent-platform credentials move-kas --org {hub.org}"}

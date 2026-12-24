@@ -1177,7 +1177,8 @@ class PlatformError(Exception):
 def for_org(org: str) -> Iterator[None]:
     """Every failure of a command of `org` names it (`org_id`), so the `next` of the failure names `--org <org>` in its
     commands (`PlatformError.to_json`, `NEXT_FOR_ORG`) and never resolves to another organization of the caller
-    (ADR-418 as amended: the KAS login's commands, `subscriptions mailbox --from-kas`, `subscriptions org-rotate`)."""
+    (ADR-418 as amended: the KAS login's commands and `subscriptions mailbox --from-kas` of an organization;
+    `subscriptions org-rotate` names it only in the failures this change adds, `orgsubs.NAMED_FAILURES`)."""
     try:
         yield
     except PlatformError as error:

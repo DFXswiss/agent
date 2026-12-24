@@ -4500,6 +4500,8 @@ German addresses the person as "du" and says "Session".
     A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
     A chosen organization that stops being a target before "Move to the organization" (a refreshed membership) is no fallback to the preselected one: the choice is shown again with none chosen, and the move waits for a new choice.
   - A refusal: `move-exists` for `409 conflict` `exists` ("This organization held a KAS login of its own when you moved yours, so nothing was moved.", in the past tense, so it stays true once that login is deleted; the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
+    A refusal belongs to the organization the move was tried for: it and its rotation command (below) show only while that organization is the target.
+    Another choice, or another organization preselected by a refreshed membership, ends both, choosing it again does not bring them back, and an answer that arrives after another organization became the target shows nothing; without any target left (the user lost the role it was tried with) the words stay and the command does not.
     After a move the list and the organization's cards are read again.
 
 **The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
@@ -4520,14 +4522,15 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7) and the version in the locale's format (C10: "12,345", German "12.345");
   - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
   - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
-  - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered) is such a failed read, never a record that does not open.
+  - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered, or a key answer without its list of wraps, `HubError` `unavailable`) is such a failed read, never a record that does not open, and a store or delete after it sends nothing.
 - Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
 - "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
   A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
   It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
   A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
   A record that does not open here keeps none; a failed request of the hub while the stored record is opened fails the store, which then sends nothing.
-  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." while the card shows the version read after the store (it ends with another one, as the note of a refused delete).
+  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." only when the card's first read after the store shows the record and version just written, and only while the card shows them (it ends with another one, as the note of a refused delete).
+  A first read that finds no login, another record or version, or fails drops the note unshown, and a later read does not bring it back.
 - An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
 - "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.
   The revealed password carries the ID and version it was asked for, and a password of another record or version is left out of the very render that shows the replacement (and its "Copy password" with it), not only by the effect that ends the reveal afterwards.

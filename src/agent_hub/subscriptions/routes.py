@@ -577,6 +577,9 @@ async def get_org_subscriptions(
     sealed = records == "sealed"
 
     def work(connection: Any) -> dict[str, Any]:
+        # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
+        # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended)
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)

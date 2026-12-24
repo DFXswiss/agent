@@ -175,16 +175,17 @@ async function openOrgKas(
 }
 
 /** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
- *  failure of the record). A failed request of the hub - the wraps or the log not answered, the hub unreachable
- *  (`HubError`) - says nothing about the record and is thrown, as the delete does (`liveTakeover`): the caller reports
- *  the failed read, never an unreadable record. */
+ *  failure of the record). The keys are read before, outside that catch: a failed or malformed answer of the wraps
+ *  (`orgKeys`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as the
+ *  delete does (`liveTakeover`): the caller reports the failed read, never an unreadable record. */
 async function openedOrCode(
   context: RequestsContext,
   org: string,
   found: Fetched,
 ): Promise<{ readonly header: Fields; readonly body: KasBody } | { readonly code: string }> {
+  const keys = await orgKeys(context, org);
   try {
-    return await openOrgKas(context, org, found.record, await orgKeys(context, org));
+    return await openOrgKas(context, org, found.record, keys);
   } catch (error) {
     if (error instanceof HubError) throw error;
     return { code: requestErrorCode(error) };
@@ -259,7 +260,7 @@ async function keptTakeover(
   return held !== undefined && Date.parse(held.until) > context.now() ? { takeover: held } : {};
 }
 
-async function putOnce(context: RequestsContext, org: string, given: KasBody): Promise<number> {
+async function putOnce(context: RequestsContext, org: string, given: KasBody): Promise<ShownKas> {
   const me = signer(context);
   const stored = await fetchOrgKas(context, org);
   // the stored ID and version as the hub holds them: the hub checks both (an update keeps the record ID)
@@ -271,8 +272,9 @@ async function putOnce(context: RequestsContext, org: string, given: KasBody): P
     ...(stored === null ? {} : await keptTakeover(context, org, stored)),
   };
   const latest = await newestKey(context, org);
+  const recordId = typeof header.id === 'string' ? header.id : uuid7(context.now());
   const record = await sealRecord({
-    id: typeof header.id === 'string' ? header.id : uuid7(context.now()),
+    id: recordId,
     owner: org,
     kind: KIND,
     version: expected + 1,
@@ -289,11 +291,12 @@ async function putOnce(context: RequestsContext, org: string, given: KasBody): P
     }),
   );
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
-  return expected + 1;
+  return { recordId, version: expected + 1 };
 }
 
-/** Stores or replaces the organization's KAS login (module comment); returns the new version. */
-export async function putOrgKas(context: RequestsContext, org: string, body: KasBody): Promise<number> {
+/** Stores or replaces the organization's KAS login (module comment); returns the ID and version of the record written
+ *  (a page shows its "stored" note only when its next read shows that record and version). */
+export async function storeOrgKas(context: RequestsContext, org: string, body: KasBody): Promise<ShownKas> {
   if (!isKasBody(body)) refuse('invalid_argument');
   try {
     return await putOnce(context, org, body);
@@ -301,6 +304,11 @@ export async function putOrgKas(context: RequestsContext, org: string, body: Kas
     if (!(error instanceof HubError) || !CONCURRENT.has(error.code)) throw error;
     return putOnce(context, org, body);
   }
+}
+
+/** `storeOrgKas` with the new version alone. */
+export async function putOrgKas(context: RequestsContext, org: string, body: KasBody): Promise<number> {
+  return (await storeOrgKas(context, org, body)).version;
 }
 
 /** The record a page shows (`loadOrgKas`): a reveal and a delete are bound to it. */

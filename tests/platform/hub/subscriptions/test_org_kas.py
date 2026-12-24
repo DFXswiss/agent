@@ -19,8 +19,10 @@ import httpx
 import jsonschema
 import pytest
 
+from agent_hub.credentials import orgkas as orgkas_hub
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscriptions import store as subscriptions_store
 from tests.platform.feature_switches import without
 from tests.platform.hub.agents.own import add_batch, paired, submitted, user_uuid
 from tests.platform.hub.agents.support import gesture_client, handover
@@ -715,6 +717,76 @@ def test_a_write_that_waited_for_the_demotion_of_its_admin_is_refused(desk: Any,
     assert (answer.status_code, answer.json()) == (404, {"error": "not_found"})
     assert (_owners(studio), studio.audit("credential.put"), studio.audit("credential.delete")) == before
     assert studio.audit("credential.reveal") == []
+
+
+def _demoted_and_replaced(studio: Studio, person: Actor, record_id: str) -> Callable[[], None]:
+    """After the read checked `person`'s right: a transaction demotes `person` and commits (`_demotion`), then another
+    replaces the KAS login with version 2 and commits - the replacement is committed after the demotion."""
+
+    def change() -> None:
+        with studio.hub.pool.connection() as other, other.transaction():
+            _demotion(studio, person)(other)
+        replacement = _org_record(studio, record_id, 2, studio.scene.admin)
+        with studio.hub.pool.connection() as other, other.transaction():
+            other.execute(
+                "UPDATE hub.credential SET version = 2, header_text = %s, ct = %s, sig = %s WHERE id = %s",
+                (
+                    canonical(replacement["header"]).decode("ascii"),
+                    b64u_decode(replacement["ct"]),
+                    b64u_decode(replacement["sig"]),
+                    record_id,
+                ),
+            )
+
+    return change
+
+
+@pytest.mark.parametrize("path", ["kas", "subscriptions"])
+def test_a_read_never_serves_a_kas_login_stored_after_its_callers_demotion(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Both reads of the KAS login - `GET /v1/orgs/{org}/kas` and the `kas` item of `GET /v1/orgs/{org}/subscriptions`
+    - check the admin right and read the record in one snapshot (`REPEATABLE READ`): when, right after the right was
+    read, the caller is demoted and the login replaced (both committed, the replacement last), the read serves the
+    record of its snapshot (version 1), never the replacement; the next read is the `404` of the rule."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    record_id = _stored(studio)
+    change = _demoted_and_replaced(studio, second, record_id)
+    pending = [change]
+
+    def once() -> None:
+        if pending:
+            pending.pop()()
+
+    if path == "kas":
+        real_stored = orgkas_hub.stored
+
+        def stored(*args: Any, **kwargs: Any) -> Any:
+            once()  # between the right (`admit`) and the record, in the same transaction
+            return real_stored(*args, **kwargs)
+
+        monkeypatch.setattr(orgkas_hub, "stored", stored)
+        answer = second.browser.get(_url(studio))
+        assert answer.status_code == 200, answer.text
+        served = answer.json()["record"]
+    else:
+        real_rows = subscriptions_store.rows_for
+
+        def rows_for(*args: Any, **kwargs: Any) -> Any:
+            once()  # right after the right, before every record of the answer is read
+            return real_rows(*args, **kwargs)
+
+        monkeypatch.setattr(subscriptions_store, "rows_for", rows_for)
+        answer = second.browser.get(f"/v1/orgs/{studio.org}/subscriptions")
+        assert answer.status_code == 200, answer.text
+        [served] = [item["record"] for item in answer.json()["program_records"] if item["kind"] == KAS]
+    assert pending == []  # the demotion and the replacement committed during the read
+    assert (served["header"]["id"], served["header"]["version"]) == (record_id, 1)
+    assert _named(studio) == (record_id, 2)
+    again = second.browser.get(_url(studio) if path == "kas" else f"/v1/orgs/{studio.org}/subscriptions")
+    assert (again.status_code, again.json()) == (404, {"error": "not_found"})
 
 
 def test_a_session_rotation_that_waited_for_the_first_kas_login_is_refused_as_human_only(desk: Any) -> None:

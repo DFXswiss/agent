@@ -27,9 +27,9 @@ import {
   ORG_KEY_MISSING,
   ORG_READERS_UNKNOWN,
   type OrgKas,
-  putOrgKas,
   revealOrgKas,
   type ShownKas,
+  storeOrgKas,
 } from '../../../../core/credentials/orgkas';
 import { isKasBody, KAS_LOGIN_MAX, KAS_PASSWORD_MAX } from '../../../../core/credentials/records';
 import { formatNumber } from '../../../../core/i18n';
@@ -122,6 +122,10 @@ interface DeleteFailure {
   readonly until: string | null;
 }
 
+/** The state of a card a note is bound to (`useCardNote`): its status and the record and version it shows or names. */
+const cardState = (status: string, named: ShownKas | null): string =>
+  `${status}:${named === null ? '' : `${named.recordId}:${named.version}`}`;
+
 /** `seq`: the number of the read of the card that answered (every read of a card counts up from 1). */
 type Load =
   | { readonly kind: 'loading' }
@@ -132,16 +136,26 @@ type Load =
  *  the card the first read after it shows (`card`, read `after` the read number `started` held then): the note shows from
  *  that read on, as long as the card still shows that record, version and state, and ends once the card shows another
  *  one (a replacement or deletion read by the section's refresh), so its present-tense text never outlives the state it
- *  describes. */
+ *  describes. `expect` (of `set`) names the one state of the card the first read must show for the note to show at all
+ *  (the stored login: the record and version just written); a first read of any other state - none, a failed read,
+ *  another record or version - drops the note unshown. */
 function useCardNote<T>(card: string, read: number, started: { readonly current: number }) {
-  const [bound, setBound] = useState<{ readonly value: T; readonly after: number; readonly at: string | null } | null>(
-    null,
-  );
+  const [bound, setBound] = useState<{
+    readonly value: T;
+    readonly after: number;
+    readonly at: string | null;
+    readonly expect: string | null;
+  } | null>(null);
   // the state follows the card during the render (React's adjustment of state to a prop, no effect): bound to the first
-  // read after the event, ended by another state of the card
-  if (bound !== null && bound.at === null && read > bound.after) setBound({ ...bound, at: card });
+  // read after the event (or dropped when that read shows another state than the expected one), ended by another state
+  // of the card
+  if (bound !== null && bound.at === null && read > bound.after)
+    setBound(bound.expect !== null && bound.expect !== card ? null : { ...bound, at: card });
   else if (bound !== null && bound.at !== null && bound.at !== card) setBound(null);
-  const set = useCallback((value: T) => setBound({ value, after: started.current, at: null }), [started]);
+  const set = useCallback(
+    (value: T, expect: string | null = null) => setBound({ value, after: started.current, at: null, expect }),
+    [started],
+  );
   const clear = useCallback(() => setBound(null), []);
   return { value: bound !== null && bound.at === card ? bound.value : null, set, clear };
 }
@@ -154,7 +168,7 @@ function KasForm({
 }: {
   readonly org: string;
   readonly replace: boolean;
-  readonly onSaved: () => void;
+  readonly onSaved: (written: ShownKas) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -174,9 +188,9 @@ function KasForm({
     setBusy(true);
     setStatus('idle');
     try {
-      await putOrgKas(app.tasks, org, body);
+      const written = await storeOrgKas(app.tasks, org, body);
       setPassword('');
-      onSaved();
+      onSaved(written);
     } catch (error) {
       setStatus({ code: requestErrorCode(error) });
     } finally {
@@ -277,7 +291,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // the record a delete names: the stored one, or one that does not open here by the ID and version its header names
   const named = found === null || found.status === 'none' ? null : { recordId: found.recordId, version: found.version };
   // the state of the card a note is bound to: the record and version it shows or names, and its status
-  const card = `${found?.status ?? load.kind}:${named === null ? '' : `${named.recordId}:${named.version}`}`;
+  const card = cardState(found?.status ?? load.kind, named);
   const read = load.kind === 'loading' ? 0 : load.seq;
   // a refused delete that closed its dialog (`STALE_DELETE`), and a stored login (`orgkas.saved`): both say what the
   // card shows after them, so each ends with that state (`useCardNote`)
@@ -493,10 +507,11 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         <KasForm
           org={org}
           replace={found.status !== 'none'}
-          onSaved={() => {
+          onSaved={(written) => {
             setEditing(false);
             refused.clear();
-            saved.set(true);
+            // "stored" only when the first read after the store shows the record and version just written
+            saved.set(true, cardState('stored', written));
             reload();
           }}
           onClose={() => setEditing(false)}
@@ -757,12 +772,22 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
   const orgs = [...targets.team, ...targets.private];
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
+  // a failed move with the organization it was tried for: its text and its rotation command belong to that organization
+  const [failed, setFailed] = useState<{ readonly org: string; readonly code: string } | null>(null);
   // "no choice yet" takes the preselected organization; an explicit choice that is no target any more (the user lost
   // that role meanwhile) is never replaced by another organization: "Move" waits for a new choice, so the login never
   // goes to an organization the user did not choose
   const lost = chosen !== null && !orgs.includes(chosen);
   const org = chosen === null ? targets.preselected : lost ? null : chosen;
+  // the failure follows the target during the render (no effect): another target - chosen, or preselected after a
+  // refresh of the memberships - ends it, so no committed render shows it or offers its command beside another
+  // organization; without any target (the user lost the role it was tried with) its words stay, its command does not
+  if (failed !== null && org !== null && failed.org !== org) setFailed(null);
+  // the target of the newest render, for an answer that arrives after the target changed (`move`)
+  const target = useRef(org);
+  useEffect(() => {
+    target.current = org;
+  }, [org]);
   // a choice is shown unless the only target is the one team organization and nothing was chosen that is gone
   const choice = lost || !(orgs.length === 1 && targets.preselected !== null);
   const names = useOrgNames(orgs);
@@ -783,14 +808,15 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
     [targets, names, own, org, busy, t],
   );
   // "Move" is enabled only with a target (`org` not null)
-  const move = async (target: string) => {
+  const move = async (tried: string) => {
     setBusy(true);
-    setCode(null);
+    setFailed(null);
     try {
-      await moveKasToOrg(app.tasks, target);
+      await moveKasToOrg(app.tasks, tried);
       onMoved();
     } catch (error) {
-      setCode(requestErrorCode(error));
+      // a late answer for an organization that is no longer the target says nothing about another one chosen now
+      if (target.current === tried || target.current === null) setFailed({ org: tried, code: requestErrorCode(error) });
     } finally {
       setBusy(false);
     }
@@ -836,17 +862,20 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
           </button>
         </div>
       )}
-      {code !== null && (
+      {/* never beside another organization (`failed.org`, the target of this render or none); its rotation command only
+          while the organization it was tried for is still the target */}
+      {failed !== null && (org === null || failed.org === org) && (
         <p
           role="alert"
           className="text-sm text-red-800"
           data-testid="credentials.item.kas.move-failed"
-          data-code={code}
+          data-code={failed.code}
+          data-org={failed.org}
         >
-          {message(code)}
+          {message(failed.code)}
         </p>
       )}
-      {org !== null && <RotateCommand org={org} code={code} />}
+      {failed !== null && failed.org === org && <RotateCommand org={failed.org} code={failed.code} />}
     </div>
   );
 }

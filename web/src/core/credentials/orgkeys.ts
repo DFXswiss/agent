@@ -120,14 +120,17 @@ export function orgKasAuthorKey(
 }
 
 /** Every epoch of the organization's key the user opens (module comment), newest first; none for a non-admin and
- *  none while the readers cannot be told (`trusted`). */
+ *  none while the readers cannot be told (`trusted`). An answer that is no `{wraps: [...]}` (also a body that is no
+ *  JSON, which the signed client returns as null) is `HubError` `unavailable`, a failed read like any other - never
+ *  an organization whose key the user does not hold. */
 export async function orgKeys(context: RequestsContext, org: string): Promise<OrgKey[]> {
   const { userId, identity } = context.store.getState().me;
   const verified = trusted(context.store, org);
   if (userId === null || identity === null || verified === null) return [];
   const { log } = verified;
   const body = await context.client.request('GET', `/v1/wraps?scope=${CRED}&scope_id=${encodeURIComponent(org)}`);
-  const wraps = isRecord(body) && Array.isArray(body.wraps) ? body.wraps.filter(isRecord) : [];
+  if (!isRecord(body) || !Array.isArray(body.wraps)) throw new HubError('unavailable', 200);
+  const wraps = body.wraps.filter(isRecord);
   const found = new Map<number, OrgKey>();
   for (const item of wraps) {
     const epoch = item.epoch;

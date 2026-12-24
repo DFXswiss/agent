@@ -6,8 +6,9 @@ hub's switch `org_kas` is on (`features.org_kas` of `GET /v1/config`; a hub with
 commands below address that record; while it is off, `credentials set-kas` stores the user's own record exactly as
 before, and the other commands and `set-kas --org` answer `hub_refused` with `org_kas_off`. Whatever the switch says,
 the subscription commands name an organization's record under an epoch above every one the caller holds
-`org_key_missing`, and the `next` of `not_in_session` names the refusals of this module - the changes of existing
-answers (`agent_platform.orgsubs`, module docstring).
+`org_key_missing`, and the `next` of `not_in_session` names the refusals of this module; with the switch off,
+`set-kas` reads the switch after the login is found valid (an invalid one keeps its answer of before), so a failure of
+that read is its answer - the changes of existing answers (`agent_platform.orgsubs`, module docstring).
 
 The organization: `--org` names it (also a private organization, which the hub treats like any organization).
 Without it the tool takes the caller's team organizations (never its private one): none is `invalid_argument`
@@ -87,6 +88,17 @@ clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731 - replac
 """The time a reservation is compared with (`live`)."""
 
 
+class RecordUnopened(PlatformError):
+    """A refusal of the organization's record itself by `opened` - its header, its author, its epoch, its signature or
+    its body - as `hub_refused` with the reason, as opposed to a failure of obtaining or verifying what opens it (the
+    hub unreachable or refusing, an answer whose signature or shape does not verify, the log, the wraps), which says
+    nothing about the record (`_held_by_run`)."""
+
+
+def _unopened(reason: str) -> RecordUnopened:
+    return RecordUnopened("hub_refused", reason=reason)
+
+
 def live(body: dict[str, Any]) -> dict[str, Any] | None:
     """The reservation of a running takeover in a `kas` body while it lasts (`until` after now), else None."""
     held = body.get(TAKEOVER)
@@ -155,10 +167,11 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
     (`orgsubs.opened_org_record` with `former`, `orgsubs.former_reader_key`: an admin who stored it and left), a key
     epoch the caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise. No epoch held,
     or a record under an epoch above every held one after the wraps are read once more, is `org_key_missing`
-    (`orgsubs.with_keys`, the key limit of `agent_platform.orgsubs`)."""
+    (`orgsubs.with_keys`, the key limit of `agent_platform.orgsubs`). These refusals of the record are
+    `RecordUnopened`; a failure of reading the log or the wraps propagates as it is."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, KIND):
-        raise unverified("header_invalid")
+        raise _unopened("header_invalid")
     log = account.org_log(org)
     skip = excluded(account, log)
     readers = cred_readers([log.state], org, skip)
@@ -168,10 +181,10 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
             account, org, lambda keys: orgsubs.opened_org_record(log, readers, keys, record, former=(org, skip))
         )
     except subscriptions.Unverifiable as error:
-        raise unverified(error.code) from None
+        raise _unopened(error.code) from None
     if not valid_kas(body):
         body.clear()
-        raise unverified("params_invalid")
+        raise _unopened("params_invalid")
     return version, header, body
 
 
@@ -262,11 +275,26 @@ def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
     return {"stored": True, "version": answer.get("version")}
 
 
+def _store_switch(account: Account, args: Any, password: str) -> bool:
+    """The switch for `store`. Before the switch the command checked the login before any call to the hub: an invalid
+    login without `--org` keeps that answer (`creds.set_kas`) when the switch cannot be read; every other failure of
+    the read is answered."""
+    try:
+        return org_kas_on(account)
+    except PlatformError:
+        probe = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+        invalid = not valid_kas(probe)
+        probe.clear()
+        if invalid and getattr(args, "org", None) is None:
+            return False
+        raise
+
+
 def store(account: Account, args: Any, password: str) -> dict[str, Any]:
     """`credentials set-kas` (module docstring); while the switch is off the user's own record as before."""
     from agent_platform import creds  # noqa: PLC0415 - creds registers the commands of this module
 
-    if not org_kas_on(account):
+    if not _store_switch(account, args, password):
         if getattr(args, "org", None) is not None:
             raise PlatformError("hub_refused", reason="org_kas_off")
         return creds.set_kas(account, args, password)
@@ -281,17 +309,21 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="kas")
         login = body["login"]
         try:
+            # read before the write: a failure of this read never hides a store the hub committed, and a repeat of the
+            # command never replaces a login another admin stored after it
+            hint = own_hint(account, org)
             try:
-                result = _store(account, org, body)
+                try:
+                    result = _store(account, org, body)
+                except PlatformError as error:
+                    if error.fields.get("hub_error") != "version_conflict":
+                        raise
+                    result = _store(account, org, body)
             except PlatformError as error:
-                if error.fields.get("hub_error") != "version_conflict":
-                    raise
-                result = _store(account, org, body)
-        except PlatformError as error:
-            raise _refusal(error) from None
+                raise _refusal(error) from None
         finally:
             body.clear()
-        return {**result, "kind": KIND, "org_id": org, "login": login, **own_hint(account, org)}
+        return {**result, "kind": KIND, "org_id": org, "login": login, **hint}
 
 
 def _refusal(error: PlatformError) -> PlatformError:
@@ -362,13 +394,12 @@ def _named(record: object) -> tuple[str, int]:
 
 def _held_by_run(account: Account, org: str, record: object) -> dict[str, Any] | None:
     """The live reservation of a running takeover in `record` (`live`), None without one; a record that does not open
-    here (`unverified`: a refusal of the record itself, never one of the hub) shows none."""
+    here (`RecordUnopened`: a refusal of the record itself) shows none. A failure of the hub, of its answer's signature
+    or shape, of the log or of the wraps propagates, so neither a store nor a delete is sent then."""
     try:
         _version, _header, body = opened(account, org, record)
-    except PlatformError as error:
-        if error.code == "hub_refused" and "hub_error" not in error.fields:
-            return None
-        raise
+    except RecordUnopened:
+        return None
     held = live(body)
     body.clear()
     return held
@@ -440,7 +471,13 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring), with
     `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
-    if rows and org_kas_on(account):
+    if not rows:
+        return
+    try:
+        on = org_kas_on(account)
+    except PlatformError:
+        return  # an ancillary read: the list stays the one of before when the switch cannot be read
+    if on:
         try:
             org: str | None = resolve_org(account, None)
         except PlatformError:

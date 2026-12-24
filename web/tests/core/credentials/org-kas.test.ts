@@ -796,3 +796,63 @@ describe('a failed read of the hub is no unreadable record', () => {
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'unverifiable', version: 2 });
   });
 });
+
+describe('a malformed answer of the key read is an error, never a missing key', () => {
+  // the signed client answers `null` for a body that is no JSON; `wraps` that is no list is malformed as well
+  const MALFORMED: [string, unknown][] = [
+    ['no JSON body', null],
+    ['wraps that are no list', { wraps: 'no' }],
+  ];
+
+  async function reserved(answer: unknown) {
+    const w = await kasWorld();
+    const live = {
+      by: w.cara.id,
+      run: '0190f000-0000-7000-8000-0000000000e1',
+      until: new Date(w.t.context.now() + 600_000).toISOString(),
+    };
+    await seedOrgKas(w, { ...KAS, takeover: live }, { author: w.cara });
+    // only the next read of the organization's keys is malformed, once; every other read is the double's own
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
+    let malformed = 1;
+    w.t.client.on('GET /v1/wraps', (body, target) => {
+      if (malformed > 0 && target.includes(`scope_id=${w.t.org}`)) {
+        malformed -= 1;
+        return answer;
+      }
+      return wraps(body, target);
+    });
+    return { w, live };
+  }
+
+  function unavailable(error: unknown) {
+    expect(error).toBeInstanceOf(HubError);
+    expect(requestErrorCode(error)).toBe('unavailable');
+  }
+
+  it.each(MALFORMED)('load: %s throws instead of showing an unreadable record', async (_, answer) => {
+    const { w } = await reserved(answer);
+    unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+  });
+
+  it.each(MALFORMED)('store: %s sends nothing and keeps the reservation', async (_, answer) => {
+    const { w, live } = await reserved(answer);
+    unavailable(await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS)));
+    expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.cara)).toEqual({ ...KAS, takeover: live });
+    // the next store, whose key read is answered, keeps the reservation
+    expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+  });
+
+  it.each(MALFORMED)('delete: %s sends nothing, and the next delete sees the reservation', async (_, answer) => {
+    const { w } = await reserved(answer);
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(w.kas.stored).not.toBeNull();
+    expect(await failure(deleteOrgKas(w.t.context, w.t.org, shown))).toBeInstanceOf(KasTakeoverRunning);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+  });
+});

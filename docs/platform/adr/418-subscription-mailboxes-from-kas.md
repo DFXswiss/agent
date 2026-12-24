@@ -139,6 +139,9 @@ This answers the open question of ADR-1892 with yes.
 Everything below is behind the switch `org_kas` (`src/agent_hub/features.json`, contracts change ORG-KAS); while it is off, sections 1 and 2 hold as written.
 One exception holds whatever the switch says ("The key the remaining admins need" below): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
 In that case `subscriptions org`, `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and `subscriptions transfer --back` name such a subscription `org_key_missing` instead of `epoch_stale` or `author_not_writer` (`agent_platform.orgsubs`); every other answer is as before, and the web's views of the organization's subscriptions are unchanged.
+Two more differences of the tool's existing answers hold with the switch off (contracts change ORG-KAS, "Agent tool"): the `next` of `not_in_session` names the new commands (`relay.ORG_KAS_IN_SESSION`).
+And `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch (`GET /v1/config`) after their own checks of the arguments, so a failure of that read is answered where before the next call to the hub failed.
+`credentials list` keeps its answer when that read fails, and `subscriptions mailbox --org` without `--from-kas` is `kas_org_option` where the parser refused the unknown option before.
 No new ADR is needed: the decision changes the owner of the record of this ADR within the key and rights model of ADR-1892, as ADR-1882 amended ADR-1892 for the second program's subscription.
 
 ### The record
@@ -253,7 +256,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   They keep none of a record that does not open on the client; a failed read of the hub (the log, the key wraps, the hub unreachable) is no such record: the store fails and sends nothing, so a live reservation is never dropped for a passing failure.
   The web's load likewise reports such a failure as a failed read with "Reload", never as a record that does not open.
 - Every refusal of a command of one organization names that organization (`org_id`), and its `next` names `--org` with that organization in every command it names (`show-kas`, `set-kas`, `move-kas`, `delete-kas`, `reveal-kas`, `--from-kas`, `org-rotate`);
-  `kas_refused` and `kas_incomplete` have a text of their own for the organization's path with `--org` inside each command, and `subscriptions org-rotate` names its organization in its own refusals too.
+  `kas_refused` and `kas_incomplete` have a text of their own for the organization's path with `--org` inside each command, and `subscriptions org-rotate` names its organization only in the failures this amendment adds (`org_key_missing`, `not_in_session`; `orgsubs.NAMED_FAILURES`), every other failure of it field for field as before.
   So a follow-up never resolves to another organization of the caller; the own login's `next` (`own_kas`, `must_move`) names the organization it moves to, or `--org <org_id>` to fill in when the tool cannot tell which.
 - The key the remaining admins need: the admin who makes an epoch of `OCK` (`org-rotate`, or the first epoch of an organization, which the admin's first `set-kas`, `move-kas` or transfer makes) signs every wrap of it, and a wrap counts only while its signer is an admin (KM-35, vector `cred_org_removed_admin_is_no_wrapper`).
   If that admin leaves or is demoted, every wrap of the current epoch is refused, and no admin opens the KAS login any more and the rotation cannot start.

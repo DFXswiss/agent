@@ -826,6 +826,48 @@ describe('every state of the card and the move', () => {
     expect(screen.getByTestId('orgkas.none')).toBeInTheDocument();
   });
 
+  it.each(['deleted', 'replaced', 'unread'] as const)(
+    'never says the login is stored when the first read after the store finds it %s',
+    async (next) => {
+      const w = await kasWorld();
+      const put = w.t.client.routes.get(`PUT /v1/orgs/${w.t.org}/kas`)!;
+      const get = w.t.client.routes.get(`GET /v1/orgs/${w.t.org}/kas`)!;
+      let failRead = false;
+      // the store succeeds; before the card's first read after it another admin deletes or replaces the login, or that
+      // read fails
+      w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, async (body, target) => {
+        const answer = await put(body, target);
+        if (next === 'deleted') w.kas.stored = null;
+        else if (next === 'replaced') await seedOrgKas(w, OTHER_KAS, { author: w.cara, version: 2 });
+        else failRead = true;
+        return answer;
+      });
+      w.t.client.on(`GET /v1/orgs/${w.t.org}/kas`, (body, target) => {
+        if (failRead) {
+          failRead = false;
+          throw new HubError('unavailable', 503);
+        }
+        return get(body, target);
+      });
+      show(w);
+      fireEvent.click(await screen.findByTestId('orgkas.edit'));
+      fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: KAS.login } });
+      fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
+      fireEvent.click(screen.getByTestId('orgkas.form.save'));
+      await waitFor(() => expect(screen.queryByTestId('orgkas.form')).toBeNull());
+      if (next === 'deleted') expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+      else if (next === 'replaced') expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 2');
+      else expect(await screen.findByTestId('orgkas.load-failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.queryByTestId('orgkas.saved')).toBeNull();
+      // the next read of the card (a live reconnect) does not bring the note back, also when it shows the login written
+      if (next === 'unread') {
+        act(() => connectionFrames.hello!(w.t.store));
+        expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 1');
+      }
+      expect(screen.queryByTestId('orgkas.saved')).toBeNull();
+    },
+  );
+
   it("shows the only organization's card directly, with no control that would not close it", async () => {
     const w = await kasWorld();
     await seedOrgKas(w);
@@ -881,6 +923,65 @@ describe('every state of the card and the move', () => {
     const failed = await screen.findByTestId('credentials.item.kas.move-failed');
     expect(failed).toHaveAttribute('data-code', 'org_readers_unknown');
     expect(failed).toHaveTextContent('the members of the organization cannot be verified');
+    expect(w.t.hub.records.has('kas')).toBe(true);
+  });
+
+  /** The move's failure and its rotation command inside the user's row, null when not shown. */
+  const moveFailure = () =>
+    within(screen.getByTestId('credentials.item.kas')).queryByTestId('credentials.item.kas.move-failed');
+  const moveRotation = () => within(screen.getByTestId('credentials.item.kas')).queryByTestId('orgkas.rotation.copy');
+
+  it('ends a failed move with its rotation command once another organization is chosen', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    const second = await addOrg(w, false);
+    // the hub refuses the move's epoch, and no newer epoch reaches the admin: the key is missing
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/move`, () => {
+      throw new HubError('epoch_stale', 409);
+    });
+    show(w);
+    fireEvent.click(await target(w.t.org));
+    fireEvent.click(screen.getByTestId('credentials.item.kas.move'));
+    await waitFor(() => expect(moveFailure()).toHaveAttribute('data-code', 'org_key_missing'));
+    expect(moveFailure()).toHaveAttribute('data-org', w.t.org);
+    expect(moveRotation()).toBeInTheDocument();
+    // another organization chosen: neither the failure nor a rotation command for it
+    fireEvent.click(await target(second.org));
+    expect(await target(second.org)).toBeChecked();
+    expect(moveFailure()).toBeNull();
+    expect(moveRotation()).toBeNull();
+    // choosing the first one again does not bring the old failure back
+    fireEvent.click(await target(w.t.org));
+    expect(await target(w.t.org)).toBeChecked();
+    expect(moveFailure()).toBeNull();
+    expect(moveRotation()).toBeNull();
+    expect(second.moves).toEqual([]);
+  });
+
+  it('ignores a failure that arrives after a refresh of the memberships preselected another organization', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    const added: { org?: string } = {};
+    let answered = false;
+    // while the move to the only team organization is on its way, the user is demoted there and becomes the admin of
+    // another team organization, which is preselected then; the move's answer (a missing key) comes after
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/move`, async () => {
+      await w.t.world.batch(w.cara, [{ type: 'role', subject: w.t.me.id, role: 'member' }]);
+      setLog(w.t.store, w.t.org, w.t.world.log!);
+      added.org = (await addOrg(w, false)).org;
+      await new Promise((resolve) => setTimeout(resolve, 50)); // the page renders the new target first
+      answered = true;
+      throw new HubError('epoch_stale', 409);
+    });
+    show(w);
+    fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
+    await waitFor(() => expect(answered).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50))); // the answer rendered
+    // the move ended, and "Move" now names the organization preselected meanwhile
+    expect(screen.getByTestId('credentials.item.kas.move')).not.toBeDisabled();
+    expect(moveFailure()).toBeNull();
+    expect(moveRotation()).toBeNull();
+    expect(page()).not.toContain(`org-rotate --org ${added.org!}`);
     expect(w.t.hub.records.has('kas')).toBe(true);
   });
 });
