@@ -163,11 +163,24 @@ def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> N
     assert "patch" not in str(cache[next(iter(cache))])  # no code stays in the process (E-67)
 
 
+def _entry(head: str, name: str = "a.py", **more: Any) -> dict[str, Any]:
+    """An entry of GitHub's files of a pull request listed at `head`: its links name the head commit."""
+    return {
+        "filename": name,
+        "status": "modified",
+        "blob_url": f"https://github.com/{REPO}/blob/{head}/{name}",
+        "raw_url": f"https://github.com/{REPO}/raw/{head}/{name}",
+        "contents_url": f"https://api.github.com/repos/{REPO}/contents/{name}?ref={head}",
+        **more,
+    }
+
+
 def test_the_files_of_a_pull_request_are_settled_per_head_and_base_for_at_most_an_hour() -> None:
-    app = FakeApp({FILES: [{"filename": "a.py", "status": "added", "patch": "+x"}]})
+    app = FakeApp({})
     clock, cache = Clock(), KeptAnswers()
 
     def files(head: str, base: str = "develop") -> list[Any]:
+        app.answers[FILES] = [_entry(head, patch="+x")]  # GitHub lists the files at the head it holds
         found = _read(app, clock, cache)
         found.pin(REPO, 7, head, base)
         listed = asyncio.run(found.items(FILES, max_pages=30))
@@ -176,7 +189,7 @@ def test_the_files_of_a_pull_request_are_settled_per_head_and_base_for_at_most_a
 
     files(HEAD)
     clock.now += timedelta(minutes=5)
-    assert files(HEAD) == [{"filename": "a.py", "status": "added"}]
+    assert files(HEAD) == [_entry(HEAD)]  # without its patch
     assert len(app.calls) == 1
     files(OTHER)  # a new head is a new key
     files(HEAD, "main")  # so is another base branch
@@ -196,7 +209,7 @@ def test_files_read_while_the_head_moved_are_never_kept_under_the_pinned_head() 
     build's first read (pinned H1) and its files read lists H2's files. The build's last fresh read finds H2 and ends
     `Moved`; before, H2's files stayed under H1 for an hour, and after a push back to H1 every build took them without a
     request - the protected paths of another head."""
-    pushed = [{"filename": ".github/workflows/deploy.yml", "status": "modified", "patch": "+x"}]
+    pushed = [_entry(OTHER, ".github/workflows/deploy.yml", patch="+x")]
     app = FakeApp({FILES: pushed})  # the files of H2, pushed while the build of H1 read
     clock, cache = Clock(), KeptAnswers()
     build = _read(app, clock, cache)
@@ -205,17 +218,34 @@ def test_files_read_while_the_head_moved_are_never_kept_under_the_pinned_head() 
     with pytest.raises(hubfacts.Moved):
         hubfacts._confirm(build, REPO, 7, HEAD, _pull(OTHER))  # the last fresh read finds H2
     assert len(cache) == 0  # nothing kept under H1
-    app.answers[FILES] = [{"filename": "a.py", "status": "modified"}]  # pushed back to H1 within the hour
+    app.answers[FILES] = [_entry(HEAD)]  # pushed back to H1 within the hour
     clock.now += timedelta(minutes=5)
     later = _read(app, clock, cache)
     later.pin(REPO, 7, HEAD, "develop")
-    assert asyncio.run(later.items(FILES, max_pages=30)) == [{"filename": "a.py", "status": "modified"}]
+    assert asyncio.run(later.items(FILES, max_pages=30)) == [_entry(HEAD)]
     assert len(app.calls) == 2  # asked GitHub again, never H2's list
     assert later.settled == 0
 
 
+def test_files_listed_at_another_head_are_never_kept_even_when_the_head_came_back_within_the_build() -> None:
+    """The member's case on #2617: the branch goes H1 -> H2 -> H1 within one build, so the build's first and last read
+    both find H1 while the files read listed H2. Each entry names the commit GitHub listed it at, so `confirm` keeps
+    only a list of the pinned head - whatever the pushes in between - and never an empty one, which names none."""
+    app = FakeApp({FILES: [_entry(OTHER, ".github/workflows/deploy.yml")]})
+    clock, cache = Clock(), KeptAnswers()
+    for listed in ([_entry(OTHER, ".github/workflows/deploy.yml")], [], [_entry(HEAD), _entry(OTHER, "b.py")]):
+        app.answers[FILES] = listed
+        build = _read(app, clock, cache)
+        build.pin(REPO, 7, HEAD, "develop")
+        asyncio.run(build.items(FILES, max_pages=30))
+        hubfacts._confirm(build, REPO, 7, HEAD, _pull(HEAD))  # the first and the last read both found H1
+        clock.now += timedelta(seconds=hubfacts.MEMO_S)
+    assert len(cache) == 0
+    assert len(app.calls) == 3  # each pass asked GitHub, none took another head's list
+
+
 def test_files_are_kept_only_for_the_pinned_head_and_base_the_last_read_confirms() -> None:
-    app = FakeApp({FILES: [{"filename": "a.py", "status": "added"}]})
+    app = FakeApp({FILES: [_entry(HEAD)]})
     clock, cache = Clock(), KeptAnswers()
     for confirmed in (_pull(HEAD, "main"), None):  # the base branch changed during the build; the build failed
         build = _read(app, clock, cache)

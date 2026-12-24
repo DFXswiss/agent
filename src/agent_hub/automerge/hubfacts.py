@@ -250,6 +250,23 @@ a pull request are kept only once the build's last fresh read confirmed the head
 _SETTLED_LOCK = threading.Lock()
 
 
+_FILE_URLS = ("blob_url", "raw_url", "contents_url")
+"""The links of an entry of GitHub's files of a pull request, each naming the head commit GitHub listed it at."""
+
+
+def _listed_at(files: Any, head: str) -> bool:
+    """Whether GitHub listed `files` (the files of a pull request) at the commit `head`: a non-empty list whose every
+    entry names `head` in one of its links (`_FILE_URLS`). A list of another head - also one read while the branch went
+    to another head and back within one build, which the build's first and last read cannot see - is never settled
+    under `head`, and neither is an empty list, which names no commit (hint of the member on #2617)."""
+    if not isinstance(files, list) or not files:
+        return False
+    return all(
+        isinstance(entry, dict) and any(head in str(entry.get(name, "")).lower() for name in _FILE_URLS)
+        for entry in files
+    )
+
+
 def _without_code(value: Any) -> Any:
     """`value` without any `patch` - the code of a file's change in GitHub's answers of files, commits and comparisons
     -, everything else as it is: the names, states, SHAs and counts the rules read (`SETTLED`)."""
@@ -309,9 +326,11 @@ class AppRead:
         cache = self.settled_cache
         if cache is None or not staged or self.pins.get(key) != (head.lower(), base_ref):
             return
+        head = head.lower()
         with _SETTLED_LOCK:
             for settled_key, value, size in staged:
-                cache.keep(settled_key, value, size, SETTLED_MAX, SETTLED_MAX_BYTES)
+                if _listed_at(value[1], head):
+                    cache.keep(settled_key, value, size, SETTLED_MAX, SETTLED_MAX_BYTES)
 
     def _settled_key(
         self, kind: str, path: str, query: tuple[tuple[str, str], ...]
