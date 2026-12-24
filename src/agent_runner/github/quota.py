@@ -609,10 +609,11 @@ class Budget:
         answer (`reset`, `note`: the answer's window, or the binding window kept against an answer of the other one,
         which counts the same calls): counted for the next report, taken from the hub's view of that window, and
         counted for the session in that window; a window that has ended by GitHub's last word (`seen`) is dropped, and
-        so is what was counted without a reset once GitHub names one. Background work done for a session (`keeper`, `outcomes`) is
-        not the session's own and is not counted for its fair share, and neither is a write: the fair share (`fair`)
-        splits the limit without the write reserve between the sessions' reads, and a write never waits, so a session
-        that commits, pushes or comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
+        so is what was counted without a reset once GitHub names one. Background work done for a session (`keeper`,
+        `outcomes`) is not the session's own and is not counted for its fair share, and neither is a write: the fair
+        share (`fair`) splits the limit without the write reserve between the sessions' reads, and a write never waits,
+        so a session that commits, pushes or comments a lot does not lose its reads to its writes (incident of
+        2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
         if self.shared is not None and self.reset in (None, self.shared.reset):
             self.shared.spent += 1
