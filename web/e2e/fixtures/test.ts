@@ -14,33 +14,18 @@
 import { test as base, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 import { CoverageReport } from 'monocart-coverage-reports';
 import { e2eCoverage } from './coverage-options.ts';
+import { CSP_BINDING, listenForCspViolations, type CspViolation } from './csp-listener.ts';
 import { startNetFreeSwitch, switchedBrowser } from './switch.ts';
 
-export { startNetFreeSwitch, switchedBrowser };
+export { CSP_BINDING, startNetFreeSwitch, switchedBrowser, type CspViolation };
 import { withSourceMaps } from './coverage.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { laneError } from '../volume/completeness.ts';
 import { directorOrigin, LANE_VARIABLE, laneOf, laneOrigin, WEB_DIR } from './env.ts';
 
-export interface CspViolation {
-  readonly page: string;
-  readonly directive: string;
-  readonly blocked: string;
-  readonly sample: string;
-}
-
-export const CSP_BINDING = '__agentCspViolation';
-
-const listener = `document.addEventListener('securitypolicyviolation', (e) => {
-  window['${CSP_BINDING}']({ page: location.href, directive: e.effectiveDirective, blocked: e.blockedURI, sample: e.sample });
-});`;
-
 /** Adds the CSP listener and page coverage to `context`; the returned function stores the coverage. */
 async function instrument(context: BrowserContext, violations: CspViolation[]): Promise<() => Promise<void>> {
-  await context.exposeBinding(CSP_BINDING, (_source, violation: CspViolation) => {
-    violations.push(violation);
-  });
-  await context.addInitScript({ content: listener });
+  await listenForCspViolations(context, violations);
   const started: Promise<Page>[] = [];
   const track = (page: Page) =>
     started.push(page.coverage.startJSCoverage({ resetOnNavigation: false }).then(() => page));

@@ -30,8 +30,14 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
 - `release request --wg --pull`: the workgroup's release target, its newest proposal for the pull request (read from
   `GET /v1/deploy-targets/{id}/entries`, opened with the reader key, the device's Ed25519 SSHSIG checked in
   `dfx-deploy-proposal`, the text parsed strictly as `dfx-agent-release-v1`), and the hub's state of its approval
-  request (`GET /v1/workgroups/{wg}/release-approvals`) as answered. Giving an approval is not here: it is the person's
-  gesture with an approval passkey (ADR-849 section 5, ADR-1528 section 3), as is registering one (`release keys`).
+  request (`GET /v1/workgroups/{wg}/release-approvals`) as answered. Without a proposal for the pull request the answer
+  says why (`reason`: `no_entries` - the mailbox holds no entry, the device never stored one; `no_proposal` - only
+  statuses or proposals that do not open with the reader key or carry another device signature; `other_text` - the
+  newest proposal is no release text, for example the post-merge `dfx-deploy-approval-v1`; `other_pull` - the newest
+  release text names another pull request, `pull`), and `device` names how many entries were read, when the newest of
+  them arrived and whether the read stopped before the newest entries (`cut`, then all three describe older entries).
+  Giving an approval is not here: it is the person's gesture with an approval passkey (ADR-849 section 5, ADR-1528
+  section 3), as is registering one (`release keys`).
 """
 
 from __future__ import annotations
@@ -680,9 +686,11 @@ def target_ask(account: Account, wg: str, target: str, ask: list[str]) -> dict[s
     return {"target": _target(account, org, wg, target).shown}
 
 
-def _entries(account: Account, target: str) -> tuple[list[tuple[int, object]], bool]:
-    """Every entry of a target from the start, page by page while `more` (at most `ENTRY_PAGES` pages, then `cut`)."""
+def _entries(account: Account, target: str) -> tuple[list[tuple[int, object]], bool, str | None]:
+    """Every entry of a target from the start, page by page while `more` (at most `ENTRY_PAGES` pages, then `cut`),
+    and when the newest entry read arrived (`received` as the hub answered it; None without an entry)."""
     found: list[tuple[int, object]] = []
+    received: str | None = None
     after = 0
     for _ in range(ENTRY_PAGES):
         answer = account.call("GET", f"/v1/deploy-targets/{segment(target)}/entries?after={after}&limit={PAGE}")
@@ -695,22 +703,26 @@ def _entries(account: Account, target: str) -> tuple[list[tuple[int, object]], b
             seq = item["seq"]
             if not isinstance(seq, int) or isinstance(seq, bool) or seq <= last:
                 raise unverified("response_invalid")
+            if not isinstance(item["received"], str):
+                raise unverified("response_invalid")
             last = seq
             found.append((seq, item["entry"]))
+            received = item["received"]
         if answer["next"] != last:
             raise unverified("response_invalid")
         after = last
         if not more:
-            return found, False
-    return found, True
+            return found, False, received
+    return found, True, received
 
 
 def _release_of(seq: int, meta: dict[str, object], text: str, pull: int, now: datetime) -> dict[str, Any]:
     """The newest signed proposal as a release request of `pull` (`web/src/core/release/releaseApproval.ts`
-    `findProposal`): another kind of text or another pull request is `none`; a text the gate refuses, a `meta` that
-    does not match it or an issue time ahead is `refused`; an expired request is still `found`, marked `expired`."""
+    `findProposal`): another kind of text is `none` with the reason `other_text`, another pull request `none` with the
+    reason `other_pull` and its number; a text the gate refuses, a `meta` that does not match it or an issue time ahead
+    is `refused`; an expired request is still `found`, marked `expired`."""
     if not text.startswith(RELEASE_LINE + "\n"):
-        return {"kind": "none"}
+        return {"kind": "none", "reason": "other_text"}
     try:
         release = parse_release(text)
     except ValueError as refused:
@@ -719,7 +731,7 @@ def _release_of(seq: int, meta: dict[str, object], text: str, pull: int, now: da
     if release.request_id != meta["request"] or not_after != meta["not_after"]:
         return {"kind": "refused", "reason": "meta"}
     if release.pull != pull:
-        return {"kind": "none"}
+        return {"kind": "none", "reason": "other_pull", "pull": release.pull}
     if release.issued > now + MAX_SKEW:
         return {"kind": "refused", "reason": "issued_in_future"}
     return {
@@ -738,7 +750,10 @@ def _proposal(
     target: Target, reader: X25519PrivateKey, entries: list[tuple[int, object]], pull: int, now: datetime
 ) -> dict[str, Any]:
     """The newest proposal the device signed (an entry that does not open or verify is skipped), as a release
-    request of `pull`: `found`, `none` or `refused`."""
+    request of `pull`: `found`, `none` or `refused`. Without such a proposal `none` says why: `no_entries` when the
+    mailbox holds no entry at all, `no_proposal` otherwise."""
+    if not entries:
+        return {"kind": "none", "reason": "no_entries"}
     for seq, entry in reversed(entries):
         header = entry.get("header") if isinstance(entry, dict) else None
         if not isinstance(header, dict) or header.get("kind") != "proposal":
@@ -749,7 +764,7 @@ def _proposal(
         except CryptoError:
             continue
         return _release_of(seq, meta, text, pull, now)
-    return {"kind": "none"}
+    return {"kind": "none", "reason": "no_proposal"}
 
 
 APPROVAL_STATES = frozenset({"open", "ordered", "void"})
@@ -808,9 +823,11 @@ def release_request(account: Account, wg: str, pull: int, now: datetime | None =
         if item.release and item.reader is not None and item.shown["retired_at"] is None
     ]
     if not candidates:
-        return {"target": None, "proposal": {"kind": "no_target"}, "approval": None}
+        return {"target": None, "proposal": {"kind": "no_target"}, "approval": None, "device": None}
     target, reader = candidates[0]
-    entries, cut = _entries(account, str(target.shown["id"]))
+    entries, cut, received = _entries(account, str(target.shown["id"]))
+    # `cut`: the read stopped before the newest entries; `entries`, `last_received` and the reason describe older ones
+    device = {"entries": len(entries), "last_received": received, "cut": cut}
     proposal = _proposal(target, reader, entries, pull, now or datetime.now(UTC))
     if cut:
         proposal = {**proposal, "cut": True}
@@ -823,7 +840,7 @@ def release_request(account: Account, wg: str, pull: int, now: datetime | None =
             raise unverified("response_invalid")
         listed = [_approval(item) for item in requests]
         approval = next((item for item in listed if item["request_id"] == proposal["request_id"]), None)
-    return {"target": target.shown["id"], "proposal": proposal, "approval": approval}
+    return {"target": target.shown["id"], "proposal": proposal, "approval": approval, "device": device}
 
 
 # --- open requests and signing them (ADR-849 section 7, `agent_runner.crypto.deploy.approval`) ---
@@ -900,7 +917,7 @@ def _reader_target(place: Place) -> approval.Target:
 
 
 def _mailbox(account: Account, place: Place) -> tuple[approval.Mailbox, bool]:
-    entries, cut = _entries(account, str(place.target.shown["id"]))
+    entries, cut, _received = _entries(account, str(place.target.shown["id"]))
     items = [{"entry": entry, "seq": seq} for seq, entry in entries]
     return approval.read(items, _reader_target(place)), cut
 

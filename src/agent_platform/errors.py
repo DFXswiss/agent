@@ -176,8 +176,9 @@ NEXT: dict[str, str] = {
         "`merged` need nothing. `--anyway` sends the instruction without this check."
     ),
     "pr_state_unavailable": (
-        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps only "
-        "the core repositories of its organization, this is none of them; `no_row` - the hub has not read it (yet); "
+        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps a "
+        "state row only for the core repositories of its organization, this is none of them (of a closed task's "
+        "link of another repository it reads only whether it ended); `no_row` - the hub has not read it (yet); "
         "`not_installed`, `forbidden` or `alias_unmapped` - the hub's GitHub App cannot read the repository. No device "
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
@@ -510,8 +511,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
     ),
     ("invalid_argument", "kas_org_option"): (
-        "`--org` goes only with `--from-kas` (on a hub with `org_kas` on): it names the organization whose KAS login "
-        "and subscriptions it takes."
+        "`--org` goes only with `--from-kas` (on a hub with `org_kas` and `org_subscriptions` on): it names the "
+        "organization whose KAS login and subscriptions it takes."
     ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
@@ -544,7 +545,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<org_id>`, or moves an own one there with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "org_kas_off"): (
-        "The organization's KAS login is switched off on this hub (`org_kas`), or the hub does not have it yet; "
+        "The organization's KAS login is switched off on this hub (`org_kas` or `org_subscriptions` off), or the hub "
+        "does not have it yet; "
         "nothing was changed. Until it is switched on the KAS login is your own as before: `agent-platform "
         "credentials set-kas` and `credentials list`."
     ),

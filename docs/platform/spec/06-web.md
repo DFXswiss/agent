@@ -4095,7 +4095,7 @@ all still shown, in these places:
   per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU as a bar of the hub's share.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  No tile counts the rows by presence: the select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
+  No tile counts the rows by presence: the select "State" among the filters below the head of the devices card shows only the listed devices online, limited or offline, without a number.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
@@ -4521,7 +4521,8 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
-- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has `org_kas` on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+  - The organization's KAS login is on exactly while both `org_kas` and `org_subscriptions` are on (`orgKasOn`, the one rule of hub, agent tool and web); with either off the row is the one of before, without a notice or a move.
   - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
   - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
   - A record that does not open here cannot be moved from here, because the move opens it with the user's key; deleting it is never the only step named.
@@ -5347,7 +5348,13 @@ off (`core/work/features.ts`).
 While the hub has a feature off the client shows none of its entry points: a route
 that names the feature in its `handle` (`handle: WORK_ROUTE`) is left out when the app builds its router
 (`servedRoutes` of `ui/router.tsx`), so its address shows the not-found screen (§2.4, route `*`) and its chunk is
-never requested; a navigation entry of it is hidden through its own `hidden` (`workManagementOff`; `NavEntry.hidden`
+never requested.
+A route without an element of its own whose children were all left out is left out too, so its address is the
+not-found screen rather than an empty page; a route with an element of its own stays with the children that remain
+(also none), and so does a route registered with an empty list of children.
+The one registered route without an element of its own is the full list of the KAS logins (`/subscriptions/access/kas`,
+"The organization's KAS login" above), so this rule changes no other route; the router test pins the list.
+A navigation entry of a switched-off feature is hidden through its own `hidden` (`workManagementOff`; `NavEntry.hidden`
 of `ui/nav.ts`); a header action or another control asks `workManagementOn`.
 Work management is the first such
 feature; this package adds no route and no entry of it yet.
@@ -6033,6 +6040,40 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
 - **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
 - **The situation board.**
   While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
+
+### 12.1i The rules on the task page (WM-15b; [ADR-906](../adr/906-work-management.md) §§8, 10)
+
+The section "Automation" of the detail column of the task page (`DETAIL_SECTIONS`, after the dates), the full list of the runs on a task `/o/:org/t/:task/rule-runs`, a route of the feature `work_management`, and the rule of a change a rule made in the tab "History".
+The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsScreen.tsx`, their reads and the answer `web/src/core/work/task-automation.ts`.
+
+- **What the section shows.**
+  The newest offer of a rule to start an agent on the task (`GET /v1/tasks/{task}/offers?limit=1`): an open offer is always the newest, since a rule makes an offer only while none is open.
+  An open offer names its rule by its sealed name and whom it was made to: one person, or whoever may write the task when it was made to nobody.
+  A taken or dismissed offer is one line with the person who answered it, a lapsed one says that its person may no longer write the task; each with its time.
+  The newest five runs of every rule on the task (`GET /v1/tasks/{task}/rule-runs?limit=5`), newest first, each with its rule by name as the link to the rule's page (§12.1g), its outcome in words, its step in a chain of rules and its time.
+  "Show all runs on this task" leads to the full list when the hub names a further page; the hub names no total of a task's runs, so the link carries no number and no page counts one.
+  Without any run the section says that no rule has run on the task yet.
+  The earlier, answered offers of a task are not shown; the agent tool lists them (`task offers`).
+- **What a person does.**
+  The person an open offer was made to - for an offer made to nobody, whoever may write the task - gets "Start an agent" and "Dismiss"; everybody else reads the offer only, and the hub judges every answer again.
+  "Start an agent" opens the start form of the task page's "Start agent", its prompt preset with the task's title and description and editable; "Start agent" starts the agent first and answers the offer `taken` only after that (`POST /v1/tasks/{task}/offers/{offer}/answer`), so no offer reads as taken without an agent started there.
+  A start that fails leaves the offer open and the form as it was, with the reason in words; an answer that fails after the start offers "Answer as taken again" and never a second start.
+  Where the hub does not offer `start_agent` on the task, only "Dismiss" is offered and the section says that no agent can be started on the task now.
+  "Dismiss" answers `dismissed` at once, without a confirmation: the offer is the rule's suggestion, and nothing on the task changes with it.
+  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile.
+- **The reads.**
+  The offer and the runs are read side by side at every visit, after every answer and with every live change of the task, since a rule acts after the change that triggered it.
+  What was read stays while it is read again; a failed read is said with its reason and "Read again" above it, never as nothing there.
+  The names of the rules are read to the start (`rule.profile`) once the section or the full list shows a rule; a failed read of them is said once, and the rules then read "Rule without a name".
+  The full list reads the runs in pages of 200 ("Load more"), with a search over the rules' names and the outcomes; a failed first page is said instead of the list, a failed further page above it, each with "Try again".
+- **The history.**
+  A change a rule made is the hub's own audit row, which names the rule and its run (`detail.rule_id`, `detail.run_id`): while the switch is on, the tab "History" names that rule by its sealed name as the one who made the change, and "A rule" where the name cannot be read here.
+  Off, and on a hub from before it, such a change reads "The platform" as before, and no name is read.
+- **Focus and announcements.**
+  What an answer did is said in a live region of the offer; the focus goes from the form to the field of the prompt, back to "Start an agent" on "Cancel", and to the section where an answer removes the buttons, never to the page's body.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the section is not shown, the address of the full list is the not-found page and nothing of them is read.
+  Only the people of the task's workgroup read the section: a support person and a reader outside the organization get no section and no read (invariant 16).
 
 ### 12.2 Performance budget
 
