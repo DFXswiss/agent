@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import { expect } from '../fixtures/test.ts';
 import {
   allowRepositories,
+  allowUnsignedCommits,
   connectGitHub,
   expectGitHubOk,
   githubRepo,
@@ -27,6 +28,7 @@ import {
   transitions,
   uuid,
 } from './platform.ts';
+import { expectedRoutes, FRESH_REPO_MS, MAYBE_REPO_READ, REPO_READ, RULE_READS, WRITE_REACH } from './routes.ts';
 
 // -- canaries ---------------------------------------------------------------------------------------------------------
 
@@ -105,33 +107,42 @@ export const GITHUB_TYPES = [
   'github.get_pull_request',
 ] as const;
 
-/** The REST calls of the chain at the double, in order (the pre-checks and executors of 05-runner.md section 12.1). */
+/** The REST calls of the chain at the double, in order (the pre-checks and executors of 05-runner.md section 12.1). The
+ * connection is new: the first pre-check checks its token's account, nothing of the repository is kept for that token,
+ * so the checkout reads it (`REPO_READ`), and a later pre-check reads it again only when that answer is no longer
+ * fresh: not at all while the chain stays within the fresh window, else once or not at all at its start
+ * (`MAYBE_REPO_READ`, ADR-798). The token is a GitHub App user token, so each write's pre-check also checks the
+ * installations' reach of the repository (`WRITE_REACH`). */
 export const GITHUB_REST_SEQUENCE = [
+  'GET /user',
   'GET /user/installations',
   'GET /user/installations/{installation_id}/repositories',
-  'GET /repos/{owner}/{repo}',
+  REPO_READ,
   'GET /repos/{owner}/{repo}/commits/{ref}',
   'GET /repos/{owner}/{repo}/tarball/{ref}',
   'GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}',
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'POST /repos/{owner}/{repo}/git/refs',
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/git/trees/{tree}',
-  'POST /repos/{owner}/{repo}/git/blobs',
-  'POST /repos/{owner}/{repo}/git/trees',
-  'POST /repos/{owner}/{repo}/git/commits',
-  'GET /repos/{owner}/{repo}',
+  'POST /repos/{owner}/{repo}/git/trees', // the one short text inline, no blob of its own (ADR-798)
+  'POST /repos/{owner}/{repo}/git/commits', // unsigned on request, which the workgroup allows (`allowUnsignedCommits`)
+  MAYBE_REPO_READ,
+  ...WRITE_REACH,
   'GET /repos/{owner}/{repo}/git/ref/{ref}',
   'GET /repos/{owner}/{repo}/compare/{basehead}',
   'PATCH /repos/{owner}/{repo}/git/refs/{ref}',
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
+  ...RULE_READS, // the rule of the pull request text at the base (`pull_text.contributing`)
   'GET /repos/{owner}/{repo}/pulls',
   'POST /repos/{owner}/{repo}/pulls',
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
   'POST /repos/{owner}/{repo}/issues/{number}/comments',
-  'GET /repos/{owner}/{repo}',
+  MAYBE_REPO_READ,
   'GET /repos/{owner}/{repo}/pulls/{number}',
   'GET /repos/{owner}/{repo}/pulls/{number}/files',
   'GET /repos/{owner}/{repo}/issues/{number}/comments',
@@ -171,15 +182,19 @@ export async function githubChain(
     `SELECT default_wg FROM hub.org WHERE id = '${uuid(onboarded.org)}'`,
   );
   await allowRepositories(page, onboarded.org, org!.default_wg, [chain.repo]);
+  await allowUnsignedCommits(page, onboarded.recoveryCode, onboarded.org, org!.default_wg, [chain.repo]);
   const connectCalls = (await githubRoutes(orchestrator)).length;
 
   await home(page);
+  const started = Date.now();
   const task = await sendPrompt(page, chain.prompt);
   await expectAnswerInChat(page, chain.answer);
+  const fresh = Date.now() - started < FRESH_REPO_MS;
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
-  expect(await githubRoutes(orchestrator, connectCalls)).toEqual(GITHUB_REST_SEQUENCE);
+  const routes = await githubRoutes(orchestrator, connectCalls);
+  expect(routes).toEqual(expectedRoutes(routes, GITHUB_REST_SEQUENCE, fresh));
   const repo = await githubRepo(orchestrator, chain.repo);
   const pulls = repo.pulls.map((pull) => [pull.number, pull.state, pull.draft, pull.head, pull.base]);
   expect(pulls).toEqual([[1, 'open', true, chain.branch, 'main']]);

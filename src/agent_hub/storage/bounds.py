@@ -360,6 +360,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222182519_session_active_order)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "deploy_attention": (
+            "latest",
+            "one row per deploy target and person asked while it has an open request: its attention record (ADR-849)",
+        ),
         "org_access_totals": (
             "latest",
             "one row per organization whose access page an admin opened: its newest counted totals and the count that"
@@ -646,6 +650,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
         ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
+        "report_task": ("entity", "one per task the audit names (WM-12, derived from hub.audit)"),
+        "report_topic": (
+            "record",
+            "one per topic, workgroup and quarter hour with a change of its tasks (WM-12, derived from hub.audit): it"
+            " grows with the actions, never with copies",
+        ),
+        "report_sprint_series": (
+            "record",
+            "one per sprint, workgroup and quarter hour with a change of its tasks (WM-12, derived from hub.audit)",
+        ),
+        "report_sprint": ("entity", "one per sprint and workgroup of its tasks (WM-12)"),
+        "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
+        "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
+        "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",

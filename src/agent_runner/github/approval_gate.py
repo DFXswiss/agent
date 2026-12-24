@@ -87,7 +87,9 @@ reasons of its review evaluation of the comments (`_without_reviews`); the rest 
 local CI report to Review 1 takes the time of the clean, counting Review 1 record of the head instead of the first
 defect-free Review 1 comment's (`Reviews.review1_at`, the guard's `review_at`): without such a record no report counts
 (`a38_guard.REVIEW1_UNRECORDED`, fail closed). While the hub answers that the comments decide, everything is read as
-above.
+above. Where Review 2 follows the hub's merge (`review_records.follows`, named by the hub only while its switch
+`hub_self_merge` is on; ADR-1153, amendment of 2026-12-24), the records' rule judges the Review 1 record alone: a
+missing or unclean Review 2 holds no merge there.
 """
 
 from __future__ import annotations
@@ -148,15 +150,16 @@ ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
 """Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
 
 
-def record_reasons(found: review_records.Reviews) -> tuple[str, ...]:
+def record_reasons(found: review_records.Reviews, *, after: bool = False) -> tuple[str, ...]:
     """The reasons of the review rule while the review records decide (module docstring, "Review records"); a missing
-    Review 2 is `SECOND_REVIEW_MISSING`, which the owner's waiver lifts."""
+    Review 2 is `SECOND_REVIEW_MISSING`, which the owner's waiver lifts. With `after` Review 2 follows the hub's merge
+    of the pull request (`review_records.follows`) and holds nothing: only Review 1 is judged."""
     if found.unread is not None:
         return (f"{RECORDS_UNREAD}: {found.unread}",)
     reasons = [] if found.clean(1) else [RECORD1_MISSING]
-    if found.review2 is None:
+    if not after and found.review2 is None:
         reasons.append(SECOND_REVIEW_MISSING)
-    elif not found.clean(2):
+    elif not after and not found.clean(2):
         reasons.append(RECORD2_NOT_CLEAN)
     return tuple(reasons)
 
@@ -452,10 +455,16 @@ def threads_sync(api: GateApi, repo: str, number: int) -> tuple[str, ...]:
 
 
 async def _record_review(
-    client: GitHubClient, rule: approval_policy.Rule, pull: tuple[str, int, str], found: review_records.Reviews
+    client: GitHubClient,
+    rule: approval_policy.Rule,
+    pull: tuple[str, int, str],
+    found: review_records.Reviews,
+    *,
+    after: bool = False,
 ) -> tuple[tuple[str, ...], bool]:
     """The reasons of the review rule and the owner's waiver while the review records decide for the repository of
-    `pull` (`(repo, number, head)`; module docstring, "Review records")."""
+    `pull` (`(repo, number, head)`; module docstring, "Review records"); `after`: Review 2 follows the hub's merge
+    (`record_reasons`)."""
     repo, number, head_sha = pull
     api = GateApi(client, asyncio.get_running_loop())
     try:
@@ -466,7 +475,7 @@ async def _record_review(
     if rule.waiver_accounts:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=10)
         waiver = waived(rule, [ops.obj(comment) for comment in comments], head_sha)
-    return (*record_reasons(found), *threads), waiver
+    return (*record_reasons(found, after=after), *threads), waiver
 
 
 async def _review_facts(
@@ -477,15 +486,16 @@ async def _review_facts(
     inline: bool,
     named: Mapping[str, Any],
     reviews: ReviewFacts | None,
+    after: bool = False,
 ) -> tuple[tuple[str, ...], bool, str | None]:
     """The reasons of the review rule, the owner's waiver and, while the review records decided (module docstring,
     "What it judges" and "Review records"), the time of the clean, counting Review 1 record of the head
     (`Reviews.review1_at`, '' without one; None while the comments decide) of `pull` (`(repo, number, head)`);
-    `HeadMoved` when the guard judged another head."""
+    `HeadMoved` when the guard judged another head. `after`: Review 2 follows the hub's merge (`record_reasons`)."""
     repo, number, head_sha = pull
     found = review_records.COMMENTS if reviews is None else await reviews(repo, head_sha, number)
     if found.records:
-        reasons, waiver = await _record_review(client, rule, pull, found)
+        reasons, waiver = await _record_review(client, rule, pull, found, after=after)
         return reasons, waiver, found.review1_at()
     api = GateApi(client, asyncio.get_running_loop())
     try:
@@ -797,8 +807,9 @@ async def read_facts(
     if base_rule is not None and base_rule.reviews == "a38":
         ci_changed = await changes_ci(client, repo, number)
         pull = (repo, number, head_sha)
+        after = review_records.follows(repo, base_ref)
         reasons, waiver, review_at = await _review_facts(
-            client, rule, pull, inline=inline, named=named, reviews=reviews
+            client, rule, pull, inline=inline, named=named, reviews=reviews, after=after
         )
     if review_at is not None:  # the review records decide: the guard orders the report after their Review 1
         named = {**named, "records": True, "review_at": review_at}

@@ -112,7 +112,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
+from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
@@ -1386,7 +1386,8 @@ def shared_rows(
     (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
     organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
     2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
-    kinds (`verdict_rule.KINDS`)."""
+    kinds (`verdict_rule.KINDS`); a further one no device of the organization runs sessions on is not usable
+    (`Shared.opened`, `quotas.unopened`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
@@ -1403,6 +1404,9 @@ def shared_rows(
         windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
         verdict = verdicts[shared.id]
         known = verdict == VERIFIED
+        state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
+        if not shared.opened:
+            state, fable_state = unopened(state), unopened(fable_state)
         rows.append(
             Row(
                 key=str(shared.id),
@@ -1410,8 +1414,8 @@ def shared_rows(
                 category=WORKSPACE,
                 verdict=verdict,
                 reading=reading_of(reading),
-                usage=usage_of(further_state(windows, now, limit)) if known else None,
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
+                usage=usage_of(state) if known else None,
+                fable_usage=usage_of(fable_state, fable=True) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,

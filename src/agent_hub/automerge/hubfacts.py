@@ -18,6 +18,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
   repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
   request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
+  The code-bearing answers fixed by their own SHAs - a commit and a comparison of two commits - stay across passes
+  without any patch (`SETTLED`): before, every rebuild of facts that merely aged read them again as counted reads of
+  the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
+  costs none of them. The files of a pull request are read from GitHub by every build, one counted read per rebuild:
+  no path names the head GitHub lists them at, and a kept list could serve another head (three reviews of #2617).
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -76,9 +81,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
-  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, any
-  other change (no build yet, a moved head, a change since the build), and only then the rebuilds of facts that merely
-  aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
+  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
+  without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
+  merely aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
   `URGENT_PER_PASS` (`urgent`), then, after its own reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once,
   and each takes the next due pull request when it starts, so a change written meanwhile is the next build (incident of
   2026-12-22: least recently built first alone, about two builds a minute for 360 open pull requests that nearly all
@@ -113,6 +118,8 @@ import importlib
 import json
 import logging
 import re
+import threading
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -134,7 +141,7 @@ from agent_hub.features import FINDING_CLASSES
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import metrics as pull_metrics
-from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import store as record_store
 
@@ -151,13 +158,16 @@ REBUILD_S = 300
 """A kept build older than this is read again (module docstring, "Due"; mostly answered `304`), well before
 `MAX_AGE_S`, so a link whose pull request does not change keeps fresh facts."""
 PER_PASS = 24
-"""The pull requests the reader builds facts of after its own reads in one pass at most (`build_due`): with
-`CONCURRENT` at once that is six rounds of builds, enough to rebuild the facts of about 200 open pull requests within
-`REBUILD_S` at a build of 20 seconds (the replay of 2026-12-24)."""
+"""The pull requests the reader builds facts of after its own reads in one pass at most (`build_due`); `PASS_S` bounds
+the time of the call as well. How many builds a call makes follows from the time of a build: it starts new builds
+for `PASS_S`, so with `CONCURRENT` at once and builds of 20 seconds (the replay of 2026-12-24) eight, with one at a
+time (`at_once`) two. The changes come first in any case (`_RANK`), and a rebuild of a head that did not move reads no
+code-bearing answer again (`SETTLED`)."""
 CONCURRENT = 4
-"""The builds of one pass that read at once (`build_due`), each its reads one after another: at most this many requests
-of the builds are in flight at a time. While the reader's guard is slow (fewer than `SLOW_BELOW` points remain,
-`agent_hub.pulls.github_app.RateGuard`) one build reads at a time and only changes are built."""
+"""The builds of one pass that read at once (`build_due`, `at_once`), each its reads one after another: at most this
+many requests of the builds are in flight at a time. While the reader's guard is slow (fewer than `SLOW_BELOW` points
+remain, `agent_hub.pulls.github_app.RateGuard`), and with a client that sends synchronously (`concurrent_reads`), one
+build reads at a time; while slow only changes are built."""
 FILE_PAGES = 30
 MAX_FILES = 3000
 """GitHub lists at most this many files of a pull request: a list that long may be cut (`protected`)."""
@@ -217,6 +227,37 @@ def _query(params: Params | None) -> tuple[tuple[str, str], ...]:
     return tuple(sorted((name, str(value)) for name, value in (params or {}).items()))
 
 
+SETTLED_MAX = 4096
+SETTLED_MAX_BYTES = 16 * 1024 * 1024
+"""The answers and the characters of their compact JSON `SETTLED` keeps at most, the least recently used dropped first
+(`KeptAnswers`); the memory of the parsed answers is a few times the characters (hint of Review 2 of #2617)."""
+_SETTLED_RE = re.compile(
+    r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:commits/[0-9a-f]{40}|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})"
+)
+"""The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
+SETTLED = KeptAnswers()
+"""The code-bearing answers fixed by their own SHAs that the builds read again and again for a head that did not move -
+its commit and the comparisons of two commits (H-35, H-37, H-38, H-41, H-48, H-51, H-54) -, kept across the passes of
+the process without any patch (`_without_code`), so no code stays beyond its caller (E-67) and a rebuild of facts that
+merely aged reads none of them again. Each of them is a counted read of the REST budget, also when nothing changed
+(`github_app.carries_code`: no ETag). The files of a pull request (H-16, H-33, H-46) are never kept here: GitHub lists
+them at whatever head it holds when asked, which no path names, and three reviews of #2617 found three ways a kept
+list of one head served another (a push during the build, a push away and back within it, a file named after the
+head's SHA); every build asks GitHub for them, one counted read per rebuild. The first slot of an entry is the time it
+was kept (ISO); a reader of another thread takes `_SETTLED_LOCK`."""
+_SETTLED_LOCK = threading.Lock()
+
+
+def _without_code(value: Any) -> Any:
+    """`value` without any `patch` - the code of a file's change in GitHub's answers of files, commits and comparisons
+    -, everything else as it is: the names, states, SHAs and counts the rules read (`SETTLED`)."""
+    if isinstance(value, list):
+        return [_without_code(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _without_code(item) for name, item in value.items() if name != "patch"}
+    return value
+
+
 class AppRead:
     """`rules.read.GitHubRead` over the reader's App client (module docstring, "Read"). One instance serves the builds
     of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
@@ -227,13 +268,46 @@ class AppRead:
     always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build.
     `clock` is the reader's own (`context.clock`, the time of its pass and of the facts it keeps)."""
 
-    def __init__(self, app: GitHubApp, clock: Callable[[], datetime]) -> None:
+    def __init__(self, app: GitHubApp, clock: Callable[[], datetime], *, settled: KeptAnswers | None = None) -> None:
         self.app = app
         self.clock = clock
         self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[datetime, Any]] = {}
         """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
         self.asked = 0
         """The requests sent to the App client (a page is one), for the measurement of a pass."""
+        self.settled_cache = settled
+        """The settled answers this read keeps and gives across passes (`SETTLED`, which `build_due` hands over); None:
+        none, every read as before."""
+        self.settled = 0
+        """The code-bearing answers given from `SETTLED` instead of a counted request, for the measurement of a pass."""
+        self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
+        """The reads in flight by the key of `memo`: a build that asks the same while another's read is on its way
+        waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
+
+    async def _settled(self, kind: str, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer through `SETTLED` where its path is fixed by its own SHAs (`_SETTLED_RE`): the kept answer
+        without a request, else `ask`'s, kept there without its patches; any other read is `ask`'s."""
+        cache = self.settled_cache
+        if cache is None or _SETTLED_RE.fullmatch(path) is None:
+            return await ask()
+        key = (f"{kind}:{path}", query)
+        now = self.clock()
+        with _SETTLED_LOCK:
+            kept = cache.get(key)
+            if kept is not None:
+                cache.move_to_end(key)
+        if kept is not None:
+            self.settled += 1
+            answer = copy.deepcopy(kept[1])
+            return answer if kind == "list" else RestAnswer(answer, kept[2], cached=True)
+        answer = await ask()
+        data = answer if kind == "list" else answer.data
+        link = "" if kind == "list" else answer.link
+        bare = _without_code(data)
+        size = len(json.dumps(bare, separators=(",", ":"), default=str))
+        with _SETTLED_LOCK:
+            cache.keep(key, (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
+        return answer
 
     async def _rest(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
         """GitHub's answer of `path` and `params`, or the one read in the last `MEMO_S` (module docstring, "Read");
@@ -241,7 +315,10 @@ class AppRead:
         either: no file content outlives its caller (E-67)."""
         if not keep:
             return await self._ask(path, params, keep=False)
-        return await self._kept(("one", path, _query(params)), lambda: self._ask(path, params))
+        query = _query(params)
+        return await self._kept(
+            ("one", path, query), lambda: self._settled("one", path, query, lambda: self._ask(path, params))
+        )
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
         """One request to the App client, counted in `asked`."""
@@ -249,8 +326,9 @@ class AppRead:
         return await self.app.rest(path, params, keep=keep)
 
     async def _kept(self, key: tuple[str, str, tuple[tuple[str, str], ...]], ask: Callable[[], Any]) -> Any:
-        """The answer kept under `key` while younger than `MEMO_S`, else `ask`'s, kept with the time it was asked (a
-        `not_found` likewise, any other failure never); a copy either way."""
+        """The answer kept under `key` while younger than `MEMO_S`, else the answer of the same read in flight, else
+        `ask`'s, kept with the time it was asked (a `not_found` likewise, any other failure never); a copy either
+        way."""
         now = self.clock()
         kept = self.memo.get(key)
         if kept is not None and now - kept[0] < timedelta(seconds=MEMO_S):
@@ -258,12 +336,21 @@ class AppRead:
             if isinstance(found, GitHubAppError):
                 raise found
             return copy.deepcopy(found)
+        flying = self.flying.get(key)
+        if flying is not None:
+            # shielded: a waiter that is cancelled does not cancel the read the others wait for
+            return copy.deepcopy(await asyncio.shield(flying))
+        task = asyncio.ensure_future(ask())
+        self.flying[key] = task
         try:
-            answer = await ask()
+            # shielded as the waiters are: a cancelled first caller does not cancel the read the others joined
+            answer = await asyncio.shield(task)
         except GitHubAppError as error:
             if error.code == "not_found":
                 self.memo[key] = (now, error)
             raise
+        finally:
+            self.flying.pop(key, None)
         self.memo[key] = (now, answer)
         return copy.deepcopy(answer)
 
@@ -285,7 +372,11 @@ class AppRead:
         newest first (statuses, workflow runs) loses the item that moved between them (Review 1 of #2076)."""
         query = (*_query(params), ("key", str(key)), ("max_pages", str(max_pages)))
         return cast(
-            list[Any], await self._kept(("list", path, query), lambda: self._pages(path, key, params, max_pages))
+            list[Any],
+            await self._kept(
+                ("list", path, query),
+                lambda: self._settled("list", path, query, lambda: self._pages(path, key, params, max_pages)),
+            ),
         )
 
     async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
@@ -993,29 +1084,35 @@ _CHANGED = (
 """The kept facts are not those of the pull request as the reader holds it now - none, another head, or a change of
 the pull request, its checks or its review comments since the build - rather than only older than `REBUILD_S`; the
 `coalesce` makes a row without `source_read_at` changed, so the order never meets a NULL."""
-_FAILED = "(f.failure IS NOT NULL AND f.built_at >= GREATEST(p.read_at, p.changed_at) AND f.built_at >= %(stale)s)"
-"""The last build failed after the reader's newest change and is younger than `REBUILD_S`: built again only as aged
-facts are, never first in every pass (a failing build keeps the old head, so it would look changed for ever)."""
+_FAILED = "(f.failure IS NOT NULL AND f.source_read_at >= coalesce(p.changed_at, p.read_at))"
+"""The last build failed and nothing changed since it read the pull request (its `source_read_at`, the reader's own
+time, never the hub's clock): built again only as aged facts are, never first, and never measured as a late change
+(`_take`, `waiting`). A failing build keeps the old head, so it would look changed for ever; before 2026-12-24 the rank
+held only while the failure was younger than `REBUILD_S`, after which the failing build ranked as a change and was
+logged late on every pass (Review 1 of #2576)."""
 _UNMERGEABLE = (
     f"((p.draft AND NOT {_FINISHED}) OR (p.mergeable = 'conflict' AND p.mergeable_current) OR p.ci = 'failure')"
 )
 """The pull request cannot be merged as it is by the reader's own rows: a draft without clean reviews, a conflict of
 its current state, or a failed check."""
+_MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
+"""The pull request has no kept facts of its current head at all, so nothing can be decided on it."""
 _RANK = (
-    f"(CASE WHEN {_FAILED} THEN 5 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_CHANGED} THEN 2 WHEN {_FINISHED} THEN 3 WHEN {_UNMERGEABLE} THEN 5 ELSE 4 END)"
+    f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f" WHEN {_MOVED} THEN 2 WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
-(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 any other change - no build
-yet, a moved head, a change of the row, its checks or its review comments since the build (`_CHANGED`); 3 one that
-may be finished whose facts merely aged; 4 facts that merely aged; 5 the aged facts of a pull request that cannot be
-merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
-every rebuild of facts that merely aged (incident of 2026-12-24: with ranks 2 and 3 the other way round, the five-minute
-rebuilds of the finished pull requests filled every pass and the heads that changed waited behind them for an hour or
-had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561, #2567, #2569). Ranks up to
-`URGENT_RANK` are the changes: they are built first in every pass of the reader, before its queued reads (`build_due`
-with `urgent`)."""
-URGENT_RANK = 2
+(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
+yet or a moved head (`_MOVED`); 3 any other change of the row, its checks or its review comments since the build
+(`_CHANGED`): a push to the base changes every open pull request at once, and a new head never waits behind those; 4 one
+that may be finished whose facts merely aged; 5 facts that merely aged; 6 the aged facts of a pull request that cannot
+be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
+every rebuild of facts that merely aged (incident of 2026-12-24: with the finished ones' rebuilds before the other
+changes, the five-minute rebuilds of the finished pull requests filled every pass and the heads that changed waited
+behind them for an hour or had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561,
+#2567, #2569). Ranks up to `URGENT_RANK` are the changes: they are built first in every pass of the reader, before its
+queued reads (`build_due` with `urgent`)."""
+URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
 more than the changes of a pass, so none waits for the next (module docstring, "Due")."""
@@ -1030,12 +1127,10 @@ FAILED_RETRY_S = 60
 """A build that failed after the reader's newest change of the pull request is not due again for this long
 (`_RETRYING`): before, it was due at once again - its failure keeps the old head, so it looks changed - and the second
 call of the same pass read it a second time."""
-_RETRYING = (
-    "(f.failure IS NOT NULL AND f.built_at >= %(retry)s AND f.source_read_at >= coalesce(p.changed_at, p.read_at))"
-)
-"""The last build failed less than `FAILED_RETRY_S` ago and was built after the reader's newest change of the pull
-request (its `source_read_at`, the reader's time it read, not the hub's clock): not due (`_DUE_BODY`)."""
-_DUE_BODY = (
+_RETRYING = f"({_FAILED} AND f.built_at >= %(retry)s)"
+"""The last build failed less than `FAILED_RETRY_S` ago and nothing changed since (`_FAILED`): not due
+(`_DUE_BODY`)."""
+_DUE_SET = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
@@ -1043,12 +1138,17 @@ _DUE_BODY = (
     f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR f.built_at < {_STALE})"
-    f" AND NOT coalesce({_RETRYING}, false)"
 )
-"""The due pull requests (module docstring, "Due"), the body `_DUE` and `_WAITING` share."""
+"""The pull requests whose facts are due or wait for the retry of a failed build (module docstring, "Due"): the body
+`_WAITING` reads, so a failing build counts there also while it waits for its retry."""
+_DUE_BODY = _DUE_SET + f" AND NOT coalesce({_RETRYING}, false)"
+"""The due pull requests (module docstring, "Due"): `_DUE_SET` without the failed builds that wait for their retry."""
+_LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
+"""The kept facts are older than the pull request's newest change and no build failed since (`Due.changed`): the
+builds whose lag after the change is measured (`_take`, `waiting`)."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
-    f" COALESCE(p.changed_at, p.read_at), {_CHANGED}"
+    f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -1070,14 +1170,22 @@ LATE_SHOWN = 5
 """The late heads the error names, the oldest change first."""
 WAITING_EVERY_S = 30
 """How often the reader measures what waits (`waiting`), at most: not on every pass of a second."""
+WAITING_ROWS = 2000
+"""The most rows `waiting` reads in one statement: far above the open pull requests of the core repositories."""
 _WAITING = (
-    "SELECT r.full_name, p.number, COALESCE(p.changed_at, p.read_at), count(*) OVER ()"
-    + _DUE_BODY
-    + f" AND {_CHANGED} AND NOT coalesce({_FAILED}, false) AND p.repo_id = ANY(%(repos)s::uuid[])"
-    " ORDER BY 3 ASC, 1, 2 LIMIT %(limit)s"
+    "SELECT p.repo_id, p.number, r.full_name, COALESCE(p.changed_at, p.read_at), f.repo_id IS NULL,"
+    f" coalesce({_FAILED}, false)"
+    + _DUE_SET
+    + f" AND ({_LAGGING} OR coalesce({_FAILED}, false)) AND p.repo_id = ANY(%(repos)s::uuid[])"
+    " ORDER BY 4 ASC, 3, 2 LIMIT %(limit)s"
 )
-"""The due changes (`_CHANGED`) of the given repositories whose build did not fail since, the oldest change first, with
-their count (`waiting`)."""
+"""The due changes of the given repositories (`_LAGGING`) and the failed builds of them that nothing changed since
+(`_FAILED`), the oldest change first, with whether a pull request was never built (`waiting`)."""
+_SEEN: dict[tuple[UUID, int], datetime] = {}
+"""When this process first found each due pull request without any build (`waiting`): its wait is counted from the
+later of its change and that time, not from a change before it became due - a new task link, a merge request, a review
+record or a repository readable again makes a pull request due whose last change may be hours old (Reviews 1 and 2 of
+#2576). After a start of the process the wait of such a pull request counts from the start."""
 
 
 @dataclass(frozen=True)
@@ -1086,8 +1194,9 @@ class Due:
     write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`);
     `coordinated` the pull request of a task in the working mode `coordinator` (`_COORDINATED`), whose build also reads
     the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
-    changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change and `changed` whether the
-    kept facts are older than it (`_CHANGED`) rather than only aged, for the lag (`build_due`)."""
+    changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change, `changed` whether the
+    kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
+    has no build at all, for the lag (`_take`)."""
 
     repo_id: UUID
     number: int
@@ -1097,6 +1206,7 @@ class Due:
     conflicted: bool = False
     changed_at: datetime | None = None
     changed: bool = False
+    unbuilt: bool = False
 
 
 def _params(now: datetime) -> dict[str, Any]:
@@ -1145,9 +1255,10 @@ def due(
             str(row[2]),
             cast(datetime, row[3]),
             row[4] is True,
-            prepared and bool(row[7]),
+            prepared and bool(row[8]),
             cast(datetime | None, row[5]),
             row[6] is True,
+            row[7] is True,
         )
         for row in rows
     ]
@@ -1155,29 +1266,43 @@ def due(
 
 @dataclass(frozen=True)
 class Waiting:
-    """What waits for a build after a change (`waiting`): how many heads, how long the oldest change waits in seconds,
-    and the late ones (`LATE_S`), at most `LATE_SHOWN`, as `(repository, number, seconds)`."""
+    """What waits for a build after a change (`waiting`): how many heads, how long the oldest waits in seconds, the
+    late ones (`LATE_S`), at most `LATE_SHOWN`, as `(repository, number, seconds)`, the longest wait first, and how many
+    failed builds wait with nothing changed since (`failing`)."""
 
     count: int = 0
     oldest_s: float = 0.0
     late: tuple[tuple[str, int, float], ...] = ()
+    failing: int = 0
 
 
 def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> Waiting:
     """The due changes of `repos` (`_WAITING`, one statement): the heads whose kept facts are older than their newest
-    change and whose build did not fail since, the oldest change first."""
+    change and whose build did not fail since, each waiting since its change - a pull request without any build since
+    the later of its change and the time this process first found it so (`_SEEN`) -, and the failed builds apart."""
     if not repos:
         return Waiting()
     statement = _WAITING if review_columns.records() else _WAITING.replace(_UNRECORDED, "", 1)
     rows = connection.execute(
-        statement, {**_params(now), "repos": sorted(repos, key=str), "limit": LATE_SHOWN}
+        statement, {**_params(now), "repos": sorted(repos, key=str), "limit": WAITING_ROWS}
     ).fetchall()
-    if not rows:
-        return Waiting()
-    ages = [
-        (str(name), int(number), max(0.0, (now - cast(datetime, at)).total_seconds())) for name, number, at, _ in rows
-    ]
-    return Waiting(int(rows[0][3]), ages[0][2], tuple(age for age in ages if age[2] > LATE_S))
+    known = set(repos)
+    unbuilt = {(cast(UUID, row[0]), int(row[1])) for row in rows if row[4] is True and row[5] is not True}
+    for key in [key for key in _SEEN if key[0] in known and key not in unbuilt]:
+        del _SEEN[key]
+    ages: list[tuple[str, int, float]] = []
+    failing = 0
+    for repo_id, number, name, at, never, failed in rows:
+        if failed is True:
+            failing += 1
+            continue
+        since = cast(datetime, at)
+        if never is True:
+            since = max(since, _SEEN.setdefault((cast(UUID, repo_id), int(number)), now))
+        ages.append((str(name), int(number), max(0.0, (now - since).total_seconds())))
+    ages.sort(key=lambda age: (-age[2], age[0], age[1]))
+    late = tuple(age for age in ages if age[2] > LATE_S)[:LATE_SHOWN]
+    return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
 
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
@@ -1247,6 +1372,15 @@ _LOOKED: dict[str, datetime] = {}
 """When the reader of this process last measured what waits (`look`, at most every `WAITING_EVERY_S`)."""
 
 
+def reset() -> None:
+    """Forget the settled answers and what this process measured waiting (`SETTLED`, `_SEEN`, `_LOOKED`): the state a
+    process starts with, for a test."""
+    with _SETTLED_LOCK:
+        SETTLED.clear()
+    _SEEN.clear()
+    _LOOKED.clear()
+
+
 def look(connection: Connection, now: datetime, repos: Collection[UUID]) -> Waiting | None:
     """Measure what waits for a build after a change (`waiting`), at most every `WAITING_EVERY_S`: the gauges of
     `agent_hub.pulls.metrics.FACTS` and, for heads whose change waits longer than `LATE_S`, an error that names them;
@@ -1256,10 +1390,10 @@ def look(connection: Connection, now: datetime, repos: Collection[UUID]) -> Wait
         return None
     _LOOKED["at"] = now
     found = waiting(connection, now, repos)
-    pull_metrics.FACTS.waiting(found.count, found.oldest_s)
+    pull_metrics.FACTS.waiting(found.count, found.oldest_s, failing=found.failing)
     if found.late:
         LOG.error(
-            "pulls.facts late: %d open heads wait for their facts, the oldest change %.0f s ago (more than %d s): %s",
+            "pulls.facts late: %d open heads wait for their facts, the oldest %.0f s (more than %d s): %s",
             found.count,
             found.oldest_s,
             LATE_S,
@@ -1268,77 +1402,118 @@ def look(connection: Connection, now: datetime, repos: Collection[UUID]) -> Wait
     return found
 
 
+def watch(context: Any, repos: Collection[UUID]) -> Waiting | None:
+    """`look` in a transaction of its own: at the start of every pass of the reader (`build_due` with `urgent`) and
+    also in a pass the guard holds, which builds nothing (`agent_hub.pulls.reader`), so the gauges stay current and a
+    wait the hold causes is logged as late too (Review 2 of #2576). Before `WAITING_EVERY_S` passed it opens no
+    transaction at all (hint of Review 2 of #2617)."""
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+
+    last = _LOOKED.get("at")
+    if last is not None and (context.clock() - last).total_seconds() < WAITING_EVERY_S:
+        return None
+    with transaction(context.pool) as connection:
+        return look(connection, context.clock(), repos)
+
+
+PASS_S = 30.0
+"""The longest one call of `build_due` starts new builds, in seconds of the process's monotonic clock; a build that
+started before it ends and is kept. The reader's own reads of a pass - the reconciliation and the queued reads - and
+its second call thus wait at most this long plus one build (hint of Review 1 of #2576: up to 24 builds before them)."""
+_monotonic = time.monotonic
+"""The clock of `PASS_S` (a test replaces it)."""
+
+
+def at_once(app: Any, *, held_back: bool) -> int:
+    """How many builds read at once (`build_due`): one while the guard is slow, and one with a client whose requests do
+    not run beside each other - the client of the one App of DFX Agent sends each request synchronously on the
+    reader's loop by design (`agent_hub.dfx_app.reader_app`, `concurrent_reads` false), so four builders would only
+    take turns there (Review 2 of #2576); `CONCURRENT` otherwise."""
+    if held_back or getattr(app, "concurrent_reads", True) is not True:
+        return 1
+    return CONCURRENT
+
+
 @dataclass
 class _Pass:
     """The builds of one call of `build_due`: the pull requests taken (`taken`), the ones kept, the ones found finished,
-    the first failure that ends the builds (a hold of the budget or any failure that is not a build's own), and the
-    builds in flight with their most."""
+    the first failure that ends the builds (a hold of the budget or any failure that is not a build's own), whether a
+    take found nothing due (`drained`, so no other builder asks again), the builds in flight with their most, and the
+    monotonic time the call started."""
 
     taken: set[tuple[UUID, int]] = field(default_factory=set)
     kept: int = 0
     finished: list[tuple[UUID, int]] = field(default_factory=list)
     stop: BaseException | None = None
+    drained: bool = False
     flying: int = 0
     most: int = 0
+    began: float = 0.0
+
+    def going(self, limit: int) -> bool:
+        """Whether a builder takes another pull request: no failure ended the call, something may still be due, fewer
+        than `limit` were taken and `PASS_S` has not passed."""
+        return self.stop is None and not self.drained and len(self.taken) < limit and _monotonic() - self.began < PASS_S
 
 
 async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *, urgent: bool = False) -> int:
     """Build the facts of the due pull requests (module docstring, "Due"): at most `PER_PASS` (`urgent`: only the
-    changes, ranks up to `URGENT_RANK`, at most `URGENT_PER_PASS`), `CONCURRENT` at a time. Each build takes the next
-    due pull request when it starts (`due` with `skip`, by `_RANK`), so a change written while the others build - a
-    push, a check, a review record - is the next build, never behind a rebuild of facts that merely aged. Each is kept
-    in its own transaction at the time it was taken. While the reader's guard is `slow` one build reads at a time and
-    only changes are built. A failure of the budget (`rules.read.HOLDING`) ends the builds of the pass - the builds in
-    flight end and are kept, no other starts - and is raised to the reader, any other failure of a pull request is
-    kept as its `failure`. Only pull requests of the repositories of `org_of` are due (the reader's repositories in its
-    organization's scope, ADR-1778): any other is neither built nor kept, and takes no place of the pass. The links of
-    the pull requests a build found finished are then decided by the hub at once (`agent_hub.automerge.hubdecide`,
-    ADR-695 section 10 point 9). With `urgent` the call first measures what waits (`look`). The number of builds
-    kept."""
-    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
-
+    changes, ranks up to `URGENT_RANK`, at most `URGENT_PER_PASS`), `at_once` at a time, new ones for at most
+    `PASS_S`. Each build takes the next due pull request when it starts (`due` with `skip`, by `_RANK`), so a change
+    written while the others build - a push, a check, a review record - is the next build, never behind a rebuild of
+    facts that merely aged. Each is kept in its own transaction at the time it was taken. While the reader's guard is
+    `slow` one build reads at a time and only changes are built. A failure of the budget (`rules.read.HOLDING`) ends the
+    builds of the pass - the builds in flight end and are kept, no other starts - and is raised to the reader; so does
+    any failure outside a build, also of taking the next pull request, once every builder ended; any other failure of a
+    pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due (the reader's
+    repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes no place of the
+    pass. The links of the pull requests a build found finished are then decided by the hub at once
+    (`agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9). With `urgent` the call first measures what waits
+    (`watch`). The number of builds kept."""
     if not org_of:
         return 0
     held_back = slow(app, context.clock())
     if urgent:
-        with transaction(context.pool) as connection:
-            look(connection, context.clock(), org_of.keys())
+        watch(context, org_of.keys())
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
 
-    state = _Pass()
-    read = AppRead(app, context.clock)
+    state = _Pass(began=_monotonic())
+    read = AppRead(app, context.clock, settled=SETTLED)
     limit = URGENT_PER_PASS if urgent else PER_PASS
     changes = urgent or held_back
-    at_once = 1 if held_back else CONCURRENT
+    readers = at_once(app, held_back=held_back)
 
     async def builder() -> None:
-        while state.stop is None and len(state.taken) < limit:
-            job = _take(context, org_of, state, changes=changes)
-            if job is None:
-                return
-            state.flying += 1
-            state.most = max(state.most, state.flying)
+        while state.going(limit):
             try:
-                await _build_one(context, read, org_of, state, job, records=review_columns.records())
-            except Exception as error:  # kept to end the other builds, raised once they ended
+                job = _take(context, org_of, state, changes=changes)
+                if job is None:
+                    state.drained = True
+                    return
+                state.flying += 1
+                state.most = max(state.most, state.flying)
+                try:
+                    await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                finally:
+                    state.flying -= 1
+            except Exception as error:  # kept to end the other builds, raised once every builder ended
                 state.stop = state.stop or error
-            finally:
-                state.flying -= 1
 
-    asked = read.asked
-    await asyncio.gather(*(builder() for _ in range(at_once)))
+    await asyncio.gather(*(builder() for _ in range(readers)))
     if state.finished:
         # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
         # (ADR-695 section 10 point 9)
         hubdecide.decide_finished(context.pool, context.clock, pulls=state.finished)
     if state.kept:
         LOG.info(
-            "pulls.facts built=%d urgent=%s slow=%s at_once=%d requests=%d",
+            "pulls.facts built=%d urgent=%s slow=%s at_once=%d requests=%d settled=%d seconds=%.1f",
             state.kept,
             urgent,
             held_back,
             state.most,
-            read.asked - asked,
+            read.asked,
+            read.settled,
+            _monotonic() - state.began,
         )
     if state.stop is not None:
         raise state.stop
@@ -1389,7 +1564,10 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
     if org_id is None:  # cannot happen with `repos` above; never a KeyError that ends the reader's pass
         return None
     if pull.changed and pull.changed_at is not None:
-        lag = max(0.0, (now - pull.changed_at).total_seconds())
+        since = pull.changed_at
+        if pull.unbuilt:  # due since it was first found without a build, or since the last measure (`_SEEN`)
+            since = max(since, _SEEN.get(key, now - timedelta(seconds=WAITING_EVERY_S)))
+        lag = max(0.0, (now - since).total_seconds())
         pull_metrics.FACTS.taken(lag, late=lag > LATE_S)
         if lag > LATE_S:
             LOG.error("pulls.facts late: %s#%d built %.0f s after its change", pull.full_name, pull.number, lag)
@@ -1421,9 +1599,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         )
         if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
             built = await basemerge.with_overlap(read, pull.full_name, built)
-        if merge_inputs.enabled(
-            switches
-        ):  # ADR-1688: the inputs of the merge assessment, only while the executor is on
+        # ADR-1688: the inputs of the merge assessment, only while the executor is on
+        if merge_inputs.enabled(switches):
             built = await merge_inputs.with_inputs(read, pull.full_name, built)
         # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
         built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)

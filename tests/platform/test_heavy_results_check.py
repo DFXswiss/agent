@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -99,8 +100,10 @@ def definition() -> dict[str, Any]:
 class Repository:
     """A small repository whose heavy tests all passed; a test changes one thing."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, out: Path) -> None:
         self.root = root
+        self.out = out
+        """Where the files of `--json` and `--list` go, outside of the repository as in the workflows."""
         self.rows = dict(ROWS)
         self.definition = definition()
         for name, text in FILES.items():
@@ -117,14 +120,15 @@ class Repository:
         return int(check.main(options, self.root, NOW))
 
     def verdict(self, code: int) -> dict[str, Any]:
-        assert self.check("--json", str(self.root / "verdict.json")) == code
-        loaded: dict[str, Any] = json.loads((self.root / "verdict.json").read_text(encoding="utf-8"))
+        assert self.check("--json", str(self.out / "verdict.json")) == code
+        loaded: dict[str, Any] = json.loads((self.out / "verdict.json").read_text(encoding="utf-8"))
         return loaded
 
 
 @pytest.fixture
 def repository(tmp_path: Path) -> Repository:
-    return Repository(tmp_path)
+    (tmp_path / "out").mkdir()
+    return Repository(tmp_path / "repository", tmp_path / "out")
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
@@ -143,7 +147,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
     assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
-    assert f"## 1 listed skips, not judged\n\n- `{SKIPPED}`: needs a device" in out
+    assert f"## 1 listed skips, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
     assert "Suites to run" not in out
 
@@ -203,7 +207,7 @@ def test_a_row_without_a_test_is_red_and_pruned_with_the_list(
     repository.rows[gone] = f"{FRESH},{RUN}"
     repository.rows["launcher/a::TestGone"] = f"{FRESH},{RUN}"
     del repository.rows[B]
-    listed, table = repository.root / "tests.csv", repository.root / RESULTS
+    listed, table = repository.out / "tests.csv", repository.root / RESULTS
     assert repository.check("--list", str(listed)) == 1
     out = capsys.readouterr().out
     assert out.startswith("Heavy tests: 1 not in the file, 1 rows without a test: test_two, test_gone\n")
@@ -278,21 +282,102 @@ def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
     assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
 
 
-def test_a_row_of_a_test_no_workflow_runs_is_kept_and_only_its_failure_counts(
+OPENS = "test('opens', async () => {});\n"
+
+
+def test_a_row_of_a_test_no_heavy_suite_runs_is_kept_and_needs_no_fresh_pass(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    row, listed = "other/a.spec.ts > opens", repository.out / "tests.csv"
+    repository.write("other/a.spec.ts", OPENS)
     for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
         repository.rows[row] = run
         verdict = repository.verdict(0)
         assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
-    assert "## Tests no workflow runs, not judged\n\n- `other/`: of another repository" in capsys.readouterr().out
+    heading = "## Tests no heavy suite runs, no pass needed"
+    assert f"{heading}\n\n- `other/`: of another repository" in capsys.readouterr().out
     assert repository.check("--list", str(listed)) == 0
     assert row in results.table(listed.read_text(encoding="utf-8"))
-    repository.rows[row] = f"{FRESH},1.000,4,fail"
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"), [("fail", "failed"), ("passed", "unreadable"), ("skipped", "unreadable"), (" ", "unreadable")]
+)
+def test_a_failed_or_unreadable_row_no_heavy_suite_runs_is_red_and_kept(
+    repository: Repository, result: str, reason: str
+) -> None:
+    row, listed = "other/a.spec.ts > opens", repository.out / "tests.csv"
+    repository.write("other/a.spec.ts", OPENS)
+    repository.rows[row] = f"{FRESH},1.000,4,{result}"
     verdict = repository.verdict(1)
-    assert verdict["message"] == "Heavy tests: 1 failed: opens"
+    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [row]}
     assert verdict["suites_to_run"] == []
+    assert repository.check("--list", str(listed)) == 1
+    assert row in results.table(listed.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("source", [None, "", "test('opens now', async () => {});\n"])
+@pytest.mark.parametrize("result", ["fail", "pass", "", "skipped"])
+def test_a_row_no_heavy_suite_runs_is_pruned_once_its_test_is_gone(
+    repository: Repository, result: str, source: str | None
+) -> None:
+    row = "other/gone.spec.ts > opens"
+    if source is not None:
+        repository.write("other/gone.spec.ts", source)
+    repository.rows[row] = f"{FRESH},1.000,4,{result}"
+    verdict = repository.verdict(1)
+    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {"no_test": [row]}
+    listed, table = repository.out / "tests.csv", repository.root / RESULTS
+    assert repository.check("--list", str(listed)) == 1
+    assert results.main(["--prune", "--file", str(table), str(listed)], repository.root) == 0
+    assert check.main([], repository.root, NOW) == 0
+
+
+def test_a_row_no_heavy_suite_runs_stays_while_its_test_cannot_be_told(repository: Repository) -> None:
+    sources = {
+        "other/a.spec.ts > opens": "it('open', () => {",
+        "other/b.spec.ts > opens in de": "test(`opens in ${lang}`, async () => {});",
+        "other/run.go::TestA": "package other",
+        "other/test_c.py::test_c": "def test_c(): ...",
+    }
+    for row, source in sources.items():
+        repository.write(heavy.file_of(row), source)
+        repository.rows[row] = f"{FRESH},1.000,4,fail"
+    assert repository.verdict(1)["reasons"]["failed"]["first"] == sorted(sources)
+
+
+def test_the_list_of_an_earlier_run_is_gone_when_nothing_is_judged(repository: Repository) -> None:
+    listed = repository.out / "tests.csv"
+    listed.write_text("of an earlier run", encoding="utf-8")
+    repository.definition["schema"] = "v0"
+    assert repository.check("--list", str(listed)) == 2
+    assert not listed.exists()
+
+
+def test_only_regular_files_and_links_to_them_are_deleted(repository: Repository) -> None:
+    pipe, device, link, file = (repository.out / name for name in ("pipe", "device", "link", "file"))
+    os.mkfifo(pipe)
+    device.symlink_to(os.devnull)
+    file.write_text("of an earlier run", encoding="utf-8")
+    link.symlink_to(file)
+    assert repository.check("--json", str(device)) == 0
+    assert device.is_symlink()
+    repository.definition["schema"] = "v0"  # so that nothing opens the pipe
+    assert repository.check("--list", str(pipe)) == 2
+    assert pipe.is_fifo()
+    assert repository.check("--list", str(link)) == 2
+    assert not link.is_symlink()
+    assert file.read_text(encoding="utf-8") == "of an earlier run"
+
+
+@pytest.mark.parametrize("option", ["--json", "--list"])
+def test_a_link_to_itself_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    loop = repository.out / "loop"
+    loop.symlink_to(loop)
+    assert repository.check(option, str(loop)) == 2
+    assert capsys.readouterr().out.startswith("Not judged: [Errno ")
 
 
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
@@ -362,12 +447,31 @@ HIDDEN = {
         "it.extend({ a: 1 })('lost', f);",
         "it<Context('lost', f);",
         "it<Context>;",
+        "for (const t of [it, it.skip]) t('lost', f);",
+        "const { skip } = it; skip('lost', f);",
+        "import * as v from 'vitest'; const { it: run } = v; run('lost', f);",
+        "v.it('lost', f);",
+        "v.it.each([1])('lost %i', f);",
+        "v['it']('lost', f);",
+        "base.test('lost', f);",
+        "const run = (it); run('lost', f);",
+        "const run = flag && it; run('lost', f);",
+        "it.bind(null)('lost', f);",
+        "const run = it.bind(null); run('lost', f);",
+        "register(it);",
+        "const run = mergeTests(a, b); run('lost', f);",
+        "test.skip(name, 'text', f);",
+        "test.skip(name, 'text');",
+        "const a = <p>some 'tis</p>; it('lost', f);",
     ],
     "web/e2e/page.spec.ts": [
         "test.only(name, async () => {});",
         "const phoneTest = test.extend({ a: 1 }); phoneTest('lost', f);",
         "const onPhone = base.extend<Fixtures>({ a: 1 }); onPhone.skip('lost', f);",
         "import { phoneTest } from './fixtures'; phoneTest('lost', f);",
+        "const { describe: group } = test; group('lost', f);",
+        "const both = mergeTests(a, b); both('lost', f);",
+        "test.skip(name, 'text', f);",
     ],
     "tests/test_a.py": [
         "if LINUX:\n    def test_lost(): ...\n",
@@ -378,6 +482,17 @@ HIDDEN = {
         "if LINUX:\n    class TestLost(Base): ...\n",
         "class TestMore:\n    if LINUX:\n        def test_lost(self): ...\n",
         "class TestMore:\n    class TestInner:\n        def test_lost(self): ...\n",
+        "test_lost = test_one\n",
+        "test_lost = functools.partial(check, 1)\n",
+        "test_lost, other = make()\n",
+        "if LINUX:\n    test_lost = test_one\n",
+        "TestLost = TestGroup\n",
+        "class TestMore:\n    test_lost = TestGroup.test_two\n",
+        "Base = TestGroup\nclass TestMore(Base): ...\n",
+        "from shared import Base\nclass TestMore(Base): ...\n",
+        "from shared import SharedCase\nclass More(SharedCase): ...\n",
+        "from shared import Base\nclass More(Base):\n    def test_lost(self): ...\n",
+        "class Base: ...\nBase = other\nclass TestMore(Base): ...\n",
     ],
 }
 """Tests a runner collects and the source reader does not follow."""
@@ -389,7 +504,7 @@ def test_a_form_of_a_test_that_is_not_followed_turns_the_check_red(
 ) -> None:
     repository.write(file, f"{FILES[file]}{form}")
     assert list(repository.verdict(1)["reasons"]["source"]["first"]) == [file]
-    listed = repository.root / "tests.csv"
+    listed = repository.out / "tests.csv"
     listed.write_text("of an earlier run", encoding="utf-8")
     capsys.readouterr()
     assert repository.check("--list", str(listed)) == 2
@@ -438,7 +553,7 @@ def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
 
 
 def test_many_reasons_become_one_number(repository: Repository) -> None:
-    inventory = heavy.Inventory([], {})
+    inventory = heavy.Inventory(ROOT, [], {})
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["t::x"] for reason in check.REASONS})
     text = check.message(crowded)
@@ -461,6 +576,7 @@ def test_the_summary_names_the_suite_that_runs_another_one(
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n{A},{FRESH},{RUN}\n", "a row twice"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n\n", "line 3: a blank line"),
+        (f"{','.join(results.HEADER)}\r\n{A},{FRESH},{RUN}\r\n", "the line ends"),
     ],
 )
 def test_a_result_file_out_of_its_form_is_not_judged(
@@ -469,7 +585,7 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     repository.check()
     repository.write(RESULTS, table)
     capsys.readouterr()
-    target = repository.root / "verdict.json"
+    target = repository.out / "verdict.json"
     assert check.main([], repository.root, NOW) == 2
     assert check.main(["--json", str(target)], repository.root, NOW) == 2
     verdict = json.loads(target.read_text(encoding="utf-8"))
@@ -478,6 +594,138 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert verdict["message"].startswith("Not judged: ")
     assert text in verdict["message"]
     assert len(verdict["message"]) <= 140
+
+
+@pytest.mark.parametrize("option", ["row", "--list", "--json"])
+def test_a_file_the_system_refuses_is_not_judged_and_leaves_no_earlier_verdict(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    target = repository.out / "verdict.json"
+    assert repository.check("--json", str(target)) == 0
+    options = ["--json", str(target)]
+    if option == "row":
+        (repository.root / "other").mkdir()
+        repository.rows[f"other/{'a' * 300}.spec.ts > x"] = ",,,"
+    else:
+        (repository.out / "directory").mkdir()
+        options += [option, str(repository.out / "directory")]
+    capsys.readouterr()
+    assert repository.check(*options) == 2
+    shown = capsys.readouterr()
+    assert shown.out.startswith("Not judged: [Errno ")
+    assert shown.out.count("\n") == 1
+    if option == "--json":  # the last one counts, and no verdict can be written there
+        assert "directory not written: " in shown.err
+    else:
+        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
+@pytest.mark.parametrize("option", ["--list", "--json"])
+def test_the_result_file_is_never_written_over(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    target, table = repository.out / "verdict.json", repository.root / RESULTS
+    assert repository.check("--json", str(target)) == 0
+    text = table.read_bytes()
+    capsys.readouterr()
+    other = repository.root / "docs" / ".." / RESULTS
+    assert check.main(["--json", str(target), option, str(other)], repository.root, NOW) == 2
+    assert capsys.readouterr().out.startswith("Not judged: --json and --list never write the result file itself: ")
+    assert table.read_bytes() == text
+    if option == "--list":
+        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+    target.write_text("of an earlier run", encoding="utf-8")
+    earlier = "--list" if option == "--json" else "--json"
+    assert check.main([earlier, str(target), option, str(table)], repository.root, NOW) == 2
+    assert not target.exists() or "of an earlier run" not in target.read_text(encoding="utf-8")
+    assert table.read_bytes() == text
+
+
+def test_an_open_file_of_a_process_is_written_and_not_deleted(repository: Repository) -> None:
+    """`/dev/stdout` with its output in a file leads through `/proc` to a regular one."""
+    link = repository.out / "stdout"
+    with (repository.out / "file").open("w", encoding="utf-8") as opened:
+        for place in (f"/proc/self/fd/{opened.fileno()}", f"/dev/fd/{opened.fileno()}"):
+            assert repository.check("--json", place) == 0
+        link.symlink_to(f"/proc/self/fd/{opened.fileno()}")
+        assert repository.check("--json", str(link)) == 0
+    assert link.is_symlink()
+    assert json.loads((repository.out / "file").read_text(encoding="utf-8"))["verdict"] == "passed"
+
+
+def files_of(root: Path) -> dict[str, bytes]:
+    return {str(path): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("option", ["--json", "--list"])
+@pytest.mark.parametrize(
+    ("name", "what"),
+    [
+        ("tests/platform/heavy-suites.json", "a file the check reads"),
+        ("light.json", "a file the check reads"),
+        ("tests/test_a.py", "a file the check reads"),
+        ("web/tests/unit.test.ts", "a file the check reads"),
+        ("notes/any.txt", "a file of the repository"),
+    ],
+)
+@pytest.mark.parametrize("linked", [False, True])
+def test_no_file_of_the_repository_is_deleted_or_written_over(
+    repository: Repository, capsys: pytest.CaptureFixture[str], *, option: str, name: str, what: str, linked: bool
+) -> None:
+    repository.write("notes/any.txt", "text")
+    repository.check()
+    target, earlier = repository.root / name, repository.out / "earlier"
+    if linked:
+        target = repository.out / "link"
+        target.symlink_to(repository.root / name)
+    earlier.write_text("of an earlier run", encoding="utf-8")
+    before = files_of(repository.root)
+    capsys.readouterr()
+    other = "--list" if option == "--json" else "--json"
+    assert check.main([option, str(target), other, str(earlier)], repository.root, NOW) == 2
+    line = f"Not judged: --json and --list never write {what}: {target}"
+    assert capsys.readouterr().out == f"{line[:140]}\n"
+    assert files_of(repository.root) == before
+    assert target.is_symlink() == linked
+    if other == "--json":
+        assert json.loads(earlier.read_text(encoding="utf-8"))["verdict"] == "error"
+    else:
+        assert not earlier.exists()
+
+
+def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repository: Repository) -> None:
+    light, definition = repository.out / "light.json", repository.root / "tests/platform/heavy-suites.json"
+    (repository.root / "light.json").rename(light)
+    (repository.root / "light.json").symlink_to(light)
+    text = light.read_bytes()
+    assert repository.check("--json", str(light)) == 2
+    assert light.read_bytes() == text
+    definition.write_text("{", encoding="utf-8")
+    assert check.main(["--json", str(definition)], repository.root, NOW) == 2
+    assert definition.read_text(encoding="utf-8") == "{"
+    definition.unlink()
+    assert check.main(["--json", str(definition)], repository.root, NOW) == 2
+    assert not definition.exists()
+
+
+def test_a_new_file_in_the_repository_is_written(repository: Repository) -> None:
+    assert repository.check("--json", str(repository.root / "new.json")) == 0
+    assert json.loads((repository.root / "new.json").read_text(encoding="utf-8"))["verdict"] == "passed"
+
+
+@pytest.mark.parametrize("form", ["x", "../out/x", "link"])
+@pytest.mark.parametrize("exists", [False, True])
+def test_json_and_list_never_name_the_same_file(
+    repository: Repository, capsys: pytest.CaptureFixture[str], form: str, *, exists: bool
+) -> None:
+    target = repository.out / "x"
+    (repository.out / "link").symlink_to(target)
+    if exists:
+        target.write_text("of an earlier run", encoding="utf-8")
+    assert repository.check("--json", str(target), "--list", str(repository.out / form)) == 2
+    assert capsys.readouterr().out.startswith("Not judged: --json and --list name the same file: ")
+    assert target.exists() == exists
+    assert not exists or target.read_text(encoding="utf-8") == "of an earlier run"
 
 
 def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
@@ -509,6 +757,17 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
         (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
         (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
+        (lambda data: data["suites"][2]["jobs"].append("merge"), "platform-web-e2e: a job is named twice"),
+        (lambda data: data["skipped"][0]["tests"].append(JOB), f"{JOB} is a job, and no job is a listed skip"),
+        (lambda data: data.update(max_age=1), "the definition has the unknown key 'max_age'"),
+        (lambda data: data["suites"][0].update(job=[]), "a suite has the unknown key 'job'"),
+        (lambda data: data["discovery"]["pytest"].update(file=[]), "a discovery has the unknown key 'file'"),
+        (lambda data: data["light"].update(row=[]), "light has the unknown key 'row'"),
+        (lambda data: data["outside"][0].update(why=""), "outside has the unknown key 'why'"),
+        (lambda data: data["skipped"][0].update(why=""), "skipped has the unknown key 'why'"),
+        (lambda data: data.update(max_age_hours=10**9), "max_age_hours is more than 8784"),
+        (lambda data: data.update(max_age_hours=1e9), "max_age_hours is no whole number"),
+        (lambda data: data.update(margin_minutes="60"), "margin_minutes is no whole number"),
     ],
 )
 def test_a_definition_out_of_its_form_is_refused(repository: Repository, change: Change, text: str) -> None:
@@ -516,6 +775,35 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
     assert repository.check() == 2
     with pytest.raises(heavy.DefinitionError, match=re.escape(text)):
         heavy.load(repository.root)
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new", "key"),
+    [
+        ("heavy-suites.json", '"max_age_hours": 72', '"max_age_hours": 72, "max_age_hours": 8000', "max_age_hours"),
+        ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
+        ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
+        ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
+        ("light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
+    ],
+)
+def test_a_key_written_twice_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, old: str, new: str, key: str
+) -> None:
+    assert repository.check() == 0
+    path = repository.root / (name if name == "light.json" else f"tests/platform/{name}")
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    capsys.readouterr()
+    assert check.main([], repository.root, NOW) == 2
+    assert f"the key {key!r} is written twice" in capsys.readouterr().out
+
+
+def test_a_definition_nested_too_deep_is_not_judged(repository: Repository) -> None:
+    repository.check()
+    repository.write("tests/platform/heavy-suites.json", "[" * 200_000)
+    assert check.main([], repository.root, NOW) == 2
 
 
 def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: Repository) -> None:
@@ -545,6 +833,9 @@ def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: 
 def test_pytest_functions_and_classes() -> None:
     source = """
 import unittest
+from unittest import TestCase
+test_ids = ["a", "b"]
+test_url: str
 def test_plain(): ...
 async def test_async(): ...
 def test_plain(): ...
@@ -557,8 +848,12 @@ class Child(Base):
     def test_child(self): ...
 class Mixin:
     def test_mixed(self): ...
-class TestBoth(Mixin, other.Unknown):
+class TestBoth(Mixin, object):
     async def test_own(self): ...
+class Direct(TestCase):
+    def test_direct(self): ...
+class Fake(other.Unknown):
+    def close(self): ...
 class Plain:
     class Inner:
         value = 1
@@ -579,6 +874,7 @@ except ImportError:
         "f.py::Child::test_base",
         "f.py::TestBoth::test_own",
         "f.py::TestBoth::test_mixed",
+        "f.py::Direct::test_direct",
     ]
 
 
@@ -610,7 +906,14 @@ except ImportError:
         ("describe.skip(name, () => { it('b', f); });", ["name > b"]),
         ("tester.it = it; tester.itOnly = it.only; const info = test.info(); info('no', f); it('yes', f);", ["yes"]),
         ("const wide = test.extend({ a: 1 }); wide.use({ a: 2 }); it('yes', f);", ["yes"]),
-        ("suite.runAll(); makeIt(1, 2); submitTest('one'); expect(it).toBe(test); it('yes', f);", ["yes"]),
+        ("suite.runAll(); makeIt(1, 2); submitTest('one'); it('yes', f);", ["yes"]),
+        ("import { it } from 'vitest';\nrows.map((test) => f(test)); it('yes', f);", ["yes"]),
+        ("const row = { test: 1, it: 2 }; let run: typeof it; it('yes', f);", ["yes"]),
+        ("const test = mergeTests(a, b); test('yes', f);", ["yes"]),
+        ("const a = <i>don't</i>; it('yes', f);", ["yes"]),
+        ("import {it} from'./a'; it('yes', () => {}); const r = 1/2;", ["yes"]),
+        ("import'./a'; it('yes', () => {}); const r = 1/2;", ["yes"]),
+        ("const a = /x/.test('it'); b.test(`it('no', f)`); it('yes', f);", ["yes"]),
     ],
 )
 def test_the_titles_of_vitest_and_playwright(source: str, names: list[str]) -> None:
@@ -794,7 +1097,7 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
     dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
     assert dispatched is not None
-    assert files <= set(ast.literal_eval(dispatched.group(1)))
+    assert files < set(ast.literal_eval(dispatched.group(1)))
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}
@@ -804,6 +1107,7 @@ def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None
     names = [suite.name for suite in committed.suites]
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
+    assert "missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`)" in contributing
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
     listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
     assert listed is not None

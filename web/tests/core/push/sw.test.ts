@@ -131,6 +131,14 @@ describe('push', () => {
       'Decision needed',
       'A task is waiting for your decision.',
     ],
+    // an open deploy request waits for the person's approval (ADR-849 section 7)
+    [
+      'deploy',
+      'Freigabe nötig',
+      'Ein Produktions-Deploy wartet auf deine Freigabe.',
+      'Approval needed',
+      'A production deploy is waiting for your approval.',
+    ],
     [
       'assigned',
       'Neue Aufgabe für dich',

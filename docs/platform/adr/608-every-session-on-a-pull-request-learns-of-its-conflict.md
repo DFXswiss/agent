@@ -273,8 +273,8 @@ Only `hub.core_repo`, the small table of the listed repositories, may be read by
 timing seed), which the planner prefers to its primary key at that size.
 
 Amended on 2026-12-22 as well (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): a second job of the hub,
-`pulls.linked`, settles every other closed task's link whose pull request the hub knows in the clear
-(`hub.pr_link_pull`: named by a device's involvement row or by a member) and that has no outcome and no open task
+`pulls.linked`, settles the closed tasks' links whose pull request the hub knows in the clear
+(`hub.pr_link_pull`: named by a device's involvement row or by a member) and that have no outcome and no open task
 watches: `merged` or `closed` on its watch row when the hub's state of that pull request says so - the reader's
 (ADR-1137) where the reader holds it current (`agent_hub.pulls.held.READER_HOLDS`), else the job's own read with the
 hub's own installation - and `checking` for a stored `closed` the hub reads open again; a stored `merged` is final.

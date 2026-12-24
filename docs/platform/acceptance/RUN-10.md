@@ -37,6 +37,13 @@
   - commit: the parent's tree and files come from that one listing of the parent commit, its tree built from the listed entries (ADR-2032);
   - commit: the answer counts only when its entries make a tree, every subtree as listed (`gitobj.listing_root`), and its `sha` names the commit or that tree, else `upstream_error` before anything is written, also for an empty commit;
   - commit: a listing with an entry that names no git mode or not the type its mode demands, or without a boolean `truncated`, is `upstream_error` before anything is written (`gitobj.flatten`, `merge_base.listed_entries`);
+  - E2E-21 (also run by E2E-09 and E2E-32) expects the account check `GET /user` of the new connection, the read of the repository itself at the checkout and the rule reads of the pull request text (`pull_text.contributing`);
+  - E2E-21 expects the installations' reach check of the GitHub App user token (`GET /user/installations`, then the repositories of the installation) in the pre-checks of `github.create_branch`, `github.commit` and `github.push` (`reach.check_write`);
+  - E2E-21 commits unsigned on request in a workgroup that allows it (`unsigned_commits`), with a connection of the GitHub App that holds no signing key;
+  - E2E-21 expects no later read of the repository itself while the chain stays within the fresh window of its kept answer (ADR-798), and else at most one at the start of every later pre-check;
+  - LIVE-02 releases the deposited token to the workgroup (`use`) and commits unsigned on request in a workgroup that allows it;
+  - LIVE-02 expects one page of the account's list `GET /user/repos` after the refused `GET /user/installations`, and the three `404` rule reads of a test repository without `.github` and without a `CONTRIBUTING.md`;
+  - LIVE-02 expects the same reads of the repository itself as E2E-21, `200` or `304`, and accepts a `304` for a ref read again;
   - push: new branch (`POST …/git/refs`), fast-forward (`GET …/compare/{head}...{sha}` then `PATCH` with
     `force:false`), identical branch (no write), backwards and diverged (`non_fast_forward`), a commit of no
     `github.commit` of the task (`not_found`), protected branch; lost races on create and update settled by reading the

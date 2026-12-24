@@ -204,7 +204,8 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
         if (statusId !== null && value.type === 'code') value = { ...value, statusId };
         const old = previous.get(field)!;
         // a value equal to the one before is no change (the hub records `task.fields {status: completed}` right after
-        // `task.close`, which made the status completed already; as the agent tool's history)
+        // `task.close`, which made the status completed already, and a move to another topic that keeps the own status
+        // names its unchanged `status_id`, ADR-906 section 7; as the agent tool's history)
         if (JSON.stringify(old) === JSON.stringify(value)) continue;
         add(field, old, value);
         if (

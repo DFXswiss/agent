@@ -47,6 +47,7 @@ export const REASONS = [
   'read_failed',
   'unclear',
   'github_refused',
+  'not_found',
   'attempts_exhausted',
   'cancelled',
   // ADR-1821: the release of DFXswiss/agent into main

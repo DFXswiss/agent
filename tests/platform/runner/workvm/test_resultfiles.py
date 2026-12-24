@@ -732,13 +732,15 @@ def test_a_broken_archive_is_refused_and_counts_as_absent(tmp_path: Path) -> Non
     whole = {"state": "passed", "exit_code": 0, "reason": None, "asked": ["a"], "files": [], "missing": []}
     export = tmp_path / "export.tar"
     sync.write_export(export, [sync.piece("w", b"w", mode="100644")])
-    for run, files in (
+    broken: list[tuple[object, dict[str, bytes]]] = [
         (None, {"files/a": b"1"}),  # no run.json
         ([], {}),  # no object
         ({**whole, "reason": "other"}, {}),
         ({**whole, "missing": None}, {}),
         (whole, {"files/a": b"1"}),  # a file run.json does not name
-    ):
+        *(({key: value for key, value in whole.items() if key != gone}, {}) for gone in whole),  # a key is missing
+    ]
+    for run, files in broken:
         bad = archive(run, files)
         with pytest.raises(RunnerError):
             resultfiles.read(bad)
@@ -746,14 +748,14 @@ def test_a_broken_archive_is_refused_and_counts_as_absent(tmp_path: Path) -> Non
         assert given["present"] is False
     assert resultfiles.read(archive(whole, {})) == whole
     entry = {"path": "a", "bytes": 1, "sha256": hashlib.sha256(b"1").hexdigest()}
-    odd = {**whole, "files": [entry, {**entry, "more": "x"}], "run_id": "tr-ffffffffffff", "present": False}
+    odd = {**whole, "files": [entry, {**entry, "more": "x"}], "run_id": "tr-ffffffffffff", "present": False, "more": 1}
     foreign = archive(odd, {"files/a": b"1"})
-    assert resultfiles.read(foreign)["files"] == [entry]  # each file once, without the further key
+    assert resultfiles.read(foreign) == {**whole, "files": [entry]}  # each file once, no further key of either level
     (given,) = resultfiles.merge(export, [("tr-0123456789ab", foreign)], tmp_path / "merged.tar")
     assert (given["run_id"], given["count"]) == ("tr-0123456789ab", 1)
     listing = f"{resultfiles.FOLDER}/{resultfiles.RUNS_FILE}"
     (listed,) = json.loads(sync.read_files(tmp_path / "merged.tar", [listing], 4096)[listing])["runs"]
-    assert (listed["run_id"], listed["present"]) == ("tr-0123456789ab", True)
+    assert (listed["run_id"], listed["present"], "more" in listed) == ("tr-0123456789ab", True, False)
 
 
 def test_the_lists_of_a_result_are_bounded_and_its_counts_whole(monkeypatch: pytest.MonkeyPatch) -> None:
