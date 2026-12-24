@@ -97,21 +97,23 @@ def argv_of(kind: str) -> list[str]:
         "memory": ["sudo", "-n", HELPER, "memory", JOBS[0]],
         "crypt": ["sudo", "-n", HELPER, "crypt", "3"],
         "packfile": ["sudo", "-n", HELPER, "packfile", "/workspace/out", "result.json"],
+        "collect": jobs.collect_argv(20, 1024),
         "browser.call": ["sudo", "-n", browser_helper.HELPER, "call"],
         "browser.selftest": ["sudo", "-n", browser_helper.HELPER, "selftest"],
     }[kind]
 
 
 def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
-    """The kinds `memory`, `crypt`, `packfile`, `browser.call` (with an input) and `browser.selftest` run in the VM once
-    each and answer what the VM's own shell answers; the VM writes no output file, so the target keeps the output the
-    shell returned (`RemoteServer._run`)."""
+    """The kinds `memory`, `crypt`, `packfile`, `collect`, `browser.call` (both with an input) and `browser.selftest`
+    run in the VM once each and answer what the VM's own shell answers; the VM writes no output file, so the target
+    keeps the output the shell returned (`RemoteServer._run`)."""
 
     async def scene() -> None:
         own, vm = Recorder(), Recorder()
         shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
-        for kind in ("memory", "crypt", "packfile", "browser.call", "browser.selftest"):
-            stdin = b'{"tool": "navigate"}' if kind == "browser.call" else None
+        inputs = {"browser.call": b'{"tool": "navigate"}', "collect": b'["out"]'}
+        for kind in ("memory", "crypt", "packfile", "collect", "browser.call", "browser.selftest"):
+            stdin = inputs.get(kind)
             expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
             assert remote.classify(argv_of(kind)) == kind
             assert await shell(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096) == expected, kind
@@ -237,7 +239,7 @@ def test_an_opener_that_fails_drops_no_stream_of_another_call(tmp_path: Path) ->
             await shell.close()
 
     version, listed = asyncio.run(scene())
-    assert jobs.helper_version(version) == 7
+    assert jobs.helper_version(version) == jobs.HELPER_VERSION
     assert jobs.parse_list(listed) == []
     assert opens[0] == 2
     assert hub.streams == 1

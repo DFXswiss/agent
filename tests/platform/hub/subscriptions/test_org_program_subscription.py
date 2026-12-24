@@ -2045,6 +2045,67 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
 
 
+def _further_program(studio: Studio) -> str:
+    """A further record of the second program's subscription the organization owns, written past the hub: the store
+    admits it (the migration `20261224093007_org_program_subscriptions`), and no route creates one."""
+    record = _record(studio, studio.scene.device)
+    header = record["header"]
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
+            (UUID(header["id"]), UUID(studio.org), KIND, b"ct", bytes(64)),
+        )
+    return str(header["id"])
+
+
+def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> None:
+    """The trigger `subscription_transfer_item_further` since the migration `20261224093007_org_program_subscriptions`:
+    an item of a further record is marked for either program, so the bound of a start counts it
+    (`orgowned._PENDING_FURTHER`); an item of a primary record of the second program and one of an unknown record are
+    not, and a mark the writer names (a backup restore) is kept."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    first, second = _further(studio, admin), _further_program(studio)
+    primary, unknown, restored = _own(studio, admin), uuid7(), uuid7()
+    job = UUID(_job(studio, admin, "to_org", first, "domain=example.com"))
+    now = studio.hub.clock()
+    insert = (
+        "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+        " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for record_id, further in ((second, None), (primary, None), (unknown, None), (restored, True)):
+            connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
+        [(pending,)] = connection.execute(transfers._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+    marks = dict(studio.rows("SELECT credential_id::text, further FROM hub.subscription_transfer_item"))
+    assert marks == {first: True, second: True, primary: False, unknown: False, restored: True}
+    assert pending == 3
+
+
+def test_no_route_creates_or_moves_a_further_record_of_the_second_program(desk: Any) -> None:
+    """The store admits an organization's further record of the second program, the routes do not make one: a login
+    whose record names another ID than the organization's record is refused, as is a job that names a further one; the
+    organization's record stays its one primary record."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    program_device(desk, studio.scene.device)
+    first = _record(studio, studio.scene.device)
+    stored = _store(studio, first, 0, request_id=_login(studio, admin))
+    assert stored.status_code == 200, stored.text
+    other = _store(studio, _record(studio, studio.scene.device), 0, request_id=_login(studio, admin))
+    assert other.status_code == 409, other.text
+    held = "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
+    assert studio.rows(held, studio.org, KIND) == [(first["header"]["id"], True)]
+    further = _further_program(studio)
+    body = {"id": uuid7(), "direction": "to_user", "filter": "program", "subscriptions": [further]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer") == [(0,)]
+
+
 ONE_PENDING = (
     Path(__file__).resolve().parents[4]
     / "src/agent_hub/db/migrations/20261223194021_subscription_transfer_item_one_pending.sql"

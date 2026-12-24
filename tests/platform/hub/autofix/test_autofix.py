@@ -31,6 +31,7 @@ from tests.platform.hub.automerge.test_decision import hosted_agent, session_age
 from tests.platform.hub.conftest import contracts_registry, switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
+from tests.platform.hub.contexts.test_pr_watch_bound import involve
 from tests.platform.hub.tasks.support import audit_rows
 
 Pull = port.Pull
@@ -594,9 +595,16 @@ def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpo
     [entry] = watched(checkpoints)["items"]
     assert entry["auto_fix"] == {"open": True, "fixing": [ref]}
     own = (UUID(entry["wg_id"]), entry["epoch"], entry["tag"])
-    other = (own[0], own[1], "o" * 43)  # a link no task with an order watches
+    other = (own[0], own[1], "o" * 43)  # a link of a task without an order
+    same = (own[0], own[1], "s" * 43)  # another link the same task watches: the task's orders, read once
+    task = UUID(entry["task_id"])
     with checkpoints.outbox.hub.pool.connection() as connection:
-        assert store.fixing(connection, [own, other]) == {own: [ref], other: []}
+        assert store.fixing(connection, {own: task, other: UUID(int=1), same: task}) == {
+            own: [ref],
+            other: [],
+            same: [ref],
+        }
+        assert store.fixing(connection, {}) == {}
     [order] = fetch(checkpoints)
     answer(checkpoints, order["id"], "taken", session_id=session)
     [entry] = watched(checkpoints)["items"]
@@ -608,6 +616,26 @@ def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpo
     assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
     assert report(checkpoints, item(told_session_id=session))[0] == 200  # the device tells the one link
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
+
+
+def test_an_adopted_link_names_the_pull_requests_of_the_adopting_task(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Section 6 for a link of a closed task that an open task works on (`watch.WATCHER`, the only case where the
+    watching task is not the link's own `task_id`): the item names the pull requests of the adopting task's orders,
+    which the assignment hands to auto-fix as the watching task it read (#2497) - the closed task has no order."""
+    pull, first, _session = linked(checkpoints, pulls)
+    assert report(checkpoints, item())[0] == 200
+    close(checkpoints, first)
+    adopter, adopter_session = checkpoints.outbox.session()
+    involve(checkpoints, adopter, adopter_session, "resolved_conflicts")  # it works on the closed task's link
+    pulls.task(pull, adopter, "resolved_conflicts", at=AT + timedelta(minutes=1))  # and is the responsible task
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert [row[4] for row in rows(checkpoints)] == [adopter]
+    [entry] = watched(checkpoints)["items"]
+    assert entry["task_id"] == adopter  # watched for the adopting task, while the link stays the closed task's
+    assert checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.pr_link") == [(first,)]
+    assert entry["auto_fix"] == {"open": True, "fixing": [f"{pull.repo}#{pull.number}"]}
 
 
 def test_the_sweep_orders_after_a_lost_signal(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
@@ -1385,12 +1413,10 @@ def test_constants_of_the_decision() -> None:
 # ------------------------------------------------------------------------------------ ADR-1191: within 100 ms
 
 
-def test_the_assignment_reads_only_the_unsettled_orders(
-    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Defect 3a of Review 2 (ADR-1191): the device's pr-watch read (`store.fixing`) never reads a taken order the
-    sweep settled - its turn has ended - and finds the task's open and unsettled orders by the partial index
-    `pr_fix_task_unsettled`, however many settled orders the task has."""
+def test_the_assignment_reads_only_the_unsettled_orders(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 3a of Review 2 (ADR-1191): the device's pr-watch read (`store.fixing`, its one statement `_FIXING`) never
+    reads a taken order the sweep settled - its turn has ended - and finds the task's open and unsettled orders by the
+    partial index `pr_fix_task_unsettled`, however many settled orders the task has."""
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     pull, task, session = linked(checkpoints, pulls)
     assert report(checkpoints, item())[0] == 200
@@ -1401,16 +1427,10 @@ def test_the_assignment_reads_only_the_unsettled_orders(
     later(checkpoints, 1)
     jobs.sweep(job(checkpoints))
     assert desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.pr_fix") == [("taken", True)]
-    read: list[UUID] = []
-
-    def turn_read(_connection: Any, found: store.Order) -> bool:
-        read.append(found.id)
-        return True
-
-    monkeypatch.setattr(store, "_turn_ended", turn_read)
     assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
-    assert read == []
-    monkeypatch.undo()
+    parameters = {**store._TURN_PARAMETERS, "tasks": [UUID(task)]}
+    with hub.pool.connection() as connection:
+        assert connection.execute(store._FIXING, parameters).fetchall() == []  # the settled order is no row
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(  # many settled orders of the task: the read must not walk them
             "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, session_id,"
@@ -1420,11 +1440,7 @@ def test_the_assignment_reads_only_the_unsettled_orders(
             (pull.org_id, task, HEAD, BASE, session, *([hub.clock()] * 4)),
         )
         connection.execute("ANALYZE hub.pr_fix")
-        plan = connection.execute(
-            "EXPLAIN SELECT 1 FROM hub.pr_fix f WHERE f.task_id = %s AND f.state IN ('ordered', 'handed', 'taken')"
-            " AND f.settled_at IS NULL",
-            (task,),
-        ).fetchall()
+        plan = connection.execute(f"EXPLAIN {store._FIXING}", parameters).fetchall()
     assert "pr_fix_task_unsettled" in " ".join(row[0] for row in plan)
     assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
 

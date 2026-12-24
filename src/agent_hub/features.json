@@ -313,6 +313,14 @@
         "local": true
       }
     },
+    "test_run_files": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "warm_vm_pool": {
       "environments": {
         "dev": false,
@@ -585,6 +593,14 @@
         "local": true
       }
     },
+    "pull_records_outside_hub": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "work_through": {
       "environments": {
         "dev": true,
@@ -620,6 +636,14 @@
     "guest_hub_link": {
       "environments": {
         "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pr_outcomes_book": {
+      "environments": {
+        "dev": false,
         "stg": false,
         "prd": false,
         "local": true

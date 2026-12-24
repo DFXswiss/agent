@@ -494,6 +494,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/board/BoardScreen.tsx': {
+    count: 7,
+    reason:
+      'the status board of a topic, each list bounded: the boards of the topic as choices (a handful), the figures of ' +
+      'the summary (at most five), its columns (a handful) and their heads beside the lanes (from md and on a phone), ' +
+      'the first ten cards of each column (the hub page of CARDS_SHOWN; every other one is on ' +
+      'the full list /o/:org/topics/:topic/board/columns/:column) and the first ten lanes (every other one is on ' +
+      '/o/:org/topics/:topic/board/lanes)',
+  },
   'src/ui/screens/timeline/TimelineScreen.tsx': {
     count: 6,
     reason:

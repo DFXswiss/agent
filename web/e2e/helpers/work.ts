@@ -227,6 +227,90 @@ export async function seedTimeline(user: PageUser, org: string): Promise<Timelin
   return { ...seed, today, blocked, derived, overdue, undated };
 }
 
+/** What `seedBoard` added to `seedWork`. */
+export interface BoardSeed extends WorkSeed {
+  /** The stored board "Delivery" (no swimlane) and its columns "To do", "In progress" (WIP limit 1) and "Done". */
+  readonly board: string;
+  readonly todoColumn: string;
+  readonly doingColumn: string;
+  readonly doneColumn: string;
+  /** The second board "By epic" of the topic, its swimlane the epic. */
+  readonly byEpic: string;
+  /** The quick filters of "Delivery": "Urgent work" (pinned), "Title has rot" (pinned; a part only the browser could
+   *  evaluate, so the board says it is not applied) and "Bugs" (behind "More filters"). */
+  readonly urgentFilter: string;
+  readonly refusedFilter: string;
+  readonly bugsFilter: string;
+  /** The tasks captured into "To do" beyond the board's first ten cards of a column. */
+  readonly more: readonly string[];
+}
+
+/**
+ * The data of the status board (ADR-906 sections 3 and 10; WM-20): the data of the shared parts; the sub-task "Address
+ * form" in progress, so "In progress" holds two tasks over its limit of one; nine more tasks in "To do", so the column
+ * has more cards than the board shows; the stored board "Delivery" with its three columns, its names and quick filters
+ * (`board.profile`), and the board "By epic" with the epic as its swimlane.
+ */
+export async function seedBoard(user: PageUser, org: string): Promise<BoardSeed> {
+  const seed = await seedWork(user, org);
+  await putFields(user, seed.open, { status: 'inProgress' });
+  const more: string[] = [];
+  for (let at = 1; at <= 9; at += 1) {
+    more.push(await captureTask(user, org, seed.wg, { title: `Payment method ${at}` }, { topic_id: seed.topic }));
+  }
+  const [board, todoColumn, doingColumn, doneColumn] = [uuid7(), uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'kanban',
+    swimlane: 'none',
+    columns: [
+      { column_id: todoColumn, statuses: ['todo'] },
+      { column_id: doingColumn, statuses: ['inProgress', seed.review], wip_max: 1 },
+      { column_id: doneColumn, statuses: ['completed'] },
+    ],
+  });
+  const [urgentFilter, refusedFilter, bugsFilter] = [uuid7(), uuid7(), uuid7()];
+  await writeOrgEvent(user, org, 'board.profile', board, {
+    name: 'Delivery',
+    columns: { [todoColumn]: 'To do', [doingColumn]: 'In progress', [doneColumn]: 'Done' },
+    quick_filters: [
+      { id: urgentFilter, name: 'Urgent work', query: 'urgency = urgent', pinned: true },
+      { id: refusedFilter, name: 'Title has rot', query: 'title ~ rot', pinned: true },
+      { id: bugsFilter, name: 'Bugs', query: 'type = bug' },
+    ],
+  });
+  const byEpic = uuid7();
+  const [todo, doing, done] = [uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${byEpic}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'kanban',
+    swimlane: 'epic',
+    columns: [
+      { column_id: todo, statuses: ['todo'] },
+      { column_id: doing, statuses: ['inProgress', seed.review] },
+      { column_id: done, statuses: ['completed'] },
+    ],
+  });
+  await writeOrgEvent(user, org, 'board.profile', byEpic, {
+    name: 'By epic',
+    columns: { [todo]: 'To do', [doing]: 'In progress', [done]: 'Done' },
+  });
+  return {
+    ...seed,
+    board,
+    todoColumn,
+    doingColumn,
+    doneColumn,
+    byEpic,
+    urgentFilter,
+    refusedFilter,
+    bugsFilter,
+    more,
+  };
+}
+
 /** What `seedTaskPage` added to `seedWork`. */
 export interface TaskPageSeed extends WorkSeed {
   /** The resolution "Won't do" of the organization. */

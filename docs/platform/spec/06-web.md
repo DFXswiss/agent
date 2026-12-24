@@ -3155,7 +3155,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
   (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
   hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
-  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  after a reconnect) and `task_usage` of the `session` frame after a push with usage items (one per session and push) and of the frame that creates a new
   main session (the context share then becomes unknown until that session's first request).
   The strip reads nothing itself and
   never the consumption answer; the newer totals win when an answer and a frame cross.
@@ -3444,8 +3444,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
-  `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  `enums/auto-merge-reasons.json` in the user's language (for example "pull request from a fork, a person merges it",
+  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "the checks are not green, or the hub could not read them at GitHub") and the refused attempts of the head.
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
@@ -3659,7 +3659,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
   The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
   A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
-  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
+  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
+  The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
   The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
@@ -5870,6 +5871,55 @@ a condition `web/src/core/work/rule-text.ts`.
   the scope or the admin right.
   The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
   name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
+
+### 12.1h The status board of a topic (WM-20; [ADR-906](../adr/906-work-management.md) §§3, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the overview's third mode keeps its label "Board", and nothing of it is read.
+The board is the hub's (`core/work/board.ts`): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The board.**
+  `/o/:org/topics/:topic/board` is the view `board` of a topic's shell (§12.1a, the first view after the summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
+  With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
+  The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
+  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+- **The columns.**
+  Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
+  A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
+  From `md` the columns stand side by side, as wide as each other, without scrolling sideways; on a phone one column at a time, chosen with the column switch.
+- **Swimlanes.**
+  A board with a swimlane (person, epic or urgency) shows the heads of its columns and its first ten lanes, each with its name and the hub's count, closed by default (C6) and opened on request with its own columns, read with `lane=`.
+  The lane of the cards without a value is named "Nobody", "No epic" or "No urgency".
+  A lane of a person is named by the person's name, of an urgency by its name, and of an epic by the epic's key and title.
+  Where the store does not hold the epic's row, it is read with `GET /v1/tasks/{task}` once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then reads "An epic you cannot open" and names nothing of it (invariant 2).
+  A lane's count reads "1 card" or "{n} cards".
+  "Show all {n} lanes" leads to the list of the lanes; `?lane=` shows one lane as the board, with "Show every lane".
+- **Quick filters.**
+  The board's pinned quick filters stand as switches, the others behind "More filters ({n})"; the ones switched on are kept in `?qf=`.
+  They are one query - each in parentheses, joined by `AND` -, resolved and split by the query module of §5.1a (WM-11), and only its hub part goes with every read of the board as `query`.
+  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the board and both of its lists say so, and read without it.
+  A switch that is on stays pressed while its query is not applied, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by that notice.
+  An address with `?qf=` reads nothing of the board or of its lists until the board's profile is read, so no part is read without the filters first; a list whose query changes starts again from its first page.
+  The quick filters are edited on the configuration of a board (WM-19); this page links no configuration while that page does not exist.
+- **Moving a card** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the columns as its places: the handle, by pointer, touch and keyboard, or "Move to …" moves a card to another column, the arrows "Move up" and "Move down" move it in its column.
+  A move to another column is one `PUT /v1/tasks/{task}/fields`: the column's first status in its order that a move of the task leads to (`GET /v1/tasks/{task}/transitions`), else the column's first status, which the hub judges, with the card's place before the column's first card (`rank`).
+  A move in its column is `POST /v1/tasks/rank` before or after its neighbour.
+  "Move down" of the last card shown in a column with more cards stays off and says why ("the cards below it are on the full list of the column"): the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
+  The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
+  Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
+  The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
+  A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
+  It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
+  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
+  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).
+- **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
+- **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
+- **The situation board.**
+  While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
 
 ### 12.2 Performance budget
 
