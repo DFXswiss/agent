@@ -29,6 +29,17 @@ from agent_hub.http import timing
 from agent_hub.operations import limits
 from agent_hub.records import outside, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.conftest import (
+    checkpoints,
+    desk,
+    fleet,
+    fresh_chains,
+    fresh_state,
+    outbox,
+    published,
+    task_signals,
+    world,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
@@ -50,7 +61,7 @@ SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n
 FROM generate_series(1, %(pulls)s) n;
 INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints)
-SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', lpad(to_hex(k), 40, 'f'), gen_random_uuid(), %(task)s,
+SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', lpad(to_hex(k), 40, 'f'), {V7}, %(task)s,
   %(now)s - make_interval(mins => k), 1 + k %% 2, 1, ARRAY['model-a'], 1, 1, 0
 FROM hub.pull_record_pull p CROSS JOIN generate_series(1, %(records)s) k
 WHERE p.org_id = %(org)s;
@@ -84,6 +95,19 @@ ROUTES = (
     "POST /v1/tasks/{task}/todos/{todo}/done",
     REVIEWS,
 )
+__all__ = [
+    "checkpoints",
+    "desk",
+    "fleet",
+    "fresh_chains",
+    "fresh_state",
+    "outbox",
+    "published",
+    "task_signals",
+    "world",
+]
+"""The fixtures of the contexts suites (`tests/platform/hub/contexts/conftest.py`), taken as
+`tests/platform/hub/records/test_outside_hub_timing.py` takes them: for this module alone."""
 
 
 @pytest.fixture(autouse=True)
