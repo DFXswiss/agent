@@ -2,7 +2,10 @@
 browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in
 their own organization; what the hub holds about the topic of one organization - its workflow, the statuses its tasks
 may take, the types it offers, its keys and its boards - is neither read nor changed through the other's topic, and
-the hub refuses neither organization the ref (that would tell one organization that another uses it)."""
+the hub refuses neither organization the ref (that would tell one organization that another uses it) - with the one
+exception of the first stage: a ref keeps one row of `hub.topic_workflow` until the later stage, so a change of the
+workflow of a topic whose ref another organization's row holds is `409 conflict` `in_use` (ADR-906 section 1, "A
+topic's identity")."""
 
 from __future__ import annotations
 
@@ -47,19 +50,16 @@ def test_the_workflow_of_a_topic_is_neither_read_nor_changed_through_another_org
     # the other organization reads its own topic: no workflow of its own yet
     assert _work(other, subject)["workflow_id"] is None
     theirs = Flow(other).saved()
-    answer = assign(other, subject, theirs.id)
-    assert answer.status_code == 200, answer.text
-    assert answer.json() == {"topic": {"topic_id": subject, "workflow_id": theirs.id}}
-    # each organization keeps its own row
+    # the first stage keeps one row of `hub.topic_workflow` per ref: theirs is refused and changes nothing
+    assert refusal(assign(other, subject, theirs.id)) == (409, "conflict", {"reason": "in_use"})
     assert _work(desk, subject)["workflow_id"] == ours.id
-    assert _work(other, subject)["workflow_id"] == theirs.id
+    assert _work(other, subject)["workflow_id"] is None
     rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
-    assert sorted(rows) == sorted([(desk.org, ours.id), (other.org, theirs.id)])
-    for scene, flow in ((desk, ours), (other, theirs)):
-        listed = scene.scene.reader.browser.get(f"/v1/orgs/{scene.org}/topics/work").json()
-        assert listed == {"topics": [{"topic_id": subject, "workflow_id": flow.id}], "total": 1}
-        assert flow.read()["topics"] == 1
-    # back to the built-in default workflow in the other organization leaves ours as it is
+    assert rows == [(desk.org, ours.id)]
+    listed = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/work").json()
+    assert listed == {"topics": [{"topic_id": subject, "workflow_id": ours.id}], "total": 1}
+    assert ours.read()["topics"] == 1
+    # the built-in default workflow, which their topic uses, is no change and no refusal
     assert assign(other, subject, None).status_code == 200
     assert _work(desk, subject)["workflow_id"] == ours.id
     assert _work(other, subject)["workflow_id"] is None

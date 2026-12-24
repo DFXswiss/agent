@@ -1,11 +1,16 @@
 """MIG-02 for migration `20261223193552_topic_per_org` (ADR-906 section 12, invariant 6: rollout and rollback): the
 schema it leaves runs every statement the previous hub release sends to the tables of a topic's configuration, copied
 here verbatim from that release (develop `e305e4da`, file and line named at each), so its routes keep working beside
-the new code and after a rollback; its reads by topic alone still find one row per ref, because the keys by topic stay
-until a later stage (ADR-906 section 1, "A topic's identity"). A write of any release that would leave one ref held by
-two organizations, or a topic's row or a board's map naming another organization's workflow or status, is refused by
-the database itself, and the first organization's rows stay as they were; the new code answers it `409 conflict`
-with `detail.reason` `in_use`."""
+the new code and after a rollback.
+
+The migration is the first of two stages (ADR-906 section 1, "A topic's identity"): `hub.topic_workflow` keeps its key
+by `topic_id` beside the new unique index by `(org_id, topic_id)`, because the previous release upserts a topic's row
+`ON CONFLICT (topic_id)`; the types, the counter and the keys of a topic are keyed by organization and topic already.
+A write of the previous release that would leave a row naming another organization's workflow or status is repaired by
+the database, never refused: its upsert through another organization's topic with the same ref leaves the first
+organization's row as it was, a row naming another organization's workflow holds the default workflow, and a board's
+map row naming another organization's status ends at once. The new code answers a change of a topic's workflow whose
+ref another organization's row holds `409 conflict` with `detail.reason` `in_use` until the later stage."""
 
 from __future__ import annotations
 
@@ -13,8 +18,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-import psycopg
-import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.db.migrate import load_migrations, run_migrate
@@ -149,40 +152,45 @@ def test_the_previous_releases_statements_run_on_the_migrated_schema(hub_db: Hub
         # a board's column shows one of its statuses
         board, column = _board(writer, org, ref, user)
         writer.execute(BOARD_STATUS, (uuid7(), board, column, org, review, None, AT))
+        assert writer.execute(
+            "SELECT ended_at FROM hub.board_column_status WHERE board_id = %s", (board,)
+        ).fetchall() == [(None,)]
 
 
-def test_a_previous_release_write_that_would_share_a_ref_is_refused_and_keeps_the_first_organizations_rows(
-    hub_db: HubDatabase,
-) -> None:
+def test_a_previous_release_write_across_organizations_is_repaired_never_refused(hub_db: HubDatabase) -> None:
     _migrated(hub_db)
     ours, theirs, user, ref = uuid7(), uuid7(), uuid7(), uuid7()
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         our_flow, our_status = _flow(writer, ours, user)
         their_flow, _their_status = _flow(writer, theirs, user)
         writer.execute(PUT_TOPIC_WORKFLOW, (ref, ours, our_flow, Jsonb({}), user, AT))
-        # the other organization's `PUT` through its topic with our ref: its own row would be ours overwritten
-        with pytest.raises(psycopg.errors.UniqueViolation) as refused:
-            writer.execute(PUT_TOPIC_WORKFLOW, (ref, theirs, their_flow, Jsonb({}), user, AT))
-        assert refused.value.diag.constraint_name == "topic_ref_org"
-        assert writer.execute("SELECT org_id, workflow_id FROM hub.topic_workflow").fetchall() == [(ours, our_flow)]
-        # nor its types, nor its keys
-        with pytest.raises(psycopg.errors.UniqueViolation):
-            writer.execute(TYPE_INSERT, (uuid7(), ref, theirs, "story", None, 0, None))
-        with pytest.raises(psycopg.errors.UniqueViolation):
-            writer.execute(COUNTER, (ref, theirs, 0, user, AT))
-        # a topic's row never names another organization's workflow, a board's map never its status
+        # the other organization's `PUT` through its topic with our ref lands on our row by the ref alone: the row
+        # would name their workflow, so it stays ours as it was
+        writer.execute(PUT_TOPIC_WORKFLOW, (ref, theirs, their_flow, Jsonb({str(our_status): None}), user, AT))
+        assert writer.execute(
+            "SELECT org_id, workflow_id, mapping FROM hub.topic_workflow"
+        ).fetchall() == [(ours, our_flow, {})]
+        # its types and its counter are its own rows of the ref
+        writer.execute(TYPE_INSERT, (uuid7(), ref, theirs, "bug", None, 0, None))
+        writer.execute(TYPE_INSERT, (uuid7(), ref, ours, "bug", None, 0, None))
+        writer.execute(COUNTER, (ref, theirs, 0, user, AT))
+        writer.execute(COUNTER, (ref, ours, 0, user, AT))
+        held = writer.execute("SELECT org_id FROM hub.topic_key_counter WHERE topic_id = %s ORDER BY org_id", (ref,))
+        assert held.fetchall() == sorted([(ours,), (theirs,)])
+        # a topic's new row that names another organization's workflow holds the default workflow
         alone = uuid7()
-        with pytest.raises(psycopg.errors.CheckViolation) as crossed:
-            writer.execute(PUT_TOPIC_WORKFLOW, (alone, ours, their_flow, Jsonb({}), user, AT))
-        assert crossed.value.diag.constraint_name == "topic_workflow_org"
+        writer.execute(PUT_TOPIC_WORKFLOW, (alone, ours, their_flow, Jsonb({"a": None}), user, AT))
+        assert writer.execute(
+            "SELECT org_id, workflow_id, mapping FROM hub.topic_workflow WHERE topic_id = %s", (alone,)
+        ).fetchall() == [(ours, None, {})]
+        # a board's map row that names another organization's status ends at once
         board, column = _board(writer, theirs, ref, user)
-        with pytest.raises(psycopg.errors.CheckViolation) as mapped:
-            writer.execute(BOARD_STATUS, (uuid7(), board, column, theirs, our_status, None, AT))
-        assert mapped.value.diag.constraint_name == "board_status_org"
+        writer.execute(BOARD_STATUS, (uuid7(), board, column, theirs, our_status, None, AT))
+        assert writer.execute(
+            "SELECT ended_at FROM hub.board_column_status WHERE board_id = %s", (board,)
+        ).fetchall() == [(AT,)]
         # the first organization still writes its ref, the previous release's way
         writer.execute(PUT_TOPIC_WORKFLOW, (ref, ours, None, Jsonb({}), user, AT))
-        writer.execute(TYPE_INSERT, (uuid7(), ref, ours, "story", None, 0, None))
-        writer.execute(COUNTER, (ref, ours, 0, user, AT))
         assert writer.execute(TOPIC_WORKFLOW, (ref,)).fetchall() == [(None,)]
 
 
@@ -196,21 +204,21 @@ def _same_topic(other: Desk, ref: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_a_ref_another_organization_configured_is_refused_to_the_second_one_until_the_later_stage(desk: Desk) -> None:
+def test_a_ref_whose_workflow_another_organization_set_is_refused_a_workflow_until_the_later_stage(desk: Desk) -> None:
     ours = Flow(desk).saved()
     subject = topic(desk)
     assert assign(desk, subject, ours.id).status_code == 200
-    assert offer(desk, subject, [{"issue_type": "bug"}]).status_code == 200
-    assert start(desk, subject).status_code == 200
     other = _other(desk)
     _same_topic(other, subject)
     theirs = Flow(other).saved()
-    in_use = (409, "conflict", {"reason": "in_use"})
-    assert refusal(assign(other, subject, theirs.id)) == in_use
-    assert refusal(offer(other, subject, [{"issue_type": "story"}])) == in_use
-    assert refusal(start(other, subject)) == in_use
+    assert refusal(assign(other, subject, theirs.id)) == (409, "conflict", {"reason": "in_use"})
+    # naming the default workflow it uses already changes nothing and writes nothing: no refusal
+    assert assign(other, subject, None).status_code == 200
     rows = desk.rows("SELECT org_id::text, workflow_id::text FROM hub.topic_workflow WHERE topic_id = %s", subject)
     assert rows == [(desk.org, ours.id)]
+    # the types and the keys of a topic are its organization's own already
+    assert offer(other, subject, [{"issue_type": "story"}]).status_code == 200
+    assert start(other, subject).status_code == 200
     for table in ("topic_type", "topic_key_counter"):
         held = desk.rows(f"SELECT DISTINCT org_id::text FROM hub.{table} WHERE topic_id = %s", subject)
-        assert held == [(desk.org,)]
+        assert held == [(other.org,)]

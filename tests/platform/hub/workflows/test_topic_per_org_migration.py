@@ -12,6 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import psycopg
+import pytest
+
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase, uuid7
@@ -113,12 +116,16 @@ def test_it_repairs_the_rows_written_across_organizations(hub_db: HubDatabase, t
             ).fetchall()
         )
         assert set(kept) == {"topic_workflow", "task", "board_column_status", "task_key"}
-        # the tables are keyed by organization and topic: the other organization's rows of the same ref fit
-        writer.execute(
-            "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
-            " VALUES (%s, %s, %s, %s, %s)",
-            (shared, theirs, their_flow, user, AT),
-        )
+        # the tables are keyed by organization and topic: the other organization's rows of the same ref fit - but for
+        # the one row of `hub.topic_workflow` a ref keeps until the later stage (the previous release's upsert names
+        # the key by `topic_id`)
+        with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+            writer.execute(
+                "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (shared, theirs, their_flow, user, AT),
+            )
+        assert refused.value.diag.constraint_name == "topic_workflow_pkey"
         writer.execute(
             "INSERT INTO hub.topic_key_counter (topic_id, org_id, started_by, started_at) VALUES (%s, %s, %s, %s)",
             (shared, theirs, user, AT),
