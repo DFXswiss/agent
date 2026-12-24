@@ -880,7 +880,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   The merge gate, Ready and the guard of open pull requests depend on it.
   Replaced by: the count of open merge blockers of the review record.
   Precondition: the switch `finding_classes`, after the record of a review.
-  Built: with `finding_classes` on a v2 block counts `merge_blockers` in place of `blocks_merge` (`src/agent_hub/pulls/a38_reviews.py:570`), and the stored flag of the row is that count (`blocks_merge_of`, `src/agent_hub/pulls/store.py:801`).
+  Built: with `finding_classes` on a v2 block counts `merge_blockers` in place of `blocks_merge` (`src/agent_hub/pulls/a38_reviews.py:570`), and the stored flag of the row is whether that count is above zero, `merge_blockers > 0` in the same boolean column (`blocks_merge_of`, `src/agent_hub/pulls/store.py:801`).
 - `src/agent_hub/automerge/rules/review.py:182` and `src/agent_runner/github/review_rule.py:267`: the merge refuses a head whose Review 2 reports defects (`review2_defects`).
   Replaced by: the merge condition of the section "The rules that change", no open merge blocker at the head.
   Precondition: the switch `finding_classes`.

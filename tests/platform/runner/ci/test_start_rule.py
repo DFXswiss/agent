@@ -303,6 +303,74 @@ def test_a_command_waits_while_the_start_action_cannot_be_read(tmp_path: Path) -
     assert logs.count("ci.order number=7 checks=1") == 1
 
 
+class RestingLink(FakeLink):
+    """The runner's read of the hub's starts rests after a `404` (`agent_runner.ci.starts.OFF_S`): the plain read
+    relays `action` false although the hub offers the action already; only a read with `fresh` asks the hub."""
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op != "starts":
+            return await super().call(op, **body)
+        self.calls.append((op, body))
+        return {"starts": [], "action": body.get("fresh") is True}
+
+
+def _fresh_reads(link: Any) -> int:
+    return sum(1 for body in link.ops("starts") if body.get("fresh") is True)
+
+
+def test_a_command_reads_the_start_action_afresh_before_it_starts(tmp_path: Path) -> None:
+    """The activation while the runner's read rests: before a new command would start checks, the controller reads
+    the action afresh, once per poll and only then, and the command ends instead of starting beside the action."""
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    link = RestingLink()
+    control.link = link
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(2):
+        _tick(control)
+    assert _fresh_reads(link) == 0  # no command, no extra read
+    orders.extend([Order(1, 7, SHA, ("suite",), WALL + 1), Order(2, 7, SHA, ("e2e",), WALL + 1)])
+    _tick(control)
+    assert _fresh_reads(link) == 1  # one read for both commands of the poll
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 2
+    _tick(control)
+    _tick(control)
+    assert _fresh_reads(link) == 1
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
+
+
+def test_a_command_of_another_head_read_while_the_action_is_on_never_applies(tmp_path: Path) -> None:
+    """While the action is on, a command of a head that is not the current one is handled at once: when the head is
+    pushed back after the way back, it starts nothing."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = True
+    github.open = [Pull(7, NEW, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    for _ in range(2):
+        _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=start_action") == 1
+    assert "ci.order_dropped number=7 reason=not_the_head" not in logs
+    link.action = False  # the way back
+    github.open = [Pull(7, SHA, "develop")]  # the head pushed back
+    for _ in range(3):
+        _tick(control)
+    assert ("suite" in [name for _number, _sha, name in _started(link)]) is False
+
+
+def test_a_command_of_another_head_applies_later_while_the_action_is_off(tmp_path: Path) -> None:
+    """While the action is off, a command of a head not yet listed stays unseen as before and applies once its head is
+    the current one."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    link.action = False
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, NEW, ("suite",), WALL + 1))
+    _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1
+    github.open = [Pull(7, NEW, "develop")]
+    for _ in range(3):
+        _tick(control)
+    assert (7, NEW, "suite") in _started(link)
+
+
 class JoiningLink(FakeLink):
     """The runner's CI area across a restart of the controller: a second `check` with a key it still knows joins the
     first (spec 16 section 18.1 step 5), so its check ID and result come back."""

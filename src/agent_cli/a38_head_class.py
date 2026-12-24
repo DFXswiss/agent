@@ -540,6 +540,7 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--records",
         action="store_true",
-        help="The review records decide (switch records_decide): class full and the full review with review.verdict",
+        help="The review records decide (switch records_decide): a later merge or markdown head gets class full and the"
+        " full review with review.verdict; same stays same",
     )
     scope_p.set_defaults(func=_cmd_scope)

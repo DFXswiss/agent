@@ -95,9 +95,11 @@ class HubStarts:
     """Whether the hub's last answer offered the starts (its switch `ci_start_action` on); False after `404 not_found`
     and while the read rests. The area relays it as `action`, from which the controller ends the comment command."""
 
-    async def open(self) -> list[dict[str, Any]]:
-        """The open starts (module docstring); none while the hub has the switch off."""
-        if self.clock() < self.off_until:
+    async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
+        """The open starts (module docstring); none while the hub has the switch off. `fresh` asks the hub also while
+        the read rests: the controller asks so once before it accepts a comment command (`Controller._orders`), so a
+        command right after the activation never starts checks beside the action."""
+        if not fresh and self.clock() < self.off_until:
             return []
         try:
             answer = await self.hub.request("GET", TARGET)
