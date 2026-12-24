@@ -859,6 +859,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
   While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
+  Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes none today, which means `pull_records_outside_hub` as above, so nothing changes.
+  A later pull request inside the core repositories (the hub's own merge, #2550, switch `hub_self_merge`) passes its own predicate; the other conditions hold for every predicate.
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
 - Not built yet, each a later pull request behind the same switch: the start of the light checks on the Review 1 record of such a pull request, its merge by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.

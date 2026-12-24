@@ -21,6 +21,12 @@ reader row, or a row the hub keeps outside them - the caller decided before (`pr
 The same registration makes the hub's own Ready of the core repositories writable (`readying.writes_for`,
 `prflow.ready`), which no writer reached before; it is behind the same switch.
 
+Which switches register the writer is the caller's predicate (`register`, keyword `wanted`, called with the hub's
+switches): None, the default the hub's start passes today, is `outside_read.acting`, so nothing changes. A later caller
+inside the core repositories (the hub's own merge, #2550, switch `hub_self_merge`) passes its own predicate and gets the
+same writer without `pull_records_outside_hub`; every other condition - the organization, the one App, `hub_pr_live`
+off and no writer that can write already in place - holds for every predicate.
+
 While the switch `hub_pr_live` is on, nothing is registered: `prflow.live` and the shadow job would then hand every
 other write of the organization (the status, the dispatch, the re-run, the cancel, the approval) to this writer, which
 refuses it, so those intents would end refused instead of waiting for a full writer (`prflow.dispatch`, module
@@ -114,13 +120,15 @@ def _call(client: Any) -> live.Call:
     return call
 
 
-def register(config: Any) -> bool:
-    """Register the writer of the installation's organization in `live.WRITER` at the hub's start while the hub acts
-    outside the core repositories and the one App of DFX Agent is configured (module docstring); whether it did."""
+def register(config: Any, *, wanted: Callable[[Any], bool] | None = None) -> bool:
+    """Register the writer of the installation's organization in `live.WRITER` at the hub's start while `wanted` holds
+    for the hub's switches and the one App of DFX Agent is configured (module docstring); whether it did. `wanted`
+    None is `outside_read.acting`, the hub acting outside the core repositories, which the hub's start passes today."""
     from agent_hub.records import outside_read  # noqa: PLC0415 - the records area imports the operations
 
     org, switches = getattr(config, "core_repos_org", None), getattr(config, "features", None)
-    if org is None or getattr(config, "dfx_app", None) is None or switches is None or not outside_read.acting(switches):
+    holds = outside_read.acting if wanted is None else wanted
+    if org is None or getattr(config, "dfx_app", None) is None or switches is None or not holds(switches):
         return False
     if switches.enabled(HUB_PR_LIVE):
         return False  # `prflow.live` would take every other write of the organization to this writer, which refuses it
