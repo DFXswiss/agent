@@ -25,6 +25,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.coordinator import carry, scope
+from agent_hub.coordinator.machine import Found
 from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
@@ -548,6 +549,42 @@ def test_the_coordinator_scope_names_review_comments_only(ops: Ops, switches: Sw
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
     with ops.hub.pool.connection() as connection:
         assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.findings(connection, repo, 7, NEW, earlier) == ()
+
+
+def test_with_the_records_deciding_the_coordinator_reads_the_records_and_no_comment(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 and ADR-1476 with the records): a
+    clean Review 1 comment of the author on `OLD` from before the activation, then a clean Review 1 record of `OLD` and
+    a Review 2 record of `HEAD` with a merge blocker. After a push the candidates of the carry-over and of the scope
+    with `records` are the review records - the clean Review 1 record, never the comment - and the scope's findings
+    are the records with merge blockers, Review 2 included, by their clear facts; without `records` both read as
+    before."""
+    task, session = ops.session()
+    repo = seed(ops, task, head=OLD)
+    earlier = ops.hub.clock() - timedelta(hours=1)
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, 7, 901, 1, %s, 'no_defect', 0, 'dev-one', %s, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        OLD,
+        earlier,
+        earlier,
+    )
+    clean = {"head_sha": OLD, "findings": [{"class": "hint"}]}
+    assert told(ops.register(verdict(ops, session, **clean)).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
+    assert told(ops.register(verdict(ops, session, run=2, models=["model-a", "model-a"])).json()) == ACCEPTED
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)
+    kept: list[tuple[Any, ...]] = ops.desk.rows("SELECT run, id, at FROM hub.pull_record ORDER BY run")
+    (_one, first, at), (_two, second, _at) = kept
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, repo, 7, NEW, "dev-one", records=True)
+        assert found == {1: carry.Candidate(1, None, OLD, record_id=first)}
+        assert carry.candidates(connection, repo, 7, NEW, "dev-one") == {1: carry.Candidate(1, 901, OLD)}
+        assert scope.record_findings(connection, repo, 7, NEW, at) == (Found(str(second), 2, HEAD, 1),)
+        assert scope.record_findings(connection, repo, 7, HEAD, at) == ()  # a record of the head is no earlier one
         assert scope.findings(connection, repo, 7, NEW, earlier) == ()
 
 

@@ -1575,8 +1575,9 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
     """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
-    record counts only for its own head; off, the job reads as before. A scope comes only from review comments
-    (`scope._FINDINGS`, `carry` candidates), so its paragraph names their IDs in both states (Review 1 of #2364, F1)."""
+    record counts only for its own head; off, the job reads as before. A scope of review comments (`scope._FINDINGS`,
+    `carry` candidates) names their IDs in both states (Review 1 of #2364, F1); a scope of records names records
+    (`test_a_scope_of_records_names_the_records_and_no_comment`)."""
     scope = scoped(findings=(52, 41))
     prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
     assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
@@ -1586,6 +1587,38 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
     assert ("first run agent a38 review-scope" in unscoped) is not records
     classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
     assert ("review-scope with --classes" in classes) is not records
+
+
+RECORD = "0193002d-0000-7000-8000-0000000000a1"
+"""The clean Review 1 record of `OTHER` a scope of records names."""
+BLOCKING = machine.Found("0193002d-0000-7000-8000-0000000000a2", 2, "c" * 40, 2)
+"""A Review 2 record with two merge blockers on an earlier head."""
+
+
+def test_a_scope_of_records_names_the_records_and_no_comment() -> None:
+    """While `records_decide` is on the scope names the reviewed head's Review 1 record and the earlier review records
+    with merge blockers, Review 2 included, by record with run, head and count (ADR-1476 with the records,
+    docs/platform/pull-request-records.md "With the record deciding"); no comment ID and no finding's text."""
+    found = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD, records=(BLOCKING,))
+    prompt = texts.review_prompt(_order("review_1", run=1, scope=found, records=True), REPO, 7)
+    assert f"the last reviewed head is {OTHER} (its Review 1 record {RECORD})." in prompt
+    blockers = f"record {BLOCKING.record_id} (Review 2 of head {'c' * 12}, 2 merge blockers)"
+    assert f"Check that the merge blockers of the earlier review records are fixed: {blockers}." in prompt
+    assert "comment" not in prompt.split("Scope of this Review 1")[1].split("Touched files:")[0]
+    assert machine.Scope.of(found.json()) == found
+    plain = scoped()
+    assert set(plain.json()) == set(machine.Scope.of(plain.json()).json())
+    assert "record_id" not in plain.json()  # a scope of comments keeps its form
+
+
+def test_a_judgement_of_a_record_keeps_its_record_and_one_of_a_comment_its_form() -> None:
+    """`machine.Carry` names the review record it carries while the records decide (`record_id`, no comment); the
+    judgement of a comment is kept in its form from before, without the key."""
+    record = machine.Carry(1, machine.CARRIED, OTHER, None, NOW, machine.TREE, "e" * 40, record_id=RECORD)
+    assert machine.Carry.of(record.json()) == record
+    comment = machine.Carry(1, machine.CARRIED, OTHER, 401, NOW, machine.TREE, "e" * 40)
+    assert "record_id" not in comment.json()
+    assert machine.Carry.of(comment.json()) == comment
 
 
 def _order(kind: str, **params: object) -> Order:

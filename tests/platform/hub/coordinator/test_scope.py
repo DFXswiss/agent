@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE, Switches
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.records import store as records_store
 from tests.platform.hub.coordinator.test_carry import (
@@ -224,6 +224,95 @@ def test_the_findings_are_review_comments_only(ops: Ops) -> None:
         assert scope.findings(connection, UUID(repo), NUMBER, HEAD, earlier) == (303,)
         [item], _after = scope.due(connection)
     assert item.findings == (303,)
+
+
+def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime) -> str:
+    """A review record of `head` (its task and session of `ids`, with the repository) with its review row, as
+    `records_store.decide_review` writes it while `records_decide` is on; the record's ID."""
+    task, session, repo = ids
+    record = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
+        " ARRAY['model-a', 'model-a'], %s, 0, 0)",
+        record,
+        ops.desk.org,
+        ops.desk.wg,
+        repo,
+        NUMBER,
+        head,
+        session,
+        task,
+        at,
+        run,
+        blockers,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        record,
+        run,
+        head,
+        "defects" if blockers else "no_defect",
+        blockers,
+        at,
+        at,
+    )
+    return record
+
+
+def test_with_the_records_deciding_the_scope_comes_from_the_records(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1476): with `records` the reviewed head is
+    the newest clean Review 1 record on another head - the clean Review 1 comments of `_observed` from before count for
+    nothing - and the findings are the review records with merge blockers since it, Review 2 included, newest first;
+    without it the scope reads the comments as before."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    reviewed = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=30))
+    _record(ops, ids, 2, OLD, blockers=3, at=now - timedelta(minutes=40))  # before the reviewed Review 1
+    older = _record(ops, ids, 2, "d" * 40, blockers=2, at=now - timedelta(minutes=20))
+    newer = _record(ops, ids, 2, "e" * 40, blockers=1, at=now - timedelta(minutes=10))
+    with ops.hub.pool.connection() as connection:
+        [item], _after = scope.due(connection, records=True)
+        [before], _after = scope.due(connection)
+    assert item.reviewed == carry.Candidate(1, None, OLD, record_id=UUID(reviewed))
+    assert item.records == (machine.Found(newer, 2, "e" * 40, 1), machine.Found(older, 2, "d" * 40, 2))
+    assert item.findings == ()
+    assert (before.reviewed, before.records) == (carry.Candidate(1, 301, OLD), ())
+    with ops.hub.pool.connection() as connection:
+        on = store.facts(connection, UUID(task), Switches("local", ON.on | {RECORDS_DECIDE}), now)
+    assert on is not None
+    assert on[0].scopable  # the clean Review 1 record makes the head scopable
+
+
+def test_a_scope_of_records_names_the_record_and_its_findings(app: GitHubApp, github: GitHub) -> None:
+    """A scope judged for a candidate of the records names the reviewed Review 1 record and the earlier records with
+    merge blockers, and no comment (`machine.Scope.record_id`, `machine.Scope.records`); a `full` one too."""
+    record = UUID(int=7)
+    found = (machine.Found(str(UUID(int=8)), 2, "d" * 40, 2),)
+    item = scope.Due(UUID(int=1), REPO, BASE, HEAD, carry.Candidate(1, None, OLD, AT, record), (), records=found)
+    comparisons(github, [changed_file(changes=4)], [changed_file(changes=40)])
+    judged = judge(app, item)
+    assert judged is not None
+    assert (judged.outcome, judged.comment_id, judged.record_id, judged.records) == ("scoped", None, str(record), found)
+    github.queue(f"{PREFIX}/compare/{OLD}...{HEAD}", httpx.Response(404, json={"message": "Not Found"}))
+    unread = machine.Scope("full", OLD, None, AT, reason="unread", record_id=str(record), records=found)
+    assert judge(app, item) == unread
+
+
+def test_without_a_clean_review_1_record_the_records_scope_nothing(ops: Ops) -> None:
+    """With `records` the clean Review 1 comment of `_observed` is no reviewed head: without a record nothing is due and
+    the facts name no scopable Review 1, so the head waits for no scope that cannot come."""
+    task, _session_id, _repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        assert scope.due(connection, records=True) == ([], store.FIRST)
+        on = store.facts(connection, UUID(task), Switches("local", ON.on | {RECORDS_DECIDE}), now)
+    assert on is not None
+    assert not on[0].scopable
 
 
 def test_a_first_head_is_not_due(ops: Ops) -> None:

@@ -231,18 +231,21 @@ class Review:
 class Carry:
     """The hub's judgement of one review run for the head (ADR-1468, `agent_hub.coordinator.carry`): whether the comment
     `comment_id` of the older head `head` carries over, and its evidence - the tree SHA or the patch-id that both heads
-    share (`carried`); `changed` when the own diff differs, `unproven` when the hub could not prove it the same."""
+    share (`carried`); `changed` when the own diff differs, `unproven` when the hub could not prove it the same. While
+    `records_decide` is on the older review is a review record (`record_id`, `comment_id` None); the key `record_id`
+    is kept only then, so a judgement of a comment keeps its form."""
 
     run: int
     outcome: str
     head: str
-    comment_id: int
+    comment_id: int | None
     at: datetime
     evidence: str | None = None
     value: str | None = None
+    record_id: str | None = None
 
     def json(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "run": self.run,
             "outcome": self.outcome,
             "head": self.head,
@@ -251,6 +254,7 @@ class Carry:
             "evidence": self.evidence,
             "value": self.value,
         }
+        return found if self.record_id is None else {**found, "record_id": self.record_id}
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Carry:
@@ -262,6 +266,7 @@ class Carry:
             at=parse_time(value["at"]),
             evidence=value["evidence"],
             value=value["value"],
+            record_id=value.get("record_id"),
         )
 
 
@@ -271,17 +276,39 @@ SCOPES = (SCOPED, FULL)
 
 
 @dataclass(frozen=True)
+class Found:
+    """An earlier review record with merge blockers that a scope names while `records_decide` is on (ADR-1476,
+    `agent_hub.coordinator.scope.record_findings`): the record, its run, its head and the count of its merge blockers -
+    the clear facts of `hub.pull_record`; the findings' texts stay sealed."""
+
+    record_id: str
+    run: int
+    head: str
+    blockers: int
+
+    def json(self) -> dict[str, Any]:
+        return {"record_id": self.record_id, "run": self.run, "head": self.head, "blockers": self.blockers}
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Found:
+        return Found(str(value["record_id"]), int(value["run"]), str(value["head"]), int(value["blockers"]))
+
+
+@dataclass(frozen=True)
 class Scope:
     """The hub's scope of Review 1 of a later head (ADR-1476, `agent_hub.coordinator.scope`): `scoped` - the interdiff
     since the last reviewed head `reviewed` (its Review 1 comment `comment_id`), the merge bases of both heads with the
     base branch (`base_from`, `base_to`), the touched files of the pull request, the changed lines of the interdiff in
     them and of the whole own diff, and the earlier review comments with findings (`findings`); `full` - the hub could
     not scope it (`reason`), so Review 1 reviews the whole diff as before. Paths, counts, SHAs and comment IDs only
-    (E-67)."""
+    (E-67). While `records_decide` is on the reviewed head's Review 1 is a review record (`record_id`, `comment_id`
+    None) and the findings are the earlier review records with merge blockers (`records`, `findings` empty): record
+    IDs, runs, heads and counts, never a finding's sealed text; the two keys are kept only then, so a scope of comments
+    keeps its form."""
 
     outcome: str
     reviewed: str
-    comment_id: int
+    comment_id: int | None
     at: datetime
     base_from: str | None = None
     base_to: str | None = None
@@ -290,9 +317,11 @@ class Scope:
     own_lines: int | None = None
     findings: tuple[int, ...] = ()
     reason: str | None = None
+    record_id: str | None = None
+    records: tuple[Found, ...] = ()
 
     def json(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "outcome": self.outcome,
             "reviewed": self.reviewed,
             "comment_id": self.comment_id,
@@ -305,6 +334,9 @@ class Scope:
             "findings": list(self.findings),
             "reason": self.reason,
         }
+        if self.record_id is None:
+            return found
+        return {**found, "record_id": self.record_id, "records": [item.json() for item in self.records]}
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Scope:
@@ -320,6 +352,8 @@ class Scope:
             own_lines=value["own_lines"],
             findings=tuple(value["findings"]),
             reason=value["reason"],
+            record_id=value.get("record_id"),
+            records=tuple(Found.of(item) for item in value.get("records") or ()),
         )
 
 

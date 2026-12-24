@@ -104,8 +104,8 @@ SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the 
 """The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
 Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
 SCOPE_PROMPT = (
-    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed} (its"
-    " Review 1 comment {comment}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
+    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed}"
+    " ({named}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
     " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
     " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
     " {reviewed}, and Review 2 reviews the whole diff."
@@ -117,6 +117,15 @@ BASE_MOVED = (
     " request; review only how the merge touched the files of the pull request."
 )
 FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
+SCOPE_RECORD_OF = "its Review 1 comment {comment}"
+SCOPE_RECORD_BY = "its Review 1 record {record}"
+"""The part of `SCOPE_PROMPT` that names the reviewed head's Review 1 while the record decides (`Scope.record_id`):
+the record, never a comment (docs/platform/pull-request-records.md, "What follows a record instead of a comment")."""
+RECORD_FINDINGS = " Check that the merge blockers of the earlier review records are fixed: {records}."
+RECORD_FOUND = "record {record} (Review {run} of head {head}, {blockers} merge blockers)"
+"""The findings of a scope while the record decides (`Scope.records`): each earlier review record with merge blockers,
+Review 2 included, by its ID with its run, head and count - the clear facts; the session reads the findings themselves
+through the platform, the hub never opens their sealed text."""
 RECORD_FIRST_STEP = (
     "0. Records decide the reviews of this pull request, and a record counts only for its own head: run no agent a38"
     " review-scope and give the subagent the prompt below, also for a later head."
@@ -424,6 +433,11 @@ def _closing(order: Order, repo: str, number: int, classes: bool = False) -> lis
     return [WRITE_BACK_CLOSING.format(outcome=outcome), closing_comment(closing, repo, number)]
 
 
+def _found(item: machine.Found) -> str:
+    """An earlier review record with merge blockers in a scope's prompt (`RECORD_FOUND`)."""
+    return RECORD_FOUND.format(record=item.record_id, run=item.run, head=_short(item.head), blockers=item.blockers)
+
+
 def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False) -> str:
     """The fixed prompt of the review run of `order` (with `CLASSES_PROMPT` while `classes`); for a scoped Review 1
     the fixed prompt with the hub's scope (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line
@@ -433,11 +447,17 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
     scope = order.scope
     if scope is None:
         return prompt
-    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
+    if scope.record_id is None:
+        named = SCOPE_RECORD_OF.format(comment=scope.comment_id)
+    else:
+        named = SCOPE_RECORD_BY.format(record=scope.record_id)
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, named=named, head=order.head)
     if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
         text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
     if scope.findings:
         text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
+    if scope.records:
+        text += RECORD_FINDINGS.format(records="; ".join(_found(item) for item in scope.records))
     if order.records:
         text += RECORD_SCOPE.format(head=order.head)
     else:

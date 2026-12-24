@@ -281,6 +281,46 @@ def test_review_2_of_the_policy_s_model_and_a_comment_that_is_no_record(
     assert shapeless.outcome == "unproven"
 
 
+def record_due(model: str | None, *, fell_back: bool = False) -> carry.Due:
+    """Review 2 of `OLD` as a review record (`records_decide` on): its lanes name `model` (None for several)."""
+    found = carry.Candidate(2, None, OLD, AT, UUID(int=9), model)
+    return carry.Due(UUID(int=1), REPO, UUID(int=2), NUMBER, BASE, HEAD, (found,), fell_back=fell_back)
+
+
+Case = tuple[str | None, str | None, str | None, bool, bool]
+"""The model the record's lanes name, the policy's model, the fallback, whether the task fell back, whether it counts."""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("model-a", "model-a", None, False, True),
+        ("model-b", None, None, False, True),  # no model named for the base: every record counts
+        ("model-b", "model-a", None, False, False),
+        (None, "model-a", None, False, False),  # lanes of several models
+        ("model-f", "model-a", "model-f", True, True),  # the task fell back to the base's model
+        ("model-f", "model-a", "model-f", False, False),
+    ],
+)
+def test_review_2_of_a_record_is_judged_from_its_clear_facts_without_a_read(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding": a Review 2 record carries over by the model
+    its lanes name (the review row's `model`) against the policy's model and the fallback, read from no comment; the
+    judgement names the record and no comment."""
+    named, policy_model, fallback, fell_back, counts = case
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
+    monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
+    if counts:  # a Review 2 that does not count is `unproven` before any comparison is read
+        compared(github, HEAD, [changed_file()])
+        compared(github, OLD, [changed_file()])
+        commit(github, HEAD, TREE)
+        commit(github, OLD, TREE)
+    [found] = judge(app, record_due(named, fell_back=fell_back), AT) or []
+    assert (found.outcome == "carried", found.comment_id, found.record_id) == (counts, None, str(UUID(int=9)))
+    assert not [path for path in github.paths() if "/issues/comments/" in path]
+
+
 def test_the_model_comes_from_the_approval_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     assert carry._model(REPO, BASE) == policy.load().review2_model(REPO, BASE)
 
