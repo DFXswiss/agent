@@ -10,6 +10,7 @@ import {
   checkedDescription,
   checkedRuleName,
   createRule,
+  recheckRule,
   type Rule,
   RULE_DESCRIPTION_MAX,
   RULE_NAME_MAX,
@@ -178,7 +179,7 @@ interface Submission {
  * so a save repeated after a lost answer is the same rule. After a creation without an answer the submission is held:
  * nothing of it can be changed, "Try again" recovers exactly it, and only when the stored rule is exactly it is it named
  * and announced; a stored rule another admin changed or archived since is told with a link to it, and nothing more is
- * written.
+ * written. A name tried again after it failed reads the stored rule again first, with the same outcome.
  */
 export function NewRuleDialog({
   org,
@@ -206,7 +207,9 @@ export function NewRuleDialog({
   const [named, setNamed] = useState(false);
   const [description, setDescription] = useState('');
   const [enabled, setEnabled] = useState(true);
-  const [stored, setStored] = useState(false);
+  // the rule as its creation stored it, once stored: a name tried again is written only while the rule still is it
+  const [storedSpec, setStoredSpec] = useState<RuleSpec | null>(null);
+  const stored = storedSpec !== null;
   const [busy, setBusy] = useState(false);
   const [invalid, setInvalid] = useState<'name' | 'description' | null>(null);
   const [failure, setFailure] = useState<{ readonly code: string; readonly stored: boolean } | null>(null);
@@ -230,26 +233,28 @@ export function NewRuleDialog({
         setInvalid(found.invalid);
         return;
       }
-      submitted = { spec: { ...templates[chosen]!.rule, topic_id: topic, enabled }, ...found };
+      // a stored rule keeps the rule its creation submitted; only its name and description are typed anew
+      submitted = { spec: storedSpec ?? { ...templates[chosen]!.rule, topic_id: topic, enabled }, ...found };
     }
     setInvalid(null);
     setBusy(true);
     setFailure(null);
     let rowStored = stored;
     try {
-      if (!rowStored) {
-        // a save repeated after a lost answer finds the rule its first save stored, never replaces it, and goes on only
-        // when it is exactly the rule submitted (`createRule`)
-        const created = await createRule(app.tasks, org, id, submitted.spec);
-        if (created.outcome === 'changed') {
-          setChanged(created.rule);
-          setBusy(false);
-          return;
-        }
-        setHeld(null);
-        setStored(true);
-        rowStored = true;
+      // a save repeated after a lost answer finds the rule its first save stored and never replaces it (`createRule`); a
+      // name tried again after it failed reads the stored rule again (`recheckRule`): both go on only while the rule is
+      // exactly the one submitted, so nothing is named or announced for a rule another admin changed or archived since
+      const created = rowStored
+        ? await recheckRule(app.tasks, org, id, submitted.spec)
+        : await createRule(app.tasks, org, id, submitted.spec);
+      if (created.outcome === 'changed') {
+        setChanged(created.rule);
+        setBusy(false);
+        return;
       }
+      setHeld(null);
+      setStoredSpec(submitted.spec);
+      rowStored = true;
       await writeRuleProfile(app.tasks, org, id, submitted.name, submitted.description);
       onSaved(submitted.name);
     } catch (error) {
@@ -301,7 +306,7 @@ export function NewRuleDialog({
             );
           })}
         </fieldset>
-        {stored && (
+        {stored && changed === null && (
           <p className="text-sm text-theme-text-body" data-testid="automation.new.stored">
             {t('automation.new.stored')}
           </p>

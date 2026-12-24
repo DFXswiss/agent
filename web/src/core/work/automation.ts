@@ -462,12 +462,27 @@ export function holdsSpec(rule: Rule, spec: RuleSpec): boolean {
 }
 
 /**
+ * Reads the rule `id` an earlier save of this client stored and answers whether it still is exactly `spec`
+ * (`holdsSpec`): `changed` when another admin changed or archived it since. Read before anything more is written for it
+ * (its name after a name that failed); it never stores the rule, so a rule the hub does not find is a failure.
+ */
+export async function recheckRule(
+  context: Pick<TasksContext, 'client'>,
+  org: string,
+  id: string,
+  spec: RuleSpec,
+): Promise<Creation> {
+  const found = await readRule(context, org, id);
+  return { outcome: holdsSpec(found, spec) ? 'stored' : 'changed', rule: found };
+}
+
+/**
  * Creates the rule `id` under the ID the client chose once (module comment) and answers the stored rule. The rule is read
  * first: a save repeated after a lost answer finds the rule its first save stored and leaves it as it is, so a `PUT` is
  * sent only for an ID the organization holds no rule of (`404`). Nobody else knows that ID before the hub stored it, so
- * the `PUT` replaces nothing. The rule found is `stored` only when it is exactly `spec` (`holdsSpec`); one another admin
- * changed or archived since is `changed`. A stored rule is never sent whole: the switch follows with the version of a
- * rule (#2277).
+ * the `PUT` replaces nothing. The rule found is `stored` only when it is exactly `spec` (`recheckRule`); one another
+ * admin changed or archived since is `changed`. A stored rule is never sent whole: the switch follows with the version
+ * of a rule (#2277).
  */
 export async function createRule(
   context: Pick<TasksContext, 'client'>,
@@ -476,8 +491,7 @@ export async function createRule(
   spec: RuleSpec,
 ): Promise<Creation> {
   try {
-    const found = await readRule(context, org, id);
-    return { outcome: holdsSpec(found, spec) ? 'stored' : 'changed', rule: found };
+    return await recheckRule(context, org, id, spec);
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }

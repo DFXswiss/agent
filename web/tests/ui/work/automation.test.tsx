@@ -592,12 +592,17 @@ describe('a new rule', () => {
     const t = await world();
     hub(t);
     let refuse = true;
+    let saved: Record<string, unknown> | null = null;
     const original = t.client.request.bind(t.client);
     vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
-      if (method === 'PUT' && target.startsWith(`/v1/orgs/${t.org}/rules/`)) {
+      const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+      if (method === 'PUT' && own) {
         if (refuse) throw new HubError('quota_exceeded', 413);
-        return { rule: rule(t, target.split('/').at(-1)!) };
+        const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+        saved = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+        return { rule: saved };
       }
+      if (method === 'GET' && own && saved !== null) return { rule: saved };
       if (method === 'POST' && target === '/v1/events') throw new HubError('forbidden', 403);
       return original(method, target, init);
     });
@@ -612,7 +617,7 @@ describe('a new rule', () => {
     expect(await within(dialog).findByTestId('automation.new.stored')).toBeInTheDocument();
     expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('its name could not be saved');
     const puts = vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
-    // the second save stored the rule; a third one would only send the name again
+    // the second save stored the rule; a third one reads it again and sends only the name again, never a second PUT
     fireEvent.click(within(dialog).getByTestId('automation.new.save'));
     await waitFor(() => expect(within(dialog).queryByTestId('automation.new.saving')).toBeNull());
     expect(vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT')).toHaveLength(puts.length);
@@ -758,7 +763,12 @@ describe('a new rule', () => {
     expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('is saved.');
   });
 
-  for (const [what, change] of meanwhile) {
+  // the rule submitted here is switched on: another action is a change of it, archiving it another
+  const meanwhileNamed: readonly (readonly [string, (stored: Record<string, unknown>) => Record<string, unknown>])[] = [
+    ['changed', (stored) => ({ ...stored, version: 2, actions: [{ kind: 'offer' }] })],
+    ['archived', (stored) => ({ ...stored, version: 2, state: 'archived', archived_at: AT })],
+  ];
+  for (const [what, change] of meanwhileNamed) {
     it(`names no stored rule whose name failed once it was ${what} meanwhile, and links the rule`, async () => {
       const t = await world();
       hub(t);
