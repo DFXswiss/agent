@@ -321,12 +321,13 @@ async def again(context: Any, notice: Notice) -> None:
     (`state_conflict`). In the transaction that checked the guest the binding must still be undecided and confirmed
     by the guest it goes to or not, as read before (`_UNDECIDED` with that VM). Such a retry creates the row anew
     in two cases only: a refusal of the guest at the same turn (`delivery_failed`) the runner has not read yet - a
-    new hand-over after such a refusal creates it as well, and the guest still accepts it only at its turn -, and a
-    registration to the guest of another VM than the one that confirmed it. If the runner then settles that refusal
-    `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at
-    its turn: never one after a newer turn, never one that runs twice. After a lost VM, a continuation the old guest
-    accepted but whose acceptance the runner had not read is created again on the new VM and can run a second
-    time, as an instruction is handed again there."""
+    new hand-over after such a refusal creates it as well, and the guest still accepts it only at its turn -, and
+    when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that
+    guest's answer or not. If the runner then settles that refusal `held` before the guest accepts the prompt
+    created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn,
+    never one that runs twice. After a lost VM, a continuation the old guest accepted but whose acceptance the
+    runner had not read is created again on the new VM and can run a second time, as an instruction is handed
+    again there."""
     if notice.turn is None:
         return
     answered: int = notice.turn

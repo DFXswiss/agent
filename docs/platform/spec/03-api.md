@@ -6003,7 +6003,8 @@ JSON bodies except tar streams.
     `again` true (the same change, only with `turn`, else `400 request_invalid`): the runner's registration again of that continuation, which creates nothing and queues the delivery again only while the unused row of exactly that `prompt_id` still holds that turn at the count, else `409 state_conflict`.
     The runner marks it only once the guest of the session's current VM answered an earlier registration of the continuation with `2xx` (Review 1 of #2335 at 50aa2f6, finding 1).
     Until then, also after a resume on another VM, it sends the registration again without `again`, which the guest takes as at the hand-over (Review 2 of #2335 at 4872965, finding 2).
-    Such a registration without `again` creates the continuation anew in two cases only: when the guest refused it at the same turn and the runner has not read that refusal yet, and when it goes to the guest of another VM than the one that confirmed it.
+    Such a registration without `again` creates the continuation anew in two cases only, the first when the guest refused it at the same turn and the runner has not read that refusal yet.
+    The second is when it goes to the guest of another VM than the one whose guest took it, whether the runner stored that guest's answer or not.
     If the runner then settles that refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there.
 - Endpoint: `POST /v1/sessions/{id}/control`
