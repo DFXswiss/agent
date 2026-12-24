@@ -61,8 +61,18 @@ own accesses). Each device then opens what the decision there may take:
 Whether the device opens one is judged by the same rule (`lacking`). When the rule serves no organization on any
 candidate - an owner who is no admin, a lost admin role, no candidate that acts in an admin organization, every set
 withheld - the session is judged as one of any organization (the first program as above, the second program not at
-all), and while the switch is off or the organization is not private nothing of this is read: the statements are the
-ones before.
+all). Only while the switch is off are the statements the ones before (`load.ORG_OF`). While it is on, every session of
+any organization reads its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`, a join with
+`hub.org`) instead of `ORG_OF`; a session pinned to the second program's subscription in an organization that is not
+private makes one statement more than before (`PRIVATE_ORG_OF`, where before `preference` stopped after `_PREFERENCE`);
+and a session of a private organization on whose candidates the rule serves no organization also reads
+`ADMIN_ORGS_BY_DEVICE` (and `shared.withheld_sets` when it finds a set) before it is judged as before.
+
+The served records are read once over the private organization and the union of the organizations served on any
+candidate (`released_in` with `private`, `shared.admin_records`), which hold the volume bound over that union: when each
+device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the union is over it, the placement falls back to the private
+organization's own releases (fail closed, the former placement), while the decision on a device whose own set is under
+the bound would serve them.
 
 A device that opens none is not taken while another candidate that the scheduler could choose (online, with the keys,
 at the minimum runner version, paid, running the task's model) opens one; when none does, every candidate stays as it
