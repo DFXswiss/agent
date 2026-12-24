@@ -6879,11 +6879,27 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      whatever the record says by then.
      The notice is recorded (`telegram_notice`) only after Telegram took
      it.
-   - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
-     or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
+   - **Kept** (ADR-706 §4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for it.
+     Its offset stays unconfirmed, so Telegram holds it and the row (`held`, `kept_at`, `told`) names no text; it is
+     offered again every `bridge.IDLE_S` (30 s) and handed over as soon as the orchestrator can take it, also by a new
+     session of it, in order and with the same event ID.
+     The chat is told once per message and reason (`inbound._tell`): the reason's text with the page's link
+     (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
+     reason.
+     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
+     itself is answered at once.
+     Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
+     have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
+     `texts.KEPT_LAST`).
+     A kept voice message or file is downloaded again only after about the time it was kept so far (30 s to
+     `VOICE_HOLD_MAX_S`).
+     In the following, a fixed text "at once" means kept with that text.
+   - A text of a linked account, by the state of the served session: ended, stopping or no longer known on this device
+     → the "not running" text; running with its orchestrator revoked (`runner.orchestrator` `ended`) →
+     `texts.NOT_CONNECTED` (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
      resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
-     after a restart of the daemon that count is gone, and such a text gets "not delivered" after `MAX_HOLDS` passes) → resumed by the existing path (`prompts.resume` under the delivery's
+     after a restart of the daemon that count is gone, and such a text is kept until a prompt delivery resumes the session) → resumed by the existing path (`prompts.resume` under the delivery's
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
@@ -6898,7 +6914,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
      ADR-082 §6), so a main session started without that page has none.
      Where waiting cannot connect it, the chat gets
-     its fixed text at once ("may not have arrived" after an unknown outcome) and the session is not resumed for it
+     its fixed text at once and the session is not resumed for it
      (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60
      silent passes), and `/status` says the same (`inbound._judge`): the hub names neither a request nor a live pairing
      → `texts.NOT_CONNECTED` (reason `orchestrator_not_connected` without a row; `pairing_expired` with one: its
@@ -6917,9 +6933,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then.
-     Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, `reconnecting`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
-     as its owed text, which logs that line once it went).
+     A final text of a voice message or a file kept for the bot's pause goes at a later pass
+     as its owed text, which logs its line once it went.
      A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
@@ -6943,7 +6958,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `starting` and `waiting` are `orchestrator_starting` (`409 state_conflict` with that
      `detail.cause`): the runner keeps the update (`held`), as for any other `state_conflict`; any other phase is
      `not_orchestrator`: the guest answers `409 state_conflict` with `detail.cause` `not_orchestrator`, and the runner
-     answers the chat with the fixed "not running" text.
+     keeps the text and tells the chat the fixed "not running" text.
      A device
      never authors a prompt (`E3_prompt_by_device`).
    - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
@@ -6955,26 +6970,24 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
      a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
      with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
-     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`, logged
-     `reconnecting`);
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`);
      an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
      failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
-     `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
+     `held` and offered again - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4).
      An
      update found `delivering` after a restart of the daemon is handed over again the same way.
      Once any hand-over of an update had
-     an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
-     "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
+     an unknown outcome (`unknown` on its row, also one found `delivering`), it never ends "not delivered" or
+     "not passed on": `request_invalid` and its age settle it `uncertain`
      with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
      with no text, never counted `refused`.
      An update `held` for 60 passes (`inbound.MAX_HOLDS` x `bridge.HOLD_S`,
-     about five minutes) gets the fixed "not delivered" text, or, once any hand-over had an unknown outcome,
-     `uncertain` with the fixed text that the message may not have arrived and should be checked in the web.
+     about five minutes, without a word) is kept with `texts.KEPT`.
      The hold
-     is the serving device's: while the newest main session has no device, no device serves the owner, nothing polls
+     is the serving device's: while no main session of the orchestrator has a device (`hosted.channel`), nothing polls
      and Telegram keeps the update (at most 24 hours, Telegram's own limit) until a device serves it again.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every

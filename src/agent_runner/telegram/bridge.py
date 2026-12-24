@@ -113,8 +113,9 @@ POLL_TIMEOUT_S = 25
 TICK_S = 5.0
 """Seconds between two looks of the daemon task at which owners this device serves (every reconcile run looks too)."""
 IDLE_S = 30.0
-"""Wait of an owner with nothing to do: no record, `token_revoked`, `mismatch`; and between two questions of a retired
-owner to the hub."""
+"""Wait of an owner with nothing to do: no record, `token_revoked`, `mismatch`; between two questions of a retired
+owner to the hub; and before a message kept for an orchestrator that cannot take it is offered again
+(`inbound._park`)."""
 HOLD_S = 5.0
 """Wait before a kept update is offered again."""
 MIRROR_S = 2.0
@@ -340,7 +341,9 @@ async def _settle_updates(
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
     lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
     one (a `429` of its own fixed text), or after the wait of that voice message itself (`inbound.voice_wait`: the guest
-    still transcribes it, or it is held after its hand-over). The messages of a group (ADR-911: a text of the user and
+    still transcribes it, or it is held after its hand-over); one kept for an orchestrator that cannot take it
+    (`inbound._park`) after `IDLE_S`, and the updates behind it are looked at meanwhile (`_behind_kept`). The messages
+    of a group (ADR-911: a text of the user and
     the messages forwarded with it, `inbound.group`) are handled as one update - the lead, with its members - and
     confirmed together; a group or a text of the user that ends the batch waits `inbound.gather_wait` first, as more
     messages of it may still come, and the batch stops there. Before every update that follows a voice message of the
@@ -375,6 +378,12 @@ async def _settle_updates(
             break
         outcome = await inbound.handle(context, poll, found, client, update, members=members)
         if outcome == inbound.WAIT:
+            async with session(context.pool) as conn:
+                row = await store.update(conn, owner, int(update["update_id"]))
+            if row is not None and row.kept is not None:
+                linked = await _behind_kept(context, owner, poll, found, client, updates=updates[last + 1 :], row=row)
+                wait = 0.0 if linked else max(IDLE_S, pause.remaining())
+                break
             voice = inbound.voice_wait(context, owner, poll.bot_id, int(update["update_id"]))
             wait = max(HOLD_S, pause.remaining(), voice)
             break
@@ -387,6 +396,36 @@ async def _settle_updates(
     if offset > start:  # the batch's own start: `poll` may be a row read again after a confirm (`serving`)
         await _acknowledge(context, owner, client, offset)
     return wait
+
+
+async def _behind_kept(
+    context: Any,
+    owner: str,
+    poll: store.Poll,
+    found: Bot,
+    client: TelegramClient,
+    *,
+    updates: list[dict[str, Any]],
+    row: store.Update,
+) -> bool:
+    """The updates behind a kept one (`inbound.Behind`; `row`: the kept one's): its offset stays unconfirmed, so
+    Telegram returns them with it at every pass until it is settled. What the orchestrator would get is kept behind it,
+    in order, and its chat told once; what the bridge answers itself - `/status`, `/help`, a `/start`, a sticker, a
+    stranger - is settled now and skipped once the offset reaches it. Telegram returns at most `client.UPDATE_LIMIT`
+    updates: the last of a full answer is told that later ones get no word. True when a `/start` linked an account: the
+    rest is judged with the record that names it. The bot's pause ends the walk."""
+    pause = bot.pause_of(context, owner, found.bot_id)
+    full = 1 + len(updates) >= UPDATE_LIMIT
+    index = 0
+    while index < len(updates) and pause.remaining() <= 0:
+        members = await inbound.group(context, owner, found, updates, index)
+        last = index + len(members)
+        behind = inbound.Behind(told=row.told, last=full and last == len(updates) - 1)
+        update = updates[index]
+        if await inbound.handle(context, poll, found, client, update, members=members, behind=behind) == inbound.LINKED:
+            return True
+        index = last + 1
+    return False
 
 
 async def _acknowledge(context: Any, owner: str, client: TelegramClient, offset: int) -> None:

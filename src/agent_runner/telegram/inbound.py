@@ -66,15 +66,24 @@ answered question are closed (`questions.close_owed`).
 next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
 offers it again):
 
+- **kept** (ADR-706 section 4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for
+  it. Its offset stays unconfirmed, so Telegram holds the message and this device only its row; the chat is told once
+  that it is kept and why (`_park`, `_tell`: `texts.NOT_RUNNING`, `NOT_CONNECTED`, `NOT_APPROVED`, `FIRST_MESSAGE` with
+  the page's link, `RECONNECTING`, or `KEPT` after `MAX_HOLDS` silent passes), it is offered again every
+  `bridge.IDLE_S` and handed over as soon as the orchestrator can take it - also a new session of it, with the same
+  event ID, so once. Messages behind it are kept in order (`_keep_behind`, `texts.KEPT`); what the bridge answers itself
+  is answered meanwhile. The bounds: the message's age (`KEPT_MAX_S`, then `texts.NOT_KEPT`), `client.UPDATE_LIMIT`
+  messages told at a time (`texts.KEPT_LAST` says so on the last; Telegram holds the others), Telegram's own size of a
+  message. "Kept" below means this.
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
-  on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
-  text, nothing is started. Paused or running without a `runner.orchestrator` row, or with a row whose keys are only
-  `registered`: the hub is asked how its orchestrator's connection stands (`_connection`,
-  `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's browser that waits for keys, or the session's
-  live pairing with its state) - only the owner's browser connects one (the page "Orchestrator", ADR-082 section 6),
-  so a main session started without that page has none. Where waiting cannot connect it (`_judge`) the fixed text
-  goes at once and the session is not resumed for it (production 2026-12-11: such a session was woken for every text
-  and each text ended "not delivered" after `MAX_HOLDS` silent passes): `texts.NOT_CONNECTED` when the hub names
+  on this device -: kept with the "not running" text, nothing is started; running with its orchestrator revoked
+  (`runner.orchestrator` `ended`): kept with `texts.NOT_CONNECTED`, only its owner connects it again. Paused or
+  running without a `runner.orchestrator` row, or with a row whose keys are only `registered`: the hub is asked how its
+  orchestrator's connection stands (`_connection`, `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's
+  browser that waits for keys, or the session's live pairing with its state) - only the owner's browser connects one
+  (the page "Orchestrator", ADR-082 section 6), so a main session started without that page has none. Where waiting
+  alone cannot connect it (`_judge`) the fixed text goes at once, the message is kept and the session is not resumed for
+  it (production 2026-12-11: such a session was woken for every text): `texts.NOT_CONNECTED` when the hub names
   neither (nobody connected it, or the row's pairing expired), and for a live pairing this device has no row of or
   another one than the row's (it never hands that pairing over); `texts.NOT_APPROVED` for the row's own pairing still
   `open` (only the owner's browser approves it). A running one whose connection runs (keys on their way, the row's
@@ -83,7 +92,7 @@ offers it again):
   a prompt on its way, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be connected before a
   prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way - open in the runner's
   queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`_prompt_open`) - is kept with its
-  reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with `reason=`).
+  reason. Each kept message logs `kept ... reason=` once per reason (`_kept_line`).
   Paused
   (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
@@ -98,12 +107,12 @@ offers it again):
   with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, handed over before - by this
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
-  `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
+  `not_orchestrator` (the hub names no running hosted orchestrator for this session) is kept with the "not running" text
   at once; a `state_conflict` without a cause or a `not_found` (the orchestrator is not claimed in the VM) asks the hub
-  as above (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired
-  unclaimed, or a live pairing that is not the row's -, and `texts.RECONNECTING` at once where the hub names the row's
-  pairing `active` with its claim `missing` (the hub measured the claim lost in the session's VM after a VM switch and
-  restores it; `pairing.claim` of its device view); an `active` pairing without that measurement, and any other
+  as above (`_unclaimed`) and is kept with its fixed text at once where waiting cannot claim it - the row's pairing
+  expired unclaimed, or a live pairing that is not the row's -, and `texts.RECONNECTING` at once where the hub names the
+  row's pairing `active` with its claim `missing` (the hub measured the claim lost in the session's VM after a VM switch
+  and restores it; `pairing.claim` of its device view); an `active` pairing without that measurement, and any other
   `state_conflict`, keeps it;
   `request_invalid`
   (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
@@ -131,15 +140,15 @@ offers it again):
   judged) keeps the update without an unknown outcome - after `MAX_UNAVAILABLE_HOLDS` such answers in a row (a failed
   download between them keeps the count) it is
   settled with "not delivered" ("may not have arrived" after an unknown outcome), so the owner's later texts do not wait
-  behind it for the `MAX_HOLDS` passes of other holds. Every hold of a voice message after its
+  behind it for hours. Every hold of a voice message after its
   hand-over - that one, a refusal of `KEEP` and an outcome nobody can tell - is neither downloaded nor handed over again
-  before `VOICE_HOLD_S` (`_hold_handed`; the poller waits that long, `voice_wait`), still bounded by `MAX_HOLDS`. The
+  before `VOICE_HOLD_S` (`_hold_handed`; the poller waits that long, `voice_wait`; a kept one longer, `_space`). The
   guest's `state_conflict` with the cause `voice_in_progress` (a former hand-over of the same voice message still
   transcribes) keeps the update with an unknown outcome, the cause `transcriber_busy` (another voice message is being
   transcribed; the guest runs one at a time) without one; either way it is neither downloaded nor handed over again
   for `VOICE_HOLD_S`, for `VOICE_HOLD_MAX_S` from the first such refusal since the last hand-over with another outcome
-  (or since a restart) - not ended by `MAX_HOLDS`, though these passes count in the stored `attempts` -, then "may not
-  have arrived", or "not delivered" when no hand-over of it had an unknown outcome (`_voice_busy`). Every fixed text
+  (or since a restart) - not ended by `MAX_HOLDS`, though these passes count in the stored `attempts` -, then its chat
+  is told that it is kept (`_voice_busy`). Every fixed text that settles it
   of a voice message after its download or hand-over that is kept for the bot's pause is owed (`_voice_text`,
   `_VoiceWait.owed`): a later pass sends only that text, without a new download or hand-over, however long the pause
   lasts; its wait goes when the update settles, whatever it reads as then, at the owner's next update after a record of
@@ -149,11 +158,10 @@ offers it again):
   hands the voice message over again. The update's stored passes bound such repeats across restarts: a voice message
   without a wait whose stored passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have
   arrived" after an unknown outcome) without a download (`_voice_prompt`). An update found `delivering` (the daemon
-  stopped after the hand-over) is handed over again the same way. A kept update gets `MAX_HOLDS` passes, then the
-  fixed "not delivered" text, or "may not have arrived" (`uncertain`) once any hand-over had an unknown outcome.
-  Such an update (`unknown` on its row, also one found `delivering`) is never told "not running" or "not delivered":
-  an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
-  arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
+  stopped after the hand-over) is handed over again the same way. An update whose hand-over had an unknown outcome
+  (`unknown` on its row, also one found `delivering`) is kept like any other - its repeat carries the same event ID -,
+  but where a text settles it (`request_invalid`, its age) that text is "may not have arrived" (`uncertain`), never
+  "not delivered" or "not kept"; an account no longer linked settles it `uncertain` with no text (the chat is no longer
   linked), never counted `refused`.
 - **group** (ADR-911): the prompt of a group is the update of its first message (the lead): its event ID, its holds,
   its passes and its fixed texts are the lead's. The other messages (the members) are marked `delivering` with the
@@ -180,7 +188,7 @@ offers it again):
 - every hold of a prompt, a voice message or a file is logged with its reason and pass (`held ... attempt=N
   reason=...`; also a pass inside a voice wait, `voice_wait`, and a keep for the bot's pause, `bot_paused`), and so
   is a settle with a fixed text after it waited, was refused or could not be handed over (`not_delivered`,
-  `not_fetched`, `not_running`, `not_connected`, `not_approved`, `first_message` or `answered ... reason=...`; "may
+  `not_fetched`, `not_kept` or `answered ... reason=...`; "may
   not have arrived" logs `uncertain` with the same fields; the other files of an album answered once log their
   settle without a text, `answered` or, for a file that names nothing to download, `not_fetched`): the reasons are
   fixed words, the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes
@@ -209,6 +217,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.logrepeat import Repeats
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
 from agent_runner.prompts import queue
@@ -252,9 +261,9 @@ TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 not start, a child of it was killed or could not be run, the engine could not load its model, it ended with any other
 status, or the call's own wait ran out): nothing about the audio is known and nothing was sent, so the update is held
 - without an unknown outcome - and handed over again every `VOICE_HOLD_S`, not every `bridge.HOLD_S` (`_hold_voice`),
-until `MAX_UNAVAILABLE_HOLDS` such answers in a row settle it with "not delivered" (or `MAX_HOLDS` passes in all). Only
-for a voice message: the text route never transcribes, so there the cause is a tool's code like any other, and its
-`unavailable` an unknown outcome."""
+until `MAX_UNAVAILABLE_HOLDS` such answers in a row settle it with "not delivered". Only for a voice message: the text
+route never transcribes, so there the cause is a tool's code like any other, and its `unavailable` an unknown
+outcome."""
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
@@ -301,9 +310,17 @@ SETTLED, LINKED, WAIT = "settled", "linked", "wait"
 SENT, LATER, DROPPED = "sent", "later", "dropped"
 """The outcomes of `send_fixed`."""
 MAX_HOLDS = 60
-"""Passes an update waits for the orchestrator (a resume, a start, a guest that is not ready, a hold after a hand-over)
-before the fixed "not delivered" text; the poller offers a kept update again after `bridge.HOLD_S` seconds, a voice
-message held after its hand-over after `VOICE_HOLD_S` (`_hold_handed`)."""
+"""Passes an update waits for the orchestrator without a word (a resume, a start, a guest that is not ready, a hold
+after a hand-over) before its chat is told that it is kept (`_park`); the poller offers a held update again after
+`bridge.HOLD_S` seconds, a voice message held after its hand-over after `VOICE_HOLD_S` (`_hold_handed`), a kept one
+after `bridge.IDLE_S`."""
+KEPT_MAX_S = 23 * 3600.0
+"""The age at which a message the orchestrator cannot take is given up (`_too_old`): Telegram keeps an unconfirmed
+update 24 hours at most, and the hour before gives the chat its text (`texts.NOT_KEPT`) while the update is still
+there. The texts name the 23 hours."""
+KEPT_LINES = "telegram_kept_lines"
+"""The attribute of the daemon's context that holds the `kept` line of each kept update (`agent_runner.logrepeat`: a
+message may be kept for hours, offered every `bridge.IDLE_S`)."""
 VOICE_IN_PROGRESS = "voice_in_progress"
 """`detail.cause` of the guest's `409 state_conflict` while a former hand-over of the same voice message still
 transcribes (`_voice_busy`)."""
@@ -321,17 +338,16 @@ before, and one more `VOICE_HOLD_S` gives the hand-over after it its turn. Its p
 before (a guest not ready, a resume), so a voice message that used up its passes there would lose the budget of a
 hand-over that still runs; these passes count in the stored `attempts` all the same, which `MAX_VOICE_HOLDS` bounds."""
 MAX_VOICE_HOLDS = MAX_HOLDS + math.ceil(VOICE_HOLD_MAX_S / VOICE_HOLD_S)
-"""The most passes of an update in all (its stored `attempts`) before a voice hold settles it whatever its budget in
-memory says: the budget of `VOICE_HOLD_MAX_S` lives in the daemon's memory and starts anew after a restart, the stored
-passes do not, so a restart never makes the hold endless - nor a crash in each pass, which is counted before its
-download (`_count_pass`): such a crash loop never reaches a hold, so this is its only bound (81 passes, 80
-hand-overs)."""
+"""The most passes of an update in all (its stored `attempts`, 0 again once it is kept) before a voice hold tells its
+chat that it is kept, whatever its budget in memory says, and before one without a wait is settled: the budget of
+`VOICE_HOLD_MAX_S` lives in the daemon's memory and starts anew after a restart, the stored passes do not, so a restart
+never makes the hold endless - nor a crash in each pass, which is counted before its download (`_count_pass`): such a
+crash loop never reaches a hold, so this is its only bound (81 passes, 80 hand-overs)."""
 MAX_UNAVAILABLE_HOLDS = 5
 """The most `TRANSCRIBER_UNAVAILABLE` answers in a row for one voice message (`_VoiceWait.unavailable`) before it is
 settled with "not delivered" ("may not have arrived" after an unknown outcome): the poller stops its batch at a held
 update, so the owner's later texts wait behind it - 5 failed calls, each at least `VOICE_HOLD_S` apart, rather than
-the `MAX_HOLDS` passes of other holds. An answer of another kind in between starts the count anew; a restart forgets it
-(then `MAX_HOLDS` still bounds the holds)."""
+the hours of a kept message. An answer of another kind in between starts the count anew; a restart forgets it."""
 TRANSCRIBER_BUSY = "transcriber_busy"
 """`detail.cause` of the guest's `409 state_conflict` while it transcribes another voice message (one at a time):
 nothing was sent for this one, so it is held as for `VOICE_IN_PROGRESS` but without an unknown outcome."""
@@ -349,7 +365,7 @@ KEEP = frozenset({"state_conflict", "not_found"})
 """Refusals of the guest route that leave the update for a later pass (the session is not the claimed running one)."""
 NOT_ORCHESTRATOR = "not_orchestrator"
 """`detail.cause` of the guest's `409 state_conflict` when the hub does not name this session as the user's running
-hosted orchestrator: answered with the fixed "not running" text at once, never held."""
+hosted orchestrator: kept at once with the "not running" text (`_park`)."""
 PROMPT_TAKEN = "prompt_taken"
 """`detail.cause` of the guest's `409 id_conflict`: the hub holds the prompt of this update (module docstring)."""
 GUEST = guest_features.Change("ADR-706")
@@ -383,13 +399,20 @@ open for it (KONZEPT E-56, `_first_prompt`)."""
 FIRST_PROMPT, NO_PROMPT = "first_prompt_delivering", "waiting_in_terminal"
 """The reasons of a session in `TERMINAL` (`_first_prompt`): its first prompt is on its way, or none is."""
 OUTCOMES = {
+    texts.NOT_RUNNING: "not_running",
     texts.NOT_CONNECTED: "not_connected",
     texts.NOT_APPROVED: "not_approved",
     texts.FIRST_MESSAGE: "first_message",
     texts.RECONNECTING: "reconnecting",
+    texts.KEPT: "kept",
+    texts.KEPT_LAST: "kept_last",
+    texts.NOT_KEPT: "not_kept",
 }
-"""The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`,
-`_outcome`)."""
+"""The word of each text of an update whose orchestrator cannot take it: of its log line, and on its row once its chat
+got the text (`_tell`, `store.Update.told`)."""
+QUIET = frozenset({texts.KEPT, texts.KEPT_LAST, texts.RECONNECTING})
+"""The texts that only say a message is kept, not what the owner can do: not sent after another one for the same
+message (`_tell`)."""
 GATHERS = "telegram_gathers"
 """The attribute of the daemon's context that holds, per owner, the newest update the bridge waits behind
 (`gather_wait`) and since when, on the host's monotonic clock."""
@@ -409,6 +432,16 @@ class GroupOrder:
     wait_s: int
     """How long after the `date` of the newest message of a group, or of a text of the user at the end of a batch, the
     bridge waits for more before it hands it over (`gather_wait`)."""
+
+
+@dataclass(frozen=True)
+class Behind:
+    """An update that waits behind a kept one (`handle`)."""
+
+    told: tuple[str, ...]
+    """The words the chat of the kept one got (`store.Update.told`)."""
+    last: bool
+    """Whether it is the last update the bridge sees until the kept one is settled (`client.UPDATE_LIMIT`)."""
 
 
 @dataclass(frozen=True)
@@ -553,6 +586,12 @@ class _Item:
     members: tuple[int, ...] = ()
     """The update IDs of the other messages of the update's group (`group`, ADR-911), marked with it when it is handed
     over."""
+    date: int | None = None
+    """The Telegram `date` of the update's message (None for a vote or a press): its age (`_too_old`)."""
+    kept: float | None = None
+    """The seconds since the update was first kept for an orchestrator that cannot take it (`_park`), None before."""
+    told: tuple[str, ...] = ()
+    """The words of the texts its chat got for it while it is kept (`_tell`)."""
 
     @property
     def owner(self) -> str:
@@ -658,7 +697,7 @@ def with_reply(message: Mapping[str, Any], text: str) -> str:
     sender = reply.get("from")
     whose = "Reply to"
     if isinstance(sender, Mapping) and sender.get("is_bot") is True:
-        whose = "Reply to the bridge" if whole in texts.ALL else "Reply to the orchestrator"
+        whose = "Reply to the bridge" if texts.fixed(whole) else "Reply to the orchestrator"
     return f"[{whose}: {line}]\n\n{text}"
 
 
@@ -878,9 +917,12 @@ async def send_fixed(
     (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
     text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
     have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`. With
-    `reply_to` the text replies to that message of the chat (`client.send_message`)."""
+    `reply_to` the text replies to that message of the chat (`client.send_message`). A text that sends the owner to the
+    page "Orchestrator" goes with its link at the address of the hub this device is enrolled at (`texts.with_page`)."""
+    sync = runtime(context)
+    address = None if sync is None else sync.client.origin.base_url
     try:
-        await client.send_message(chat_id, text, reply_to=reply_to)
+        await client.send_message(chat_id, texts.with_page(text, address), reply_to=reply_to)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
@@ -1066,7 +1108,7 @@ async def _prompt(item: _Item) -> bool:
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
     if current is None or current.state in ENDED:
         ended = "session_unknown" if current is None else f"session_{current.state}"
-        return await _final(item, texts.NOT_RUNNING, ended)
+        return await _park(item, texts.NOT_RUNNING, ended)
     waiting = await _not_ready(item, deliverer, current, pairing)
     if waiting is not None:
         return waiting
@@ -1109,7 +1151,7 @@ async def _not_ready(
     `runner.orchestrator` row, or with a row whose keys are only `registered`, first asks the hub how its
     orchestrator's connection stands (`_hub_word`, `_judge`): one that waiting cannot connect - nothing on its way, a
     pairing that expired, a live pairing that is not this device's, or one that waits for the owner's approval - gets
-    its fixed text at once and is not resumed for it; one whose connection runs (keys on their way, a confirmed
+    its fixed text at once, is kept and is not resumed for it; one whose connection runs (keys on their way, a confirmed
     pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
     resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
     (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
@@ -1125,7 +1167,7 @@ async def _not_ready(
     if current.state not in RUNNING or pairing is None:  # starting (a running one without a row was asked above)
         return await _hold(item, reason=f"session_{current.state}")
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
-        return await _final(item, texts.NOT_RUNNING, "pairing_revoked")
+        return await _unconnected(item, texts.NOT_CONNECTED, "pairing_revoked")  # only its owner connects it again
     return None
 
 
@@ -1246,22 +1288,100 @@ async def _first_prompt(item: _Item, current: records.LocalSession) -> bool:
     """A session in `TERMINAL` without a row: kept while its first prompt is on its way (`FIRST_PROMPT`, a short step of
     its start, logged; `_prompt_open`); without one it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its
     orchestrator cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it
-    run but a prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of
-    "not delivered" after `MAX_HOLDS` silent passes."""
+    run but a prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once, not
+    `texts.KEPT` after `MAX_HOLDS` silent passes."""
     if await _prompt_open(item, current):
         return await _hold(item, reason=FIRST_PROMPT)
     return await _unconnected(item, texts.FIRST_MESSAGE, NO_PROMPT)
 
 
-async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = False) -> bool:
-    """The orchestrator of the session cannot take a text and waiting cannot change that (`_judge`, `_first_prompt`): no
-    text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text` at once - what to do
-    - instead of "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived"
-    after an unknown outcome, `_final`, which logs its own `uncertain` line; `handed`: after a hand-over,
-    `_final_handed`). Logged once settled with that text, by its word (`OUTCOMES`, `_outcome`) and the reason
-    (`_settled_line`); a voice message's or a file's text kept for the bot's pause goes at a later pass as its owed
-    text (`_voice_text`), which logs the same line once it went."""
-    return await (_final_handed(item, text, reason) if handed else _final(item, text, reason))
+async def _unconnected(item: _Item, text: str, reason: str) -> bool:
+    """The orchestrator of the session cannot take a text and this device cannot change that (`_judge`,
+    `_first_prompt`): no text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text`
+    at once - what to do -, the session is not woken for it, and the update is kept until it can be handed over
+    (`_park`)."""
+    return await _park(item, text, reason)
+
+
+async def _park(item: _Item, text: str, reason: str, *, unknown: bool = False) -> bool:
+    """Keep an update whose orchestrator cannot take it now, however long that lasts, and tell its chat (`_tell`); False
+    (the poller offers it again after `bridge.IDLE_S`, and the message is handed over as soon as it can be). The
+    message itself stays at Telegram, whose offset is not confirmed: the row holds IDs, times and words only. A repeat
+    after a hand-over with an unknown outcome (`unknown`) carries the same event ID, so the hub refuses a second
+    prompt. Only the message's age ends it (`_too_old`): `texts.NOT_KEPT`, or "may not have arrived" after an unknown
+    outcome. A voice message or a file this pass downloaded is spaced (`_space`)."""
+    unknown = unknown or item.unknown
+    if _too_old(item):
+        return await _final_handed(replace(item, unknown=unknown), texts.NOT_KEPT, reason)
+    if item.counted:
+        former = _voice_waits(item.context).get(_voice_key(item))
+        _space(item, unknown=unknown, unavailable=0 if former is None else former.unavailable)
+    async with session(item.context.pool) as conn:
+        await store.park(conn, item.owner, item.update_id, unknown=unknown)
+    _kept_line(item, reason)
+    await _tell(item, text)
+    return False
+
+
+def _too_old(item: _Item) -> bool:
+    """Whether the message reached `KEPT_MAX_S`, by its Telegram `date` and the wall clock of the device's sync runtime
+    (as `gather_wait` reads it); an update without a date (a vote, a press) by the time it has been kept."""
+    sync = runtime(item.context)
+    if item.date is None or sync is None:
+        return (item.kept or 0.0) >= KEPT_MAX_S
+    return float(sync.wall()) - item.date >= KEPT_MAX_S
+
+
+async def _tell(item: _Item, text: str) -> None:
+    """Send the text of a kept update as a reply to its message: each text once per message, and one that only says it
+    is kept (`QUIET`) not after any other. Recorded first, then sent, and taken back when Telegram did not take it (the
+    bot's pause, a refused token), so it goes at a later pass; while the pause holds nothing is tried."""
+    word = OUTCOMES[text]
+    if word in item.told or (text in QUIET and item.told) or item.client.paused() > 0:
+        return
+    context, owner, verdict = item.context, item.owner, item.verdict
+    await _told(item, word, sent=True)
+    try:
+        outcome = await send_fixed(context, owner, item.client, verdict.chat_id, text, reply_to=verdict.message_id)
+    except Revoked:
+        await _told(item, word, sent=False)
+        raise
+    if outcome == LATER:
+        await _told(item, word, sent=False)
+
+
+async def _told(item: _Item, word: str, *, sent: bool) -> None:
+    async with session(item.context.pool) as conn:
+        await store.tell(conn, item.owner, item.update_id, word, sent=sent)
+
+
+async def _keep_behind(item: _Item, behind: Behind) -> bool:
+    """Keep a message that waits behind a kept one (`handle`): never handed over before it, told once that it is kept,
+    and with the reasons the first one's chat got (`Behind.told`), so the same one is not told again for each."""
+    quiet = {OUTCOMES[text] for text in QUIET}
+    reasons = [word for word in behind.told if word not in quiet]
+    if item.kept is None or not set(reasons) <= set(item.told):
+        async with session(item.context.pool) as conn:
+            await store.park(conn, item.owner, item.update_id, told=reasons)
+    _kept_line(item, "behind_kept")
+    if not quiet & set(item.told):
+        await _tell(replace(item, told=()), texts.KEPT_LAST if behind.last else texts.KEPT)
+    return False
+
+
+def _kept_lines(context: Any) -> Repeats:
+    """The `kept` lines of this daemon (`KEPT_LINES`)."""
+    found = getattr(context, KEPT_LINES, None)
+    if not isinstance(found, Repeats):
+        found = Repeats(lambda line: log_line(context, line), context.host.clock)
+        setattr(context, KEPT_LINES, found)
+    return found
+
+
+def _kept_line(item: _Item, reason: str) -> None:
+    """The log line of a kept update: once per reason, then counted (`logrepeat`)."""
+    line = f"kept owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id} reason={reason}"
+    _kept_lines(item.context).say(_voice_key(item), line)
 
 
 async def _unclaimed(item: _Item) -> bool | None:
@@ -1269,15 +1389,15 @@ async def _unclaimed(item: _Item) -> bool | None:
     claimed): the outcome when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's
     row expired or is not this device's), or `texts.RECONNECTING` when the hub names the row's own pairing `active`
     and its claim in the session's VM `missing` (`CLAIM_MISSING`: the hub measured the VM's claim lost and restores
-    it), each once and settled; else None (kept as before, `KEEP`) - also for an `active` pairing whose claim the hub
+    it), each told once and kept; else None (held as before, `KEEP`) - also for an `active` pairing whose claim the hub
     does not store as missing (the first claim of a handover still running, a claim that failed, a hub before the
-    field): only the hub's measurement settles that the VM lost the claim (ADR-820)."""
+    field): only the hub's measurement says that the VM lost the claim (ADR-820)."""
     async with session(item.context.pool) as conn:
         row = await orchestrator_store.get(conn, item.poll.session_id)
     text, reason, _row = await _hub_word(item, row)
     if text is None and reason == CLAIM_MISSING:
         text = texts.RECONNECTING
-    return None if text is None else await _unconnected(item, text, reason, handed=True)
+    return None if text is None else await _unconnected(item, text, reason)
 
 
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
@@ -1290,8 +1410,7 @@ async def _resume(item: _Item, deliverer: Deliverer) -> None:
     only while the resumer counts a failed attempt for it (`Resumer.attempts`: a `retry` after its `resuming`
     transition, of whichever path, cleared by every resume that went through or failed); otherwise its agent is still
     starting after a resume that went through. After a restart of the daemon that count is gone: such a session is no
-    longer resumed by the bridge, and the update gets the fixed "not delivered" text after `MAX_HOLDS` passes (a prompt
-    delivery of the hub still resumes it)."""
+    longer resumed by the bridge, and the update is kept until a prompt delivery of the hub resumes it."""
     session_id = item.poll.session_id
     if deliverer.backing_off(session_id):
         return
@@ -1464,15 +1583,14 @@ async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool, 
     is `VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with another outcome (`former` without
     a budget, or none after a restart); `MAX_HOLDS` does not end it, but its passes count in the stored `attempts` (a
     later hold of another kind ends sooner for them), and `MAX_VOICE_HOLDS` bounds them all (a restart forgets the
-    budget, not the passes). Once either ran out the update is settled with "may not have arrived", or with "not
-    delivered" when no hand-over of it had an unknown outcome (`_voice_text`: a text kept for the bot's pause is
-    owed). `reason` (the guest's refusal) goes into the log lines of the hold and the settle (`_held`,
-    `_voice_text`)."""
+    budget, not the passes). Once either ran out the chat is told that the message is kept, and it is handed over again
+    until its age ends it (`_park`; the same event ID, so nothing arrives twice). `reason` (the guest's refusal) goes
+    into the log lines (`_held`, `_kept_line`)."""
     now = item.context.host.clock()
     until = now + VOICE_HOLD_MAX_S if former is None or not former.budget else former.until
     unknown = unknown or item.unknown
     if now >= until or item.attempts + 1 >= MAX_VOICE_HOLDS:
-        return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown, reason=reason)
+        return await _park(item, texts.KEPT, reason, unknown=unknown)
     _keep_wait(item, _VoiceWait(until=until, next_at=now + VOICE_HOLD_S, unknown=unknown))
     _held(item, reason)
     return await _keep(item, unknown=unknown)
@@ -1512,34 +1630,42 @@ async def _hold_voice(
     final: str = texts.NOT_DELIVERED,
     unavailable: int = 0,
 ) -> bool:
-    """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text `final` -
-    "not delivered", or `texts.NOT_FETCHED` when the download failed in the last pass (`_audio`) - goes as `_voice_text`
-    ("may not have arrived" after an unknown outcome; owed when kept for the bot's pause); before that it is kept, and
-    with `spaced` neither downloaded nor handed over again before `VOICE_HOLD_S` (a wait without a budget,
-    `voice_wait`). A wait with a budget that is there already (`_voice_busy`: a download that failed while a former
-    hand-over may still run) keeps its budget and its unknown outcome; only its next pass moves, so a failed download
-    never starts the budget anew. `unavailable` is the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
-    carries (`_refused`; `_audio` passes it on for a failed download, which hands nothing over); any other hold starts
-    it anew. The hold and the settle after the last one are logged with `reason` (`_held`, `_voice_text`)."""
+    """`_hold` for a voice message after its download or hand-over: with `spaced` neither downloaded nor handed over
+    again before its wait ran out (`_space`). After `MAX_HOLDS` passes, and at once when it is kept already, it is kept
+    with a word to its chat (`_park`) - but not when its download failed (`final` `texts.NOT_FETCHED`, `_audio`):
+    Telegram does not give the file, so that text settles it after `MAX_HOLDS` passes (`_voice_text`: "may not have
+    arrived" after an unknown outcome; owed when kept for the bot's pause). `unavailable` is the count of
+    `TRANSCRIBER_UNAVAILABLE` answers in a row the wait carries (`_refused`; `_audio` passes it on for a failed
+    download, which hands nothing over); any other hold starts it anew. Every hold is logged with `reason` (`_held`,
+    `_kept_line`)."""
     unknown = unknown or item.unknown
-    if item.attempts + 1 >= MAX_HOLDS:
+    last = item.attempts + 1 >= MAX_HOLDS
+    if last and final != texts.NOT_DELIVERED:
         return await _voice_text(item, final, unknown=unknown, reason=reason)
-    _held(item, reason)
     if spaced:
-        now = item.context.host.clock()
-        existing = _voice_waits(item.context).get(_voice_key(item))
-        if existing is not None and existing.budget:
-            _keep_wait(item, replace(existing, next_at=now + VOICE_HOLD_S, unavailable=unavailable))
-        else:
-            spaced_wait = _VoiceWait(
-                until=now + VOICE_HOLD_S,
-                next_at=now + VOICE_HOLD_S,
-                unknown=unknown,
-                budget=False,
-                unavailable=unavailable,
-            )
-            _keep_wait(item, spaced_wait)
+        _space(item, unknown=unknown, unavailable=unavailable)
+    if final == texts.NOT_DELIVERED and (last or item.kept is not None):
+        return await _park(item, texts.KEPT, reason, unknown=unknown)
+    _held(item, reason)
     return await _keep(item, unknown=unknown)
+
+
+def _space(item: _Item, *, unknown: bool, unavailable: int) -> None:
+    """Neither download nor hand over the voice message or file again before `VOICE_HOLD_S` - a kept one before the time
+    it has been kept so far, `VOICE_HOLD_MAX_S` at most: up to 20 MiB are not fetched every 30 seconds for hours, and
+    the wait never doubles the time the message waited (a wait without a budget, `voice_wait`). A wait with a budget
+    that is there already (`_voice_busy`: a download that failed while a former hand-over may still run) keeps its
+    budget and its unknown outcome; only its next pass moves, so a failed download never starts the budget anew."""
+    now = item.context.host.clock()
+    wait = min(max(VOICE_HOLD_S, item.kept or 0.0), VOICE_HOLD_MAX_S)
+    existing = _voice_waits(item.context).get(_voice_key(item))
+    if existing is not None and existing.budget:
+        _keep_wait(item, replace(existing, next_at=now + wait, unavailable=unavailable))
+        return
+    _keep_wait(
+        item,
+        _VoiceWait(until=now + wait, next_at=now + wait, unknown=unknown, budget=False, unavailable=unavailable),
+    )
 
 
 async def _hold_handed(item: _Item, *, reason: str, unknown: bool = False) -> bool:
@@ -1573,7 +1699,7 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     """The outcome of a refusal of the guest (module docstring); `former` is the voice message's wait before this
     hand-over (`_unavailable`)."""
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
-        return await _final_handed(item, texts.NOT_RUNNING, _refusal_reason(refused))
+        return await _park(item, texts.NOT_RUNNING, _refusal_reason(refused))
     # handed over before: by this device after a lost answer, or by another device that served the bot
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
@@ -1613,7 +1739,11 @@ async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
 
 def _held(item: _Item, reason: str) -> None:
     """The log line of one hold of a prompt, a voice message or a file: why it waits and how many passes it had
-    (production 2026-12-11: texts were held for minutes and ended "not delivered" without one line on any device)."""
+    (production 2026-12-11: texts were held for minutes and ended "not delivered" without one line on any device). A
+    kept one logs its `kept` line, once per reason (`_kept_line`)."""
+    if item.kept is not None:
+        _kept_line(item, reason)
+        return
     log_line(
         item.context,
         f"held owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
@@ -1627,8 +1757,6 @@ def _outcome(text: str) -> str:
         return "not_delivered"
     if text in (texts.NOT_FETCHED, texts.ATTACHMENT_NOT_FETCHED):
         return "not_fetched"
-    if text == texts.NOT_RUNNING:
-        return "not_running"
     return OUTCOMES.get(text, "answered")
 
 
@@ -1645,23 +1773,17 @@ def _settled_line(item: _Item, outcome: str, reason: str) -> None:
 
 
 async def _hold(item: _Item, *, reason: str, unknown: bool = False) -> bool:
-    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or, once
-    any hand-over of the update had an unknown outcome (`unknown` now, or `item.unknown` kept on its row, also for an
-    update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
-    arrived. A kept update is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so
-    nothing arrives twice. Every hold of a prompt ends here (the orchestrator starting, `orchestrator_starting`, a
-    resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule - but for a
-    voice message the guest still transcribes (`voice_in_progress`) or held while it transcribes another
-    (`transcriber_busy`), which has its own budget in time and in passes (`_voice_busy`). Every hold and the settle
-    after the last one are logged with `reason` (`_held`, `_settled_line`)."""
+    """Hold the update for a later pass without a word; after `MAX_HOLDS` passes, and at once when it is kept already,
+    it is kept with a word to its chat until it can be handed over or its age ends it (`_park`). It is handed over again
+    with the same event ID, also after an unknown outcome (`unknown` now, or `item.unknown` on its row, also for an
+    update found `delivering`): the hub refuses a repeat (`prompt_taken`), so nothing arrives twice. Every hold of a
+    prompt ends here (the orchestrator starting, `orchestrator_starting`, a resume, an older guest, `state_conflict`,
+    `not_found`, an unknown outcome), so each follows this rule - but for a voice message the guest still transcribes
+    (`voice_in_progress`) or held while it transcribes another (`transcriber_busy`), which first has its own budget in
+    time and in passes (`_voice_busy`). Every hold is logged with `reason` (`_held`, `_kept_line`)."""
     unknown = unknown or item.unknown
-    if item.attempts + 1 >= MAX_HOLDS:
-        if unknown:
-            return await _uncertain(item, reason)
-        settled = await _answer(item, texts.NOT_DELIVERED)
-        if settled:
-            _settled_line(item, "not_delivered", reason)
-        return settled
+    if item.kept is not None or item.attempts + 1 >= MAX_HOLDS:
+        return await _park(item, texts.KEPT, reason, unknown=unknown)
     _held(item, reason)
     return await _keep(item, unknown=unknown)
 
@@ -1774,21 +1896,31 @@ def _early(verdict: Verdict) -> str | None:
     return media.file_too_large(cast(media.File, verdict.file))
 
 
+def _for_orchestrator(verdict: Verdict) -> bool:
+    """Whether the update waits for the orchestrator: a text, or a voice message or a file that may be downloaded - not
+    one the bridge answers by what Telegram names (`_early`, `_no_file`)."""
+    if verdict.action not in HANDED:
+        return False
+    if verdict.download is None:
+        return verdict.action != FILES
+    return _early(verdict) is None
+
+
 async def _status(item: _Item) -> str:
     """The text of `/status`: the state of the orchestrator's session as this device holds it - not
-    running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
-    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. As a
-    text to it would be answered: a session waiting in its terminal without a prompt on its way is `texts.FIRST_MESSAGE`
-    (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or with a `registered`
-    one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub request of
-    `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
+    running (ended or unknown here), not connected (its orchestrator revoked), working on a turn, waiting for a message,
+    paused (a message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or
+    starting. As a text to it would be answered: a session waiting in its terminal without a prompt on its way is
+    `texts.FIRST_MESSAGE` (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or
+    with a `registered` one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub
+    request of `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
     async with session(item.context.pool) as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
     if current is None or current.state in ENDED:
         return texts.NOT_RUNNING
     if pairing is not None and pairing.state not in orchestrator_store.RELAYING:
-        return texts.NOT_RUNNING
+        return texts.NOT_CONNECTED
     unconnected = await _status_unconnected(item, current, pairing)
     if unconnected is not None:
         return unconnected
@@ -1840,18 +1972,27 @@ async def handle(
     update: Mapping[str, Any],
     *,
     members: Sequence[Mapping[str, Any]] = (),
+    behind: Behind | None = None,
 ) -> str:
     """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`; with `members` (`group`, ADR-911) the
-    update is the lead of a group, and its members are settled with it. The voice waits of the owner's former bots
+    update is the lead of a group, and its members are settled with it. With `behind` the update waits behind a kept
+    one (`_park`): what the orchestrator would get is kept as well (`_keep_behind`), never handed over before it, and
+    everything the bridge answers itself is settled as always. The voice waits of the owner's former bots
     are dropped first (their updates are not polled any more), and once the update settled - whatever its verdict now,
     also an account unlinked during the bot's pause - its own wait, owed text or not, has no use any more."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     waits = _voice_waits(context)
     for key in [key for key in waits if key[0] == owner and key[1] != poll.bot_id]:
         del waits[key]
-    outcome = await _handle(context, poll, bot, client, update, members=members)
+    outcome = await _handle(context, poll, bot, client, update, members=members, behind=behind)
     if outcome != WAIT:
         waits.pop((owner, poll.bot_id, update_id), None)
+        ended = f"kept_ended owner={owner} update_id={update_id}"
+        _kept_lines(context).end((owner, poll.bot_id, update_id), ended)
+        for member in members:  # kept behind another message before it joined this group (`_keep_behind`)
+            member_id = int(member["update_id"])
+            ended = f"kept_ended owner={owner} update_id={member_id}"
+            _kept_lines(context).end((owner, poll.bot_id, member_id), ended)
         if members:
             await _settle_members(context, owner, update_id, members)
         if questions.is_answer(update):  # an answered question's poll or buttons close at once (ADR-993)
@@ -1891,6 +2032,7 @@ async def _handle(
     update: Mapping[str, Any],
     *,
     members: Sequence[Mapping[str, Any]],
+    behind: Behind | None,
 ) -> str:
     """`handle` without the voice waits and the members' settling."""
     owner, update_id = poll.owner_id, int(update["update_id"])
@@ -1920,6 +2062,9 @@ async def _handle(
         event_id = prompt_id(bot, update, date) if verdict.action in HANDED else ""
     ids = tuple(int(member["update_id"]) for member in members)
     item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch, members=ids)
+    item = replace(item, date=_date_of(update))
+    if found is not None:
+        item = replace(item, kept=found.kept, told=found.told)
     if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat
@@ -1928,6 +2073,8 @@ async def _handle(
         return SETTLED
     if item.verdict.action == START:
         return await _start(item, bot)
+    if behind is not None and _for_orchestrator(item.verdict):
+        return SETTLED if await _keep_behind(item, behind) else WAIT
     # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same
     # event ID (module docstring)
     return SETTLED if await _act(item, bot) else WAIT

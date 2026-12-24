@@ -25,7 +25,7 @@ from agent_runner.telegram import bot, bridge, forwarded, inbound, linking, rece
 from agent_runner.telegram.bot import Account, Bot
 
 from ..credentials.kit import ALICE
-from .support import BOT_ID, CHAT, EVENT, MAIN, TOKEN, USER, Rig, guest, message, run
+from .support import BOT_ID, CHAT, EVENT, MAIN, TOKEN, USER, Rig, guest, message, page, run
 
 GROUP = dict(hub_routes.FORWARDED_GROUP)
 """The hub's own `forwarded_group`, which the hub double answers with."""
@@ -540,16 +540,23 @@ def test_a_kept_start_joins_no_group(store_dsn: str, monkeypatch: pytest.MonkeyP
     run(store_dsn, monkeypatch, body)
 
 
-def test_an_ended_orchestrator_answers_a_group_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_ended_orchestrator_keeps_a_group_told_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        delivery = guest(rig, monkeypatch)
         await rig.state(MAIN, "stopped")
         rig.bot.updates = [own(1, "Task!"), forward(2), forward(3)]
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING))]
+        assert await updates(rig) == {1: (store.HELD, None)}
+        assert await offset(rig) == 0
+        # the whole group is one prompt once the orchestrator runs again
+        await rig.state(MAIN, "idle")
         assert await poll(rig) == 0.0
-        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
-        assert await updates(rig) == dict.fromkeys((1, 2, 3), (store.ANSWERED, None))
+        assert len(delivery.env.handed) == 1
+        assert await updates(rig) == dict.fromkeys((1, 2, 3), (store.ACCEPTED, EVENT))
         assert await offset(rig) == 4
+        assert len(rig.bot.sent) == 1
 
     run(store_dsn, monkeypatch, body)
 
