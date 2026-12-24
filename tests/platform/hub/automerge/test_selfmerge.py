@@ -168,6 +168,7 @@ def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
     checkpoints: Checkpoints,
     recorded: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    *,
     ended: str | None,
     attempts: int,
     again: bool,
