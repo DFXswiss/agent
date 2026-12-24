@@ -410,6 +410,8 @@ NOT_CHECKED = "stopped: the head is no longer checked"
 EVENT = "pull_request"
 HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
+HELD_RECORD = aggregate.HELD_RECORD
+"""`HELD` of a head whose Review 1 the review records decide (`Head.records`): no comment counts there."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
 ENDED_FOR_GOOD = frozenset({"passed", "failed", "timed_out"})
@@ -717,6 +719,9 @@ class Head:
     `BY_COMMENT`), None while it is held; `reviewed` says the same. Nothing that starts something relies on it: a
     queued check and the gate ask `_review1` again, which asks the runner afresh every time; only a comment the comment
     rule counted stays counted while the runner's answer names the comment rule."""
+    records: bool = False
+    """The last answer of the runner's `review` named the review records as the rule of the head's Review 1
+    (`Controller._review1`): a held check then waits for a clean Review 1 record, not for a comment (`held_text`)."""
     accepted_at: float = 0.0
     """When the controller accepted the head (its clock); within a rank the earlier goes first."""
     checks: tuple[Check, ...] = ()
@@ -749,6 +754,12 @@ class Head:
         """A queued check waits for the head's Review 1 comment (ADR-655, ADR-902: no CI before Review 1, light checks
         included; a release rule's head counts as reviewed from its acceptance)."""
         return run.state == "queued" and not self.reviewed
+
+    @property
+    def held_text(self) -> str:
+        """The pending status of a held check of the head: what its Review 1 waits for (`HELD_RECORD` while the review
+        records decide, else `HELD`)."""
+        return HELD_RECORD if self.records else HELD
 
     def paused(self, run: Run) -> bool:
         """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
@@ -785,7 +796,8 @@ class Head:
         the definition): "0 of 2 running, 2 queued: no room for a 4-core CI VM on this device (memory) since 11:50
         UTC"."""
         held = any(self.held(run) for run in self.runs)
-        state, description = aggregate.aggregate([(run.check.name, run.shown_state) for run in self.runs], held=held)
+        checks = [(run.check.name, run.shown_state) for run in self.runs]
+        state, description = aggregate.aggregate(checks, held=held, records=self.records)
         unstarted = self.unstarted()
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
@@ -2969,12 +2981,12 @@ class Controller:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
-                self._hold(run, review_wait)
+                self._hold(run, review_wait, head.held_text)
             elif head.paused(run):
                 self._unwait(run)
                 run.want = ("pending", PAUSED)
             elif run.state == "queued":
-                if run.want in (("pending", HELD), ("pending", PAUSED)) or run.held_wait:
+                if run.want in (("pending", HELD), ("pending", HELD_RECORD), ("pending", PAUSED)) or run.held_wait:
                     self._unwait(run)  # the runner's reason of a hold is gone once Review 1 counts (`_hold`)
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
@@ -2992,10 +3004,11 @@ class Controller:
                 await self._follow(head, run)
         return deferred
 
-    def _hold(self, run: Run, review_wait: tuple[str, str] | None) -> None:
+    def _hold(self, run: Run, review_wait: tuple[str, str] | None, held: str = HELD) -> None:
         """A held check waits for its Review 1 alone (a head's `reviewed` goes back to False when `_review1` holds it
         again): while the runner did not answer this tick's read (`review_wait`, `WAIT_RUNNER`) its status names the
-        runner's reason, one status per change (`_wait`); else `HELD`, and its wait is shown anew once released."""
+        runner's reason, one status per change (`_wait`); else `held` (`Head.held_text`: `HELD`, or `HELD_RECORD`
+        while the review records decide), and its wait is shown anew once released."""
         self.metrics.held += 1
         if review_wait is not None:
             if not run.held_wait:
@@ -3004,7 +3017,7 @@ class Controller:
             run.held_wait = True
             return
         self._unwait(run)
-        run.want = ("pending", HELD)
+        run.want = ("pending", held)
 
     def _wait(self, run: Run, code: str, why: str) -> None:
         """The queued check may start but did not on this tick (`WAITS`): its status says why and since when, e.g.
@@ -3058,6 +3071,8 @@ class Controller:
             if not isinstance(error, LinkRefused) or error.code != "unknown_op":
                 return self._judged(head, None, "runner"), (WAIT_RUNNER, runner_text("review", error))
             answer = {}  # an older runner without `review`: the comment rule
+        if head is not None:
+            head.records = answer.get("records") is True  # what a held check of the head waits for (`held_text`)
         if answer.get("records") is not True:
             found = await self._by_comments(repository, number, sha, head=head, first=answer.get("first") is True)
             return self._judged(head, found, "no_comment"), None
