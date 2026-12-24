@@ -159,6 +159,10 @@
           "data": "ws/device/notice_now.json"
         },
         {
+          "type": "work.call",
+          "data": "ws/device/work.call.json"
+        },
+        {
           "type": "run.paired",
           "data": "ws/device/run.paired.json"
         },
