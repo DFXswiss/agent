@@ -1,5 +1,5 @@
 """Every line of `lines.py` gets the answer it names. `scripts/measure_response_time.py` runs one of these tests alone
-to measure an endpoint that no other test calls."""
+to measure the endpoint of its line."""
 
 from __future__ import annotations
 
