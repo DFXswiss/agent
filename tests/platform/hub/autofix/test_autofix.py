@@ -21,6 +21,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.autofix import blocked, delivery, detect, jobs, notification_kinds, store
 from agent_hub.autofix import pulls as port
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
 from agent_hub.sessions import prompts
@@ -230,6 +231,20 @@ def test_a_consistent_conflict_orders_the_responsible_tasks_session(
     assert (order["rehand_after_s"], order["hold_s"]) == (store.REHAND_AFTER_S, store.HOLD_S)
     assert fetch(checkpoints, checkpoints.scene.other_device) == []
     assert events(checkpoints) == [("ordered", None)]
+
+
+def test_a_pull_request_the_coordinator_leads_gets_no_order_here(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the hub leads (switch `hub_leads_pulls`) the coordinator orders the base merge itself: auto-fix makes no
+    second order and ends one no device got; a pull request the coordinator does not drive is ordered as before."""
+    led: list[UUID] = []
+    monkeypatch.setattr(coordinator, "leading", lambda _connection, _task, pull_id: pull_id in led)
+    pull, _task, _session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    led.append(pull.id)
+    decide(checkpoints, pull)
+    assert [row[0] for row in rows(checkpoints)] == ["outdated"]
 
 
 def test_unknown_never_orders_and_never_clears(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

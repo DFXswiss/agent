@@ -27,10 +27,16 @@ Now the hub also decides a link whose pull request may be finished by its own re
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
   delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939) the hub
   writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
-  this pass keeps no Ready (its intent is rolled back with the decision). A link decided without an order is left
-  alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
-- **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
-  task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
+  this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
+  (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts nobody works on (`_FINISHED_DRAFTS`)
+  and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
+  (`_readied_only`), so a finished draft needs no device's report. A link decided
+  without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
+- **Bounds**: each statement of the pull requests reads at most `SCAN_LIMIT` of them - one while the switch
+  `hub_self_merge` is off, three while it is on (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`), so at most
+  three times `SCAN_LIMIT` rows, among them a pull request the first and the third both name -, then at most
+  `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
+  decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
   without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
@@ -50,7 +56,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import hubfacts, metrics, store
+from agent_hub.automerge import hubfacts, metrics, selfmerge, store
 from agent_hub.merging import policy as merging_policy
 
 LOG = logging.getLogger("agent_hub.automerge")
@@ -60,8 +66,9 @@ Key = store.Key
 SWEEP_SECONDS = 5.0
 """The period of the job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
 SCAN_LIMIT = 40
-"""The most pull requests one pass reads (`_FINISHED_PULLS`), the newest build first, and the most links it reads of
-them (`_LINKS_OF`)."""
+"""The most pull requests one statement of a pass reads (`_FINISHED_PULLS`, and while the switch `hub_self_merge` is on
+`_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, so up to three times this many rows), the newest build first, and the
+most links it reads of them (`_LINKS_OF`)."""
 ROWS_PER_PULL = 10
 """The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
 sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
@@ -97,6 +104,21 @@ _FINISHED_PULLS = (
 )
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): at most
 `SCAN_LIMIT`, the newest build first - a pull request that has just become finished has the newest build."""
+_FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1).replace(
+    "{pulls}", " AND NOT " + selfmerge.WORKED_ON.format(repo="p.repo_id", number="p.number") + "{pulls}", 1
+)
+"""The same for the drafts nobody works on (`selfmerge.WORKED_ON`), read only while the switch `hub_self_merge` is on,
+through the partial index `core_pull_finished_draft`."""
+_REVIEWED_ONCE = _FINISHED_PULLS.replace("NOT p.draft AND ", "", 1).replace(
+    hubfacts.FINISHED,
+    "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure' AND (lower(r.full_name), p.base) IN ("
+    + ", ".join(f"('{repo}', '{base}')" for repo, base in sorted(selfmerge.REVIEW2_AFTER))
+    + ")",
+    1,
+)
+"""The same for the pull requests, drafts or not, whose Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`): a clean
+Review 1 is enough. Read only while the switch `hub_self_merge` is on, through the partial index
+`core_pull_review1_clean`."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
@@ -111,9 +133,11 @@ _LINKS_OF = (
     " WHERE t.wg = i.wg_id AND t.epoch = i.epoch AND t.tag = i.tag AND t.built = d.built)"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY built DESC, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
-"""The links of the pull requests of `_FINISHED_PULLS` without an outcome and without a live attempt, by their
-`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
-open pull requests or of a pull request's task links (a second statement, so each stays within 100 ms). A link the hub
+"""The links of the pull requests of `_FINISHED_PULLS` (and, while the switch `hub_self_merge` is on, of
+`_FINISHED_DRAFTS` and `_REVIEWED_ONCE`) without an outcome and without a live attempt, by their `ROWS_PER_PULL` newest
+task links each: at most three times `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull
+requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). A pull request two of
+those statements name is read twice; the grouping by link names each link once, with its newest build. A link the hub
 leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before the limit, so it takes no place of
 another."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
@@ -139,11 +163,16 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     nothing: no draft is enough here, because the selection of `decide_finished` (`_FINISHED_PULLS`) takes only a pull
     request whose review columns name both reviews of the head clean, in a listed coordinated repository. The decision
     checks every condition again, the reviews only while a review record of the head carries them
-    (`review_columns.COLUMNS` through `hubfacts.kept_many`)."""
+    (`review_columns.COLUMNS` through `hubfacts.kept_many`). While the switch `hub_self_merge` is on a draft is
+    selected as well (`_FINISHED_DRAFTS`). Without `records` a pull request whose Review 2 follows the merge
+    (`selfmerge.REVIEW2_AFTER`) is not decided right after its build on a clean Review 1 alone: the next sweep takes it
+    (`_REVIEWED_ONCE`, within `SWEEP_SECONDS`)."""
     facts = built.facts
+    draft = facts.get("draft")
+    taken = draft is False or (draft is True and selfmerge.on())
     if records:
-        return facts.get("draft") is False
-    return facts.get("draft") is False and facts.get("review1") == "clean" and facts.get("review2") == "clean"
+        return taken
+    return taken and facts.get("review1") == "clean" and facts.get("review2") == "clean"
 
 
 def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
@@ -154,6 +183,21 @@ def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
         and answer.get("ready") is None
         and answer.get("dispatch") is None
         and answer.get("tell") is None
+    )
+
+
+def _readied_only(answer: dict[str, Any], events: list[str]) -> bool:
+    """Whether the decision recorded the hub's own Ready of a finished draft (`store._readied`) and carries nothing a
+    device must carry out or say: only while the switch `hub_self_merge` is on. The notice `readied` alone is no reason
+    to leave it to a device's report: the audit and the pull request's page show it."""
+    tell = answer.get("tell")
+    return (
+        selfmerge.on()
+        and store.READIED in events
+        and store.NOT_READY not in events
+        and answer.get("ready") is None
+        and answer.get("dispatch") is None
+        and (tell is None or tell["event"] == store.READIED)
     )
 
 
@@ -184,12 +228,15 @@ def _candidates(
     """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`), without those decided without an order on the same build
     (`TRIED`)."""
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
-    statement = _FINISHED_PULLS.replace("{pulls}", "" if pulls is None else _PULLS)
     if pulls is not None:
         wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
         params["repos"] = [repo for repo, _number in wanted]
         params["numbers"] = [number for _repo, number in wanted]
-    pulled = connection.execute(statement, params).fetchall()
+    named = "" if pulls is None else _PULLS
+    pulled = connection.execute(_FINISHED_PULLS.replace("{pulls}", named), params).fetchall()
+    if selfmerge.on():
+        for statement in (_FINISHED_DRAFTS, _REVIEWED_ONCE):
+            pulled += connection.execute(statement.replace("{pulls}", named), params).fetchall()
     if not pulled:
         return []
     left = _left_alone(now)
@@ -223,7 +270,7 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
             answer, events = store.decide(
                 connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
             )
-            if not _ordered_only(answer, events):
+            if not (_ordered_only(answer, events) or _readied_only(answer, events)):
                 raise _Undo
     except _Undo:
         return None
@@ -257,10 +304,13 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]
         if events is None:
             _remember(key, built, now)
             continue
-        _forget(key)
-        handed += 1
         for event in events:
             metrics.count(event)
+        if "ordered" not in events:  # a Ready: nothing more to decide until the reader sees it out of draft
+            _remember(key, built, now)
+            continue
+        _forget(key)
+        handed += 1
     if handed:
         LOG.info("automerge.hub_decide handed=%d", handed)
     return handed
