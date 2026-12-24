@@ -543,6 +543,9 @@ describe('a new rule', () => {
     fireEvent.click(within(dialog).getByTestId('automation.new.enabled'));
     t.client.on(`PUT /v1/orgs/${t.org}/rules/${'x'}`, () => null);
     const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
+    const topicReads = () =>
+      t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes(TOPIC_KIND)).length;
+    const named = topicReads();
     let put: { target: string; body: unknown } | null = null;
     t.client.on('PUT', () => null);
     const original = t.client.request.bind(t.client);
@@ -566,6 +569,8 @@ describe('a new rule', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
     expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('The rule "Offer an agent" is saved.');
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+    // the names of the topics are read again with the list after the write
+    await waitFor(() => expect(topicReads()).toBe(named + 1));
   });
 
   it('refuses a name or a description out of the contract before anything is sent', async () => {
@@ -1466,6 +1471,9 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('a status whose name is not known here');
+    // the failed read of the names is said above the page, never swallowed (06-web.md 12.1g)
+    expect(screen.getByTestId('automation.names.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('automation.names.reload')).toBeInTheDocument();
   });
 
   it('offers no switch: an admin renames and archives a rule, and the page writes no stored rule whole', async () => {
@@ -1862,6 +1870,246 @@ describe('the reads of a rule after a write and at a revisit (06-web.md 12.1g, 1
     mount(t, rulePage(t));
     expect(await screen.findByTestId('automation.rule.not-open')).toBeInTheDocument();
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(0);
+  });
+});
+
+describe('every read of the pages side by side, at every visit and after every write (06-web.md 12.1g, 12.2a)', () => {
+  const runsRoute = (t: World) => `GET /v1/orgs/${t.org}/rules/${RULE}/runs`;
+
+  /** A hub whose events answer the name of the member who saved the rule (the reader) and of the reader's workgroup as
+   *  they are now: the stand-in puts what it answers into the store, as the reader does with the events it opens. */
+  function currentProfiles(t: World, current: { member: string; wg: string }) {
+    let seq = 300;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      if (target.includes('member.profile')) {
+        const entry = sealed(t.org, (seq += 1), 'member.profile', t.me.id, { display_name: current.member });
+        putSealed(t.store, t.org, [{ ...entry, header: { ...entry.header!, author: t.me.id } }]);
+      }
+      if (target.includes('wg.profile')) {
+        const entry = sealed(t.org, (seq += 1), 'wg.profile', t.wg, { name: current.wg });
+        putSealed(t.store, t.org, [{ ...entry, header: { ...entry.header!, wg: t.wg } }]);
+      }
+      return { events: [], next_before: null };
+    });
+  }
+
+  /** Renames or archives the rule on its page and waits until the write is answered. */
+  async function writeRule(write: 'rename' | 'archive') {
+    if (write === 'rename') {
+      tool('automation.rule.rename');
+      const dialog = await screen.findByTestId('automation.profile');
+      fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'New' } });
+      fireEvent.submit(within(dialog).getByTestId('automation.profile.form'));
+      await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+    } else {
+      tool('automation.rule.archive');
+      fireEvent.click(
+        within(await screen.findByTestId('automation.archive')).getByTestId('automation.archive.confirm'),
+      );
+      await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent('is archived'));
+    }
+  }
+
+  /** A rule the hub archives when asked. */
+  function archivable(t: World, state: { one: unknown }) {
+    t.client.on(`POST /v1/orgs/${t.org}/rules/${RULE}/archive`, () => {
+      state.one = rule(t, RULE, { state: 'archived', archived_at: AT });
+      return { rule: state.one };
+    });
+  }
+
+  const shownRuns = () =>
+    screen
+      .queryAllByTestId('automation.runs.list.item')
+      .map((item) => within(item).getByTestId('automation.run').getAttribute('data-run'));
+
+  it('reads the names of the members and the workgroups again at every visit of a rule and of its runs', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    const current = { member: 'Ada', wg: 'Team A' };
+    currentProfiles(t, current);
+    const router = mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('Ada'));
+    expect(screen.getByTestId('automation.runs.workgroup')).toHaveTextContent('Team A');
+    await act(async () => router.navigate('/elsewhere'));
+    // another member renames the reader and the workgroup before the next visit, without a live event
+    Object.assign(current, { member: 'Bea', wg: 'Team B' });
+    await act(async () => router.navigate(rulePage(t)));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('Bea'));
+    expect(screen.getByTestId('automation.runs.workgroup')).toHaveTextContent('Team B');
+    current.wg = 'Team C';
+    await act(async () => router.navigate(`${rulePage(t)}/runs`));
+    await waitFor(() => expect(screen.getByTestId('automation.runs.page.workgroup')).toHaveTextContent('Team C'));
+  });
+
+  it('reads the names of the members and the workgroups again after a write of the rule', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world();
+    hub(t, { runs: [run(1)] });
+    names(t, [[RULE_KIND, RULE, { name: 'Old' }]]);
+    const current = { member: 'Ada', wg: 'Team A' };
+    currentProfiles(t, current);
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('Ada'));
+    Object.assign(current, { member: 'Bea', wg: 'Team B' });
+    await writeRule('rename');
+    await ready('automation.rule.page');
+    await waitFor(() => expect(screen.getByTestId('automation.rule.saved')).toHaveTextContent('Bea'));
+    expect(screen.getByTestId('automation.runs.workgroup')).toHaveTextContent('Team B');
+  });
+
+  it('starts the read of the runs beside the reads of the rule and its names, not after them', async () => {
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, async () => {
+      await gate;
+      return { rule: rule(t, RULE) };
+    });
+    t.client.on(`GET /v1/scopes/${t.org}/events`, async () => {
+      await gate;
+      return { events: [], next_before: null };
+    });
+    mount(t, rulePage(t));
+    // the rule and its names are still on their way: the runs are asked for all the same
+    await waitFor(() => expect(t.client.of(runsRoute(t))).toHaveLength(1));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(1);
+    expect(screen.queryByTestId('automation.rule.facts')).toBeNull();
+    await act(async () => release());
+    await ready('automation.rule.page');
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(1);
+    expect(t.client.of(runsRoute(t))).toHaveLength(1);
+  });
+
+  for (const write of ['rename', 'archive'] as const) {
+    it(`keeps the runs read before while they are read again after the ${write}, and says a failed re-read above them`, async () => {
+      const t = await world();
+      const state = hub(t);
+      archivable(t, state);
+      names(t, [[RULE_KIND, RULE, { name: 'Old' }]]);
+      const runs = [run(0)];
+      let hold = false;
+      let fail = false;
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      t.client.on(runsRoute(t), async () => {
+        if (hold) await gate;
+        if (fail) throw new HubError('unavailable', 503);
+        return { runs: [...runs], next_before: null };
+      });
+      mount(t, rulePage(t));
+      await ready('automation.rule.page');
+      await waitFor(() => expect(shownRuns()).toEqual([runId(0)]));
+      const asked = t.client.of(runsRoute(t)).length;
+      hold = true;
+      fail = true;
+      await writeRule(write);
+      // while the runs are read again, the runs read before stay
+      await waitFor(() => expect(t.client.of(runsRoute(t))).toHaveLength(asked + 1));
+      expect(shownRuns()).toEqual([runId(0)]);
+      expect(screen.queryByTestId('automation.runs.loading')).toBeNull();
+      await act(async () => release());
+      // the failed re-read is said above them with "Reload", never in their place
+      expect(await screen.findByTestId('automation.runs.stale.failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(shownRuns()).toEqual([runId(0)]);
+      expect(screen.queryByTestId('automation.runs.failed')).toBeNull();
+      hold = false;
+      fail = false;
+      runs.unshift(run(1));
+      fireEvent.click(screen.getByTestId('automation.runs.stale.reload'));
+      await waitFor(() => expect(shownRuns()).toEqual([runId(1), runId(0)]));
+      expect(screen.queryByTestId('automation.runs.stale.failed')).toBeNull();
+    });
+  }
+
+  it('never keeps the runs of one workgroup for another', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world();
+    hub(t);
+    names(t, [[RULE_KIND, RULE, { name: 'Old' }]]);
+    let fail = false;
+    let hold = false;
+    const gate = new Promise<void>(() => {});
+    t.client.on(runsRoute(t), async () => {
+      if (hold) await gate;
+      if (fail) throw new HubError('unavailable', 503);
+      return { runs: [run(0)], next_before: null };
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    await waitFor(() => expect(shownRuns()).toEqual([runId(0)]));
+    fail = true;
+    await writeRule('rename');
+    expect(await screen.findByTestId('automation.runs.stale.failed')).toBeInTheDocument();
+    hold = true;
+    fireEvent.change(screen.getByTestId('automation.runs.workgroup'), { target: { value: OTHER_WG } });
+    expect(await screen.findByTestId('automation.runs.loading')).toBeInTheDocument();
+    expect(shownRuns()).toEqual([]);
+    expect(screen.queryByTestId('automation.runs.stale.failed')).toBeNull();
+  });
+
+  it('says a failed read of the rule on the full list of its runs, keeps its runs and reads it again on request', async () => {
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    names(t, [[RULE_KIND, RULE, { name: 'Busy work' }]]);
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { rule: rule(t, RULE) };
+    });
+    mount(t, `${rulePage(t)}/runs`);
+    expect(await screen.findByTestId('automation.runs.page.rule.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of the rule');
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(1));
+    fail = false;
+    fireEvent.click(screen.getByTestId('automation.runs.page.rule.reload'));
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of Busy work'));
+    expect(screen.queryByTestId('automation.runs.page.rule.failed')).toBeNull();
+    expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(1);
+  });
+
+  it('says a failed read of the names above each page, keeps what it shows and reads them again on request', async () => {
+    const t = await world({ member: true });
+    hub(t, {
+      live: [rule(t, RULE, { topic_id: TOPIC })],
+      one: rule(t, RULE, { topic_id: TOPIC, actions: [{ kind: 'status', status_id: STATUS }] }),
+      runs: [run(1)],
+    });
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      // the names of the rules themselves are read with the rules; every other name fails while `fail` holds
+      if (fail && !target.includes(RULE_KIND)) throw new HubError('unavailable', 503);
+      if (target.includes(WORKFLOW_KIND)) {
+        names(t, [[WORKFLOW_KIND, FLOW, { name: 'Flow', statuses: { [STATUS]: 'Review' }, transitions: {} }]], 400);
+      }
+      return { events: [], next_before: null };
+    });
+    for (const [path, shown] of [
+      [org(t), 'automation.org.list'],
+      [rulePage(t), 'automation.rule.facts'],
+      [`${rulePage(t)}/runs`, 'automation.runs.item'],
+    ] as const) {
+      fail = true;
+      mount(t, path);
+      expect(await screen.findByTestId('automation.names.failed')).toHaveAttribute('data-code', 'unavailable');
+      await waitFor(() => expect(screen.getAllByTestId(shown).length).toBeGreaterThan(0));
+      fail = false;
+      fireEvent.click(screen.getByTestId('automation.names.reload'));
+      await waitFor(() => expect(screen.queryByTestId('automation.names.failed')).toBeNull());
+      if (path === rulePage(t)) {
+        expect(screen.getByTestId('automation.rule.actions')).toHaveTextContent('Move the task to "Review".');
+      }
+      cleanup();
+    }
   });
 });
 
