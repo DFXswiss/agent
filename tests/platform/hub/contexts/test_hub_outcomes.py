@@ -20,6 +20,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.contexts import jobs
+from agent_hub.contexts.watch import BOUND_S
 from agent_hub.db.pool import transaction
 from agent_hub.features import PR_OUTCOMES_COMPARE, Switches
 from agent_hub.pulls.device_pull import FRESH_S
@@ -173,6 +174,14 @@ def test_an_unchanged_link_is_compared_and_not_written() -> None:
         ({"state": "closed", "closed_at": CLOSED_AT, "watched": "closed"}, (KEY, ("closed", CLOSED_AT))),
         ({"watched": "clean", "booked": ("merged", MERGED_AT + timedelta(minutes=3))}, (KEY, ("merged", MERGED_AT))),
         ({"state": "open", "watched": "closed", "booked": ("closed", CLOSED_AT)}, (KEY, NIL)),
+        # nor when no device's watch can report the end (`hub_outcomes.unwatched`): the device the assignment names
+        # cannot open the link, or no report for more than `BOUND_S`; a missing time of the newest report waits
+        ({"watched": "clean", "watch_reason": "unopened", "polled_at": NOW}, (KEY, ("merged", MERGED_AT))),
+        ({"watched": "clean", "watch_reason": "pending", "polled_at": NOW}, None),
+        ({"watched": "clean", "polled_at": NOW - timedelta(seconds=BOUND_S + 1)}, (KEY, ("merged", MERGED_AT))),
+        ({"watched": "clean", "polled_at": NOW - timedelta(seconds=BOUND_S)}, None),
+        ({"watched": "clean", "polled_at": None}, None),
+        ({"watched": "clean", "watch_reason": "unopened", "as_of": None}, None),
         # only from a current reader's row (`hub_outcomes.current`): served, at most FRESH_S old, not older than the
         # booked end
         ({"as_of": None}, None),

@@ -116,7 +116,15 @@ from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import CHILD_ANYWHERE, MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
+from agent_hub.features import (
+    ADMIN_PRIVATE_ACCESSES,
+    CHILD_ANYWHERE,
+    MAC_BOOKING,
+    MULTI_AGENT,
+    PLACEMENT_FREE_FIGURE,
+    VM_CLASSES,
+    Switches,
+)
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
@@ -457,6 +465,40 @@ def other_structural(
     return bool(row is not None and row[0])
 
 
+def current_sql(*, run: bool = False) -> str:
+    """The statement of `current`: named parameters `wg`, `ids` and `after`. The devices of `ids` that `candidates_sql`
+    still lets through as online candidates of the workgroup: assigned to it (`a.unassigned_seq` NULL), active and an
+    active member of its organization (`ASSIGNED`), connected with a heartbeat after `after`, not closed for new
+    sessions (`placement_paused_at`, ADR-075 addenda 11 and 12), and inside the conditions that do not depend on the
+    moment (`structural_sql`). Bounded by `ids` (the primary keys of `hub.wg_device`, `hub.device` and
+    `hub.device_presence`)."""
+    return (
+        "SELECT a.device_id::text" + ASSIGNED + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id = ANY(%(ids)s::uuid[])"
+        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s AND d.placement_paused_at IS NULL"
+        + structural_sql(run=run)
+    )
+
+
+def current(
+    connection: Connection,
+    wg_id: UUID | str,
+    found: list[Candidate],
+    now: datetime,
+    online_seconds: int,
+    *,
+    run: bool = False,
+) -> list[Candidate]:
+    """Of `found`, a plan of `candidates` read before the caller's placement lock, the candidates that are still online
+    candidates of the workgroup after it (`current_sql`, one statement): a device paused, retired, removed from the
+    organization, unassigned from the workgroup or disconnected between the plan and the lock is left out, as a read of
+    `candidates` now would leave it out or count it offline (`agent_hub.images.store.place_pass`, which ranks only plans
+    with candidates)."""
+    params = {"wg": wg_id, "ids": [item.device_id for item in found], "after": online_after(now, online_seconds)}
+    kept = {str(row[0]) for row in connection.execute(current_sql(run=run), params).fetchall()}
+    return [item for item in found if item.device_id in kept]
+
+
 def candidates(
     connection: Connection,
     wg_id: UUID | str,
@@ -674,7 +716,14 @@ def with_reach(
     (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
     scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
     device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
-    Unchanged without an owner and for a single candidate (there is nothing to choose)."""
+    Unchanged without an owner and for a single candidate (there is nothing to choose).
+
+    A session of an admin's private organization is judged by device as its decision is (`_reached`,
+    `reach.admin_subscriptions`, ADR-1907): a device of the private organization only, on which the decision would find
+    none of the admin organizations' subscriptions, is not taken while a usable candidate that serves them opens one.
+    When no usable candidate opens one, the candidates stay as they are, as for every session: the session is placed as
+    before and its decision there may find no access (`combination_unavailable` or `model_access_unavailable`) - the
+    placement waits for no device that may never come, and the start failure names the reason."""
     subscriptions = _reached(connection, found, wg_id, owner, task)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
@@ -687,14 +736,40 @@ def _reached(
     task: UUID | str | None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
-    owner, for a single candidate, or for a session whose access needs no subscription (`reach.preference`)."""
+    owner, for a single candidate, or for a session whose access needs no subscription (`reach.Walk.first`).
+
+    While the switch `admin_private_accesses` of the hub's configuration is on (`settings.access`, as the decision
+    reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
+    the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
+    decision is (`reach.admin_subscriptions`, ADR-1907): then a session pinned to the second program's subscription
+    (`reach.Walk.further`) is judged as well. While the rule serves no organization on any usable candidate, or the
+    organization is not private, the session is judged as before; while the switch is off the statements are the ones
+    before (`ORG_OF`)."""
     if owner is None or len(found) < 2:
         return None
-    walked = reach.preference(connection, task, owner)
-    if walked is None:
+    walk = reach.walked(connection, task, owner)
+    first = walk.first()
+    if first is None and walk.further() is None:
         return None
-    [(org,)] = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchall()
-    return reach.subscriptions(connection, org, owner, auto=walked == reach.AUTO)
+    known = settings.access()
+    if known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES):
+        [(org, private)] = connection.execute(PRIVATE_ORG_OF, (wg_id,)).fetchall()
+        devices = [item.device_id for item in found if usable(item)]
+        judged = reach.admin_subscriptions(connection, org, owner, devices, walk) if private else None
+        if judged is not None or first is None:
+            return judged
+    elif first is None:
+        return None
+    else:
+        [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
+    return reach.subscriptions(connection, org, owner, auto=first == reach.AUTO)
+
+
+ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
+"""The organization of the workgroup (`_reached`)."""
+PRIVATE_ORG_OF = "SELECT w.org_id, o.private FROM hub.wg w JOIN hub.org o ON o.id = w.org_id WHERE w.id = %s"
+"""The organization of the workgroup and whether it is private (`_reached` while the switch `admin_private_accesses`
+is on): two probes of primary keys, the one statement `ORG_OF` makes otherwise."""
 
 
 def _marked(

@@ -435,7 +435,7 @@ is off) and books the hub's outcome of each covered link of an open task whose k
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
 the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
-row shows it.
+row shows it, or once no device's watch can report it (`agent_hub.tasks.hub_outcomes.unwatched`).
 On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
 (`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
 booked from the hub's state, no link is named covered and every device report books and every device reads as before;
@@ -550,9 +550,11 @@ such a pull request from that read and its review records instead of `not_coordi
 `records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
 its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
 start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
-before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
-writer is registered."""
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
+well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
+merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
+Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
+record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
@@ -601,6 +603,13 @@ its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows
 true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
+HUB_SELF_MERGE = "hub_self_merge"
+"""The hub merges every finished pull request by itself (KONZEPT E-60, supplement of 2026-12-24;
+docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull request into an
+allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub takes a finished
+draft no session works on out of draft by itself. Every other condition holds as before, and nothing here merges into
+`staging` or `main`. It acts only where the hub hands merges to its executor (`agent_hub.merging.policy.hands_over`).
+Off, every decision is as before. No route is behind it."""
 CENTRAL_IMAGES = "central_images"
 """The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
 of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
@@ -613,9 +622,19 @@ build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of
 and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
-`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
-only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
-are not measured."""
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
+marked `timing` and run only in the job `timing` of the heavy suite platform-runner, on a manual start or in an
+ordered run of all heavy suites, and their figures of a test VM with 1 core are no measurement at the hub."""
+HUB_LEADS_PULLS = "hub_leads_pulls"
+"""The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
+of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
+`coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
+(`agent_hub.coordinator.enrol`), and the machine asks for the quick checks before Review 1, orders a conflict at once
+and ahead of other work (auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
+a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
+the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
+when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person
+switches them off."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -697,8 +716,10 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    HUB_LEADS_PULLS,
     ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

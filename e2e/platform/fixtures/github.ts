@@ -3,6 +3,12 @@
 // runner device in T1 and T2), the connect flows (device flow and an existing token, KOR-25) and the workgroup
 // allow-list in the browser, and the hub's operation records.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { PageUser } from '../../../web/e2e/helpers/user.ts';
+import { newHeader, sealEvent } from '../../../web/src/core/crypto/event';
+import { uuid7 } from '../../../web/src/core/encoding/ids';
+import { bodyJson } from '../../../web/src/core/encoding/json';
+import { formatTime } from '../../../web/src/core/encoding/time';
+import { epochKey, WG } from '../../../web/src/core/log/state';
 import { navTo } from './nav.ts';
 import type { Orchestrator } from './orchestrator.ts';
 import { uuid } from './platform.ts';
@@ -226,6 +232,50 @@ export async function allowRepositories(
   await page.getByTestId('wg-settings.save').click();
   await expect(page.getByTestId('wg-settings.saved')).toBeVisible();
   await expect(page.getByTestId('wg-settings.repositories')).toHaveValue(repositories.join('\n').toLowerCase());
+}
+
+/**
+ * Lets the tasks of workgroup `wg` leave a commit unsigned on request (`unsigned_commits`, FIX-03): a
+ * `settings.workgroup` event with the allow-list `repositories` and the defaults otherwise, sealed in Node with the
+ * user's keys and sent through the API, as the agent tool's `wg settings --unsigned-commits` does (the settings form
+ * has no field for it). A connection without a signing key - every connection of the GitHub App, which may not
+ * register one - commits only with `signing: "none"` in such a workgroup; any other commit is refused
+ * `identity_unavailable` before its first read (`commit.commit_identity`).
+ */
+export async function allowUnsignedCommits(
+  page: Page,
+  recoveryCode: string,
+  org: string,
+  wg: string,
+  repositories: readonly string[],
+): Promise<void> {
+  const user = await PageUser.open(page, recoveryCode);
+  const log = await user.log(org);
+  const keys = await user.keys(org, log);
+  const epoch = log.state.epoch(WG, wg);
+  const key = keys.get(epochKey(WG, wg, epoch));
+  if (key === undefined) throw new Error('the test user holds no key of the workgroup');
+  const now = Date.now();
+  const header = newHeader({
+    id: uuid7(now),
+    org,
+    scope: WG,
+    scope_id: wg,
+    epoch,
+    author: user.userId,
+    kind: 'settings.workgroup',
+    ts: formatTime(now),
+    lh: log.head.seq,
+    wg,
+  });
+  const settings = {
+    repositories: repositories.map((repo) => repo.toLowerCase()),
+    protected_branches: [],
+    pr_draft_default: true,
+    unsigned_commits: true,
+  };
+  const event = await sealEvent(key, header, bodyJson(settings), user.identity.sig.privateKey);
+  await user.request('POST', '/v1/events', { events: [{ event }] });
 }
 
 export interface OperationRow {

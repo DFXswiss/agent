@@ -61,6 +61,7 @@ from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, audit, audit_row, lock_tasks
+from agent_hub.tasks.fields import STATUS_KEPT
 from agent_hub.tasks.links import readable_task
 from agent_hub.workitems import store
 
@@ -297,7 +298,7 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
                 "task.fields",
                 TaskRow(*row[:6]),
                 now,
-                detail={**head, **changed(before.get(row[0]), tuple(row[6:]))},
+                detail={**head, **changed(before.get(row[0]), tuple(row[6:]), keep_status=True)},
             )
             for row in moved
         ],
@@ -418,14 +419,19 @@ def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, 
     return {row[0]: tuple(row[1:]) for row in found.fetchall()}
 
 
-def changed(before: tuple[Any, ...] | None, after: tuple[Any, ...]) -> dict[str, Any]:
+def changed(before: tuple[Any, ...] | None, after: tuple[Any, ...], *, keep_status: bool = False) -> dict[str, Any]:
     """Each value of `FOLLOWED` - the status code, `status_id`, `resolution_id`, `key_number`, `sprint_id` - that
-    differs between `before` and `after`, with its new value (IDs as text)."""
-    return {
-        name: value if name in ("status", "key_number") or value is None else str(value)
-        for name, old, value in zip(FOLLOWED, before or (None,) * len(FOLLOWED), after, strict=True)
-        if old != value
-    }
+    differs between `before` and `after`, with its new value (IDs as text). `keep_status`: an own `status_id` also
+    when the move kept it, so the audit alone tells the status after the move, then with `status_kept` (as
+    `agent_hub.tasks.fields.update` names it for the moved task itself; the reports' projection, ADR-906 section 7,
+    WM-12), which tells a kept status from a changed one."""
+    found: dict[str, Any] = {}
+    for name, old, value in zip(FOLLOWED, before or (None,) * len(FOLLOWED), after, strict=True):
+        if old != value or (keep_status and name == "status_id" and value is not None):
+            found[name] = value if name in ("status", "key_number") or value is None else str(value)
+            if old == value:
+                found[STATUS_KEPT] = True
+    return found
 
 
 def backoff(attempts: int) -> timedelta:

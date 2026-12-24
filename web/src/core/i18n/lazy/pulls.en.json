@@ -369,7 +369,6 @@
   "one.person.hint": "The responsible person filters everything this page shows: the chart, the figures, the repositories, the lists and the merged pull requests; \"Who worked on a pull request?\", \"Link a pull request\" and the production release are not filtered.",
   "one.filters.hint": "The responsible person and the age filter everything this page shows: the chart, the figures, the repositories, the lists and the merged pull requests; \"Who worked on a pull request?\", \"Link a pull request\" and the production release are not filtered.",
   "one.people.label": "Open pull requests of {wg} by responsible person",
-  "one.people.all": "All",
   "one.people.open": "open {count}",
   "one.people.stale": "older than 24 h {count}",
   "one.people.goal": "should be 0",

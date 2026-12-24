@@ -45,8 +45,8 @@ tells its platform tests not to read the launcher's build. Where the part `build
 check (a feature head that changes what the check reads, the merge queue, a dispatch on develop or main), it runs the
 guard of the build itself on its own runner, right after the build (`scripts/light_consistency.py launcher`, which
 runs it without this variable). Where it runs none (a push and a dispatch on staging, ADR-1998, amendment of
-2026-12-24; a feature branch that changes nothing the check reads since its merge base with develop, ADR-2546), the
-release suites build and check the launcher on the release head."""
+2026-12-24; a feature branch that changes nothing the check reads since its merge base with develop, ADR-2546), an
+ordered run of the heavy suites builds and checks the launcher."""
 
 
 def check_skipped() -> bool:

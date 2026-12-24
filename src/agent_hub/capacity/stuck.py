@@ -226,9 +226,10 @@ def _flagged(connection: Connection, task_id: UUID) -> bool:
 def clear_stale(connection: Connection, task_id: UUID) -> bool:
     """Clear a flag `move_after_turn` left from an earlier turn (`consider`) without waiting for a lock (ADR-1191): the
     audit lock first, only tried (`try_audit_lock`, `AuditHeld` while another transaction holds it), then the task row
-    `FOR NO KEY UPDATE SKIP LOCKED` - the lock order of `rebalance._locked`; a task writer holds its row and then waits
-    for the audit lock (`taskstate.lock_tasks`), so a plain update would wait behind it. False, with nothing changed,
-    while another transaction holds the row."""
+    `FOR NO KEY UPDATE SKIP LOCKED` - the lock order of `rebalance._locked` and of every task writer
+    (`taskstate.lock_tasks`: the audit lock, then the row); a job that only tries the audit lock may hold the row
+    (`lock_task(..., audit_tried=True)`), so a plain update could wait behind it. False, with nothing changed, while
+    another transaction holds the row."""
     try_audit_lock(connection)
     row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     if row is None:

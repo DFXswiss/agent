@@ -331,8 +331,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 def test_the_light_jobs_run_every_listed_test() -> None:
     """Every feature gets the platform suite in the part `platform`, and the web suite in the part `web` when it
-    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the release head gets
-    them in the job `vitest` of platform-web.yml, which the release gate requires before main."""
+    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of
+    platform-web.yml runs them, and both releases need its fresh result (ADR-2559)."""
     python_action = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
     node_action = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
     install_run = TOOL.INSTALL.replace(" install ", " install -q ", 1)
@@ -548,7 +548,7 @@ def test_the_build_tests_catch_a_swallowed_exit_code(tmp_path: Path, old: str, n
         ("workflow_dispatch", "refs/heads/feature", True),
         # bash compares the ref with case, as the first step does: `Develop` is compared like any feature branch
         ("workflow_dispatch", "refs/heads/Develop", True),
-        # on develop the comparison would compare the tip with itself, and no gate requires the suites on main
+        # on develop the comparison would compare the tip with itself, and a dispatch on main keeps every part
         ("workflow_dispatch", "refs/heads/develop", False),
         ("workflow_dispatch", "refs/heads/main", False),
         # the merge queue checks the merge result, always

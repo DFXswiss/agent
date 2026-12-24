@@ -822,8 +822,25 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
-        # 20261224111500_pull_record_pull_light)
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at", "read_due_at")),),
+        # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
+        # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none
+        "pull_record_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=(
+                    "updated_at",
+                    "read_at",
+                    "read_due_at",
+                    "merge_head",
+                    "merge_base",
+                    "merge_facts",
+                    "merge_failure",
+                    "merge_built_at",
+                    "merge_asked",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -988,6 +1005,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "deploy_attention": (
+            "3c",
+            "derived from a deploy target, its mailbox and the workgroup's access (ADR-849 section 7, job"
+            " deploy.attention)",
+        ),
         "org_access_totals": (
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
@@ -1179,6 +1201,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
+        "report_task": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_topic": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_sprint_series": (
+            "projection",
+            "rebuilt from audit by the job reports.project (reports/projection.py)",
+        ),
+        "report_sprint": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_scope_wg": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_worklog": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_cursor": (
+            "cursor",
+            "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
+            " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
+            " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (

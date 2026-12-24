@@ -82,6 +82,11 @@ export function tileSplit(tile: Tile, org: string, across: AttentionAcross | nul
  * (`requests`, the hub's `subscription_requests`; no task, so not in `open_total`); null while the counters are
  * unknown. The start page's tiles and, while the start page of net free is on (ADR-1189), the numbers of its overview
  * of the tasks show it.
+ * The open deploy requests that lead the list of "Needs a decision" (ADR-849 section 7) are not in the tile: they are
+ * no tasks, and the hub's summary over every org names no count of them of its own (it adds them to `needs_decision`
+ * of each org, not to `open_decision`); the list counts them as its entries (`leading`) once they were read, so after a
+ * good read it never says that nothing waits while one does (while their first read is open or failed it counts 0 of
+ * them). Counting them here needs that counter field of the summary, a contract change of its own.
  */
 export function tileCount(tile: Tile, counts: AttentionSummary | null, requests: number): number | null {
   return counts === null ? null : counts[TILE_FIELD[tile]] + (tile === 'decision' ? requests : 0);

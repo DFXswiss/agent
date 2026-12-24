@@ -2,13 +2,19 @@
 docs/platform/pull-request-records.md, "The hub acts outside the core repositories"; `agent_hub.records.outside_read`,
 `agent_hub.records.outside_write`), on a real PostgreSQL:
 
-- a row nobody works on is read every `QUIET_SECONDS`, a busy one every `READ_SECONDS`, and a change after its last
-  read (a Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
+- a row nobody works on is read every `QUIET_SECONDS`, a busy one every `READ_SECONDS` - also while the start of the
+  light checks its clean Review 1 record marked waits for the job's outcome -, and a change after its last read (a
+  Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
 - the reads of any hour stop at `HOUR_MAX`, and the hour after has room again;
 - a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write;
 - a Ready GitHub answered without its head is `unconfirmed`, the first read after it turns it into `compare`, and the
   writer decides it once from that read: `done` for the decided head out of draft, `unwritten` for a draft, back to
-  draft (`reverted`) for a newer head the hub's own App took out of draft, and `stale` for one a person took out."""
+  draft (`reverted`) for a newer head the hub's own App took out of draft, and `stale` for one a person took out;
+- the review findings of #2549: a refused Ready a newer read may change makes a quiet row due for the next pass, and
+  one no read changes leaves it; a quiet row with pending checks is read every `PENDING_SECONDS`; a closed row is read
+  again every `QUIET_SECONDS`, never sooner, and never once it settled for `RECHECK_SECONDS`, until it changes; an
+  error the writer does not name is compared with the next read; the writer waits while the process's scope is not
+  built; and a claim a stopped hub left is settled after `outside_write.STUCK`."""
 
 from __future__ import annotations
 
@@ -19,13 +25,14 @@ from typing import Any
 
 import pytest
 
-from agent_hub import features
+from agent_hub import features, github_access
 from agent_hub.prflow import live
-from agent_hub.records import outside_read, outside_write
+from agent_hub.records import outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
     OWN,
+    TYPE,
     Installation,
     Lifecycle,
     Reader,
@@ -34,13 +41,16 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     context,
     fresh_budget,
     installation,
+    installed,
     kept,
     marks,
     ops,
     read,
+    refusal,
+    target,
     writer,
 )
-from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
 from tests.platform.hub.operations.support import Ops
 
 ON = features.Switches("local", frozenset(features.FEATURES))
@@ -54,22 +64,37 @@ def _pass(ops: Ops, reader: Reader, budget: outside_read.Budget | None = None) -
     return asyncio.run(outside_read.read_due(context(ops, ON), reader, scope, budget or outside_read.Budget()))
 
 
-def _quiet(ops: Ops) -> Reader:
-    """A row nobody changed for longer than `RECENT_SECONDS`, read once: its next read is `QUIET_SECONDS` away."""
-    kept(ops)
-    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+def _started(ops: Ops) -> None:
+    """The job `records.outside_light` recorded the outcome of the start of the light checks the clean Review 1 record
+    marked, as `outside_light.OUTCOME` writes it: the start waits no more, so it keeps the row busy no longer (module
+    docstring of `outside_read`, "The read budget")."""
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET light_outcome = 'done', updated_at = %s WHERE light_head IS NOT NULL",
+        ops.hub.clock(),
+    )
+
+
+def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
+    """A row nobody changed for longer than `RECENT_SECONDS` since its first read, read again: its next read is
+    `QUIET_SECONDS` away; with the reader and the session of its task. The first read changes the row (its state and
+    facts), which keeps it busy for `RECENT_SECONDS`; the start of the light checks its clean Review 1 record marked is
+    settled (`_started`), since a waiting start keeps the row busy."""
+    _task, session = kept(ops, review2=review2)
+    _started(ops)
     reader = Reader(ANSWER)
     assert _pass(ops, reader) == 1
-    return reader
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+    return reader, session
 
 
 def test_a_row_nobody_works_on_is_read_only_after_the_quiet_time(ops: Ops) -> None:
-    reader = _quiet(ops)
+    reader, _session = _quiet(ops)
     ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
     assert _pass(ops, reader) == 0
     ops.hub.clock.advance(outside_read.QUIET_SECONDS)
     assert _pass(ops, reader) == 1
-    assert len(reader.asked) == 2
+    assert len(reader.asked) == 3
 
 
 def test_a_busy_row_is_read_every_minute(ops: Ops) -> None:
@@ -82,7 +107,7 @@ def test_a_busy_row_is_read_every_minute(ops: Ops) -> None:
 
 
 def test_a_change_after_the_read_makes_a_quiet_row_due_after_a_minute(ops: Ops) -> None:
-    reader = _quiet(ops)
+    reader, _session = _quiet(ops)
     ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock() + timedelta(seconds=1))
     ops.hub.clock.advance(outside_read.READ_SECONDS / 2)
     assert _pass(ops, reader) == 0  # never twice within `READ_SECONDS`
@@ -171,3 +196,131 @@ def test_a_ready_without_its_head_is_compared_once_with_the_next_read(
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == written
     assert marks(ops) == [(HEAD, OWN, outcome, True)]
     assert carried(ops, lifecycle) == {}  # once
+
+
+def _due(ops: Ops) -> tuple[Any, ...]:
+    """The row's next read after its last one, and whether it is never (`infinity`)."""
+    [row] = ops.desk.rows(
+        "SELECT CASE WHEN read_due_at = 'infinity' THEN NULL ELSE read_due_at - read_at END,"
+        " read_due_at = 'infinity' FROM hub.pull_record_pull"
+    )
+    return tuple(row)
+
+
+def _pending(*, state: str = "OPEN") -> dict[str, Any]:
+    """GitHub's answer of `outside_read.QUERY` at `HEAD` in `state` with the checks of the head pending."""
+    found = _answer(head=HEAD, draft=True)
+    found["repository"]["pullRequest"]["state"] = state
+    found["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = {"state": "PENDING"}
+    return found
+
+
+def test_a_refused_ready_on_a_quiet_row_makes_it_due_for_the_next_pass(ops: Ops) -> None:
+    reader, session = _quiet(ops)
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)
+    ops.hub.clock.advance(outside_ready.FRESH.total_seconds())  # the read is no longer fresh
+    request = ops.request(session, TYPE, ready_target=target())
+    assert ops.register(request).json() == refusal("facts_unavailable")
+    assert _pass(ops, reader) == 1  # read on the next pass, not half an hour later
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["state"] == "accepted"
+
+
+def test_a_refusal_no_read_changes_leaves_the_rows_next_read(ops: Ops) -> None:
+    reader, session = _quiet(ops, review2=False)
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json() == refusal("review2_missing")
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)
+    assert _pass(ops, reader) == 0
+
+
+def test_a_quiet_row_with_pending_checks_is_read_every_five_minutes(ops: Ops) -> None:
+    kept(ops)
+    _started(ops)
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, Reader(_pending())) == 1
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)  # the change of the facts is old now
+    assert _pass(ops, Reader(_pending())) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.PENDING_SECONDS), False)
+
+
+def test_a_start_of_the_light_checks_that_waits_keeps_the_row_busy(ops: Ops) -> None:
+    kept(ops)  # its clean Review 1 record marks the start, and no job has recorded its outcome
+    reader = Reader(ANSWER)
+    assert _pass(ops, reader) == 1
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.READ_SECONDS), False)
+    _started(ops)
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 1  # the outcome changed the row after its last read
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)  # settled and old: quiet
+
+
+def test_a_closed_row_is_read_again_after_the_quiet_time_and_never_once_it_settled(ops: Ops) -> None:
+    kept(ops)
+    closed = Reader(_answer(head=HEAD, draft=True))
+    closed.data["repository"]["pullRequest"]["state"] = "CLOSED"
+    assert _pass(ops, closed) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)  # never busy, though it changed
+    ops.hub.clock.advance(outside_read.QUIET_SECONDS)
+    assert _pass(ops, closed) == 1  # a pull request that reopens is seen within the quiet time
+    ops.hub.clock.advance(outside_read.RECHECK_SECONDS)
+    assert _pass(ops, closed) == 1
+    assert _due(ops) == (None, True)  # unchanged for a week: read only once it changes again
+    ops.hub.clock.advance(outside_read.RECHECK_SECONDS)
+    assert _pass(ops, closed) == 0
+    ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = %s", ops.hub.clock())  # a new head
+    ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
+    assert _pass(ops, Reader(ANSWER)) == 1
+    assert ops.desk.rows("SELECT state FROM hub.pull_record_pull") == [("open",)]
+
+
+def test_an_error_the_writer_does_not_name_is_compared_with_the_next_read(ops: Ops) -> None:
+    accepted(ops)
+    assert carried(ops, Lifecycle(error=RuntimeError("after the write"))) == {outside_write.UNCONFIRMED: 1}
+    assert _pass(ops, Reader(_answer(head=NEWER, draft=False, by="Bot"))) == 1
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"reverted": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEWER)]
+
+
+@pytest.mark.parametrize("scope", ["none", "unknown"])
+def test_the_writer_waits_while_the_scope_is_not_built(ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str) -> None:
+    _unconfirmed(ops)
+    assert _pass(ops, Reader(_answer(head=NEWER, draft=False, by="Bot"))) == 1
+    assert marks(ops) == [(HEAD, OWN, outside_write.COMPARE, True)]
+    unbuilt = None if scope == "none" else github_access.Scope(str(ops.desk.org))  # GitHub named no repository yet
+    monkeypatch.setattr(github_access, "process_scope", lambda: unbuilt)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"deferred": 1}  # the comparison waits: its way back to draft is never dropped
+    assert lifecycle.written == []
+    assert marks(ops) == [(HEAD, OWN, outside_write.COMPARE, True)]
+    monkeypatch.setattr(github_access, "process_scope", lambda: installed(ops.desk.org, REPO))
+    assert carried(ops, lifecycle) == {"reverted": 1}
+
+
+def test_a_waiting_ready_waits_while_the_scope_is_not_built(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted(ops)
+    monkeypatch.setattr(github_access, "process_scope", lambda: github_access.Scope(str(ops.desk.org)))
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"deferred": 1}
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+    monkeypatch.setattr(github_access, "process_scope", lambda: installed(ops.desk.org, REPO))
+    assert carried(ops, lifecycle) == {"done": 1}
+
+
+@pytest.mark.parametrize(
+    ("left", "settled"),
+    [("claimed", outside_write.UNCONFIRMED), (outside_write.REVERTING, "revert_failed")],
+)
+def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops, left: str, settled: str) -> None:
+    accepted(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", left)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {}  # a claim of just now may still be writing
+    stuck = outside_write.STUCK.total_seconds() + 1
+    assert carried(ops, lifecycle, seconds=stuck) == {outside_write.UNSETTLED: 1}
+    assert lifecycle.written == []
+    assert marks(ops) == [(HEAD, OWN, settled, True)]
+    assert carried(ops, lifecycle, seconds=stuck) == {}

@@ -15,7 +15,7 @@
   "origin.unknown": "Creator not recorded",
   "task.untitled": "Task #{number}",
   "task.unnamed": "Task without a title",
-  "pin": "Pin to the top",
+  "pin": "Pin",
   "unpin": "Remove the pin",
   "pin.failed": "The pin could not be stored: {error}",
   "more": "{count} more tasks are not shown; the {max} pinned or most recently active ones are.",
@@ -28,5 +28,11 @@
   "tasks": "started {count} tasks",
   "tasks.one": "started 1 task",
   "subagent": "Subagent",
-  "open-session": "Open the session"
+  "open-session": "Open the session",
+  "group.waiting": "Waiting",
+  "group.running": "Running",
+  "group.noagent": "No agent",
+  "group.finished": "Finished",
+  "head.waiting": "{count} waiting",
+  "head.running": "{count} running"
 }

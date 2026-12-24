@@ -869,7 +869,7 @@ def work_vms(
                 "assignment": assignment,
                 "latest": sample_of(row[12:]),
                 # the head and pull request of a fresh check, only for the readers of the org (`ci_pulls`)
-                **({} if assignment["ci"] is None else {PULL: pull_of(org, vm_id, given)}),
+                **({} if assignment["ci"] is None else {PULL: pull_of(org, vm_id, session, given)}),
             }
         )
     # the repository and number of each listed check's head, once per distinct org and head on this side's own
@@ -885,11 +885,12 @@ PULL = "_pull"
 """The key under which `_vms` keeps the org's own part of a CI VM's check until `overview` takes it out (`ci_pulls`)."""
 
 
-def pull_of(org: str, vm_id: str, given: list[Any]) -> dict[str, Any]:
-    """The org's own part of the check of a CI VM (`ci_pulls`): its head commit; the repository and number of the open
+def pull_of(org: str, vm_id: str, session: str, given: list[Any]) -> dict[str, Any]:
+    """The org's own part of the check of a CI VM (`ci_pulls`): the VM and session it belongs to (a random VM ID may
+    repeat, so the pair, as `hub.workvm_assignment` keys it), its head commit; the repository and number of the open
     pull request with that head come from `pull_names` (null while the hub keeps none)."""
     head = given[6]
-    return {"org_id": org, "vm_id": vm_id, "sha": head, "repo": None, "number": None}
+    return {"org_id": org, "vm_id": vm_id, "session_id": session, "sha": head, "repo": None, "number": None}
 
 
 PULL_NAMES_SQL = (
@@ -925,7 +926,8 @@ def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[d
     each listed CI VM's fresh check, only for a VM of an org the reader is an active member of. The shared answer
     names the check alone; what the org keeps of its repositories reaches no platform admin outside it."""
     mine = set(orgs)
-    return [{key: pull[key] for key in ("vm_id", "sha", "repo", "number")} for pull in pulls if pull["org_id"] in mine]
+    keys = ("vm_id", "session_id", "sha", "repo", "number")
+    return [{key: pull[key] for key in keys} for pull in pulls if pull["org_id"] in mine]
 
 
 def reader_orgs(connection: Connection, user: UUID) -> list[str]:
@@ -1084,8 +1086,6 @@ def device_refs(devices: list[dict[str, Any]]) -> list[str | None]:
 
 QUEUE_KINDS = ("session", "work", "ci")
 """The kinds of a device's VM start queue (VM-QUEUE, `hub.device_vm_queue`)."""
-QUEUE_REASONS = ("cpu", "memory", "disk", "macos", "turn")
-"""Why a start waits in a device's queue (VM-QUEUE `vm_queue_entry.reason`); an entry without one counts as `none`."""
 WORK_CAP_ROLES = frozenset(WORK_CAP_SCOPES)
 """The roles the hub's cap of the ordinary work VMs holds for (`agent_hub.sessions.work_cap.WORK_CAP_SCOPES`)."""
 VM_QUEUE_SQL = (

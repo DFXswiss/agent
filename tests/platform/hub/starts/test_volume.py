@@ -1,7 +1,8 @@
 """U-HUB-starts (volume, E-02): 1 000 open tasks in 10 workgroups, each with a main session, three subagents and a
-child of each subagent, plus 2 000 tasks closed long ago - the start tree of the readable half comes in one request
-within a generous time bound: the newest 200 tasks with all 1 400 of their sessions, the rest counted, nothing of the
-other half and nothing closed long ago (ADR-715)."""
+child of each subagent and an attention record, plus 2 000 tasks closed long ago - the start tree of the readable half
+comes in one request within a generous time bound: the newest 200 tasks with their records and all 1 400 of their
+sessions, the rest counted, nothing of the other half and nothing closed long ago; an uncut read of one of its tasks
+carries the figures per creator (ADR-715)."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ OPEN, CLOSED = 1000, 2000
 WORKGROUPS = 10
 SECONDS = 5.0
 """Generous: the work device runs other suites in parallel; the read takes milliseconds on an idle machine."""
-SEEDED = ("hub.task", "hub.session")
+SEEDED = ("hub.task", "hub.session", "hub.task_attention")
 """The tables the test's seed fills, quieted before the timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -46,6 +47,13 @@ SELECT {V7}, p.task_id, p.org_id, p.wg_id, p.owner_id, p.id, p.depth + 1, 'worki
   p.created_at + c * interval '1 millisecond'
 FROM hub.session p CROSS JOIN generate_series(1, %(count)s) c WHERE p.org_id = %(org)s AND p.depth = %(depth)s
 """.replace("{V7}", V7)
+_RECORDS = """
+INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
+  subagents_active, updated_at)
+SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working', 'working', t.created_at, 1, 3, 3, t.created_at
+FROM hub.task t WHERE t.org_id = %(org)s AND t.state = 'working'
+"""
+"""An attention record of every open task (the read hands each listed task's record on)."""
 
 
 @pytest.fixture
@@ -85,7 +93,8 @@ def _seed(situation: Situation) -> list[str]:
         connection.execute(_MAIN, values)
         connection.execute(_CHILDREN, {**values, "count": 3, "depth": 0})
         connection.execute(_CHILDREN, {**values, "count": 1, "depth": 1})
-        connection.execute("ANALYZE hub.task, hub.session, hub.event")  # what autovacuum does after a load
+        connection.execute(_RECORDS, values)
+        connection.execute("ANALYZE hub.task, hub.session, hub.event, hub.task_attention")  # as autovacuum after a load
     return wgs
 
 
@@ -107,3 +116,16 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation, workgroups: l
     assert {row["task_id"] for row in body["sessions"]} == listed
     assert len(body["sessions"]) == read.TASKS_MAX * 7  # main, three subagents, three grandchildren
     assert body["sessions_cut"] is False
+    # every row carries its attention record from the same read (one read for the answer, never one per task)
+    assert all(row["task"]["attention"]["task_id"] == row["task"]["task_id"] for row in body["tasks"])
+    assert {row["task"]["attention"]["work_state"] for row in body["tasks"]} == {"working"}
+    assert {row["group"] for row in body["tasks"]} == {"running"}
+    # the read is cut (`more`): no figure per creator
+    assert body["creators"] is None
+    # an uncut read of the same scene (one listed task): the figures per creator are filled, counted by the hub
+    task = body["tasks"][0]["task"]["task_id"]
+    one = scene.reader.browser.get(f"/v1/orgs/{desk.org}/session-starts", params={"task": task}).json()
+    assert (len(one["tasks"]), one["more"], one["sessions_cut"]) == (1, 0, False)
+    creator = one["tasks"][0]["creator"]
+    groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
+    assert one["creators"] == [{"creator": creator, "tasks": 1, "groups": groups}]

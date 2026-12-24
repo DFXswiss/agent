@@ -5,8 +5,7 @@
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start by hand only (also on the newest staging head, where a person starts them
-through the release suites, ADR-1065 section 11); the parts of
+(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the parts of
 `platform-pr-check.yml`, whose job `check` is the required check
 of every pull request, run every test of `tests/platform/light-consistency.json` with this script before a merge into
 develop, each part on a runner of its own (ADR-1998, amendment on runners of their own).
@@ -19,8 +18,8 @@ develop, each part on a runner of its own (ADR-1998, amendment on runners of the
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
   `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
-  neither (ADR-1998), and the release head gets both in the job `vitest` of platform-web.yml, which runs every Vitest
-  file.
+  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and both releases need its fresh
+  result (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
   The part `build` runs it right after `make launcher-check` wrote that build in its own checkout; the part
   `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`), so it waits for no build.
