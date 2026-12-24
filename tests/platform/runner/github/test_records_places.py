@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli import a38_guard, a38_review
 from agent_runner.ci.area import NOT_READY, Area
-from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD, Controller
+from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD, HELD_RECORD, Controller
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.contexts import obligations
@@ -567,8 +567,8 @@ def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
         assert not any(line.startswith("ci.review_revoked") for line in logs)
         return
     assert f"ci.review_revoked number=7 by={by} why={held_why(source, found)}" in logs
-    # the comments hold here only for a runner away, which the held check names; the records name their hold `HELD`
-    assert _statuses(github, "agent/unit")[-1] == ("pending", RUNNER_WAIT if source == COMMENT else HELD)
+    # the comments hold here only for a runner away, which the held check names; the records name the record
+    assert _statuses(github, "agent/unit")[-1] == ("pending", RUNNER_WAIT if source == COMMENT else HELD_RECORD)
     answer(link, github, source, CLEAN, SHA)
     _tick(control, poll=False)  # asked again: the clean answer starts the held check
     assert started(link) == ["lint", "unit"]
@@ -791,8 +791,8 @@ def test_a_held_check_names_the_runner_while_it_does_not_answer_and_its_hold_onc
 ) -> None:
     """In real rounds: a head without its Review 1 whose `review` the runner does not answer - each held check names
     the runner's reason (`WAIT_RUNNER`) instead of the general hold, one status per change, and `agent/ci` names it
-    behind its hold; once the runner answers that the source has no Review 1, the checks show `HELD` again, and a
-    clean answer starts them."""
+    behind its hold; once the runner answers that the source has no Review 1, the checks show the hold again - `HELD`
+    for the comments, `HELD_RECORD` for the records -, and a clean answer starts them."""
     control, link, github, clock, _logs = _controller(tmp_path)
     _by_hand(control, github)
     link.records = source == RECORD
@@ -809,8 +809,9 @@ def test_a_held_check_names_the_runner_while_it_does_not_answer_and_its_hold_onc
     assert (link.fail["review"], _statuses(github, "agent/unit")) == ([], shown)
     clock[0] += control.config.poll_seconds
     _round(control)  # the runner answers: no Review 1 of the head
-    assert (started(link), _statuses(github, "agent/unit")) == ([], [*shown, ("pending", HELD)])
-    assert (_statuses(github, "agent/lint")[-1], _statuses(github, "agent/ci")[-1]) == (("pending", HELD),) * 2
+    held = HELD_RECORD if source == RECORD else HELD
+    assert (started(link), _statuses(github, "agent/unit")) == ([], [*shown, ("pending", held)])
+    assert (_statuses(github, "agent/lint")[-1], _statuses(github, "agent/ci")[-1]) == (("pending", held),) * 2
     answer(link, github, source, CLEAN, SHA)
     clock[0] += control.config.poll_seconds
     _round(control)
@@ -862,4 +863,32 @@ def test_the_controller_logs_why_the_runner_could_not_read_the_record(tmp_path: 
     _round(control)
     assert f"ci.review_unread number=7 why={why}" in logs
     assert (link.ops("check"), github.reviews) == ([], [])
-    assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", HELD_RECORD)
+    assert _statuses(github, "agent/ci")[-1] == ("pending", HELD_RECORD)
+
+
+def test_a_clean_record_starts_the_light_checks_of_a_draft_labelled_ci_after_it_without_a_comment(
+    tmp_path: Path,
+) -> None:
+    """The case replayed: the review records decide for a pull request outside the core list (the hub answers the
+    pool device of the controller from the one organization that keeps the pull request, `device_reviews`); the clean
+    Review 1 record comes first, the draft gets the label `ci` after it, and no Review 1 comment is ever posted. Until
+    the record a held check names the record, not a comment; the draft without the label queues nothing; with the label
+    its light checks start on the record alone - no comment is read at GitHub and no gate is dispatched."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.records, link.first[SHA] = True, False
+    _round(control)  # a pull request that is no draft yet: its light checks wait for the record
+    assert (started(link), _statuses(github, "agent/ci")[-1]) == ([], ("pending", HELD_RECORD))
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    clock[0] += control.config.poll_seconds
+    _round(control)  # back to draft without the label
+    link.first[SHA] = True  # the clean Review 1 record of the head
+    clock[0] += control.config.poll_seconds
+    _round(control)
+    assert started(link) == []  # a draft without the label starts nothing, also on a clean record
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]  # the label after the record
+    clock[0] += control.config.poll_seconds
+    _round(control)
+    assert started(link) == ["lint", "unit"]
+    assert (_head(control).reviewed_by, github.reviews, github.gates) == (BY_RECORD, [], [])
+    assert _statuses(github, "agent/ci")[-1] != ("pending", HELD_RECORD)
