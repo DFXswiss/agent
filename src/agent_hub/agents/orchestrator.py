@@ -527,20 +527,26 @@ def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     missed hint). First the pairings the hub revoked on this device, oldest first, whose session runs or has ended
     (`step` `revoked`: the guest ends the orchestrator, and the device deletes the sealed state it keeps of it; of the
     newest `WITHDRAWN_LISTED`, a repeat changes nothing). One whose session is paused or starting waits for its next
-    run: its guest could not be told, and would keep the claim and refuse new keys afterwards. Then every running main
-    session, oldest first, whose request waits for keys (`step` `keys`), whose confirmed pairing has a stored handover
-    (`step` `handover`) or whose active orchestrator the device reported `missing` in the session's VM (`step`
-    `restore`: the device puts the state it keeps into the VM; repeated until the device reports it `claimed` again, a
-    repeat of a done restore changes nothing in the guest)."""
+    run: its guest could not be told, and would keep the claim and refuse new keys afterwards. The newest pairing of a
+    running session is listed right before its other work when it is revoked and no longer among those. Then every
+    running main session, oldest first, whose request waits for keys (`step` `keys`), whose confirmed pairing has a
+    stored handover (`step` `handover`) or whose active orchestrator the device reported `missing` in the session's VM
+    (`step` `restore`: the device puts the state it keeps into the VM; repeated until the device reports it `claimed`
+    again, a repeat of a done restore changes nothing in the guest)."""
     work: list[dict[str, Any]] = []
+    listed: set[UUID] = set()
     for session_id, withdrawn in connection.execute(_WORK, {"device": device}).fetchall():
         if withdrawn is not None:
             # listed also when the session has asked anew or a newer pairing: the device may not have read it before
             work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(withdrawn)})
+            listed.add(withdrawn)
             continue
         found = facts(connection, session_id)
         newest = _newest(connection, session_id)
         live = _live(newest, now)
+        if newest is not None and newest[3] == "revoked" and newest[0] not in listed:
+            # pushed out of the newest `WITHDRAWN_LISTED` during a long pause: the guest has to be told all the same
+            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(newest[0])})
         if _requested(found, newest):
             work.append({"session_id": str(session_id), "step": "keys", "pairing_id": None})
         elif live is not None and live[3] == "confirmed" and live[6] is not None:

@@ -673,6 +673,40 @@ def test_the_list_of_withdrawn_orchestrators_is_bounded(world: World, fleet: Fle
     assert _withdrawn(scene) == expected
 
 
+def test_a_revocation_during_a_long_pause_is_listed_behind_newer_ones(world: World, fleet: Fleet) -> None:
+    """Review 1 of #2583: `WITHDRAWN_LISTED` newer revocations on the device push the paused session's pairing out of
+    the newest ones. Its guest is told all the same once the session runs, before the new request, and only once."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    _task, ended = insert_session(scene.hub, scene.draft, scene.user, scene.device, state="stopped")
+    execute(
+        world.hub,
+        "INSERT INTO hub.agent SELECT (jsonb_populate_record(a, jsonb_build_object('id', '00000000-0000-7000-9000-'"
+        " || lpad(i::text, 12, '0'), 'gen', i + 10, 'session_id', %s::text,"
+        " 'revoked_at', a.revoked_at + make_interval(secs => i)))).*"
+        " FROM hub.agent a, generate_series(1, %s) i WHERE a.id = %s",
+        ended,
+        orchestrator.WITHDRAWN_LISTED,
+        agent.agent_id,
+    )
+    transition(scene, "resuming")
+    assert _withdrawn(scene) == []
+    transition(scene, "working")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(1)
+    assert scene.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert len(work) == orchestrator.WITHDRAWN_LISTED + 2
+    assert [(item["session_id"], item["step"]) for item in work[-2:]] == [
+        (scene.session, "revoked"),
+        (scene.session, "keys"),
+    ]
+
+
 def test_the_platform_s_failed_starts_of_40_hours_do_not_end_the_connection(world: World, fleet: Fleet) -> None:
     """The owner's orchestrator of 2026-12-22: its session ended with `device_failed`, the starts after it failed with
     `model_access_unavailable`, and the one that worked came about 40 hours after the end. Every placement prefers the

@@ -452,6 +452,7 @@ run:
         The device state lists the device's newest 200 withdrawn pairings (`WITHDRAWN_LISTED`, step `revoked`) without
         an end in time, so an offline device deletes the state when it comes back.
         One whose session is paused is listed once the session runs again or has ended.
+        The newest pairing of a running session is listed also behind 200 newer ones.
         No guest can be told before, and one that is never told keeps its claim and refuses new keys.
         The state stays on the device until then.
         A device under an attacker's control may keep its copy, which the hub refuses since the revocation.
