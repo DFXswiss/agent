@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.modes.conftest import (
     desk,
     fleet,
@@ -17,6 +18,7 @@ from tests.platform.hub.modes.conftest import (
 )
 
 __all__ = [
+    "central_images",
     "desk",
     "fleet",
     "fresh_budget",

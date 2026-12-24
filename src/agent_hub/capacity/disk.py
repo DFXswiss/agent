@@ -31,11 +31,17 @@ from typing import Literal
 
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.diskroom import (
+    BASE,
     CONTAINER_FREE,
     CONTAINER_GROWTH,
     HEADROOM_MIB,
+    KEYS,
+    MAX,
     MEASURED,
     NONE,
+    POOL,
+    RECLAIM,
+    ROOM,
     VOLUMES,
     WORK_FREE,
     WORK_GROWTH,
@@ -80,13 +86,6 @@ __all__ = [
     "volume_rooms",
 ]
 
-ROOM = "workvm_disk_room_mib"
-RECLAIM = "workvm_disk_reclaim_mib"
-POOL = "workvm_disk_pool_mib"
-MAX = "workvm_disk_max_mib"
-BASE = "workvm_disk_base_mib"
-KEYS = (ROOM, RECLAIM, POOL, MAX, BASE)
-"""The disk figures of a heartbeat's capacity (contracts/common.json `capacity`)."""
 Fit = Literal["fits", "yield", "later", "never"]
 FITS: Fit = "fits"
 YIELD: Fit = "yield"

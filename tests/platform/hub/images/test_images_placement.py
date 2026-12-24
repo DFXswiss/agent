@@ -10,10 +10,12 @@ workgroup and a certified, online central executor that serves images; doubles o
   offers no VM of the build's size, or whose RAM by the class table is short, takes none; no device and no executor
   gets more than `store.DEVICE_BUILDS` live builds, and the executors are taken by their fewest live builds. A device
   without measured disk figures (none, or only the legacy room) takes none, and the build shows the reason
-  `unmeasured_disk` and is logged; the disk promised to a build counts whole until it started, also over several
-  measured heartbeats, and then until a measurement after its start holds it, also when only unchanged heartbeats come
-  beyond `diskroom.WINDOW`; a heartbeat committed between the reads of a device's figures and of its reservations
-  admits nothing in that pass.
+  `unmeasured_disk` and is logged - written once, kept behind a refusal, cleared by a measured pass while the build
+  waits -; the disk promised to a build counts whole until it started, also over several measured heartbeats, and then
+  until a measurement after its start holds it, also when only unchanged heartbeats come beyond `diskroom.WINDOW`, and
+  always while the device's figures name no time of measurement, whatever else its heartbeats change; a heartbeat
+  committed between the reads of a device's figures and of its reservations admits nothing in that pass, also one that
+  changes only the clone base; a build records a disk beyond a four-byte integer.
 - Its fairness: a build behind two that cannot be placed is placed in the next pass.
 - `run_pass` sends back a build whose executor ended (`executor_lost`) or that is overdue - a built one only after the
   time of its upload too -, ends a live build whose task is gone, leaves a build a report holds to the next pass, and
@@ -21,7 +23,8 @@ workgroup and a certified, online central executor that serves images; doubles o
   ones -, except on a device whose queue is busy or full or that is no platform device, whose turn comes round again;
   an unchanged report gives one delete, done or expired, and only a report measured later another, also from a
   launcher whose clock runs ahead; no delete names an image a queued start, a start ended since the report or a live
-  build of the device needs, also a start queued after the look for holders; within a device the images never tried
+  build of the device needs, also a start queued, or queued and ended, after the look for holders, and the device's
+  read lists such an image again only after a later report; within a device the images never tried
   come first; a page of reports without a retired image moves the cursor. A build not started on a device below the
   minimum runner version or without `vm.image_build` is in no read of it and placed anew; a started one runs on.
 - The executors: more than `store.EXECUTORS_MAX` are cut with a warning (enrolled in batches below the anonymous rate
@@ -547,6 +550,126 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_ad
     assert placing.row(builds[1])[2] == first.id
 
 
+def test_a_heartbeat_that_changes_only_the_clone_base_between_the_two_reads_admits_nothing(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every disk figure the judgement reads is stamped, not only the measured ones (`diskroom.STAMPED`): a heartbeat
+    that commits between the reads of a device's figures and of its reservations - another connection, really
+    committed - and changes only the clone base (`workvm_disk_base_mib`) to more than the device's free disk admits
+    nothing in that pass, though the figures read before name a clone that fits; the next pass judges the new base,
+    whose clone does not fit either, and once the base is gone again the build is placed."""
+    need = disk.need_mib(4, "M6")
+    first = placing.devices[0]
+    _beat(placing, 1, 2 * need)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    real, armed = diskroom.reservations, [True]
+
+    def raced(connection: Any, devices: Any, now: Any, **values: Any) -> Any:
+        if armed:  # the device's next heartbeat: only the clone base changed, beyond the free disk
+            armed.clear()
+            placing.world.rows(HEARTBEAT, json.dumps({disk.BASE: 2 * need + 1}), placing.hub.clock(), first.id)
+        return real(connection, devices, now, **values)
+
+    monkeypatch.setattr(diskroom, "reservations", raced)
+    assert placing.place() == 0
+    assert not armed
+    assert placing.row(build_id)[:2] == ("waiting", None)
+    assert placing.place() == 0  # judged by the new base: its clone is larger than the free disk
+    _beat(placing, 1, 2 * need)  # a heartbeat without the base: the clone is the class disk again
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == first.id
+
+
+def test_a_heartbeat_without_the_time_of_its_measurement_never_ends_a_started_builds_promise(placing: Placing) -> None:
+    """A device whose disk figures name no time of measurement (`diskroom.MEASURED_AT`) keeps a started build's disk
+    promised (`diskroom.IMAGE_RESERVED_SQL`): its `updated_at` moves with every changed capacity - here a heartbeat that
+    changes only a counter that is no disk figure (`sessions_active`), long after the start - and says nothing about
+    what the disk figures hold. A measurement that names its time after the start and reports exactly the second
+    build's disk free lets the second build in."""
+    need = disk.need_mib(4, "M6")
+    first, second = placing.devices
+    found = _beat(placing, 1, 0)
+    unstamped = {key: value for key, value in found[0].items() if key != diskroom.MEASURED_AT}
+    unstamped[disk.CONTAINER_FREE] = need + need // 2
+    placing.desk.online(first, unstamped)
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
+    assert placing.place() == 1
+    assert placing.row(builds[0])[2] == first.id
+    placing.hub.clock.advance(1)
+    assert placing.report(first, builds[0], "started").json() == {"state": "started"}
+    placing.hub.clock.advance(int(diskroom.WINDOW.total_seconds()))
+    placing.desk.online(first, {**unstamped, "sessions_active": 1})  # a fresh heartbeat with a changed counter
+    moved = placing.hub.clock()
+    placing.world.rows("UPDATE hub.device SET updated_at = %s WHERE id = %s RETURNING id", moved, first.id)
+    placing.desk.online(second, found[1])
+    online(placing.central, placing.executor)
+    assert placing.place() == 0
+    assert placing.row(builds[1])[0] == "waiting"
+    _beat(placing, 1, need)  # measured, with its time, after the start: the first build's VM is in it
+    assert placing.place() == 1
+    assert placing.row(builds[1])[2] == first.id
+
+
+def test_a_build_records_a_disk_beyond_the_range_of_a_four_byte_integer(placing: Placing) -> None:
+    """The clone of a build takes at least the clone base a device reports (`capacity.disk.clone_mib`), which the
+    scheduler reads up to the largest `count` (2^53 - 1 MiB, `counters.count`): `disk_mib` is a `bigint`, so a device
+    that reports that base and that much free disk takes the build and the build records exactly that disk."""
+    largest = 2**53 - 1
+    first = placing.devices[0]
+    _beat(placing, 1, 0)
+    placing.desk.online(first, {**_figures(placing, largest), disk.BASE: largest})
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == first.id
+    assert placing.world.rows("SELECT disk_mib FROM hub.vm_image_build WHERE id = %s", build_id) == [(largest,)]
+
+
+def test_the_reason_of_a_waiting_build_is_written_once_kept_for_a_refusal_and_cleared_by_a_measured_pass(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`store._waits`, each branch: a second pass that still finds devices without measured disk figures writes the
+    reason `unmeasured_disk` the build already carries no second time, and logs it again; a build a device refused
+    keeps `refused` - which leaves that device out of its next placement - while another device lacks the figures, and
+    is logged; a pass in which every device reports measured figures but none has the build's disk clears the reason,
+    while the build keeps waiting, and leaves the refusal as it is."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    real = store._write
+    written: list[tuple[str, dict[str, Any]]] = []
+
+    def spy(connection: Any, build: Any, **changed: Any) -> Any:
+        written.append((str(build.id), changed))
+        return real(connection, build, **changed)
+
+    monkeypatch.setattr(store, "_write", spy)
+    first, second = placing.devices
+    placing.desk.online(first, CAPACITY)
+    placing.desk.online(second, CAPACITY)
+    waiting = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 0
+    assert placing.row(waiting)[:2] == ("waiting", store.UNMEASURED_DISK)
+    assert written == [(waiting, {"reason": store.UNMEASURED_DISK})]
+    placing.hub.clock.advance(1)
+    assert placing.place() == 0  # already marked: no second write
+    assert written == [(waiting, {"reason": store.UNMEASURED_DISK})]
+    assert caplog.text.count(f"images.placement unmeasured build={waiting} ") == 2
+    refused = _row(placing, store.WAITING, cpus=4)
+    placing.world.rows(
+        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
+        second.id,
+        refused,
+    )
+    placing.hub.clock.advance(1)
+    assert placing.place() == 0
+    assert placing.row(refused)[:3] == ("waiting", store.REFUSED, second.id)
+    assert f"images.placement unmeasured build={refused} " in caplog.text
+    assert written == [(waiting, {"reason": store.UNMEASURED_DISK})]
+    _beat(placing, 1, disk.need_mib(4, "M6") - 1)  # measured everywhere, a MiB short on the first device
+    assert placing.place() == 0
+    assert placing.row(waiting)[:2] == ("waiting", None)
+    assert placing.row(refused)[:3] == ("waiting", store.REFUSED, second.id)
+    assert written == [(waiting, {"reason": store.UNMEASURED_DISK}), (waiting, {"reason": None})]
+
+
 def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_session_vm(placing: Placing) -> None:
     """The workgroup's session VM has 12 cores, the build 4: the build is judged by its own disk, and the disk promised
     to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised, as
@@ -926,7 +1049,8 @@ def test_a_launcher_clock_ahead_of_the_hub_brings_no_second_delete_without_a_new
 def test_no_delete_names_an_image_a_queued_start_or_one_ended_since_the_report_needs(placing: Placing) -> None:
     """A start queued for the device that names the image - begun by the launcher or not - keeps the image from a
     delete and from the retired list of the device's read; once it ended, the report from before its end still gives
-    no delete (the VM it started may run on that image), and a report after its end gives one."""
+    no delete and the read still does not list it (the VM it started may run on that image), and a report after its end
+    gives one and lists it again."""
     sha256 = _retired(placing)
     device = placing.devices[0]
     _report(placing, device.id, sha256)
@@ -937,12 +1061,13 @@ def test_no_delete_names_an_image_a_queued_start_or_one_ended_since_the_report_n
     assert done.deletes == 0
     placing.hub.clock.advance(1)
     _end(placing, start)
-    assert _listed_retired(placing, device) == [sha256]
+    assert _listed_retired(placing, device) == []
     done = placing.run()
     assert done is not None
     assert done.deletes == 0
     placing.hub.clock.advance(1)
     _report(placing, device.id, sha256)
+    assert _listed_retired(placing, device) == [sha256]
     done = placing.run()
     assert done is not None
     assert done.deletes == 1
@@ -1004,6 +1129,41 @@ def test_a_start_queued_after_the_look_for_holders_keeps_its_image(
     assert _deletes(placing, device) == []
     placing.hub.clock.advance(1)
     _end(placing, started[0])
+    placing.hub.clock.advance(1)
+    _report(placing, device, sha256)
+    done = placing.run()
+    assert done is not None
+    assert done.deletes == 1
+    assert _deletes(placing, device) == [(sha256,)]
+
+
+def test_a_start_queued_and_ended_after_the_look_for_holders_keeps_its_image(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A producer that queues a start naming the image after the pass looked for the holders (`_HOLDERS`), and whose
+    launcher ends it, both before the pass takes the device's queue lock - another connection, really committed -
+    stops that delete as well: the second look under the lock (`_NEEDED`) applies the rule of `_HOLDERS` for an ended
+    start against the report's evidence, since the VM that start ran may run on the image. A report after its end
+    gives the delete."""
+    sha256 = _retired(placing)
+    device = placing.devices[0].id
+    _report(placing, device, sha256)
+    real = orders.lock_queue
+    ended: list[str] = []
+
+    def producer(connection: Any, queued_for: Any) -> bool:
+        if not ended:
+            ended.append(_start(placing, str(queued_for), sha256))
+            _end(placing, ended[0])  # at the hub's clock: not before the report's evidence
+        return real(connection, queued_for)
+
+    monkeypatch.setattr(orders, "lock_queue", producer)
+    done = placing.run()
+    assert done is not None
+    assert done.deletes == 0
+    assert len(ended) == 1
+    assert placing.world.rows("SELECT state FROM hub.launcher_order WHERE id = %s", ended[0]) == [("done",)]
+    assert _deletes(placing, device) == []
     placing.hub.clock.advance(1)
     _report(placing, device, sha256)
     done = placing.run()

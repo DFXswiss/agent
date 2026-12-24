@@ -38,7 +38,7 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
@@ -179,7 +179,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     migrated_db: HubDatabase,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)

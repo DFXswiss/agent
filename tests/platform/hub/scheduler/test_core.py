@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.scheduler import counters, diskroom
 from agent_hub.scheduler.core import (
     CAPACITY_FIELDS,
     CAPACITY_REASONS,
@@ -23,6 +24,7 @@ from agent_hub.scheduler.core import (
     LOAD_FULL_PCT,
     LOAD_KEYS,
     LOAD_UNKNOWN,
+    MAX_COUNT,
     OPTIONAL_KEYS,
     Candidate,
     Capacity,
@@ -131,6 +133,29 @@ def pick(candidates: list[Candidate], *, preferred: str | None = None) -> Decisi
 def test_the_score_is_the_larger_of_cpu_use_and_ram_use(cpu: int, memory: int, expected: int) -> None:
     assert score(cpu, memory) == expected
     assert score(cpu, memory) <= LOAD_FULL_PCT
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (7, 7),
+        (0, 0),
+        (-3, 0),  # never negative
+        (2**53 - 1, 2**53 - 1),
+        (2**53, 2**53 - 1),  # never beyond the largest count of the contracts
+        (True, 0),  # a boolean is no counter, though Python counts it as an integer
+        (2.5, 0),
+        ("12", 0),
+        (None, 0),
+    ],
+)
+def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(value: object, expected: int) -> None:
+    """`counters.count`, the one reading of a reported counter (`Capacity.of`, `diskroom.stamp`): a non-negative
+    integer up to `MAX_COUNT`, anything else 0; both callers read it alike."""
+    assert counters.count(value) == expected
+    assert MAX_COUNT == 2**53 - 1
+    assert Capacity.of({"vm_slots_free": value}).vm_slots_free == expected
+    assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
 
 
 def test_a_measurement_is_both_figures_or_none() -> None:

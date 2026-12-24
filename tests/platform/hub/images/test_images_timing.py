@@ -581,7 +581,7 @@ class Scene:
             "newest builds": (store._NEWEST_BUILDS, (store.LIST_LIMIT,)),
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
             "images of a device's read": (store._VIEW_IMAGES, {"device": device}),
-            "images still needed on a device": (store._NEEDED, {"device": device, "sha256": "e" * 64}),
+            "images still needed on a device": (store._NEEDED, {"device": device, "sha256": "e" * 64, "seen": now}),
             "newest images with their state": (store._NEWEST_IMAGES, (store.LIST_LIMIT,)),
             "images to retire": (store._TO_RETIRE, ("golden", store.KEPT, store.RETIRE_LIMIT)),
             "a page of launcher reports": (store._REPORT_PAGE, (ZERO, store.REPORTS_PER_PASS)),

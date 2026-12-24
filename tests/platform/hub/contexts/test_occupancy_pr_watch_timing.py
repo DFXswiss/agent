@@ -23,7 +23,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
 from tests.platform.hub.contexts.test_pr_links import post, sealed
 from tests.platform.hub.contexts.test_pr_watch import TARGET
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.occupancy_calls import candidates, failed_session, held, measured
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, _ok
@@ -64,7 +64,7 @@ def test_a_conflict_that_starts_a_session_of_a_failed_task_answers_within_100_ms
     watch_estate: list[tuple[str, str]],
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     desk, watched = checkpoints.outbox.desk, watch_estate
     central_images.seed(migrated_db)

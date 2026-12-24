@@ -11,9 +11,10 @@ import pytest
 
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from tests.platform import feature_switches
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.tasks.conftest import desk, fleet, fresh_state, published, task_signals, world
 
-__all__ = ["desk", "fleet", "fresh_state", "published", "switches", "task_signals", "world"]
+__all__ = ["central_images", "desk", "fleet", "fresh_state", "published", "switches", "task_signals", "world"]
 
 
 @pytest.fixture

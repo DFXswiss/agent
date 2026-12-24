@@ -35,7 +35,7 @@ from agent_hub.http import limits
 from agent_hub.sessions import prompts
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.monitor.test_monitor import _now, _on
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
@@ -243,7 +243,7 @@ def test_the_test_message_route_that_places_the_orchestrator_stays_below_100_ms(
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     """`POST /v1/me/telegram/test` in its branch that places the owner's ended hosted orchestrator session again
     (ADR-1495 sections 3 and 4: the scheduler's decision, a new main session with its transition and the audit row

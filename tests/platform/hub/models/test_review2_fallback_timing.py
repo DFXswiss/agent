@@ -39,7 +39,7 @@ from agent_hub.http import timing
 from agent_hub.models import limits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -191,7 +191,7 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     migrated_db: HubDatabase,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     """The device refused review children of the preferred model for lack of capacity, and no device of the program
     takes their attempts: each attempt is an ordinary child on the base's model and records the fallback

@@ -5,9 +5,8 @@ The runner measures, the hub decides (rule E-76): the device reports per volume 
 may still take (`agent_runner.vm.diskfit`); the hub subtracts what it promised since that measurement (`reservations`)
 and compares the room with the need of a new VM. Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and
 the session placement (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only
-the leaf modules `agent_hub.vm_size`, `agent_hub.crypto.encoding`, `agent_hub.images.states` and
-`scheduler.occupancy`, so the scheduler's core and the capacity package both
-depend on it.
+the leaf modules `agent_hub.vm_size`, `agent_hub.images.states`, `scheduler.counters` and `scheduler.occupancy`, so
+the scheduler's core and the capacity package both depend on it.
 """
 
 from __future__ import annotations
@@ -18,9 +17,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub import vm_size
-from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import counters, occupancy
 
 CONTAINER_FREE = "disk_container_free_mib"
 CONTAINER_GROWTH = "disk_container_growth_mib"
@@ -29,6 +27,14 @@ WORK_GROWTH = "disk_work_growth_mib"
 MEASURED = (CONTAINER_FREE, CONTAINER_GROWTH, WORK_FREE, WORK_GROWTH)
 """The measured disk figures of a heartbeat (contracts/changes/DISK-MEASURED.md, `agent_runner.vm.diskfit`): free space
 and the growth the disks may still take, per volume; the hub alone computes a room from them (`binding_room_mib`)."""
+ROOM = "workvm_disk_room_mib"
+RECLAIM = "workvm_disk_reclaim_mib"
+POOL = "workvm_disk_pool_mib"
+MAX = "workvm_disk_max_mib"
+BASE = "workvm_disk_base_mib"
+KEYS = (ROOM, RECLAIM, POOL, MAX, BASE)
+"""The disk figures of a heartbeat's capacity (contracts/common.json `capacity`), read by the work start's judgement
+(`agent_hub.capacity.disk`, which names them from here) and stamped with a measurement (`STAMPED`)."""
 HEADROOM_MIB = 0
 """Safety headroom the hub keeps on top of what is measured (owner review of 2026-12-19 on #1855): none. The measured
 free space already excludes everything the host holds - macOS, images, stores and the written blocks of every VM - so
@@ -223,7 +229,8 @@ WINDOW = timedelta(minutes=10)
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""
 IMAGE_RESERVED_SQL = (
     "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL OR b.started_at > {_SINCE})), d.capacity"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL OR NOT d.capacity ? '{MEASURED_AT}'"
+    f" OR b.started_at > {_SINCE})), d.capacity"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
@@ -231,30 +238,26 @@ IMAGE_RESERVED_SQL = (
 stored capacity it was judged against (`Reserved.image_figures`): a build whose VM has not started (`started_at` NULL)
 whole, however many measurements came since its placement - its VM does not exist, so no measurement holds its disk -
 until it starts or its placement ends (it leaves the live states); a started one until the device's measurement after
-the start holds it (`started_at` before the rule of `RESERVED_SQL`), however long that takes - no floor (`WINDOW`)
-ends it, since the build VM exists and holds its disk until a measurement says so. A build VM lands on the work volume
+the start holds it (`started_at` before the measurement's time `MEASURED_AT` less `SKEW`, and before the hub received
+it), however long that takes - no floor (`WINDOW`) ends it, since the build VM exists and holds its disk until a
+measurement says so. Only a measurement that says when it was taken releases a started build: a device whose capacity
+has no `MEASURED_AT` keeps it whole, since `hub.device.updated_at` moves with every changed capacity - a counter that
+is no disk figure as well - and says nothing about what its disk figures hold. A build VM lands on the work volume
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
 statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
 partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device."""
-STAMPED = (*MEASURED, MEASURED_AT)
-"""The figures of a stored capacity that decide what a measurement holds (`stamp`): the measured disk figures and the
-time of the measurement."""
-
-
-def _figure(value: object) -> int:
-    """A stored figure as the scheduler reads it (`agent_hub.scheduler.core.Capacity.of`): a non-negative integer,
-    anything else 0, at most the largest safe integer (`MAX_SAFE_INTEGER`, the value of `core.MAX_COUNT`)."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return 0
-    return min(max(value, 0), MAX_SAFE_INTEGER)
+STAMPED = (*MEASURED, *KEYS, MEASURED_AT)
+"""The figures of a stored capacity that decide a judgement of disk (`stamp`): the measured disk figures, every other
+disk figure the judgement reads (`KEYS`: the clone base, the largest disk, what a start takes back and the pool) and
+the time of the measurement."""
 
 
 def stamp(figures: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
-    """The measurement of `figures` (a stored capacity, or a candidate's optional figures, which `Capacity.of` read
-    from it the same way): its `STAMPED` figures, so a judgement can tell whether two reads saw the same measurement
-    (`Reserved.image_figures`)."""
-    return tuple((key, _figure(figures[key])) for key in STAMPED if key in figures)
+    """The disk figures of `figures` (a stored capacity, or a candidate's optional figures, which `Capacity.of` read
+    from it the same way, `counters.count`): its `STAMPED` figures, so a judgement can tell whether two reads saw the
+    same figures (`Reserved.image_figures`)."""
+    return tuple((key, counters.count(figures[key])) for key in STAMPED if key in figures)
 
 
 def reservations(

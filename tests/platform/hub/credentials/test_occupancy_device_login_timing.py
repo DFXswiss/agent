@@ -11,7 +11,7 @@ import pytest
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.occupancy_logins import OFF, device_login
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.scheduler.occupancy_calls import Estate
 
 
@@ -24,7 +24,7 @@ def test_a_device_login_that_continues_a_failed_task_answers_within_100_ms(
     device_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     device_login(
         desk, estate=device_estate, migrated_db=migrated_db, monkeypatch=monkeypatch, central_images=central_images

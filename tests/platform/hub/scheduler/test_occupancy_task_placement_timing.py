@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.images.occupancy_switch import Switched, central_images  # noqa: F401 - its fixture
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.scheduler.occupancy_calls import Estate, held, measured, sessions
 from tests.platform.hub.scheduler.test_runner_version_timing import TRIES, _ok
 
@@ -21,7 +21,7 @@ def test_a_task_placement_that_places_a_waiting_session_answers_within_100_ms(
     scheduler_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
-    central_images: Switched,  # noqa: F811 - the fixture of `occupancy_switch`
+    central_images: Switched,
 ) -> None:
     desk, started = scheduler_estate.desk, scheduler_estate.started
     # every measured session on a device first, so each call places exactly the one session its step made wait

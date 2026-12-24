@@ -38,6 +38,7 @@ from agent_hub.centralbuilds.loop import MAX_PLACEMENTS
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.images import jobs, store
+from agent_hub.launcher import orders
 from agent_hub.platform import cli
 from agent_hub.scheduler import occupancy
 from tests.platform.contracts.harness import CONTRACTS, load_json
@@ -437,8 +438,6 @@ def test_a_retirement_is_never_dated_before_the_publication(bench: Bench) -> Non
 
 
 def test_a_start_order_carries_the_address_in_its_signed_parameters() -> None:
-    from agent_hub.launcher import orders  # noqa: PLC0415 - only this test
-
     image = {"sha256": SHA, "size_bytes": SIZE, "address": f"https://archive.example/archive/v1/images/{SHA}"}
     params = {
         "vm_id": "vm-0a1b2c3d",

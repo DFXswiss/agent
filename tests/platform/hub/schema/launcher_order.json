@@ -28,7 +28,8 @@
       "ADR-2020 section 4 (ML-03), migration 20261222201830_launcher_orders: a device's queued orders in their order",
       "and the overdue ones of the job launcher.expire, each one probe; ML-05, migration 20261223114500_vm_images: a",
       "device's delete orders, and its start orders, of one image by the time each ended (the job images.loop orders a",
-      "delete again only after a report evidenced once the earlier one ended, and none after a start that ended since)"
+      "delete again only after a report evidenced once the earlier one ended, and none after a start that ended since,",
+      "also under the device's queue lock; a device's read lists no retired image a start ended since its report)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261222201830_launcher_orders)"

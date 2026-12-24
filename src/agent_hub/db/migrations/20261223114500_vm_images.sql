@@ -29,7 +29,8 @@
 -- once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it holds). The newest
 -- images of a kind that are not retired are read by `vm_image_current`, the retired ones by
 -- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query. `disk_mib` of
--- a build is the disk its placement admitted on its device (NULL while it waits), `started_at` the time its device
+-- a build is the disk its placement admitted on its device (NULL while it waits; `bigint`, as the clone size of a
+-- class reaches the hub's largest count, 2^53 - 1 MiB), `started_at` the time its device
 -- reported the build VM started (NULL until then and after it goes back to waiting): the hub's disk reservations count
 -- the disk of a live build that has not started whole, and of a started one until the device's measurement after its
 -- start holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`). A waiting build's `reason` may also say why it
@@ -38,8 +39,10 @@
 -- `launcher_order_image_delete` and `launcher_order_image_start` on `hub.launcher_order` (the launcher's delete and
 -- start orders of a device by image, with the time each ended): the job asks whether a delete of an image a device's
 -- launcher report names, or a start of it, ended after that report's evidence, one probe each
--- (`agent_hub.images.store._HOLDERS`), so an unchanged report gives one delete and no more, only a report evidenced
--- after that delete ended gives another, and no delete follows a start that may still run before a later report.
+-- (`agent_hub.images.store._HOLDERS`, again under the device's queue lock in `_NEEDED`), so an unchanged report gives
+-- one delete and no more, only a report evidenced after that delete ended gives another, and no delete follows a start
+-- that may still run before a later report; a device's read leaves such an image out of its retired list by the same
+-- probe of the start (`_VIEW_IMAGES`).
 --
 -- `hub.vm_image_executor` holds one row per central executor the job last verified as a keeper of images (a valid
 -- central certificate by the verified platform log, the feature `central.images` announced), with the time of that
@@ -83,7 +86,7 @@ CREATE TABLE hub.vm_image_build (
   ended_at timestamptz,
   checked_at timestamptz,
   ordinal bigint NOT NULL CHECK (ordinal > 0),
-  disk_mib integer CHECK (disk_mib > 0),
+  disk_mib bigint CHECK (disk_mib > 0),
   started_at timestamptz,
   CHECK (started_at IS NULL OR state <> 'waiting'),
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),

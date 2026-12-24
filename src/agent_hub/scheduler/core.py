@@ -130,7 +130,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.scheduler import counters, diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -270,13 +270,6 @@ CATEGORIES: Mapping[str, str] = {
 """Waiting reason -> category of the situation view (contracts/enums/task-states.json `scheduling_categories`)."""
 
 
-def _count(value: object) -> int:
-    """A reported counter as a non-negative integer (anything else counts as 0)."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return 0
-    return min(max(value, 0), MAX_COUNT)
-
-
 def score(cpu_use_pct: int, memory_use_pct: int) -> int:
     """The load score of a device (ADR-819 section 1): the larger of its CPU use and its RAM use in whole percent, at
     most 100. A device is as loaded as its scarcer resource."""
@@ -385,11 +378,11 @@ class Capacity:
 
     @classmethod
     def of(cls, value: Mapping[str, Any] | None) -> Capacity:
-        """The capacity of a stored `device.capacity` (missing or malformed counters are 0)."""
+        """The capacity of a stored `device.capacity` (missing or malformed counters are 0, `counters.count`)."""
         found = value if isinstance(value, Mapping) else {}
-        optional = {key: _count(found[key]) for key in OPTIONAL_KEYS if key in found}
+        optional = {key: counters.count(found[key]) for key in OPTIONAL_KEYS if key in found}
         return cls(
-            **{key: _count(found.get(key)) for key in CAPACITY_KEYS},
+            **{key: counters.count(found.get(key)) for key in CAPACITY_KEYS},
             sessions_per_vm=optional.get("sessions_per_vm", 0),
             disk_free_mib=optional.get("disk_free_mib"),
             optional=optional,

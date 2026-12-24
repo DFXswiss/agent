@@ -19,9 +19,20 @@ from tests.platform.hub.credentials.occupancy_logins import device_estate, owner
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.credentials.test_own_login_store_timing import volume
 from tests.platform.hub.credentials.test_program_login_store_timing import first
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.orgs.support import World
 
-__all__ = ["bound", "desk", "device_estate", "first", "fresh_state", "owner_estate", "published", "volume"]
+__all__ = [
+    "bound",
+    "central_images",
+    "desk",
+    "device_estate",
+    "first",
+    "fresh_state",
+    "owner_estate",
+    "published",
+    "volume",
+]
 
 
 @pytest.fixture(autouse=True)

@@ -96,14 +96,17 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.chain import held as audit_kept
+from agent_hub.capacity import disk
 from agent_hub.central import buildrule
 from agent_hub.central import store as central
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.scheduler import diskroom
 
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
@@ -489,16 +492,14 @@ def ranked_device(
     clone takes in its class by those figures less the hub's reservations not yet in them (`capacity.disk.judge`
     with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
     builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
-    the same measurement as the figures: a device whose stored figures changed between the two reads, a heartbeat
-    in between, takes none in this call, `Reserved.image_figures`), and its room is
+    the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
+    reads, a heartbeat in between, takes none in this call, `Reserved.image_figures`), and its room is
     judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one free slot
     per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device that has
     room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`); `unmeasured` takes the
     devices that announced `feature` and would be judged but report no measured disk figure, so the placement can say
     why a build waits."""
-    from agent_hub import vm_size  # noqa: PLC0415 - only the sized room reads the class table
-    from agent_hub.capacity import disk  # noqa: PLC0415 - the capacity area imports the scheduler
-    from agent_hub.scheduler import core, diskroom, load, occupancy  # noqa: PLC0415 - the scheduler imports the area
+    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
     classes: dict[str, str | None] = {}

@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 
 from tests.platform.hub.contexts.support import Checkpoints, Limits
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.outbox.conftest import (
     desk,
     fleet,
@@ -22,6 +23,7 @@ from tests.platform.hub.outbox.conftest import (
 from tests.platform.hub.outbox.support import Outbox
 
 __all__ = [
+    "central_images",
     "checkpoints",
     "desk",
     "fleet",

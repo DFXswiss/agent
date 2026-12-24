@@ -9,8 +9,9 @@ every device and `ENDED` ended ones, the rows a long use leaves -, and `Switched
 (the fixture wraps it), not by the statement `occupancy.COUNTS`: a scene's own benchmark of that raw statement (as
 `test_run_placement_timing.py` measures it before and after its change) is no call of `occupancy.counts` and counts
 nothing. The scenes are marked `timing` and run only in the heavy suite platform-runner, which the owner decided is not
-started: none has run, so their values are not measured. The twelve request paths that reach `occupancy.counts` and
-the scenes that import the fixture for them, each asserting every single call within 100 ms with the switch off and on:
+started: none has run, so their values are not measured. The `conftest.py` of each scene's directory registers the
+fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The twelve request paths that
+reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within 100 ms off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs)

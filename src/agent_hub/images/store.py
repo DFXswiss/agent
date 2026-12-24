@@ -60,8 +60,8 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    launcher still reports (`_deletes`, `agent_hub.launcher.orders.enqueue`, which never waits for the audit lock), on a
    bounded page of the reports after a cursor and once per report: another delete of the same image only after a
    report evidenced - measured and received - once the earlier delete ended; never of an image a queued start of the
-   device names (checked again under the device's queue lock), a start of it ended since the report, or a live build
-   on the device has the digest of; within a device the images never tried first.
+   device names, a start of it ended since the report (both checked again under the device's queue lock), or a live
+   build on the device has the digest of; within a device the images never tried first.
 2. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
    placed now never holds back the others), in a transaction of its own that does nothing else. It takes the
    placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free, before it reads what the
@@ -72,8 +72,8 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    build's size in its own class - judged as a placed test run's target is (ADR-1776), never by the workgroup's
    session VM: the class offers the size, the disk of its clone fits the measured figures less every promise of disk
    not yet measured (the hub's reservations, the live image builds not started yet or started since the measurement
-   among them, this pass's own included, judged against the same measurement as the figures; a device without measured
-   disk figures takes none), its RAM by the class table beside the live builds' RAM, and a free slot
+   among them, this pass's own included, judged against the same disk figures; a device without measured disk figures
+   takes none), its RAM by the class table beside the live builds' RAM, and a free slot
    (`agent_hub.centralbuilds.store.ranked_device` with `sized`); the placed build records the disk it was admitted on
    (`disk_mib`) -, and only with an executor among
    `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
@@ -114,7 +114,8 @@ answers the state. The build's row is read and claimed only for its device or ex
 `503 unavailable` with `Retry-After`.
 
 **Reads**: `device_view` (`GET /v1/device/images`) - the images a device may fetch with their address, the retired ones
-it deletes (none a queued start of the device names or a live build on it has the digest of), the builds placed on it
+it deletes (none a queued start of the device names, a start of it ended since the device's launcher report, or a live
+build on it has the digest of), the builds placed on it
 (each with its executor's channel while that executor serves images; one that has not started only while the device
 takes builds now) and, while
 the calling device serves images itself, the builds whose image it keeps; `listing` (`GET /v1/platform/images`) - the
@@ -146,13 +147,18 @@ import psycopg
 
 from agent_hub import vm_size
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central import store as central
 from agent_hub.central.buildrule import MAX_BYTES_RANGE, TIMEOUT_DEFAULT, TIMEOUT_RANGE
 from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one build at most, as a central build's
+from agent_hub.centralbuilds.store import TRY_BUILD_LOCK, ranked_device
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
+from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
+from agent_hub.scheduler import occupancy
+from agent_hub.stream import presence
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.images")
@@ -365,15 +371,21 @@ _VIEW_IMAGES = (
     f" {IMAGE_COLUMNS} FROM hub.vm_image i WHERE retired_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.state = 'queued'"
     " AND o.kind = 'start' AND o.spec -> 'image' ->> 'sha256' = i.sha256)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.kind = 'start'"
+    " AND o.spec -> 'image' ->> 'sha256' = i.sha256 AND o.ended_at >= coalesce((SELECT least(r.measured_at,"
+    " r.received_at) FROM hub.launcher_report r WHERE r.device_id = %(device)s), '-infinity'::timestamptz))"
     " AND NOT EXISTS (SELECT 1 FROM hub.vm_image_build b WHERE b.device_id = %(device)s"
     f" AND b.state IN ({LIVE_SQL}) AND b.sha256 = i.sha256)"
     f" ORDER BY retired_at DESC, sha256 DESC LIMIT {RETIRED_LISTED}) r)) v ORDER BY part, n"
 )
 """The images of `device_view` in one statement, so one snapshot names their states: per kind the `KEPT` newest that
 are not retired (`vm_image_current`; `n` 1 the current, 2 the previous), then the `RETIRED_LISTED` newest retired ones
-(`vm_image_retired`) the device may delete - none a queued start of the device names or a live build on it has the
-digest of (as `_NEEDED`; at most `QUEUE_MAX` and `DEVICE_BUILDS` rows are passed over), so the read never tells a
-device to delete an image it still needs."""
+(`vm_image_retired`) the device may delete - none a queued start of the device names, a start of it ended at or after
+the evidence of the device's launcher report (`_REPORT_PAGE`'s evidence, the earlier of its measurement and its
+receipt; any ended start while the device has no report; `launcher_report_pkey` and `launcher_order_image_start`, one
+probe each) or a live build on it has the digest of (as `_HOLDERS` and `_NEEDED`; at most `QUEUE_MAX` and
+`DEVICE_BUILDS` rows are passed over), so the read never tells a device to delete an image it still needs: after a
+start of it ended, it lists the image again only once a later report evidences that the device still holds it."""
 _NEWEST_IMAGES = (
     f"SELECT {IMAGE_COLUMNS}, CASE WHEN i.retired_at IS NOT NULL THEN 'retired' WHEN NOT EXISTS (SELECT 1 FROM"
     " hub.vm_image n WHERE n.kind = i.kind AND n.retired_at IS NULL AND n.ordinal > i.ordinal) THEN 'current'"
@@ -399,7 +411,8 @@ names (at most 16, ML-03). The evidence is never later than the hub received the
 launcher's measurement (`measured_at`, its own clock, stored as sent) and the hub's receipt (`received_at`), so a
 launcher clock ahead of the hub's never makes an unchanged report count as newer than a delete that ended."""
 _HOLDERS = (
-    "SELECT c.device_id, c.sha256 FROM unnest(%s::uuid[], %s::timestamptz[], %s::text[]) c(device_id, seen_at, sha256)"
+    "SELECT c.device_id, c.sha256, c.seen_at"
+    " FROM unnest(%s::uuid[], %s::timestamptz[], %s::text[]) c(device_id, seen_at, sha256)"
     " JOIN hub.vm_image v ON v.sha256 = c.sha256 AND v.retired_at IS NOT NULL"
     " WHERE NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = c.device_id AND o.state = 'queued'"
     " AND coalesce(o.spec ->> 'image_sha256', o.spec -> 'image' ->> 'sha256') = c.sha256)"
@@ -412,7 +425,8 @@ _HOLDERS = (
     " ORDER BY c.device_id, (SELECT max(o.ended_at) FROM hub.launcher_order o WHERE o.device_id = c.device_id"
     " AND o.kind = 'delete' AND o.spec ->> 'image_sha256' = c.sha256) NULLS FIRST, c.sha256 LIMIT %s"
 )
-"""Of the images the page of reports names (`_REPORT_PAGE`, device, evidence, SHA-256 each), those the registry holds
+"""Of the images the page of reports names (`_REPORT_PAGE`, device, evidence, SHA-256 each; with that evidence for
+`_NEEDED`), those the registry holds
 as retired (one probe of its key each) that nothing on the device still needs and that were not deleted since the
 report's evidence: no queued order of the device names the image - a delete, or a start that fetches or runs it, also
 one the launcher began and has not reported (`launcher_order_queued`, at most `QUEUE_MAX` per device) -, no delete and
@@ -426,13 +440,16 @@ a device the images never tried come first, then those whose last delete ended l
 _NEEDED = (
     "SELECT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.state = 'queued'"
     " AND o.kind = 'start' AND o.spec -> 'image' ->> 'sha256' = %(sha256)s)"
+    " OR EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.kind = 'start'"
+    " AND o.spec -> 'image' ->> 'sha256' = %(sha256)s AND o.ended_at >= %(seen)s)"
     " OR EXISTS (SELECT 1 FROM hub.vm_image_build b WHERE b.device_id = %(device)s"
     f" AND b.state IN ({LIVE_SQL}) AND b.sha256 = %(sha256)s)"
 )
-"""Whether a queued start of the device names the image or a live build on it has its digest, read under the device's
-queue lock right before its delete is queued (`_deletes`): a start a producer queued after `_HOLDERS` read is seen, and
-a start queued after the delete comes after it in the device's queue and fetches its image again (the same indexes
-as `_HOLDERS`)."""
+"""Whether the device still needs the image, by every rule of `_HOLDERS` that a producer can change: a queued start of
+the device names it, a start of it ended at or after the report's evidence (`seen`, the evidence `_HOLDERS` judged), or
+a live build on the device has its digest - read under the device's queue lock right before its delete is queued
+(`_deletes`): a start a producer queued, or queued and ended, after `_HOLDERS` read is seen, and a start queued after
+the delete comes after it in the device's queue and fetches its image again (the same indexes as `_HOLDERS`)."""
 REPORTS_PER_PASS = 32
 """Launcher reports one pass looks at (`_REPORT_PAGE`), so the pass's look for retired images is bounded by the page,
 never by the number of devices: at most `REPORTS_PER_PASS` reports of at most 16 images each."""
@@ -605,8 +622,6 @@ def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) 
     `EXECUTOR_FEATURE` (`agent_hub.central.store.executors`, the one verification of the central area), recorded with
     `now` at most `EXECUTORS_MAX` of them (the first by ID; a cut is logged), every other row dropped; the executors
     recorded. Only the job calls it: a request reads the record (`serving`, `serves`) and verifies nothing itself."""
-    from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
-
     found = central._announced(connection, central.executors(connection, root_key), EXECUTOR_FEATURE)
     if len(found) > EXECUTORS_MAX:
         LOG.warning("images.executors cut found=%d bound=%d", len(found), EXECUTORS_MAX)
@@ -628,8 +643,6 @@ def serving(connection: Connection, now: datetime, online_seconds: int) -> Servi
     (`agent_hub.central.store.online`, the minimum runner version included) and an archive channel reported - their
     channels read once for all of them (`_channels`) and kept for the read's addresses. Each statement is bounded by
     `EXECUTORS_MAX`, whatever the history of the certificates or of the platform log."""
-    from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
-
     rows = connection.execute(_SERVING, (_fresh(now), EXECUTORS_MAX)).fetchall()
     found = central.online(connection, [cast(UUID, row[0]) for row in rows], now=now, online_seconds=online_seconds)
     channels = _channels(connection, found)
@@ -639,8 +652,6 @@ def serving(connection: Connection, now: datetime, online_seconds: int) -> Servi
 def serves(connection: Connection, executor: UUID, now: datetime, online_seconds: int) -> bool:
     """Whether `executor` is one of `serving` now, by its own probes: the job verified it within `FRESH_S`
     (`_SERVES`), it is online now (the minimum runner version included) and it reported a channel."""
-    from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
-
     return (
         connection.execute(_SERVES, (executor, _fresh(now))).fetchone() is not None
         and bool(central.online(connection, [executor], now=now, online_seconds=online_seconds))
@@ -650,8 +661,6 @@ def serves(connection: Connection, executor: UUID, now: datetime, online_seconds
 
 def _kind_lock(connection: Connection, key: int, kind: str) -> bool:
     """The kind's transaction lock `key` (`ORDER_LOCK`, `PUBLISH_LOCK`) when it is free; False while it is held."""
-    from agent_hub.centralbuilds.store import TRY_BUILD_LOCK  # noqa: PLC0415 - the build loop imports the scheduler
-
     return bool(cast(tuple[Any, ...], connection.execute(TRY_BUILD_LOCK, (key, kind)).fetchone())[0])
 
 
@@ -921,8 +930,6 @@ def _eligible(connection: Connection, devices: Iterable[UUID | None]) -> set[UUI
     """Those of `devices` that may still be given a build: they announce `DEVICE_FEATURE` and their runner meets the
     minimum runner version (`agent_hub.central.store.taking`, one statement over the asked devices), as the placement
     asked of them; whether they are online is the caller's (`run_pass` reads it, a device's own read is its contact)."""
-    from agent_hub.central import store as central  # noqa: PLC0415 - the central area imports the scheduler
-
     return set(central.taking(connection, {device for device in devices if device is not None}, DEVICE_FEATURE))
 
 
@@ -958,8 +965,6 @@ def run_pass(
     transaction; None while another pass runs. It first verifies the executors that keep images (`verify_executors`),
     then judges the live builds by them. `launcher`: the switch `vm_launcher` is on, so retired images are deleted by
     the launcher's orders too. The placement is `place_pass`, in a transaction of its own after this one."""
-    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
-
     if not lock(connection):
         return None
     done = Pass()
@@ -1055,9 +1060,6 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
     placed is marked tried, so the next pass tries others first - also while no executor serves or the placement's lock
     is held, so the scan always moves on; a build whose task is gone ends `failed` (`NO_TASK`). A placed build records
     the disk its device admitted (`disk_mib`, `ranked_device` with `disks`)."""
-    from agent_hub.centralbuilds.store import ranked_device  # noqa: PLC0415 - the build loop imports the scheduler
-    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scheduler imports the central area
-
     if not lock(connection):
         return None
     read = [_build(row) for row in connection.execute(_WAITING, (PLACE_LIMIT,)).fetchall()]
@@ -1128,9 +1130,10 @@ def _retire(connection: Connection, kind: str, now: datetime) -> int:
     return len(rows)
 
 
-def _needed(connection: Connection, device: UUID, sha256: str) -> bool:
-    """Whether the device still needs the image now (`_NEEDED`), under its queue lock."""
-    row = connection.execute(_NEEDED, {"device": device, "sha256": sha256}).fetchone()
+def _needed(connection: Connection, device: UUID, sha256: str, seen: datetime) -> bool:
+    """Whether the device still needs the image now (`_NEEDED`, against the report's evidence `seen`), under its queue
+    lock."""
+    row = connection.execute(_NEEDED, {"device": device, "sha256": sha256, "seen": seen}).fetchone()
     return row is not None and bool(row[0])
 
 
@@ -1141,10 +1144,8 @@ def _deletes(connection: Connection, now: datetime) -> int:
     deletes ran out, else to the page's last device, and back to the start after the last page, so a page without a
     retired image moves it as well. A device whose queue is busy or full now, or that is no platform device, gets no
     order now and is tried again when the rotation comes round. Each delete is queued under the device's queue lock
-    (`orders.lock_queue`, taken only when free) after `_needed` found no start queued meanwhile that names the
-    image: the producers of the device's orders are serialized by that lock."""
-    from agent_hub.launcher import orders  # noqa: PLC0415 - optional: only while the switch vm_launcher is on
-
+    (`orders.lock_queue`, taken only when free) after `_needed` found no start queued, or ended since the report's
+    evidence, meanwhile that names the image: the producers of the device's orders are serialized by that lock."""
     page = connection.execute(_REPORT_PAGE, (_ROTATION["after"], REPORTS_PER_PASS)).fetchall()
     named = [(device, seen, str(image.get("sha256"))) for device, seen, images in page for image in images]
     rows: list[tuple[Any, ...]] = []
@@ -1152,9 +1153,9 @@ def _deletes(connection: Connection, now: datetime) -> int:
         columns = [list(column) for column in zip(*named, strict=True)]
         rows = connection.execute(_HOLDERS, (*columns, DELETES_PER_PASS)).fetchall()
     queued = 0
-    for device, sha256 in rows:
-        if not orders.lock_queue(connection, device) or _needed(connection, device, sha256):
-            continue  # another producer queues for it now, or a start queued since `_HOLDERS` read names the image
+    for device, sha256, seen in rows:
+        if not orders.lock_queue(connection, device) or _needed(connection, device, sha256, seen):
+            continue  # another producer queues for it now, or a start queued or ended since `_HOLDERS` names the image
         try:
             orders.enqueue(connection, device, "delete", {"image_sha256": sha256}, now=now, order_id=UUID(uuid7()))
         except (orders.QueueBusy, orders.QueueFull, orders.NotPlatform):
