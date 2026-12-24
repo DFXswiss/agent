@@ -97,7 +97,7 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   that know them.
 
 ### 2. Every limit is one setting with a generous default
-| Setting (hub environment) | Default | Meaning (0 = no limit) |
+| Setting (hub environment) | Default | Meaning (0 = no limit, except where a row says no 0) |
 |---|---|---|
 | `AGENT_HUB_SUBAGENT_MAX_DEPTH` | 5 | nesting depth of children (main session 0) |
 | `AGENT_HUB_SUBAGENT_MAX_RUNNING` | 50 | children of one task that have not ended and are not suspended |

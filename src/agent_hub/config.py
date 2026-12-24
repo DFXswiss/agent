@@ -265,7 +265,8 @@ LIMITS: Mapping[str, int] = MappingProxyType(
 
 @dataclass(frozen=True)
 class SubagentLimits:
-    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit. The hub enforces depth and
+    """The subagent limits of this hub (ADR-088 section 2): one setting each, 0 = no limit (except `max_task_live`,
+    below, which has no 0). The hub enforces depth and
     total (check H4) and publishes them with the runtime in `GET /v1/config` and the device state section `limits`, the
     one source of every runner. How many run at once is no fixed number (ADR-075 addendum 2): the devices' free
     resources decide; `subagent_max_running` stays in the contracts for older runners and clients and is always 0
