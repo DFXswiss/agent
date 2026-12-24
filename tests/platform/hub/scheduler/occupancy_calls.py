@@ -5,8 +5,9 @@ on, one live image build per device and 200,000 ended ones, and one `occupancy.I
 `occupancy.counts`). One file per call, so each stays within a part of the job `timing`:
 
 - `tests/platform/hub/scheduler/test_occupancy_task_placement_timing.py`: `PUT /v1/tasks/{task}/placement`, the task's
-  main session waits for a device, so the call's rescheduling places it (`agent_hub.scheduler.reschedule`,
-  `load.refreshed`).
+  main session waits for a device, so the rescheduling the call starts places it (`agent_hub.scheduler.reschedule`,
+  `load.refreshed`): inside the request with the switch `child_anywhere` off, on the scheduler's signal thread with it
+  on (`agent_hub.placement.routes._put_task`), which the scene drains before each step and before its count.
 - `tests/platform/hub/scheduler/test_occupancy_task_model_timing.py`: `PUT /v1/tasks/{task}/model` (the inventory
   entry V25), the task's main session waits to start on a device that runs no chosen model, so the choice takes it back
   and places its successor (`agent_hub.models.choice.replace_outdated`, `load.decide`).
