@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
-import type { OpenedRecord } from '../../core/subscriptions/addresses';
+import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   listedRows,
   listSubscriptions,
@@ -34,6 +34,8 @@ export interface SubscriptionsState {
   readonly rows: readonly SubscriptionRow[] | null;
   readonly error: string | null;
   readonly reload: () => void;
+  /** What became of the members' addresses the newest load wrote (`syncOwnAddresses`), shown with `AddressOutcomes`. */
+  readonly addresses: readonly AddressOutcome[];
 }
 
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
@@ -42,6 +44,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [addresses, setAddresses] = useState<readonly AddressOutcome[]>([]);
   const [round, setRound] = useState(0);
   // the newest list read (a new object with every read): its records are opened while `hold` is off
   const [list, setList] = useState<SubscriptionList | null>(null);
@@ -77,9 +80,14 @@ export function useSubscriptions(hold = false): SubscriptionsState {
         if (!live) return;
         // the addresses of the opened records for the members who may only use them (`syncOwnAddresses`, ADR-1892
         // section 6c): written in the background, only while this load is still the newest of the page; a write the
-        // hub refused as stale (a login stored a newer version meanwhile) loads the page again
+        // hub refused as stale (a login stored a newer version meanwhile) loads the page again, every other record that
+        // was not stored is shown with why and its step (`AddressOutcomes`)
         void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
-          (done) => live && done.stale && reload(),
+          (outcomes) => {
+            if (!live) return;
+            setAddresses(outcomes);
+            if (reloadAfter(outcomes)) reload();
+          },
           () => undefined,
         );
         setRows(found);
@@ -91,7 +99,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       live = false;
     };
   }, [app, list, hold, reload]);
-  return { rows, error, reload };
+  return { rows, error, reload, addresses };
 }
 
 /** Whether the figures are read with the keys of the names (`summaryTarget`): only for the holder of the role

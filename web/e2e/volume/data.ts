@@ -24,6 +24,8 @@ export interface VolumeData {
   readonly deploy_request: string;
   /** The first topic by name (`topics` of the seed: work management, WM-18). */
   readonly topic: string;
+  /** The newest automation rule, with the runs of the seed (work management, WM-15a). */
+  readonly rule: string;
   readonly members: number;
   /** Covered ids the data set could not contain, with the reason (reported by the teardown, not measured). */
   readonly unseedable: Readonly<Record<string, string>>;

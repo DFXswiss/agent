@@ -39,15 +39,20 @@ INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci)
 SELECT {V7}, %(org)s, r.id, b, %(now)s, repeat('a', 40), 'success'
 FROM hub.core_repo r CROSS JOIN unnest(ARRAY['develop', 'staging', 'main']) b WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
-  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
+  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by,
+  review1_count, review1_result, review1_head_sha, review1_on_head)
 SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), c.class = 'draft', ARRAY['label'],
   'open', CASE WHEN c.class = 'release' THEN 'staging' ELSE 'develop' END,
   CASE WHEN c.class = 'release' THEN 'develop' ELSE 'feature-' || n END, repeat('b', 40), %(now)s, %(now)s,
   CASE WHEN c.class = 'conflict' THEN 'conflict' ELSE 'clean' END, repeat('b', 40),
   CASE WHEN c.class = 'red' THEN 'failure' ELSE 'success' END, c.class, c.class <> 'release',
-  c.class = 'merge_ready', c.class = 'release', %(now)s, 'reconcile'
+  c.class = 'merge_ready', c.class = 'release', %(now)s, 'reconcile', 1, 'no_defect', repeat('b', 40), true
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n
 CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, p.number, 1, p.head_sha, 'no_defect', 0, 'reviewer', %(now)s, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
@@ -61,12 +66,13 @@ INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
 {LINKS}
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore;
+  hub.core_pull_ignore, hub.core_review;
 """
 SEEDED = (
     "hub.core_repo",
     "hub.core_branch",
     "hub.core_pull",
+    "hub.core_review",
     "hub.core_check",
     "hub.core_pull_change",
     "hub.core_pull_task",
@@ -106,21 +112,25 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(
     # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
     # feed without them read from where only their changes follow walks those 5,000 and finds none
     late = FIXED_NOW + timedelta(milliseconds=LATE_MS)
+    # every pull request holds a clean Review 1 of its head by a comment only: with `records_decide` on, each row tests
+    # both sources (`review_source.hidden`, the counted one finds nothing), the most a page reads for its reviews
     reads: dict[str, Callable[[psycopg.Connection[Any]], object]] = {
-        "summary": lambda c: read.summary(c, ORG, USER),
-        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter()),
+        "summary": lambda c: read.summary(c, ORG, USER, records=True),
+        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(), records=True),
         "pulls of one repository and class": lambda c: read.pulls(
-            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict")
+            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), records=True
         ),
-        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True)),
-        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500),
-        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True)),
+        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=True),
+        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=True),
+        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True), records=True),
         "changes": lambda c: read.changes(c, ORG, USER),
         "changes ignored=1": lambda c: read.changes(c, ORG, USER, ignored=True),
         "changes ignored=0 where only ignored ones follow": lambda c: read.changes(c, ORG, USER, since=late),
     }
-    summary = read.summary(owner, ORG, USER)
+    summary = read.summary(owner, ORG, USER, records=True)
     assert len(summary["repos"]) == REPOS
+    assert summary["totals"]["merge_ready"] == 0  # the comments authorize nothing while the records decide
+    assert read.summary(owner, ORG, USER)["totals"]["merge_ready"] > 0
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
     assert summary["totals"]["open"] == REPOS * counted
     assert summary["ignored"] == REPOS * IGNORED

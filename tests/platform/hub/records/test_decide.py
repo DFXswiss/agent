@@ -312,24 +312,29 @@ def chained(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
-    """The intent the planner would plan, with its key, in the record's transaction; `prflow.live` carries it out (in
-    the mode `shadow` while `hub_pr_live` is off). Nothing waits for GitHub."""
+    """The intent the planner would plan, with its key, in the record's transaction: the marked start the hub carries
+    out itself (`plan.hub_starts`), in the mode `live` for `prflow.dispatch` also while `hub_pr_live` is off. Nothing
+    waits for GitHub."""
     facts_of(owner, scene)
     decide(writer, review(scene), FLOW)
-    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch")
-    assert recorded(writer, scene) == [("ci_dispatch", intents.SHADOW, key, HEAD)]
+    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch", plan.RECORDS)
+    assert recorded(writer, scene) == [("ci_dispatch", intents.LIVE, key, HEAD)]
     with writer.transaction():
         planned = flow.plan_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW)
         assert flow.record_planned(writer, planned, switches=FLOW, now=NOW) == "known"
     assert len(recorded(writer, scene)) == 1
 
 
-def test_the_dispatch_is_live_where_the_organization_has_a_writer(
+def test_the_dispatch_is_live_whether_or_not_the_organization_has_a_writer_of_prflow_live(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     scene: Scene,
     chained: None,
 ) -> None:
+    """Step 1.2 of the activation (pull request #2441): the start the record plans is carried out by `prflow.dispatch`
+    through the coordinator role, so its mode no longer depends on `hub_pr_live` or on the organization's writer of
+    `prflow.live` (`live.WRITER`, which also decides Ready and stays untouched)."""
+
     class Writer:
         def __init__(self, org: UUID | None) -> None:
             self.org = org
@@ -345,11 +350,11 @@ def test_the_dispatch_is_live_where_the_organization_has_a_writer(
     writers: Any = live.WRITER
     shipped = writers[0]
     try:
-        writers[0] = Writer(uuid7())  # another organization's writer: shadow
+        writers[0] = Writer(uuid7())  # another organization's writer: still `live`, for `prflow.dispatch`
         other = make_scene(writer)
         facts_of(owner, other)
         decide(writer, review(other), switches)
-        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.SHADOW]
+        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.LIVE]
         writers[0] = Writer(scene.org)
         decide(writer, review(scene), switches)
         assert [mode for _kind, mode, _key, _head in recorded(writer, scene)] == [intents.LIVE]

@@ -128,7 +128,7 @@ def due(
     rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
         task_id, _state, repo, repo_id, number, head, base, author, org_id = row
-        own = {int(run[0]) for run in connection.execute(carry.OWN, (repo_id, number, head)).fetchall()}
+        own = {int(run[0]) for run in connection.execute(carry.OWN[records], (repo_id, number, head)).fetchall()}
         reviewed = carry.candidates(connection, repo_id, number, head, author, records=records).get(1)
         if reviewed is None or 1 in own:
             continue

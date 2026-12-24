@@ -78,9 +78,11 @@ REVIEWS = (
     " AND s.closed_at IS NULL AND s.cause = 'tie')"
     " FROM hub.core_review v JOIN hub.core_repo r ON r.id = v.repo_id LEFT JOIN hub.gh_a38_review a"
     " ON a.id = v.comment_id AND a.owner = split_part(r.full_name, '/', 1)"
-    " WHERE v.id > %s ORDER BY v.id LIMIT %s"
+    " WHERE v.id > %s AND v.comment_id IS NOT NULL ORDER BY v.id LIMIT %s"
 )
-"""An A38 review record of the reader against the mirror's record of the owner its repository's name names."""
+"""An A38 review comment of the reader against the mirror's record of the owner its repository's name names; a review
+row whose source is a review record (`hub.core_review.record_id`, pull request records) has no comment the mirror could
+hold, so it is no difference (`agent_hub.pulls.review_source`)."""
 STORED = "SELECT id, cause, fields FROM hub.gh_compare WHERE id = ANY(%s)"
 WRITE = (
     "INSERT INTO hub.gh_compare (id, subject, cause, fields, since)"

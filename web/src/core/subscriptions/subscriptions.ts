@@ -46,11 +46,12 @@ import { type RequestsContext, RequestError, requestErrorCode } from '../request
 import { logsIncomplete } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import {
-  type AddressesWritten,
+  type AddressOutcome,
   addressEntries,
   addressWrites,
   type HubAddress,
   hubAddress,
+  joinOutcomes,
   openAddressOf,
   type OpenedAddress,
   type OpenedRecord,
@@ -361,8 +362,9 @@ export async function openSharedAddresses(
  * filled by `openSubscriptions`), never the `version` of `own_addresses`: the list and the records are read apart.
  * `opened` names only a record whose body passes its contract (`isSubscriptionRecord`): a verified record that names
  * no address (`email` null) ends its stored ones; a record that did not open, or whose body the lenient display reads
- * but the contract refuses, is written nothing.
- * `stale` when the hub refused a version a login replaced since the load: the page loads again.
+ * but the contract refuses, is written nothing (`unreadable`).
+ * Returns the outcome of every record with work (`AddressOutcome`); `stale` when the hub refused a version a login
+ * replaced since the load: the page loads again.
  */
 export async function syncOwnAddresses(
   context: RequestsContext,
@@ -370,9 +372,9 @@ export async function syncOwnAddresses(
   rows: readonly SubscriptionRow[],
   opened: ReadonlyMap<string, OpenedRecord>,
   live: () => boolean,
-): Promise<AddressesWritten> {
+): Promise<AddressOutcome[]> {
   const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined);
-  if (entries.length === 0) return { written: 0, stale: false };
+  if (entries.length === 0) return [];
   const writable = new Map<string, OpenedAddress>();
   for (const row of rows) {
     // a verified, opened own record whose body passes its contract: its version, its signature and its address, or
@@ -387,8 +389,8 @@ export async function syncOwnAddresses(
     if (program !== null && program !== 'unopened')
       writable.set(program.id, { version: program.version, sig: program.sig, email: program.email });
   }
-  const writes = await addressWrites(context.store.getState(), entries, writable);
-  return writeAddresses(context, writes, live);
+  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, writable);
+  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null

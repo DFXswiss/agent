@@ -133,7 +133,9 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         return await _rest(ctx, client, repo, number, current, labels=None, after=after)
     adds_ci = any(is_ci(name) for name in added)
     writes = order(added, removed)
-    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
+    # while the records decide no gate is started (`_rest`), so the company App's token needs no `actions: write`
+    gated = adds_ci and not records_decided(ctx)
+    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=gated) as (writer, who):
         for done, (sign, name) in enumerate(writes):
             try:
                 answered = await _one(writer, repo, number, sign, name)
@@ -282,11 +284,9 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     every comment of the pull request, so the label set after that comment starts the light checks without a second
     comment. A repository without the gate (`404`) gets nothing; any other refusal is logged and leaves the labels as
     they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b). While the
-    review records decide for the repository (`records_decided`) nothing is sent: the gate reads the Review 1 comment
-    and starts nothing then, and the hub's flow starts the light checks on the Review 1 record."""
-    if records_decided(ctx):
-        ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate=records\n")
-        return
+    review records decide for the repository (`records_decided`) its only caller `_rest` does not call it: the gate
+    reads the Review 1 comment and starts nothing then, and the hub's flow starts the light checks on the Review 1
+    record."""
     base = pull.get("base")
     found = base.get("repo") if isinstance(base, dict) else None
     branch = found.get("default_branch") if isinstance(found, dict) else None

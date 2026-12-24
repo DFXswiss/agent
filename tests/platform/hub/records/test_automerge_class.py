@@ -39,6 +39,14 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID = (UUID(int=index) for index in range(1, 7))
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the review record is stored beside its comment."""
+IN_CORE_ONLY = Switches("dev", IN_ADDITION.on - {features.PULL_RECORDS_ALL_REPOSITORIES})
+"""As `IN_ADDITION`, with `pull_records_all_repositories` off: the decision reads `REPO` (#2434)."""
+FIRST_READ: dict[str, tuple[Switches, str, tuple[Any, ...]]] = {
+    "listed": (IN_ADDITION, review_records.REPO_LISTED, (REPO_ID, True)),
+    "core-only": (IN_CORE_ONLY, review_records.REPO, (REPO_ID,)),
+}
+"""Per state of `pull_records_all_repositories` the switches, the first statement of the decision and its answer for a
+listed, coordinated core repository: on `REPO_LISTED` with the column `coordinated`, off `REPO` (#2434)."""
 CLASS_HUB = {"limits": {"api": review_record.HUB_CLASS}}
 OLDER_HUB = {"limits": {"api": review_record.HUB_CLASS - 1}}
 
@@ -121,22 +129,25 @@ def test_the_hub_form_check_refuses_an_unknown_class(value: object) -> None:
         review_records.RecordFacts.model_validate({**sent(params(), CLASS_HUB), review_record.CLASS: value})
 
 
+@pytest.mark.parametrize("state", FIRST_READ)
 @pytest.mark.parametrize("cls", [*lists.AUTOMERGE_CLASSES, None])
-def test_an_accepted_review_is_the_record_with_its_class(cls: str | None) -> None:
+def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, state: str) -> None:
     """The decision of H3f builds the record with the class (None without one), the store's one check passes, and
-    the insert writes it in its own column; the decision reads the same statements as without a class."""
+    the insert writes it in its own column; the decision reads the same statements as without a class, in both states
+    of `pull_records_all_repositories` (`FIRST_READ`)."""
+    switches, first, listed = FIRST_READ[state]
     given = params() if cls is None else params(automerge_class=cls)
     facts = review_records.RecordFacts.model_validate(sent(given, CLASS_HUB))
-    rows = {review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
+    rows = {first: listed, review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
     answers, connection = connected(rows)
     decision = review_records.decide(
-        connection, TYPE, facts, switches=IN_ADDITION, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
+        connection, TYPE, facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
     )
     assert decision is not None
     assert decision.record is not None
     assert (decision.reason, decision.record.automerge_class) == (None, cls)
     store.check(decision.record)
-    assert answers.statements() == [review_records.REPO, review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert answers.statements() == [first, review_records.PULL_HELD, store.REVIEW_RECORDED]
     written = store._record_params(decision.record, RECORD_ID, {"merge_blocker": 0, "task_todo": 0, "hint": 1})
     assert written[review_record.CLASS] == cls
 

@@ -10,7 +10,8 @@ reasons by repository and commit holds, with ten times `ci.MAX_ROWS` check runs 
 runs of two attempts each and thousands of closed reasons of other kinds than `delivery` naming it, of which the
 consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their newest attempt), newest first by the head
 indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
-record of kind `delivery` names; and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
+record of kind `delivery` names; one commit (`RECORDS_SHA`) that `RECORDS` such records name;
+and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
 settled GitHub Actions runs with their workflow run held and `ci.MAX_ROWS` statuses, in two shapes - every run of its
 own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Every row is
 bound to its owner (ADR-2032 S3b): the consumer reads for `OWNER`, and another owner (`OTHER`) holds rows of the same
@@ -135,6 +136,13 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
             " 3, %s, %s)",
             (NOW, NOW, sha, recorded_by),
         )
+    # one commit that many closed records of kind `delivery` name, each of a delivery of its own (`projector.RECORDED`)
+    owner.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+        " closed_seq, head_sha, owner) SELECT gen_random_uuid(), 'delivery', NULL::bigint, 1, 'field_missing', %s + n,"
+        " %s, %s, %s + n, %s, %s FROM generate_series(1, %s) n",
+        (RECORDS_FIRST, NOW, NOW, RECORDS_FIRST, RECORDS_SHA, OWNER, RECORDS),
+    )
     for shape, sha in enumerate(ROLLUP.values()):
         first, suite = 20_000_000 + shape * 1_000_000, 90_000_001 + shape
         name = "'job'" if shape else "'job-' || n"
@@ -184,6 +192,12 @@ record of kind `delivery` names `OTHER_SHA`: the owner's reads pass over them in
 OTHER_FIRST, OTHER_LAST = MIDDLE - 50, MIDDLE + 50
 OTHER_SHA = f"{HEADS + 5:040x}"
 """A commit of repository 1 named only by a record of kind `delivery` of `OTHER`, which never holds for `OWNER`."""
+RECORDS_SHA = f"{HEADS + 6:040x}"
+"""A commit of repository 1 that `RECORDS` closed records of kind `delivery` of `OWNER` name, each of a delivery of its
+own (`seq` `RECORDS_FIRST` + 1 and on): all of them entries of the partial index of the reasons by commit, of which
+`projector.RECORDED` reads the one of its delivery - the last of them, or none for a delivery that left no record."""
+RECORDS = 20_000
+RECORDS_FIRST = 1_000
 ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
@@ -258,11 +272,24 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     assert set(checkstore.STATEMENTS) == set(finds) | set(writes)
     advance = {"seq": RAW - 50, "now": NOW}
     _uses(writer, projector.ADVANCE_CHECKS, advance, "gh_position_pkey")
-    recorded = {"worst": (1, f"{WORST:040x}", 3), "match": (1, MATCH_SHA, 3)}
+    recorded = {
+        "worst": (1, f"{WORST:040x}", 3),
+        "match": (1, MATCH_SHA, 3),
+        # among many records of one commit: the last delivery's, and a delivery that left none
+        "many": (1, RECORDS_SHA, RECORDS_FIRST + RECORDS),
+        "many_absent": (1, RECORDS_SHA, RECORDS_FIRST),
+    }
     for params in recorded.values():
         _uses(writer, projector.RECORDED, params, "gh_sync_reason_head")
     assert writer.execute(projector.RECORDED, recorded["match"]).fetchone() is not None
     assert writer.execute(projector.RECORDED, recorded["worst"]).fetchone() is None
+    assert writer.execute(projector.RECORDED, recorded["many"]).fetchone() is not None
+    assert writer.execute(projector.RECORDED, recorded["many_absent"]).fetchone() is None
+    # the index holds `seq` after the commit's columns, so the lookup is bound by its delivery, not by the commit's
+    # records (hub migration `20261224090005_github_mirror_reason_head_seq`)
+    indexed = writer.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'gh_sync_reason_head'").fetchone()
+    assert indexed is not None
+    assert "(repository_id, head_sha, seq)" in indexed[0]
     changes: dict[str, Callable[[int], Any]] = {
         # a status no call before inserted, and an open reason of the owner's of another check run on each call
         checkstore.ADD_STATUS: lambda index: (HEADS * 10 + 100 + index, *writes[checkstore.ADD_STATUS][1:]),

@@ -14,8 +14,10 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
   `admins_login`, `owner_login`, `outside` - why the hub holds no address for the reader's organization.
 - New `own_subscription_address`: `{id, kind, sealed, due}` - the addresses stored for one of the reader's own records
   (`sealed`, one per organization) and the organizations where one is due (`due`).
-- `address` (a `subscription_address`) is added to the shared rows of `GET /v1/me/subscriptions`, to the served entries
-  of a session (not to `current`) and to the rows of `GET /v1/orgs/{org}/subscriptions`.
+- `address` (a `subscription_address`) is added to the shared rows of `GET /v1/me/subscriptions` and to the served
+  entries of a session (not to `current`).
+  The rows of `GET /v1/orgs/{org}/subscriptions` carry none: its admins read the addresses of the separate array
+  `addresses` (with `records=sealed`, below).
 
 ## Endpoints
 
@@ -87,3 +89,20 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - Existing records get their addresses once through `agent-platform subscriptions addresses` (owner) and
   `agent-platform subscriptions addresses --org <org>` (admin), or the next sign-in of the web.
 - No guest, runner or MCP contract change.
+
+## Follow-up of pull request 2372
+
+- `PUT /v1/subscriptions/{id}/addresses` answers `{written, unchanged}`: an item that equals the current row of its organization (the same record version, sealed under the same epoch, or ended for the same version) is not appended again and counts under `unchanged`.
+- Only the same sealed text is unchanged: a new sealing of the same version and epoch is written, so a writer repairs a stored text that does not open or names another address.
+- A writer with more than 50 due organizations writes them in batches of at most 50 (`MAX_WRITE`); the clients report an outcome per record.
+- `sealed` null stores a row with the new reason `absent` and the record version it ends, so an ended address is no more due on every visit.
+- `subscription_address.missing` adds `absent`: the record's verified version names no address.
+- `subscription_address` states its exclusivity in the schema (`oneOf`): `sealed` set and `missing` null, or `sealed` null and `missing` set.
+- Fixtures `api/subscriptions-list.response/{valid/address-absent,invalid/address-neither,invalid/address-both}.json`.
+- Fixtures `api/subscription-addresses.response/{valid/repeat,invalid/missing-unchanged,invalid/too-many}.json`; `invalid/zero` is gone, because a write of only unchanged items answers `written` 0.
+- `missing` is decided over the organizations the owner may write for (the owning organization, or each of the owner's organizations for a person's record).
+- So a row of an organization the owner left shows no stored address and names `outside`, also when another operator is still a member.
+- A login with `request_id` clears only when it stored a new version; an idempotent repeat of the stored bytes clears nothing.
+- A clear (a login, the deletion of a record, the creation of one under a retired ID) also ends a row `absent`, so a record created again under the same ID and version is due again; a row a login already cleared is not cleared again.
+- Hub migration `20261224090137_subscription_address_head` adds `record_version`, the reason `absent` and the projection `hub.subscription_address_head`, which every read of the current addresses and the clear of a login probe by its primary key.
+- Migration `20261223200000_subscription_address` is unchanged.
