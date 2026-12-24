@@ -19,9 +19,9 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
   it hints). An event of another kind wakes no pull of a current runner: no device consumes it, it only moves the
   device's cursor, and the next pull (a hinted one or the runner's period) still returns it, so nothing is withheld.
   It goes as the internal hint `EVENTS_UNCONSUMED` (`agent_hub.stream.publish`), which the process holding the
-  device's socket sends as `events` only to a runner below `agent_hub.device.runner_version.HINTS_VERSION`: such a
-  runner waits for any pull to settle a remote subagent, so it keeps every hint until it updates. Never a watched
-  kind, which device pulls never return;
+  device's socket sends as `events` only to a runner that did not announce `agent_hub.device.features.SELF_PULL`:
+  such a runner waits for any pull to settle a remote subagent, so it keeps every hint until it updates. Never a
+  watched kind, which device pulls never return;
 - the internal signal `event.appended` (`agent_hub.signals`, ADR-027 section 4) with `event_id`, `org_id`, `scope`,
   `scope_id`, `scope_seq`, `kind`, `author_id`, `notify` (1 for a `whiteboard.entry` sent with `notify:true`, else
   0) and, when set, `wg_id`, `task_id`, `session_id` and `ref` (only when `ref` is identifier text in the sense of
@@ -175,7 +175,7 @@ def _announce(item: StoredEvent) -> None:
     data = {"scope_id": item.scope_id, "scope_seq": item.scope_seq, "event": item.event}
     publish(Audience("org", UUID(item.org_id)), watched.frame_of(item.kind), data)
     if item.kind not in watched.KINDS:  # device pulls never return watched kinds
-        # a kind no device consumes: the internal hint, which reaches only runners below `HINTS_VERSION` (docstring)
+        # a kind no device consumes: the internal hint, which reaches only runners without `wait.self_pull` (docstring)
         frame = "events" if item.kind in HINTED_KINDS else EVENTS_UNCONSUMED
         for device in sorted(item.devices):
             publish(Audience("device", UUID(device)), frame, {"scope_id": item.scope_id, "scope_seq": item.scope_seq})

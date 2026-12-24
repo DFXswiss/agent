@@ -70,7 +70,7 @@ def test_the_announcement_follows_the_list(
     ]
     hinted = {(item.frame, item.data["scope_seq"]) for item in items if item.audience.kind == "device"}
     # no device hint for a watched kind; `browser.state`, which no device consumes (`notify.HINTED_KINDS`), only as the
-    # internal hint that reaches runners below `HINTS_VERSION`
+    # internal hint that reaches runners without `wait.self_pull`
     assert hinted == {("events", output.scope_seq), (EVENTS_UNCONSUMED, state.scope_seq)}
     assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state", "session.output"]
     parsed = notify.parse(notify.payload(action))

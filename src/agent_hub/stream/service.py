@@ -45,6 +45,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
+from agent_hub.device.features import SELF_PULL
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
@@ -283,8 +284,8 @@ class StreamService:
                 return
             if item.frame != EVENTS_UNCONSUMED:
                 socket.offer(item.frame, item.data)
-            elif runner_version.every_events_hint(socket.runner_version):
-                # a kind no device consumes: only a runner from before `HINTS_VERSION` still waits for its hint
+            elif not socket.self_pull:
+                # a kind no device consumes: only a runner without `wait.self_pull` still waits for its hint
                 socket.offer("events", item.data)
             return
         for stream in self._browsers(item.audience):
@@ -519,8 +520,8 @@ class StreamService:
             await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
             return
         await websocket.accept()
-        version = None if runner is None else runner.version
-        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, runner_version=version)
+        self_pull = SELF_PULL in features
+        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull)
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})

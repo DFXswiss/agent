@@ -116,7 +116,7 @@ def test_the_events_hint_goes_only_with_a_consumed_kind(
     kind: str, frame: str | None, emitted: list[tuple[str, object]], published: MemoryPublisher
 ) -> None:
     """The device hint follows `HINTED_KINDS`: `events` for a consumed kind, the internal `EVENTS_UNCONSUMED` (sent as
-    `events` only to a runner below `HINTS_VERSION`, `tests/platform/hub/stream/test_ws.py`) for another one, nothing
+    `events` only to a runner without `wait.self_pull`, `tests/platform/hub/stream/test_ws.py`) for another one, nothing
     for a watched kind; the browser frame and the signal `event.appended` go with every kind."""
     devices = sorted([new_id(), new_id()])
     stored = _stored(kind=kind, devices=frozenset(devices))

@@ -194,14 +194,6 @@ refuses a decision of one device whose runner is older and a platform or kind de
 default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
 defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
 once every device runs it."""
-HINTS_VERSION = 59
-"""The first runner version that asks for its own pull where it waits for one (`agent_runner.subagents.remote`,
-`_settled` and `_late`): the number of the raise `runner_raises/PR-2463.json` (kind `rule`) in merge order - the frozen
-11, then develop's 47 raise files, then this one (module docstring, "One file per raise"); a raise file that reaches
-develop before it moves it on by one (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). The hub leaves out
-the `events` hint of a kind no device consumes only for a device that reported at least this version
-(`agent_hub.events.notify`, `agent_hub.stream.service`); an older runner, or one that named no version, still gets
-it, so its remote subagents settle as fast as before (ADR-1191)."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
@@ -231,12 +223,6 @@ def parse(value: str | None) -> int | None:
 def below(version: int | None) -> bool:
     """The running version is below `MINIMUM`; an unknown version (None) always is."""
     return version is None or version < MINIMUM
-
-
-def every_events_hint(version: int | None) -> bool:
-    """The device's runner still gets the `events` hint of a kind no device consumes: it is below `HINTS_VERSION` or
-    named no version (`HINTS_VERSION`)."""
-    return version is None or version < HINTS_VERSION
 
 
 def meets_sql(alias: str) -> str:

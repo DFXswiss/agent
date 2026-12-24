@@ -113,6 +113,17 @@ async def ends(found: SKit, child: str) -> list[tuple[str, int | None]]:
     ]
 
 
+def test_the_runner_announces_that_it_asks_for_its_own_pull() -> None:
+    """ADR-1191: `_settled` and `_late` ask for their own pull, and the runner says so in `Agent-Features`, so the hub
+    leaves out the `events` hint of a kind no device consumes only for this runner and keeps it for older ones (the
+    hub's name of the feature is the same)."""
+    from agent_hub.device.features import SELF_PULL  # noqa: PLC0415 - the hub's side of the announcement
+    from agent_runner.sync.ws import FEATURES  # noqa: PLC0415 - the announcement of the live channel
+
+    assert remote.FEATURE in FEATURES
+    assert remote.FEATURE == SELF_PULL
+
+
 def test_a_child_of_a_local_parent_and_a_prompt_that_is_no_instruction_get_no_mark(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

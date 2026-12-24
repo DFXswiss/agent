@@ -191,9 +191,9 @@ class DeviceSocket:
     connected_at: datetime
     buffer: int = HINT_BUFFER
     close_code: int | None = None
-    runner_version: int | None = None
-    """The runner version the device named on this connection (`agent_hub.device.runner_version`; None: none named),
-    kept in memory so a hint's delivery reads no statement (`EVENTS_UNCONSUMED`, `agent_hub.stream.publish`)."""
+    self_pull: bool = False
+    """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
+    delivery reads no statement (`EVENTS_UNCONSUMED`, `agent_hub.stream.publish`)."""
     _hints: deque[str] = field(default_factory=deque)
     _data: deque[str] = field(default_factory=deque)
     _wake: asyncio.Event = field(default_factory=asyncio.Event)

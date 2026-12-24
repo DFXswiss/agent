@@ -140,6 +140,10 @@ announced it a refused child ends as before.
 subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`). While the switch
 `admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
 it; a device without it gets the orders it got before.
+
+`wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
+`events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
+every hint as before.
 """
 
 from __future__ import annotations
@@ -268,6 +272,12 @@ target and sent as `run.*` frames on the device socket, which the hub hands on a
 a run only on a device that announced it - a certified platform device or an own device of the task's organization,
 the session's own device by the same path (`agent_hub.runplace.store.PARTICIPANT_SQL`) - and never grants such a
 runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
+SELF_PULL = "wait.self_pull"
+"""The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
+so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
+connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `EVENTS_UNCONSUMED` of
+`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
+older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
 MAX_FEATURES = 56
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -304,7 +314,11 @@ hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`.
 Since `review.ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md) `agent_runner.sync.ws.FEATURES` holds 36, so the
 largest valid announcement is 52 tokens and 56 still leaves room for four; a hub of 52 keeps all 52 whole as well, and
 a hub of 48 cuts the last four sorted tokens (`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole`
-names them)."""
+names them).
+
+Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
+tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
+the same four as before - neither reads it."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

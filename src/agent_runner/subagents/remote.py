@@ -119,6 +119,10 @@ from agent_runner.sync.outbox import order_lock
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ITEM = "child_prompt"
+FEATURE = "wait.self_pull"
+"""The device feature this runner announces (`sync.ws.FEATURES`): `_settled` and `_late` ask for their own pull, so the
+hub leaves out the `events` hint of a kind no device consumes for this device (ADR-1191,
+`agent_hub.device.features.SELF_PULL`)."""
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REFUSED_STEP = "refused"

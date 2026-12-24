@@ -88,7 +88,7 @@ DEVICE_HINTS = frozenset(
 )
 # An internal hint that is never sent as such: `{scope_id, scope_seq}` of an event of a kind no device consumes
 # (`agent_hub.events.notify.HINTED_KINDS`); the process that holds the device's socket sends it as `events` only to a
-# runner below `agent_hub.device.runner_version.HINTS_VERSION`, read from the socket, and drops it for every other one.
+# runner that did not announce `agent_hub.device.features.SELF_PULL` (read from the socket) and drops it for the others.
 EVENTS_UNCONSUMED = "events_unconsumed"
 PUBLISHED_HINTS = (DEVICE_HINTS - {"hello"}) | {EVENTS_UNCONSUMED}
 

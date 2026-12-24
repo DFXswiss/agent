@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner waits for a hint of a kind it does not consume before it pulls for the end of a remote subagent, so the hub still sends it the events hint of every kind"}
+{"kind": "rule", "reason": "the runner asks for its own pull where it waits for one and announces wait.self_pull, so the hub leaves out the events hint of a kind no device consumes for it and still sends it to an older runner"}
