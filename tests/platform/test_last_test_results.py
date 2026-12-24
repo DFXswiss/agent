@@ -42,12 +42,6 @@ PYTEST = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="hub.test_a" name="test_late" time="3"><error message="teardown"/></testcase>
 </testsuite></testsuites>
 """
-VITEST = """<?xml version="1.0" encoding="UTF-8" ?>
-<testsuites><testsuite name="tests/core/a.test.ts" timestamp="2026-12-24T09:00:00.000Z">
-<testcase classname="tests/core/a.test.ts" name="group &gt; same" time="0.002"/>
-<testcase classname="tests/core/a.test.ts" name="group &gt; same" time="0.003"><failure message="no"/></testcase>
-</testsuite></testsuites>
-"""
 VITEST_ROW = "web/tests/core/a.test.ts > group > same"
 PAGE_ROW = "web/e2e/a.spec.ts > page > opens"
 GO = "github.com/example/launcher"
@@ -70,7 +64,8 @@ def events(*rows: dict[str, object]) -> str:
 def playwright(**projects: dict[str, object]) -> str:
     tests = [{"projectName": name, **test} for name, test in projects.items()]
     page = {"title": "page", "specs": [{"title": "opens", "file": "a.spec.ts", "tests": tests}]}
-    return json.dumps({"config": {}, "suites": [{"title": "a.spec.ts", "suites": [page]}]})
+    file = {"title": "a.spec.ts", "suites": [page]}
+    return json.dumps({"config": {"rootDir": "/repository/web/e2e"}, "suites": [file]})
 
 
 def attempt(status: str) -> dict[str, object]:
@@ -91,8 +86,18 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
     }
 
 
+def vitest(root: Path, *tests: tuple[str, float | None], status: str = "failed") -> str:
+    entries = [
+        {"ancestorTitles": ["", "group"], "title": "same", "status": state, "duration": duration}
+        for state, duration in tests
+    ]
+    file = str(root / "web/tests/core/a.test.ts")
+    results_of_file = {"name": file, "startTime": 1798102800700.5, "status": status, "assertionResults": entries}
+    return json.dumps({"startTime": 1798102800000, "testResults": [results_of_file]})
+
+
 def test_vitest_tests_of_one_name_are_cases_of_one_row(root: Path) -> None:
-    report = results.read(VITEST, "1", root)
+    report = results.read(vitest(root, ("passed", 2.4), ("failed", 3)), "1", root)
     assert report == {
         (VITEST_ROW, ""): Run(AT, "0.002", "1", "pass"),
         (VITEST_ROW, "#2"): Run(AT, "0.003", "1", "fail"),
@@ -100,6 +105,12 @@ def test_vitest_tests_of_one_name_are_cases_of_one_row(root: Path) -> None:
     listed = results.read(vitest_list(root), "", root)
     assert listed == dict.fromkeys(report, NEVER)
     assert results.rows_of([listed, report]) == {VITEST_ROW: Run(AT, "0.005", "1", "fail")}
+
+
+def test_a_skipped_vitest_test_has_no_result_and_a_broken_file_is_refused(root: Path) -> None:
+    assert results.read(vitest(root, ("skipped", None)), "1", root) == {(VITEST_ROW, ""): Run(AT, "0.000", "1", "")}
+    with pytest.raises(results.ReportError, match=r"a\.test\.ts: did not run"):
+        results.read(vitest(root), "1", root)
 
 
 def test_vitest_names_made_from_a_template_are_its_cases(root: Path) -> None:
@@ -145,6 +156,47 @@ def test_the_projects_of_playwright_are_cases_of_one_row() -> None:
     desktop, mobile = (results.read(playwright(**{name: passed}), "4") for name in ("desktop", "mobile"))
     assert results.rows_of([listed, desktop]) == {PAGE_ROW: NEVER}
     assert results.rows_of([listed, desktop, mobile]) == {PAGE_ROW: Run(AT, "3.000", "4", "pass")}
+
+
+def test_a_playwright_report_belongs_to_the_suite_of_its_configuration() -> None:
+    text = playwright(desktop={"status": "expected", "results": [attempt("passed")]})
+    second = results.read(text.replace("/web/e2e", "/e2e/platform"), "4")
+    assert second == {("e2e/platform/a.spec.ts > page > opens", "desktop"): Run(AT, "1.500", "4", "pass")}
+    with pytest.raises(results.ReportError, match="/repository/elsewhere: no Playwright suite"):
+        results.read(text.replace("/web/e2e", "/elsewhere"), "4")
+
+
+@pytest.mark.parametrize(
+    ("rows", "name"),
+    [
+        ([{"Action": "start"}, {"Action": "fail", "Elapsed": 0}], "launcher/internal/a"),
+        ([{"Action": "fail", "Elapsed": 0}], "launcher/internal/a"),
+        ([{"Action": "start"}], "launcher/internal/a"),
+        ([{"Action": "run", "Test": "TestA", "Time": AT}], "launcher/internal/a::TestA"),
+    ],
+    ids=["not built", "failed without a start", "package cut off", "test cut off"],
+)
+def test_a_go_run_that_broke_off_is_refused(root: Path, rows: list[dict[str, object]], name: str) -> None:
+    with pytest.raises(results.ReportError, match=f"^{name}: did not run to its end"):
+        results.read(events(*rows), "1", root)
+
+
+@pytest.mark.parametrize("result", ["pass", "fail"])
+def test_a_go_run_that_reached_its_end_is_accepted(root: Path, result: str) -> None:
+    """A panic ends as `fail` as well: the test that panicked has failed, the ones after it are not in the report."""
+    report = events(
+        {"Action": "start"},
+        {"Action": "run", "Test": "TestA", "Time": AT},
+        {"Action": result, "Test": "TestA", "Elapsed": 1},
+        {"Action": result, "Elapsed": 1},
+    )
+    assert results.read(report, "1", root) == {("launcher/internal/a::TestA", ""): Run(AT, "1.000", "1", result)}
+
+
+def test_a_go_package_without_tests_and_a_list_are_accepted(root: Path) -> None:
+    assert results.read(events({"Action": "start"}, {"Action": "skip", "Elapsed": 0}), "1", root) == {}
+    listed = events({"Action": "start"}, {"Output": "TestA\n"}, {"Action": "pass", "Elapsed": 0})
+    assert results.read(listed, "", root) == {("launcher/internal/a::TestA", ""): NEVER}
 
 
 def test_go_test_functions_hold_their_subtests(root: Path) -> None:
@@ -233,6 +285,14 @@ def test_the_newer_run_wins_and_a_list_changes_no_result() -> None:
     assert results.merged({"b": NEVER}, [{"b": old}]) == {"b": old}
 
 
+def test_a_test_no_suite_claims_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    table, given = root / "results.csv", root / "given.csv"
+    given.write_text(results.text_of({"elsewhere/test_a.py::test_b": NEVER}), encoding="utf-8")
+    assert results.main(["--file", str(table), str(given)], root) == 1
+    assert "elsewhere/test_a.py::test_b: neither light nor in a heavy suite" in capsys.readouterr().err
+    assert not table.exists()
+
+
 def test_prune_drops_what_nothing_names() -> None:
     held = dict.fromkeys(["gone", "kept"], NEVER)
     assert results.merged(held, [{"kept": NEVER}]) == held
@@ -240,10 +300,10 @@ def test_prune_drops_what_nothing_names() -> None:
 
 
 def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    table, report = root / "results.csv", root / "junit.xml"
-    vitest, listed = root / "vitest.json", root / "list.txt"
-    report.write_text(VITEST, encoding="utf-8")
-    vitest.write_text(vitest_list(root), encoding="utf-8")
+    table, report = root / "results.csv", root / "report.json"
+    vitest_names, listed = root / "vitest.json", root / "list.txt"
+    report.write_text(vitest(root, ("passed", 2), ("failed", 3)), encoding="utf-8")
+    vitest_names.write_text(vitest_list(root), encoding="utf-8")
     listed.write_text("hub/test_a.py::test_c[a]\nhub/test_a.py::test_c[b]\n", encoding="utf-8")
     text = (
         "test,last_run,duration_seconds,cpu_cores,result\n"
@@ -255,7 +315,7 @@ def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest
     assert results.main(["--cores", "1", "--file", str(table), str(parametrized)], root) == 1
     assert "has cases" in capsys.readouterr().err
     assert not table.exists()
-    assert results.main(["--cores", "1", "--file", str(table), str(report), str(vitest), str(listed)], root) == 0
+    assert results.main(["--cores", "1", "--file", str(table), str(report), str(vitest_names), str(listed)], root) == 0
     assert table.read_text(encoding="utf-8") == text
     assert results.main(["--file", str(table), str(table)], root) == 0
     assert table.read_text(encoding="utf-8") == text
@@ -263,7 +323,7 @@ def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest
     assert table.read_text(encoding="utf-8").count("\n") == 2
     report.write_text("nothing", encoding="utf-8")
     assert results.main(["--file", str(table), str(report)], root) == 1
-    assert "junit.xml: no report or list" in capsys.readouterr().err
+    assert "report.json: no report or list" in capsys.readouterr().err
 
 
 def test_the_committed_file_is_what_the_script_writes() -> None:
