@@ -665,6 +665,8 @@ def test_a_new_generation_sets_its_counts_to_zero_in_bounded_steps(
         with transaction(context.pool) as connection:
             kept.restart(connection, context.clock(), reason="writer")
     else:
+        # only this workgroup is due for its check, with a count written by hand
+        scene.execute("UPDATE hub.task_count_wg SET checked_at = now() WHERE wg_id <> %s", wg)
         scene.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", wg)
         scene.execute("UPDATE hub.task_count SET tasks = tasks + 5 WHERE wg_id = %s AND state = 'closed'", wg)
         assert kept.check(context) == UUID(wg)

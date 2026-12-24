@@ -18,7 +18,8 @@ each request; at 100,000 tasks single requests passed 100 ms. Here the hub keeps
   corrected by the difference, so the answer is the count of the request's own snapshot. None when the request must
   take the present read: a workgroup not `ready`, more than `READ_PENDING_MAX` marked tasks, or a day that does not
   start on a quarter hour of UTC.
-- **Backfill** (`build_step`). A workgroup that is `building` is counted in steps of `BUILD_STEP` tasks along the
+- **Backfill** (`build_step`). A workgroup that is `building` under a new generation first has its kept rows set to
+  zero in steps of at most `ZERO_PAGE` rows (`_zero`), then is counted in steps of `BUILD_STEP` tasks along the
   index `task_wg`; then its catch-up (`_catch_up`) folds the tasks of it marked since the backfill began (`since_xmin`)
   in steps of at most `FOLD_BATCH`, in rounds like the fold's, and sets it `ready` with a step that folded every mark
   of its round at once.
@@ -41,7 +42,9 @@ request (it gets its user when it is confirmed, which marks no task). The drift 
 transaction of this job that writes its state names it (`WRITER_SQL`); a write of the fold's or a backfill's state by
 any other code sets `hub.task_count_job.by_stale` (the trigger `task_count_writer`). While it is set, the reads of the
 counts per person and topic and the drift check answer None in the same statement that reads them (`_BY_TRUSTED`), and
-the next step of this job starts every workgroup again (`restart`), which clears it.
+the next step of this job starts every workgroup again (`restart`), which clears it. And per generation: a workgroup
+becomes `ready` here with `by_generation` its generation, so a generation another release's job set `ready` is never
+read per person and topic, also when the mark of that write were lost (`_BY_READY`), and this job counts it again.
 
 A step that fails is rolled back whole; the job counts the failed steps in a row (`attempts`, the error's class) and
 waits `BACKOFF_SECONDS` before the next pass. Nothing is deleted (rule E-66): a count that falls to zero stays a row.
@@ -80,6 +83,10 @@ BUILD_STEP = 500
 """The tasks one backfill step counts at most: a step of 2,000 took up to 179 ms at 5,000 tasks of 1,000 people with
 the rows per dimension (inventory V67), one of 500 stays within 100 ms; a step is one transaction, so this also
 bounds the time the job holds its row locks."""
+ZERO_PAGE = 2000
+"""The kept rows of a workgroup one step of a new generation sets to zero at most, over its four tables (`_zero`): one
+statement over every row took up to 273 ms for the 68,570 rows of `hub.task_count_by` of 100,000 tasks (Review 1 of
+#2239, inventory V67)."""
 READ_PENDING_MAX = 1000
 """The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
 PASS_STEPS = 50
@@ -111,6 +118,10 @@ previous release, which does not keep the counts per person and topic - sets `by
 _BY_TRUSTED = "NOT EXISTS (SELECT 1 FROM hub.task_count_job j WHERE j.id = 1 AND j.by_stale)"
 """The counts per person and topic were kept by this release's job alone since it last started them; a condition of
 part 0 of every read of them, so it holds in the read's own snapshot."""
+_BY_READY = "g.state = 'ready' AND g.by_generation = g.generation"
+"""A workgroup whose counts per person and topic are read: `ready` in a generation this release's job built
+(`by_generation`, set with `ready` by `_catch_up`). A generation the previous release's job set `ready` has none, so a
+lost mark of its write (`_BY_TRUSTED`) still never makes its counts per person and topic read (Review 1 of #2239)."""
 
 KEY_SQL = (
     "t.state, t.status, t.urgency, COALESCE(a.category, ''), COALESCE(a.reason, ''),"
@@ -314,12 +325,14 @@ def _read_sql(source: str | None, *, slots: bool) -> str:
         " LEFT JOIN hub.task_count_wg g ON g.wg_id = t.wg_id LIMIT %(pending)s)"
     )
     # the counts per person and topic (and the drift check, which compares them) only while this release kept them
-    trusted = f" AND {_BY_TRUSTED}" if source is not None or slots else ""
+    by = source is not None or slots
+    trusted = f" AND {_BY_TRUSTED}" if by else ""
+    ready = _BY_READY if by else "g.state = 'ready'"
     parts = [
         _part(
             0,
             f"FROM hub.task_count_wg g WHERE g.wg_id = ANY(%(wgs)s){trusted}",
-            n="count(*) FILTER (WHERE g.state = 'ready')",
+            n=f"count(*) FILTER (WHERE {ready})",
         ),
         _part(1, f"{main} {_MAIN_GROUP}", **{**_MAIN_COLUMNS, "n": total}),
         _part(
@@ -594,7 +607,7 @@ def counted_people(
         "WITH p AS (" + MARKED_SQL.format(w="%s") + "), c AS (SELECT c.value, c.state, c.status, c.urgency,"
         " NULLIF(c.category, '') AS category, NULLIF(c.reason, '') AS reason, c.tasks FROM hub.task_count_by c"
         " WHERE c.wg_id = ANY(%s) AND c.dim = 'subject' AND c.tasks > 0)"
-        " SELECT 0, NULL::uuid, count(*) FILTER (WHERE g.state = 'ready'), NULL::bigint, "
+        f" SELECT 0, NULL::uuid, count(*) FILTER (WHERE {_BY_READY}), NULL::bigint, "
         + ", ".join("NULL::bigint" for _ in WORK_STATES)
         + _PEOPLE_TAIL
         + f" FROM hub.task_count_wg g WHERE g.wg_id = ANY(%s) AND {_BY_TRUSTED}"
@@ -704,25 +717,37 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
     if row[5] or row[6]:
         restart(connection, now, reason="foreign" if row[5] else "writer")
         return _job(connection, now)
+    # a workgroup another release's job set `ready` (`_BY_READY`): counted again under its next generation
+    other = connection.execute(
+        f"UPDATE hub.task_count_wg SET {_NEW_GENERATION} WHERE state = %s"
+        " AND by_generation IS DISTINCT FROM generation",
+        (BUILDING, now, READY),
+    )
+    if other.rowcount:
+        LOG.warning("tasks.counts_generation restarted=%d", other.rowcount)
     return Job(*row[:5])
+
+
+_NEW_GENERATION = (
+    "state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
+    " catch_xmin = NULL, catch_cursor = NULL, zero_cursor = NULL, built = 0, started_at = %s"
+)
+"""The columns of a workgroup whose counts start again under its next generation (`building`, the cursors of the
+zeroing, the backfill and its catch-up at their start), with `BUILDING` and the time as parameters."""
 
 
 def restart(connection: Connection, now: datetime | None, *, reason: str = "foreign") -> int:
     """Start the kept counts again in the caller's transaction, which holds the job's row: the watermark at this
     snapshot's `xmin` and this cluster's identifier, no round, the counts per person and topic this release's again
     (`by_stale` cleared), and every workgroup `building` under its next generation (its counts set to zero by the first
-    step of its backfill). Logged as `tasks.counts_<reason>` (`foreign`: another cluster's; `writer`: another code
-    wrote the job's state); the workgroups started again."""
+    steps of its backfill, `_zero`). Logged as `tasks.counts_<reason>` (`foreign`: another cluster's; `writer`: another
+    code wrote the job's state); the workgroups started again."""
     connection.execute(WRITER_SQL)
     connection.execute(
         f"UPDATE hub.task_count_job SET watermark = ({XMIN_SQL}), cluster = {CLUSTER_SQL}, round_xmin = NULL,"
         " round_cursor = NULL, by_stale = false WHERE id = 1"
     )
-    found = connection.execute(
-        "UPDATE hub.task_count_wg SET state = %s, generation = generation + 1, cursor_at = NULL, cursor_id = NULL,"
-        " since_xmin = NULL, catch_xmin = NULL, catch_cursor = NULL, built = 0, started_at = %s",
-        (BUILDING, now),
-    )
+    found = connection.execute(f"UPDATE hub.task_count_wg SET {_NEW_GENERATION}", (BUILDING, now))
     LOG.warning("tasks.counts_%s restarted=%d", reason, found.rowcount)
     return found.rowcount
 
@@ -926,18 +951,20 @@ class Building:
     since_xmin: int | None
     catch_xmin: int | None = None
     catch_cursor: UUID | None = None
+    zero_cursor: list[str] | None = None
 
 
 def build_step(connection: Connection, now: datetime) -> bool:
     """One step of the backfill of one `building` workgroup (module docstring) in the caller's transaction, which
-    holds the job's lock. Its first step takes the backfill's `since_xmin` and sets the workgroup's counts to zero (a
-    new generation counts again); every step counts at most `BUILD_STEP` tasks along `task_wg` (the newest first)
-    after the cursor; the step that finds fewer begins the catch-up (`_catch_up`), which folds the tasks marked since
-    `since_xmin` in steps of at most `FOLD_BATCH` and sets the workgroup `ready`. Whether a backfill step was made."""
+    holds the job's lock. A new generation first sets the workgroup's kept rows to zero in steps of at most `ZERO_PAGE`
+    rows (`_zero`); the step that ends it takes the backfill's `since_xmin`. Every later step counts at most
+    `BUILD_STEP` tasks along `task_wg` (the newest first) after the cursor; the step that finds fewer begins the
+    catch-up (`_catch_up`), which folds the tasks marked since `since_xmin` in steps of at most `FOLD_BATCH` and sets
+    the workgroup `ready`. Whether a backfill step was made."""
     connection.execute(WRITER_SQL)
     found = connection.execute(
-        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin, catch_xmin, catch_cursor FROM hub.task_count_wg"
-        " WHERE state = %s ORDER BY wg_id LIMIT 1 FOR UPDATE",
+        "SELECT wg_id, generation, cursor_at, cursor_id, since_xmin, catch_xmin, catch_cursor, zero_cursor"
+        " FROM hub.task_count_wg WHERE state = %s ORDER BY wg_id LIMIT 1 FOR UPDATE",
         (BUILDING,),
     ).fetchone()
     if found is None:
@@ -947,15 +974,18 @@ def build_step(connection: Connection, now: datetime) -> bool:
         return _catch_up(connection, now, wg)
     since = wg.since_xmin
     if since is None:
+        read = _zero(connection, wg)
+        if read is None:
+            return True
         since = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
-        connection.execute("UPDATE hub.task_count SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
-        connection.execute("UPDATE hub.task_count_closed SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
-        connection.execute("UPDATE hub.task_count_by SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
-        connection.execute("UPDATE hub.task_count_by_closed SET tasks = 0 WHERE wg_id = %s AND tasks <> 0", (wg.wg_id,))
         connection.execute(
-            "UPDATE hub.task_count_wg SET since_xmin = %s, started_at = %s, built = 0 WHERE wg_id = %s",
+            "UPDATE hub.task_count_wg SET since_xmin = %s, zero_cursor = NULL, started_at = %s, built = 0"
+            " WHERE wg_id = %s",
             (since, now, wg.wg_id),
         )
+        if read:
+            # the step set rows to zero: the counting starts with the next step, so no step does both
+            return True
     after = "" if wg.cursor_at is None else " AND (t.created_at, t.id) < (%s, %s)"
     params: list[Any] = [wg.wg_id] + ([] if wg.cursor_at is None else [wg.cursor_at, wg.cursor_id])
     batch = connection.execute(
@@ -986,6 +1016,86 @@ def build_step(connection: Connection, now: datetime) -> bool:
         (len(batch), xmin, wg.wg_id),
     )
     return True
+
+
+_ZERO_TABLES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "task_count",
+        (("state", "text"), ("status", "text"), ("urgency", "text"), ("category", "text"), ("reason", "text")),
+    ),
+    ("task_count_closed", (("slot", "timestamptz"), ("state", "text"), ("status", "text"), ("urgency", "text"))),
+    (
+        "task_count_by",
+        (
+            ("dim", "text"),
+            ("value", "text"),
+            ("state", "text"),
+            ("status", "text"),
+            ("urgency", "text"),
+            ("category", "text"),
+            ("reason", "text"),
+        ),
+    ),
+    (
+        "task_count_by_closed",
+        (
+            ("dim", "text"),
+            ("value", "text"),
+            ("slot", "timestamptz"),
+            ("state", "text"),
+            ("status", "text"),
+            ("urgency", "text"),
+        ),
+    ),
+)
+"""The tables of the kept counts a new generation sets to zero, in this order, each with the columns of its primary
+key after `wg_id` and their types: `_zero` reads them along that key."""
+
+
+def _zero_sql(table: str, columns: Sequence[tuple[str, str]], *, after: bool) -> str:
+    """One page of `_zero`: at most a number of rows of one workgroup in `table` after a key, in the order of the
+    primary key, those not zero set to zero; how many rows the page read and the last key read, as text."""
+    names = ", ".join(name for name, _ in columns)
+    cursor = f" AND ({names}) > (" + ", ".join(f"%s::{kind}" for _, kind in columns) + ")" if after else ""
+    match = " AND ".join(f"c.{name} = p.{name}" for name, _ in columns)
+    last = ", ".join(f"{name}::text" for name, _ in columns)
+    backwards = ", ".join(f"{name} DESC" for name, _ in columns)
+    return (
+        f"WITH p AS (SELECT {names} FROM hub.{table} WHERE wg_id = %s{cursor} ORDER BY {names} LIMIT %s),"
+        f" z AS (UPDATE hub.{table} c SET tasks = 0 FROM p WHERE c.wg_id = %s AND {match} AND c.tasks <> 0"
+        f" RETURNING 1) SELECT (SELECT count(*) FROM p), (SELECT ARRAY[{last}] FROM p ORDER BY {backwards} LIMIT 1),"
+        " (SELECT count(*) FROM z)"
+    )
+
+
+def _zero(connection: Connection, wg: Building) -> int | None:
+    """Set the kept rows of a new generation of `wg` to zero (Review 1 of #2239, C1): at most `ZERO_PAGE` rows in this
+    step, along the primary keys of `_ZERO_TABLES` from the workgroup's `zero_cursor` (the table's place in
+    `_ZERO_TABLES`, then the last key read, as text). None while rows are left, the cursor kept for the next step; else
+    the rows this step read. A count of the workgroup is never read meanwhile: it is `building`, and the fold leaves its
+    tasks to the backfill. No row is deleted (rule E-66)."""
+    cursor = wg.zero_cursor or []
+    table = int(cursor[0]) if cursor else 0
+    last: list[str] | None = list(cursor[1:]) or None
+    room = ZERO_PAGE
+    read = 0
+    while table < len(_ZERO_TABLES) and room > 0:
+        name, columns = _ZERO_TABLES[table]
+        statement = _zero_sql(name, columns, after=last is not None)
+        found = connection.execute(statement, (wg.wg_id, *(last or ()), room, wg.wg_id)).fetchone()
+        count, final = int(cast(tuple[Any, ...], found)[0]), cast(tuple[Any, ...], found)[1]
+        read += count
+        if count < room:
+            table, last = table + 1, None
+        else:
+            last = list(final)
+        room -= count
+    if table >= len(_ZERO_TABLES):
+        return read
+    connection.execute(
+        "UPDATE hub.task_count_wg SET zero_cursor = %s WHERE wg_id = %s", ([str(table), *(last or ())], wg.wg_id)
+    )
+    return None
 
 
 _WG_MARKED_SQL = (
@@ -1019,7 +1129,7 @@ def _catch_up(connection: Connection, now: datetime, wg: Building) -> bool:
     if wg.catch_cursor is None:
         connection.execute(
             "UPDATE hub.task_count_wg SET state = %s, since_xmin = NULL, catch_xmin = NULL, catch_cursor = NULL,"
-            " ready_at = %s WHERE wg_id = %s",
+            " by_generation = generation, ready_at = %s WHERE wg_id = %s",
             (READY, now, wg.wg_id),
         )
         LOG.info("tasks.counts ready generation=%d", wg.generation)
@@ -1207,11 +1317,9 @@ def check(context: Any) -> UUID | None:
         if differing:
             LOG.warning("tasks.counts_drift keys=%d generation=%d", differing, generation)
             connection.execute(
-                "UPDATE hub.task_count_wg SET checked_at = %s, drifts = drifts + 1, drift_at = %s, state = %s,"
-                " generation = generation + 1, cursor_at = NULL, cursor_id = NULL, since_xmin = NULL,"
-                " catch_xmin = NULL, catch_cursor = NULL, built = 0"
+                f"UPDATE hub.task_count_wg SET checked_at = %s, drifts = drifts + 1, drift_at = %s, {_NEW_GENERATION}"
                 " WHERE wg_id = %s AND generation = %s AND state = %s",
-                (now, now, BUILDING, wg, generation, READY),
+                (now, now, BUILDING, now, wg, generation, READY),
             )
         else:
             connection.execute(
