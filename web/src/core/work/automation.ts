@@ -537,6 +537,10 @@ export function oneRowPerRule(rules: readonly Rule[]): Rule[] {
   return [...rows.values()];
 }
 
+/** The code of a full list whose reads still differ after their one re-read (`useRulesRead`): a rule changed its state
+ *  between both pairs of reads, so no pair is the complete list. */
+export const RULES_INCONSISTENT = 'rules_inconsistent';
+
 /** Whether the hub's figures of two answers of one scope differ: a rule changed its state between them (null: a hub that
  *  names none, nothing to compare). */
 export function figuresDiffer(a: RuleFigures | null, b: RuleFigures | null): boolean {

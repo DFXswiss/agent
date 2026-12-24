@@ -7,6 +7,8 @@
   "rules.loading": "Die Regeln werden geladen …",
   "rules.failed": "Die Regeln konnten nicht gelesen werden: {reason}",
   "rules.stale": "Die Regeln konnten nicht erneut gelesen werden: {reason}. Die Liste zeigt den letzten Stand.",
+  "rules.inconsistent": "Die Regeln haben sich beim Lesen geändert, deshalb konnte die Liste nicht in einem einheitlichen Stand gelesen werden.",
+  "rules.inconsistent-stale": "Die Regeln haben sich beim erneuten Lesen geändert. Die Liste zeigt den letzten einheitlichen Stand.",
   "rules.empty": "Es gibt noch keine Regel.",
   "rules.empty-admin": "Es gibt noch keine Regel. Füge mit \"Neue Regel\" eine der fertigen Regeln hinzu.",
   "rules.archived-link": "Alle Regeln, auch die archivierten",

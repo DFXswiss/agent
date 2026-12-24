@@ -20,6 +20,7 @@ import {
   oneRowPerRule,
   readTemplates,
   type Rule,
+  RULES_INCONSISTENT,
   RULES_LIVE_MAX,
   shownOrder,
   type Template,
@@ -277,6 +278,8 @@ function AllRules({
   const reason = useReason();
   // a full list only reads: a rule is added on the landing page and changed on its own page
   const { page, items, more } = useRuleList(org, topic, true);
+  // reads that still differ after their one re-read are no complete list (`useRulesRead`): said as such, with "Reload"
+  const inconsistent = page.read.status === 'error' && page.read.code === RULES_INCONSISTENT;
   const sorts = useMemo<readonly SortDef<RuleItem>[]>(
     // the enabled rules first, then the switched-off and the archived ones, each newest first as the hub sends them
     () => [{ id: 'order', label: t('automation.sort.order'), compare: () => 0 }],
@@ -305,7 +308,7 @@ function AllRules({
           {page.read.value !== null && (
             <StaleFailure
               read={readView(page)}
-              failed="automation.rules.stale"
+              failed={inconsistent ? 'automation.rules.inconsistent-stale' : 'automation.rules.stale'}
               loading="automation.rules.loading"
               testId={`${testId}.stale`}
             />
@@ -324,7 +327,7 @@ function AllRules({
         ) : page.read.value === null ? (
           <ReadState
             read={readView(page)}
-            failed="automation.rules.failed"
+            failed={inconsistent ? 'automation.rules.inconsistent' : 'automation.rules.failed'}
             loading="automation.rules.loading"
             testId={`${testId}.read`}
           />

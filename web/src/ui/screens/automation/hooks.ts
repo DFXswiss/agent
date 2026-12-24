@@ -11,7 +11,7 @@
 // state starts afresh when that identity changes.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AppSession } from '../../../core/account/session';
-import { requestErrorCode } from '../../../core/requests/client';
+import { RequestError, requestErrorCode } from '../../../core/requests/client';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import {
   figuresDiffer,
@@ -23,6 +23,7 @@ import {
   type RuleFigures,
   RULE_KIND,
   type RuleProfile,
+  RULES_INCONSISTENT,
   ruleProfiles,
   type RunsPage,
 } from '../../../core/work/automation';
@@ -46,8 +47,10 @@ export interface RulesRead {
 /** The read of a list of rules (module comment): `topic` names the topic whose rules and the organization's are read,
  *  `archived` adds the first page of the archived ones. The hub answers the live and the archived rules in two requests,
  *  read side by side: when the figures of the two answers differ, a rule changed its state between them - one may then
- *  name a rule the other names too, or neither names it -, and both are read once more (never more than once); the page
- *  shows one row per rule, the archived one winning (`oneRowPerRule`). */
+ *  name a rule the other names too, or neither names it -, and both are read once more (never more than once). When the
+ *  figures of that second pair differ again, a rule changed its state between those reads too: the pair is not given as
+ *  the complete list, and the read fails with `RULES_INCONSISTENT` (the page says so and offers to read it again). The
+ *  page shows one row per rule, the archived one winning (`oneRowPerRule`). */
 export function useRulesRead(org: string, topic: string | undefined, archived: boolean): ConfigPage<RulesRead> {
   return useConfigPage(org, RULE_KIND, async (app: AppSession): Promise<RulesRead> => {
     const query = { topic };
@@ -57,7 +60,10 @@ export function useRulesRead(org: string, topic: string | undefined, archived: b
         archived ? readRulesPage(app.tasks, org, { ...query, archived: true }) : Promise.resolve(null),
       ]);
     let [live, old] = await both();
-    if (old !== null && figuresDiffer(live.figures, old.figures)) [live, old] = await both();
+    if (old !== null && figuresDiffer(live.figures, old.figures)) {
+      [live, old] = await both();
+      if (old !== null && figuresDiffer(live.figures, old.figures)) throw new RequestError(RULES_INCONSISTENT);
+    }
     return { live: live.items, archived: old, figures: live.figures, full: live.full, fullReason: live.fullReason };
   });
 }

@@ -5762,6 +5762,10 @@ a condition `web/src/core/work/rule-text.ts`.
   A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
   archived one where both name a rule archived between them, and when the hub's figures of the two answers differ - a
   rule changed its state between them, so neither may name it - it reads both once more, never more than once.
+  When the figures of that second pair differ again, the list is not shown as complete: the calm read state says "The
+  rules changed while they were read, so the list could not be read in one consistent state." with "Reload" (above an
+  earlier list, which stays: "The rules changed while they were read again. The list shows the last consistent
+  state."); against a hub that names no figures such a change cannot be seen.
 - **Focus and announcements.**
   As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
   focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits

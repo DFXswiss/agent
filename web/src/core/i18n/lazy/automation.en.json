@@ -7,6 +7,8 @@
   "rules.loading": "Loading the rules …",
   "rules.failed": "The rules could not be read: {reason}",
   "rules.stale": "The rules could not be read again: {reason}. The list shows the last state.",
+  "rules.inconsistent": "The rules changed while they were read, so the list could not be read in one consistent state.",
+  "rules.inconsistent-stale": "The rules changed while they were read again. The list shows the last consistent state.",
   "rules.empty": "There is no rule yet.",
   "rules.empty-admin": "There is no rule yet. Add one of the ready rules with \"New rule\".",
   "rules.archived-link": "All rules, the archived ones too",
