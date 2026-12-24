@@ -89,9 +89,9 @@ On `develop` a new push keeps the running light check and replaces only the pend
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
 The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
-The newest head of `staging` is no exception: the release gate requires every heavy suite there and starts none ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19 for the default CI budget).
-There a person starts the heavy suites by hand, as the called workflows of `release suites` ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 9).
-The suites show on the release pull request `staging` -> `main` as commit statuses `... (workflow_dispatch)`, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run, since GitHub lists no check run of a dispatched run there ([ADR-2111](platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
+The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+Both release pull requests need every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`; a person orders the run on a commit of `develop` (`gh workflow run heavy-results.yml`).
+For `develop` -> `staging` a person starts the heavy results check by hand (`gh workflow run platform-heavy-results-check.yml`), which posts the commit status `heavy results check` on the head; for `staging` -> `main` the release gate makes it by itself.
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -361,9 +361,9 @@ request that changes a protected path of ADR-695 §4, this document included.
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
 
-What the release pull request into `main` needs before its merge (every heavy suite on its head, a release review and
+What the release pull request into `main` needs before its merge (its heavy suites or, in this repository, fresh results of the heavy tests, a release review and
 the Cloudflare security review) is the [A38 test and review protocol](a38.md#test-and-review-protocol)
-([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md)).
+([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 
 ## Related documents
 

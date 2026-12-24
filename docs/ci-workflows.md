@@ -5,8 +5,8 @@
 | [platform-static](../.github/workflows/platform-static.yml) | push | push | push + PR after Review 1 | 01:32 |
 | [platform-pr-check](../.github/workflows/platform-pr-check.yml) | push | push | push + PR after Review 1 | 04:28 |
 | [Release source branch](../.github/workflows/platform-release-source.yml) | PR | PR + CI dispatch | CI dispatch | 00:18 |
-| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR + CI dispatch | — | schedule + comment + CI run | 00:27 |
-| [Release suites](../.github/workflows/platform-release-suites.yml) | — | — | — | — |
+| [Release gate](../.github/workflows/platform-release-gate.yml) | release PR | — | schedule + comment + CI run | 00:27 |
+| [heavy results check](../.github/workflows/platform-heavy-results-check.yml) | — | — | — | — |
 | [test](../.github/workflows/test.yml) | — | — | — | 05:45 |
 | [platform-runner](../.github/workflows/platform-runner.yml) | — | — | — | — |
 | [platform-guest-linux](../.github/workflows/platform-guest-linux.yml) | — | — | — | 05:33 |

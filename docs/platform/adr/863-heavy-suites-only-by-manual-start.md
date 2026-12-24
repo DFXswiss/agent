@@ -12,6 +12,8 @@ the platform CI controller follows the same rule; its start parts are superseded
 before a Review 1 comment names its current head, the gate `ci after review 1` dispatches the light checks, and the
 guard no longer runs once per pull request event
 
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites still start only by hand, and no release needs them on its head any more (see the addendum at the end).
+
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: Pull requests of this repository run only fast checks (`platform-static`, `platform-web`, the small required `platform-pr-check`) and become ready on them alone.
@@ -129,5 +131,6 @@ guard runs per real pull request event.
 The owner's words of 2026-12-16 on the release gate showing the four heavy suites as "not started - start by hand": "das scheint mir ein fehler zu sein".
 And on where they run: "das muss wo immer möglich immer auf github laufen, Minuten auf 0 gilt nur für privat repos".
 So, overriding this ADR for the newest staging head only, the release gate (`.github/workflows/platform-release-gate.yml`) dispatches each heavy suite that has no run at that head, once per head, on GitHub Actions ([ADR-1065](1065-a38-test-and-review-protocol.md) section 8).
-Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release needs a heavy run on its head; a person orders the heavy suites on a commit of `develop`, and both releases need results that are at most 72 hours old.
 Every other branch keeps the manual start.

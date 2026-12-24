@@ -16,8 +16,8 @@ test fails as soon as the two gates diverge again:
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before the platform's merges into
-develop: the heavy suites run by hand and are judged on staging by the release gate, so no heavy suite is part of the
-develop requirement.
+develop: the heavy suites run on a person's order and their results hold the releases (ADR-2559), so no heavy suite is
+part of the develop requirement.
 """
 
 from __future__ import annotations
@@ -271,7 +271,7 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
     # and the release build check of the web client left the push run, and so did the check of the launcher (amendment
-    # of 2026-12-24); the release suites run them on the release head (tests/platform/test_release_gate.py).
+    # of 2026-12-24); an ordered run of the heavy suites runs them (ADR-2559).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",

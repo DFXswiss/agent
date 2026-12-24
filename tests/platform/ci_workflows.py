@@ -310,12 +310,11 @@ SAMPLE_COUNTS = {
 # GitHub-managed workflows without a file that run today: the workflow cell and the branch cells of their row.
 DYNAMIC: dict[str, dict[str, str]] = {}
 
-# Dispatches of one workflow file by another (dispatcher, target, branch): release suites starts the release gate on
-# main after each suite; the release automation starts the release source check on the head branch of each release pull
-# request it opens, develop for the one into staging and staging for the one into main (ADR-943, addendum). The release
-# gate starts no workflow (default CI budget, ADR-1065 section 11).
+# Dispatches of one workflow file by another (dispatcher, target, branch): the release automation starts
+# the release source check on the head branch of each release pull request it opens, develop for the one into staging
+# and staging for the one into main (ADR-943, addendum). The release gate starts no workflow (default CI budget,
+# ADR-1065 section 11).
 DISPATCHES = (
-    ("platform-release-suites.yml", "platform-release-gate.yml", "main"),
     ("auto-release-pr.yaml", "platform-release-source.yml", "develop"),
     ("auto-release-pr.yaml", "platform-release-source.yml", "staging"),
 )
@@ -326,7 +325,7 @@ def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
 
 
 OFF = _cells(NONE, NONE, NONE)
-# the heavy suites and the release suites start only by hand (ADR-1065 section 11): no automatic cell
+# the heavy suites start only by hand (ADR-2559): no automatic cell
 SUITE = OFF
 
 # The canonical branch cells and the digest (digest_of) of every workflow file.
@@ -340,15 +339,16 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     # every heavy suite on one commit of develop, by hand only
     "heavy-results.yml": {**OFF, "digest": "3e4b63a05fffba8b"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
-    # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
+    # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
+    "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
+    # the volume run of the hub (ADR-1191 section 7): by hand only
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
     "platform-release-gate.yml": {
-        **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
-        "digest": "ba0615a5522d7f25",
+        **_cells("release PR", NONE, "schedule + comment + CI run"),
+        "digest": "f108ef764b671dc8",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
     "platform-runner.yml": {**SUITE, "digest": "2fe2868e7be85cc1"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
@@ -361,7 +361,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
 # the controller serves this repository, its start rule (docs/platform/runbooks/ci-controller.md sections 10 and 11)
 # starts a light check on a pull request into develop once its Review 1 comment exists and at once on the release pull
 # requests of the release rules develop>staging and staging>main; a heavy check starts only by hand, except on the
-# head of the release pull request staging>main, where the controller starts it by itself (ADR-1929). PLATFORM_CI says
+# head of a release rule staging>main, where the controller starts it by itself (ADR-1929) and which this repository
+# never gets (ADR-2559). PLATFORM_CI says
 # whether the controller serves the repository: no. Its switch is an entry in the controller's configuration, no part
 # of the repository; on 2026-12-17 no commit status agent/* stood on the current head of any of the 100 most recently
 # updated pull requests (state all), nor on f1987cbe (a head with Review 1 whose light workflows ran), develop

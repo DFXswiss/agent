@@ -45,7 +45,7 @@ not to read the launcher's build. Where that job runs the launcher check (its pa
 changes what the check reads, the merge queue, a dispatch on develop or main), the part runs the guard of the build
 itself, right after the build (`scripts/light_consistency.py launcher`, which runs it without this variable). Where
 it runs none (a push, a dispatch on staging, a feature head that equals develop there; ADR-1998, amendment of
-2026-12-24), the release suites build and check the launcher on the release head."""
+2026-12-24), an ordered run of the heavy suites builds and checks the launcher."""
 
 
 def check_skipped() -> bool:

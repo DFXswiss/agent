@@ -844,9 +844,12 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
-  That holds on the newest head of `staging` as well: a person starts them there as one run of `release suites`,
-  whose jobs show in the release pull request, and the release gate starts none (ADR-1065 section 11 of
+  That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
+  Its releases need results of the heavy tests that are at most 72 hours old: a person orders the workflow
+  `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
+  Never edit a result value in `docs/platform/test-results.csv` yourself, also when your change adds, renames or
+  removes a heavy test.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -934,12 +937,13 @@ A new head needs a new Review 1 comment before its next full run.
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
-  That holds on the newest head of `staging` of DFXswiss/agent as well: a person starts them there as one run of
-  `release suites`, and its release gate starts none (ADR-1065 section 11 of DFXswiss/agent).
+  That holds on the newest head of `staging` of DFXswiss/agent as well: nobody starts them there for a release, whose
+  gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
-  Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
+  DFXswiss/agent never has such an entry (its ADR-2559).
+  Do not start them there by hand again, except a re-run
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own

@@ -59,7 +59,8 @@ STEPS = {
     ),
 }
 """The three status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
-so a push or merge queue run posts nothing (in a called run the event is the caller's, the release suites' dispatch)."""
+so a push or merge queue run posts nothing (in a called run the event is the caller's,
+the dispatch of `heavy-results.yml`)."""
 
 PERMISSIONS = {"contents": "read", "statuses": "write"}
 """The job permissions of every job that posts a status, and of every job that calls a suite that does."""
@@ -130,8 +131,8 @@ ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHu
 `!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
 same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
 `cancelled()`, since that function reads the job's own status;
-the aggregator's result is set before this job starts. It covers a suite's own run and the run the release suites
-call alike."""
+the aggregator's result is set before this job starts. It covers a suite's own run and the run
+`heavy-results.yml` calls alike."""
 
 
 def not_run_condition(name: str) -> str:
