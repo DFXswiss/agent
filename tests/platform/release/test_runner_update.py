@@ -2710,7 +2710,8 @@ class FakeHubHost(FakeDevice):
             return super().host_claude(argv)
         elif argv[-1] == "command -v claude":
             return ru.Done(0, f"{program}\n")
-        return ru.Done(0, program.read_text(encoding="utf-8"))
+        text = program.read_text(encoding="utf-8")
+        return ru.Done(126, "", text) if text.startswith("Exec format error") else ru.Done(0, text)
 
     def system(self) -> Any:
         found = super().system()
@@ -3152,6 +3153,7 @@ def test_the_hub_host_replaces_a_link_npm_left_and_not_its_target(hub_host: Fake
         ("digest_other", "claude_digest"),
         ("member_missing", "claude_archive"),
         ("version_other", "claude_install"),
+        ("does_not_run", "claude_install"),
         ("directory", "claude_install"),
     ],
 )
@@ -3164,6 +3166,7 @@ def test_a_red_install_on_the_hub_host_keeps_the_former_program(
         "digest_other": claude_tarball("6.6.6"),
         "member_missing": tarball([("package/other", b"")]),
         "version_other": claude_tarball("2.0.8"),
+        "does_not_run": claude_tarball("Exec format error"),  # for example a build for another architecture
     }.get(trouble, claude_tarball(hub_host.pin))
     hub_host.tarballs[CLAUDE_URL] = delivered
     if trouble == "url_missing":
@@ -3172,7 +3175,7 @@ def test_a_red_install_on_the_hub_host_keeps_the_former_program(
         hub_host.pins(claude_code_native_tarball_url="http://releases.example/claude-code-linux-arm64.tgz")
     elif trouble == "digest_bad":
         hub_host.pins(claude_code_native_tarball_sha256="abc")
-    elif trouble in ("member_missing", "version_other"):  # a wrong pin: the digest is the delivered package's
+    elif trouble in ("member_missing", "version_other", "does_not_run"):  # a wrong pin of the delivered package
         hub_host.pins(claude_code_native_tarball_sha256=hashlib.sha256(delivered).hexdigest())
     else:
         hub_host.pins()

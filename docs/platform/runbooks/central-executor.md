@@ -547,8 +547,8 @@ On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of
 - Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing or another version (doctor `login_cli version_mismatch`), without npm, which the hub host does not have.
   The script downloads the native package that file pins (`claude_code_native_tarball_url`) and refuses it unless its SHA-256 is the pinned one.
   The program must answer the pinned version, then it replaces `/usr/local/bin/claude` in one step: that is the first directory of the unit's `PATH`, so the daemon finds it first.
-  Every red of the download, the check or the write keeps the program that was there: `claude_download`, `claude_digest`, `claude_archive`, `claude_pin_unreadable`, `claude_install`.
-  `claude_install` names its cause in the line before it: `release.host claude_install_output …` or `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` (platform-release.md, the table of red lines).
+  Every red before that step keeps the program that was there: `claude_download`, `claude_digest`, `claude_archive`, `claude_pin_unreadable`, and `claude_install` after a line `release.host claude_install_output …`.
+  `claude_install` after a line `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` comes after it: the new program is in place, but the unit's `PATH` finds another one first (platform-release.md, the table of red lines).
 - The second agent program's login program follows the `linux-arm64` build of `scripts/macos-package/lock.json`, the golden's musl tarball of `images/versions.json` (a test keeps both equal).
   It is downloaded as root, checked against its SHA-256 and installed at `/Library/Application Support/DFXAgentRunner/host/bin/codex`, the runner's fixed login command (`release.host … program=installed_<version>`, then `current`).
   With it there the runner announces `login.program`, so `agent-platform program login --org` reaches this executor; a release without that build reports `program=not_pinned`.
