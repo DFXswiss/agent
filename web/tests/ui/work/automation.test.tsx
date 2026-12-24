@@ -150,6 +150,8 @@ function hub(
     one?: unknown;
     runs?: unknown[];
     runsPage?: number;
+    /** The hub's `total` of the runs on every page; absent: a hub of before the total (#2407). */
+    runsTotal?: unknown;
     /** The hub's figures and `full` of every page; absent: a hub that names none. */
     figures?: { enabled: number; disabled: number; archived: number; live?: number };
     full?: boolean;
@@ -197,6 +199,7 @@ function hub(
     return {
       runs: items,
       next_before: from + limit < runs.length ? (items.at(-1) as { run_id: string }).run_id : null,
+      ...(options.runsTotal !== undefined && { total: options.runsTotal }),
     };
   });
   return state;
@@ -1497,6 +1500,51 @@ describe('the runs of a rule', () => {
       `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`,
     );
     expect(screen.queryByTestId('automation.runs.workgroup')).toBeNull();
+    // a hub of before the total (#2407): the way to the full list names no number, and the page counts none of its own
+    expect(screen.getByTestId('automation.runs.overview.remainder')).not.toHaveTextContent(/[0-9]/);
+    expect(screen.queryByTestId('automation.runs.overview.show-all')).toBeNull();
+  });
+
+  it('links "Show all {n}" with the hub\'s total of the runs, never a count of its own (C3)', async () => {
+    const t = await world({ member: true });
+    // the hub's total (345) is neither the runs shown (10) nor the runs of the answer (12)
+    hub(t, { runs: Array.from({ length: 12 }, (_, index) => run(index)), runsTotal: 345 });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(10);
+    const all = screen.getByTestId('automation.runs.overview.show-all');
+    expect(all).toHaveTextContent('Show all 345');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`);
+    expect(screen.queryByTestId('automation.runs.overview.remainder')).toBeNull();
+  });
+
+  it('says "more than" the hub\'s bound of the total, and no link for ten runs or fewer', async () => {
+    const t = await world({ member: true });
+    hub(t, { runs: Array.from({ length: 12 }, (_, index) => run(index)), runsTotal: 10_001 });
+    mount(t, rulePage(t), 'de');
+    await ready('automation.rule.page');
+    await screen.findAllByTestId('automation.runs.list.item');
+    const more = screen.getByTestId('automation.runs.overview.remainder');
+    expect(more).toHaveTextContent('Alle anzeigen, mehr als 10.000');
+    expect(more).not.toHaveTextContent('10.001');
+    expect(more).toHaveAttribute('href', `/o/${t.org}/settings/automation/rules/${RULE}/runs?workgroup=${t.wg}`);
+    expect(screen.queryByTestId('automation.runs.overview.show-all')).toBeNull();
+    cleanup();
+    const u = await world({ member: true });
+    hub(u, { runs: Array.from({ length: 4 }, (_, index) => run(index)), runsTotal: 4 });
+    mount(u, rulePage(u));
+    await ready('automation.rule.page');
+    expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(4);
+    expect(screen.queryByTestId('automation.runs.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('automation.runs.overview.remainder')).toBeNull();
+  });
+
+  it('says a total out of the contract\'s range as a failed read, never as a number', async () => {
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)], runsTotal: 10_002 });
+    mount(t, rulePage(t));
+    expect(await screen.findByTestId('automation.runs.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('automation.runs.overview.show-all')).toBeNull();
   });
 
   it('says no runs, a failed read that reads again, and a reader of no workgroup', async () => {

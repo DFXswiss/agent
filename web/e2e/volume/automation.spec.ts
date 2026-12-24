@@ -1,6 +1,7 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the automation rules of work management (WM-15a) with the
 // data set's rules and runs (`automation` of `scripts/hub_test_volume.py`: 2 000 stored rules, 200 of them not
-// archived, every tenth live one of the first topic, and 500 runs of the newest rule) - the organization's page and its
+// archived, every tenth live one of the first topic, and 500 runs of the newest rule, whose description is the longest
+// the contract takes in the most lines) - the organization's page and its
 // full list, the page of a rule and the full list of its runs, and a topic's view with its full list.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
@@ -43,7 +44,10 @@ test('route:/o/:org/settings/automation/rules/:rule', async ({ volume }, info) =
     id: 'route:/o/:org/settings/automation/rules/:rule',
     path: orgPath(volume.data, `/settings/automation/rules/${volume.data.rule}`),
     ready: (page) => page.getByTestId('automation.runs.list.item').first(),
-    primary: (page) => page.getByTestId('automation.runs.overview.remainder'),
+    // the way to the full list of runs: "Show all {n}" with the hub's total of the rule's runs in the workgroup (#2407;
+    // the data's 500), the link without a number from a hub of before that total
+    primary: (page) =>
+      page.getByTestId('automation.runs.overview.show-all').or(page.getByTestId('automation.runs.overview.remainder')),
   });
 });
 

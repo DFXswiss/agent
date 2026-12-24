@@ -19,6 +19,8 @@ import {
   readTemplates,
   RULE_FIGURE_MAX,
   RULE_KIND,
+  RUNS_TOTAL_BOUND,
+  RUNS_TOTAL_MAX,
   ruleProfile,
   ruleProfiles,
   shownOrder,
@@ -262,6 +264,18 @@ describe('the answers of the rules', () => {
       expect(parseRuns({ runs: [run(C, extra)], next_before: null })).toBeNull();
     }
     expect(parseRuns({ runs: ['no'], next_before: null })).toBeNull();
+  });
+
+  it('reads the hub\'s bounded total of the runs, null from a hub of before it, and refuses one out of its range', () => {
+    // the contract's bound: the hub counts up to `RUNS_TOTAL_MAX` runs and one more, which means "more than"
+    expect([RUNS_TOTAL_MAX, RUNS_TOTAL_BOUND]).toEqual([10_000, 10_001]);
+    expect(parseRuns({ runs: [run(C)], next_before: null })?.total).toBeNull();
+    for (const total of [0, 1, 345, 10_000, 10_001]) {
+      expect(parseRuns({ runs: [], next_before: null, total })?.total).toBe(total);
+    }
+    for (const total of [-1, 10_002, 1.5, '3', null, true]) {
+      expect(parseRuns({ runs: [], next_before: null, total })).toBeNull();
+    }
   });
 
   it('reads the ready rules of the catalog and refuses one out of form', () => {
