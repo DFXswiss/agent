@@ -2,7 +2,7 @@
 approval of exactly this release request counts. It waits without a device until the rollout names the device this
 request closed and that runs exactly the merged commit; it starts only there, no other task does, and it passes only
 with a new commit on the canary branch that GitHub reports as verified. Every other end has one reason and one sentence,
-and a canary that never had a device never runs later.
+and a canary that never had a device ends with its task closed and its hold lifted.
 
 Red on the old state: `POST /v1/tasks` knows no `release_request` and `agent-hub release` no `canary`."""
 
@@ -427,7 +427,7 @@ def _close(release: Release) -> None:
         (None, "switched_off"),
     ],
 )
-def test_a_canary_that_never_had_a_device_ends_and_never_runs(
+def test_a_canary_that_never_had_a_device_ends_and_its_task_is_closed(
     checkpoints: Checkpoints, happens: Callable[[Release], None] | None, reason: str
 ) -> None:
     release = Release.approved(checkpoints).create()
@@ -437,12 +437,6 @@ def test_a_canary_that_never_had_a_device_ends_and_never_runs(
     assert release.stored() == ("ended", reason)
     assert release.desk.rows("SELECT state FROM hub.task WHERE id = %s", release.task) == [("closed",)]
     assert _events(release)[-1] == ("canary_ended", reason)
-    release.desk.prompt(release.desk.scene.writer, release.task)  # whatever a later prompt does, it stays held
-    release.desk.online(release.device)
-    release.desk.online(release.desk.scene.other_device)
-    release.place()
-    placed = "SELECT count(*) FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
-    assert release.desk.rows(placed, release.task) == [(0,)]
 
 
 def test_opening_a_device_again_ends_a_canary_that_has_not_started(checkpoints: Checkpoints, shell: Shell) -> None:
@@ -471,6 +465,35 @@ def test_a_bound_canary_its_device_never_took_ends(checkpoints: Checkpoints) -> 
     release.hub.clock.advance(canary.RUN_MAX.total_seconds())
     release.settle()
     assert release.stored() == ("ended", "not_placed")
+
+
+def test_the_end_without_a_placement_lifts_the_restriction_to_the_device(
+    checkpoints: Checkpoints, shell: Shell
+) -> None:
+    """Rule E-78 point 6: the task is tied to the named device only until its first placement or the time limit. The
+    step that ends the canary closes the task and lifts the hold; opened again, it is placed like every other task."""
+    release = Release.approved(checkpoints).create()
+    desk, other = release.desk, release.desk.scene.other_device
+    release.merge()
+    release.settle()
+    release.close()
+    assert release.bind().running
+    desk.offline(release.device)
+    desk.online(other)
+    assert release.place() is None  # held: the other device is free and gets nothing
+    release.hub.clock.advance(canary.RUN_MAX.total_seconds())
+    release.settle()
+    assert release.stored() == ("ended", "not_placed")
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", release.task) == [("closed",)]
+    red = (cli.EXIT_NOT_DONE, canary.SENTENCES["not_placed"] + "\n")
+    assert shell("canary", release.device.id, COMMIT, release.request) == red
+    desk.online(other)
+    status, body = error(desk.prompt(desk.scene.writer, release.task))
+    assert status == 200, body
+    release.place()
+    placed = "SELECT DISTINCT device_id::text FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
+    assert desk.rows(placed, release.task) == [(other.id,)]
+    assert release.stored() == ("ended", "not_placed")  # a run elsewhere is no proof for the named device
 
 
 # --------------------------------------------------------------------------------------------------- the pure parts

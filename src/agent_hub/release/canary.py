@@ -21,7 +21,8 @@ it.
 
 **The end without a run.** A canary that never had a device ends, and its task is closed, when the request is void, its
 merge was refused, the switch is off, the rollout opened a device of the request again (`stop`, called by `release
-reopen`), its session or task was ended, or nothing placed it in time (`WAIT_MAX`, after the binding `RUN_MAX`).
+reopen`), its session or task was ended, or nothing placed it in time (`WAIT_MAX`, after the binding `RUN_MAX`). The
+same transaction ends the hold, so the task is tied to a device at most until then (rule E-78).
 
 Every change writes one `pr.release_approval` audit row (`canary_*`) without the instruction, a text or a key.
 """
@@ -388,7 +389,7 @@ def _finish(
 
 
 def _end(connection: Connection, found: Canary, reason: str, now: datetime, effects: Effects) -> None:
-    """End a canary that never had a device: its task is closed, so its instruction never runs."""
+    """End a canary that never had a device: its task is closed and held no more, in one transaction."""
     from agent_hub.sessions import rows  # noqa: PLC0415 - as `agent_hub.tasks.completion`
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service imports this module
 

@@ -174,7 +174,7 @@ The switch `release_canary` is off in every environment.
   Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
   The page learns before the click whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`).
 - **It waits without a device.**
-  Until one of its sessions had a device, every device counts as offline for the task (`device_offline`), whatever is free.
+  Until one of its sessions had a device or the canary ended, every device counts as offline for the task (`device_offline`), whatever is free.
 - **Bound by the rollout.**
   `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
   It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, and its runner names exactly this commit.
@@ -186,11 +186,14 @@ The switch `release_canary` is off in every environment.
   The result of an operation is sealed, so the hub knows no commit ID of the session: the new head after the push stands for it, by record and time.
 - **The end without a run.**
   A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the switch is off, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
-  Its stored instruction never runs later.
+  The same step lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.
 - **The rules on runner devices.**
-  The canary is a single piece of work a platform operator's command places by hand (E-78 point 6); no kind of work is bound to a device, and nothing is stored or installed on it for the canary (E-62).
-  While no session of it had a device, it is offered to no other device, because it would prove nothing about the named one: it ends instead (`not_placed`).
-  Once a session of the task had a device the task is like every other: when the device fails, the hub moves it, and the canary counts as failed (`moved`).
+  Nothing is stored or installed on the device for the canary (E-62).
+  The canary checks a device after its update, so the check itself needs that device.
+  It binds no kind of work to a device (E-78 point 6): any runner device of the platform can be the canary, and it is one single piece of work, ordered by the approving person's click and placed by the rollout's command.
+  The restriction to the named device is bounded: it lasts only until the first placement or the canary's time limit, one hour after the device was named.
+  When the canary ends without a placement (`not_placed`), its command answers exit 1, so the rollout stops, and the same step closes the task and lifts the restriction; closing is what the hub does with every task that is over, so no second way is needed.
+  After the first placement the task is like every other: when the device fails, the hub gives it to another one, and the canary counts as failed (`moved`) unless the named device had made its verified commit before.
 - **Audit.**
   Each step writes `pr.release_approval` with the event `canary_created` (the person), `canary_bound`, `canary_passed`, `canary_failed` or `canary_ended` (the hub), the task and the device.
 - Not chosen: a task the hub creates itself (it would need a key that opens or seals content); a fixed technical account (a standing right to write that nobody uses); the runner's health check as the proof (it makes no commit).

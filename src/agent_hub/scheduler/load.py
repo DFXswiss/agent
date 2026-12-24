@@ -99,9 +99,9 @@ device assigned later holds only the epochs from its assignment on and would end
 after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
 too.
 
-A canary task (ADR-1821 section 11, `agent_hub.scheduler.canary`): until one of its sessions had a device, every device
-counts as offline for it except the one its operator command named, and that one, closed for the release, counts as
-online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
+A canary task (ADR-1821 section 11, `agent_hub.scheduler.canary`): until one of its sessions had a device or it ended,
+every device counts as offline for it except the one its operator command named, and that one, closed for the release,
+counts as online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 """
 
 from __future__ import annotations
