@@ -157,7 +157,7 @@ Hits that reach a GitHub host, each with its row:
 Hits that reach no GitHub host and have no row:
 
 - `pip install` in workflows, `Dockerfile`, `Makefile`, `deploy/runner/Dockerfile`, `scripts/agent_ci_check.py` and `runner_update.py`: the Python package index; `pyproject.toml` has no `git+https` dependency.
-- `runner_update.py`, the `npm install -g` of the first agent program: the package registry of Node.
+- `runner_update.py`, the `npm install -g` of the first agent program: the package registry of Node; on the hub host its pinned native package from the same registry, without npm.
 - `curl` in `scripts/guest-ci.sh`, `scripts/agent_ci_check.py` and `images/workvm/provision.sh`: the download sites of Node and of the Rust installer.
 - `images/provision/install.sh`, its other `fetch` calls: the Node download site, the Node and Python package registries, a model file host and a cloud storage host.
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
