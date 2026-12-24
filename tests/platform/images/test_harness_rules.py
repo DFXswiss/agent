@@ -958,6 +958,8 @@ SWITCHED = {
     "pull_records": [
         "## Review records",
         "A review run also gives its record in the optional parameter `record`",
+        "`automerge_class` only when the pull request's text declares an auto-merge class and the review confirms it at"
+        " this head, else leave it out.",
         "Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`",
         "a second verdict of the same session at the same head is the `duplicate` of its first, also with other facts",
         "`review_recorded` (a record of the same run at the same head exists)",
@@ -1009,6 +1011,8 @@ SWITCHED = {
         "it names in `models` of its record the model number each lane really ran with, the `model_id` its review"
         " subagent was started with.",
         "The platform takes the model of a Review 2 from these numbers of its record.",
+        "Auto-merge takes the confirmed class only from the counted Review 1 and Review 2 record of exactly the head",
+        'each confirm the class with `automerge_class` in their record in section "Where records decide", case (a);',
     ],
     "pull_records_all_repositories": [
         "its reviews are records only, and no review comment is asked for, posted or needed for it;",
@@ -1063,7 +1067,8 @@ COMMENT_RULES = [
 ]
 """Sentences of the rules of today on the review comments: they hold for cases (b) and (c) of `records_decide`, so a
 session reads them in every state of the switches (Review 1 of #2364, D1); the sentence on the auto-merge class stays
-today's in every state until a record field carries the class."""
+for the comments of cases (b) and (c), while `records_decide` takes the class of case (a) from the record's
+`automerge_class` (DFXswiss/agent#2425)."""
 REPLACED = {
     "records_decide": [
         "Until records decide, the review comment stays the review that counts",

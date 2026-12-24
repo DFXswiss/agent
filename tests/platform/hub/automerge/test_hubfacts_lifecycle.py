@@ -74,7 +74,8 @@ class Scene:
             if isinstance(found, Exception):
                 raise found
             assert isinstance(found, hubfacts.Built), found
-            return found
+            # with the mark the hub's build adds while the switch `records_decide` is on (`review_columns.mark`)
+            return replace(found, facts={**found.facts, **review_columns.mark()})
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
@@ -178,7 +179,8 @@ def test_with_records_the_links_decision_takes_the_reviews_of_the_review_columns
     task link (`automerge.store._decided`) takes Review 1 and Review 2 of a pull request of a listed coordinated
     repository from its review columns (`hubfacts.facts_of` with `records`, `review_columns`) while a record of the
     head carries them, never from the comments the kept facts were built from; off, everything is as before.
-    `recorded`: None writes no review columns, else the columns and this statement (empty: no record)."""
+    `recorded`: None writes no review columns, else the columns and this statement (empty: no record). The pass keeps
+    the facts as a build of the switch's state keeps them (`Scene`, `review_columns.mark`)."""
     monkeypatch.setattr(review_columns, "_BOUND", [records])
     facts = BUILT if commented else {**BUILT, "review1": "missing", "review2": "missing"}
     if recorded is not None:
@@ -188,6 +190,45 @@ def test_with_records_the_links_decision_takes_the_reviews_of_the_review_columns
     scene.run(built(facts))
     found = scene.decided()
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None), found
+
+
+def test_with_records_facts_a_build_without_the_switch_kept_wait_for_the_next_build(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`hubfacts.kept_many` with the switch on (`review_columns.comment_decided`): facts a build of the switch off kept
+    (without its mark), with no draft hold beside a Review 1 a comment gave, are not fresh even beside the records of
+    the head - the link waits for the facts of the next build (`not_read_yet`)."""
+    scene.desk.execute(REVIEWED, str(scene.repo.id))
+    scene.desk.execute(RECORDS, str(scene.repo.id))
+    monkeypatch.setattr(review_columns, "_BOUND", [False])
+    scene.run(built(BUILT))
+    [(kept,)] = scene.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id))
+    assert review_columns.BUILT not in kept
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "not_read_yet", None), found
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "UPDATE hub.core_repo SET coordinated = false WHERE id = %s",
+        "UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s",
+    ],
+    ids=["overview-only", "unlisted"],
+)
+def test_with_records_no_build_runs_for_a_repository_out_of_scope(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    """D4 of Review 1 at 3ff319f8: the facts build applies the switch (the class owed to the records, the hold kept with
+    its time, the mark) only where the decision takes the records, because a pass builds only the pull requests of a
+    listed, coordinated repository (`hubfacts.due`, the expression of `Kept.in_scope`): out of scope nothing is built
+    with the switch on, so no build of the switch replaces what the comments decided there."""
+    monkeypatch.setattr(review_columns, "_BOUND", [True])
+    scene.desk.execute(scope, str(scene.repo.id))
+    scene.run(built())
+    assert scene.built == []
+    assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id)) == []
 
 
 @pytest.mark.parametrize("records", [False, True], ids=["off", "on"])
