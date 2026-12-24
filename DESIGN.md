@@ -1022,7 +1022,7 @@ checklist evidence still blocks `done`; only `task close-from-pr` writes it.
 
 ### 19.6 Ready for review
 
-Draft publication timing is [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md): open the draft before any code is written (branch, one signed initial commit, push, draft); full tests and reviews are Ready-for-review gates, not draft gates.
+Draft publication timing is [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md): open the draft before any code is written (branch, one signed initial commit, push, draft); the affected tests and the reviews are Ready-for-review gates, not draft gates.
 A draft plus local tests is not done.
 A check records the local suite.
 When spine and pr-review are attached, a gate records each vendor dimension on **this** head, and leave-draft (Ready for review) needs two review runs.

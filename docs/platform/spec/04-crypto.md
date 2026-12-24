@@ -506,10 +506,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
-An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices only the central executors (ADR-1892 §6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95); ADR-1882 as amended on 2026-12-21).
+An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
+Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
@@ -523,7 +524,7 @@ into every new session of the user; ADR-344 – no secret, but user content the 
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
 `prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
 account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
-running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with the switch `org_kas` on an organization holds at
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with both switches `org_kas` and `org_subscriptions` on an organization holds at
 most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
 device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
 same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions

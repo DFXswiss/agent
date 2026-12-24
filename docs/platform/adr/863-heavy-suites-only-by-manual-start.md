@@ -115,7 +115,7 @@ guard runs per real pull request event.
 ## Consequences
 
 - A session never sets the label `CI` or any other label to start a heavy suite, and never starts one itself
-  (`images/harness/RULES.md`, "The full test suite runs only after Review 1", as ADR-478 lets them change by pull
+  (`images/harness/RULES.md`, "No CI before Review 1", as ADR-478 lets them change by pull
   request).
   A person who wants a heavy suite starts it by hand, or asks a session to.
 - That a heavy suite did not run on a pull request is no failure and no defect of the change; the guard marks a pull

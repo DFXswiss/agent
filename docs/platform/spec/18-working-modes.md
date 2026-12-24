@@ -130,7 +130,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
   Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
-  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back").
+  It is null for `coordinator` too while the task keeps a hand-back and the machine drives no open pull request of it (ADR-1417, "The hand-back"), and while every open pull request it drives has a head without a change (ADR-1417, "A draft without a change stands still for nobody") or is driven for another task (ADR-1417, "The hub leads every pull request").
   The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries out `quiet_operations` and `wake_on_stopped_child` in `pings.wake` and `pings.note`.
   `answer_turn_end` is the hub's decision since ADR-1316 P9b (`agent_hub.movedtarget.store`, a case of such a task is `final` `unanswered`); the runner answers no turn end itself.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each

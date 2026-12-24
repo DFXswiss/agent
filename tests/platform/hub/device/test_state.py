@@ -76,6 +76,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # the hub merges by itself (every feature on): the switch and the pairs whose Review 2 follows the merge
         "hub_self_merge": True,
         "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        # the hub's own light checks, Ready and merge outside the core repositories (every feature on)
+        "pull_records_outside_hub": True,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -195,6 +197,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "pull_records_all_repositories": True,
         "hub_self_merge": True,
         "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        "pull_records_outside_hub": True,
     }
 
 
@@ -278,6 +281,24 @@ def test_the_limits_name_no_pair_whose_review_2_follows_while_the_hub_does_not_m
     assert (limits["hub_self_merge"], limits["review2_after"]) == (False, [])
     on = fleet.client(device).get("/v1/device/state").json()["limits"]
     assert (on["hub_self_merge"], on["review2_after"]) == (True, [{"repo": "dfxswiss/agent", "base": "develop"}])
+
+
+def test_the_limits_name_the_switch_of_the_hub_s_own_work_outside_the_core_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """`limits.pull_records_outside_hub` is the hub's switch, false while it alone is off, from the config alone; the
+    session rules state the hub's own Ready and merge outside the core repositories by it."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.PULL_RECORDS_OUTSIDE_HUB})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    assert limits["pull_records_outside_hub"] is False
+    assert limits["pull_records_all_repositories"] is True
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["pull_records_outside_hub"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:

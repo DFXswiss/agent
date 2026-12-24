@@ -354,6 +354,44 @@ def test_the_cause_of_a_review_record() -> None:
     assert compare.review_cause(review_row({}, {}, tie=True)) == ("equal", ())
 
 
+def test_with_records_deciding_a_coordinated_repository_s_review_records_are_skipped(
+    writer: Connection, owner: Connection
+) -> None:
+    """While `records_decide` is on, a review row of a listed and coordinated repository is neither judged nor
+    counted, the walk still moves past it, and its old result stays; any other row is judged as before."""
+    coordinated, other = core_repo(owner, "invented-org/mirror"), core_repo(owner, "invented-org/other")
+    owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (other,))
+    old = core_review(owner, coordinated, 41)
+    assert walk(writer, "review") == 1
+    assert causes(writer)[old] == ("not_projected", [])
+    skipped, judged = core_review(owner, coordinated, 43), core_review(owner, other, 44)
+    before = counts(writer)
+    with writer.transaction():
+        assert compare.compare_page(writer, "review", NOW, records=True) == 3
+    found = causes(writer)
+    assert skipped not in found
+    assert found[old] == ("not_projected", [])
+    assert found[judged] == ("not_projected", [])
+    assert counts(writer)[("review", "not_projected")] == before[("review", "not_projected")] + 1
+    owner.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", (coordinated,))
+    with writer.transaction():
+        assert compare.compare_page(writer, "review", NOW, records=True) == 3
+    assert causes(writer)[skipped] == ("not_projected", [])
+
+
+def test_a_short_page_of_skipped_rows_moves_the_walk_to_its_start(writer: Connection, owner: Connection) -> None:
+    hooked = core_repo(owner, "invented-org/mirror")
+    ids = sorted(core_review(owner, hooked, comment) for comment in (41, 42, 43))
+    with writer.transaction():
+        assert compare.compare_page(writer, "review", NOW, 2, records=True) == 2
+    assert one(writer, "SELECT after_id FROM hub.gh_position WHERE name = 'compare_review'")[0] == ids[1]
+    with writer.transaction():
+        assert compare.compare_page(writer, "review", NOW, 2, records=True) == 1
+    assert one(writer, "SELECT after_id FROM hub.gh_position WHERE name = 'compare_review'")[0] is None
+    assert causes(writer) == {}
+    assert counts(writer) == {}
+
+
 def test_changed_fields_under_the_same_cause_are_written_and_not_counted_again(
     writer: Connection, owner: Connection
 ) -> None:

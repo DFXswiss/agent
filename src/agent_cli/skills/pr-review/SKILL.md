@@ -270,8 +270,8 @@ written: the branch, one signed initial commit (empty is allowed), the push and
 the draft
 ([pull request lifecycle](../../../../docs/pull-request-lifecycle.md)); a human
 merges.
-Full tests and these review gates are Ready requirements, not draft
-publication gates.
+The tests the pull request touches and these review gates are Ready
+requirements, not draft publication gates.
 
 A draft plus local tests is not done.
 Quality and logic of one model-slot stage

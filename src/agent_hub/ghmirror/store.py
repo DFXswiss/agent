@@ -58,7 +58,8 @@ until a newer fact of its own owner closes the reason (`CLOSE`) or a read decide
 other owners hold the ID, one step does not read them all, so the reason `moved` without an owner marks every row of
 it until a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`). The
 rows of S4's tables (`agent_hub.ghmirror.checkstore`) are bound the same way, keyed by GitHub's identifier and the
-owner, and a consumer reads a commit's checks for one owner (`agent_hub.ghmirror.ci.head_checks`).
+owner, and a consumer reads a commit's checks for one owner (`agent_hub.ghmirror.ci.head_checks`); so are the rows of
+the reviews and review threads (`agent_hub.ghmirror.reviewstore`).
 """
 
 from __future__ import annotations
@@ -409,14 +410,21 @@ TABLES = {
     "check_run": "gh_check_run",
     "status": "gh_status",
     "workflow_run": "gh_workflow_run",
+    "pull_review": "gh_review",
 }
-"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last three are S4's
-(`agent_hub.ghmirror.checkstore`)."""
+"""The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); `check_run`, `status` and
+`workflow_run` are S4's (`agent_hub.ghmirror.checkstore`), `pull_review` the reviews' (`agent_hub.ghmirror.reviewstore`;
+a review thread knows no tie)."""
 CHECK_KINDS = frozenset({"check_run", "status", "workflow_run"})
 """S4's kinds of object. Their deliveries stored while the switch `github_mirror_checks_model` was off have their first
 projection in a rebuild's replay, so a replay leaves the `tie` and `future` reasons of these kinds as a first
 projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open no `tie` or `future` reason in a replay, since
 their first projection did."""
+FIRST_IN_REPLAY = CHECK_KINDS | {"pull_review", "review_thread"}
+"""The kinds whose first projection a rebuild's replay may be: S4's (`CHECK_KINDS`) and the reviews', whose deliveries
+an earlier version skipped (`agent_hub.ghmirror.reviews`). A delivery of the reviews whose object cannot be read names
+no commit, so a replay records no reason of kind `delivery` for it (`agent_hub.ghmirror.projector._failed`): such a
+record would block nothing, and no index finds an earlier record of its delivery without a commit."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -451,8 +459,8 @@ class _Step:
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one. A replay opens one only
-        for S4's kinds (`CHECK_KINDS`), whose first projection it may be."""
-        if not (self.record or subject.kind in CHECK_KINDS) or cause in open_causes(self.connection, subject):
+        for S4's kinds and the reviews' (`FIRST_IN_REPLAY`), whose first projection it may be."""
+        if not (self.record or subject.kind in FIRST_IN_REPLAY) or cause in open_causes(self.connection, subject):
             return False
         open_reason(self.connection, subject, cause, self.delivery.seq, self.now, detail=detail)
         return True
@@ -465,11 +473,11 @@ class _Step:
         change, those of its own delivery alone (`_guarded`) -, never on a tie: an open `tie` stays open, and so does
         a `failed` reason a tie's delivery
         did not cause. A fact written as new or newer closes the row's `moved` reason up to its delivery as well
-        (`REPAIRED_MOVED`), which `_moved` then opens again where the row is still not current. For S4's kinds
-        (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie opens one once, and a fact
-        written as new or newer closes the object's open reasons of its own and earlier deliveries (`REPLAY_CLOSE`),
-        never a later delivery's; over two rebuilds the open reasons stay the same."""
-        if not self.record and subject.kind not in CHECK_KINDS:
+        (`REPAIRED_MOVED`), which `_moved` then opens again where the row is still not current. For S4's kinds and
+        the reviews' (`FIRST_IN_REPLAY`) a replay ends in the reasons a first projection leaves: a tie opens one once,
+        and a fact written as new or newer closes the object's open reasons of its own and earlier deliveries
+        (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        if not self.record and subject.kind not in FIRST_IN_REPLAY:
             if decision in (INSERT, REPLACE):
                 self.repair(subject, REPAIRED_MOVED)
             return
@@ -758,4 +766,8 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
         from agent_hub.ghmirror import checkstore  # noqa: PLC0415 - checkstore imports this module
 
         checkstore.apply(step, found.checks)
+    if found.pull_review is not None or found.thread is not None:  # the reviews' tables on this module's step
+        from agent_hub.ghmirror import reviewstore  # noqa: PLC0415 - reviewstore imports this module
+
+        reviewstore.apply(step, found)
     return step.applied
