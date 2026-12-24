@@ -5821,8 +5821,11 @@ a condition `web/src/core/work/rule-text.ts`.
   is open to members only, and nothing is read - also not the runs of a workgroup such a reader reads through a support
   release, and no workgroup is offered.
   A reader who loses the scope after a read is told the same and keeps nothing of it: no row, no further page, no run
-  and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted and sends nothing - no
-  creation, no read of the stored rule, no name - while the reader lacks the scope or the admin right.
+  and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted, nothing in it can be
+  changed, and it sends no further request - no creation, no read of the stored rule, no name - while the reader lacks
+  the scope or the admin right.
+  The access is checked before each request of a save, also of the dialog of a rule's name: a request already on its
+  way cannot be recalled, and the hub refuses what the reader may no longer do.
 
 ### 12.2 Performance budget
 

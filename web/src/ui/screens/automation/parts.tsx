@@ -2,11 +2,12 @@
 // of the ready rules as a rule of the organization or of a topic, and the dialog of a rule's name and description. Both
 // dialogs write the hub's row first and the sealed name after it (`core/work/automation.ts`); one closed after it wrote
 // anything lets its page read again, so the page never shows less than the hub holds.
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
 import {
+  AccessLost,
   checkedDescription,
   checkedRuleName,
   createRule,
@@ -79,6 +80,25 @@ export function useHandOnFocus<T extends HTMLElement>(): RefObject<T> {
     };
   }, []);
   return ref;
+}
+
+/**
+ * Whether a dialog may still send the next request of its save: `access` as it is now (set after each render), false
+ * once the dialog is gone. Asked before each further request (`createRule`, `writeRuleProfile`): a request already on its
+ * way cannot be recalled, but none follows it once the access is lost (invariant 16).
+ */
+function useStillAllowed(access: boolean): () => boolean {
+  const now = useRef(access);
+  useLayoutEffect(() => {
+    now.current = access;
+  });
+  useLayoutEffect(
+    () => () => {
+      now.current = false;
+    },
+    [],
+  );
+  return useCallback(() => now.current, []);
 }
 
 /** Controls that can go while one of them has the focus, wrapped without a box of their own (`useHandOnFocus`). */
@@ -244,7 +264,8 @@ export function NewRuleDialog({
    *  dialog not submitted yet closes; a submitted one stays, so its creation can be recovered. */
   readonly permitted: boolean;
   /** Whether the reader still has the organization's scope and is its admin: without it a submitted dialog stays as it
-   *  is and sends nothing - no creation, no read of the stored rule, no name - until the access is back (invariant 16). */
+   *  is, nothing in it can be changed, and it sends no further request - no creation, no read of the stored rule, no
+   *  name - until the access is back (invariant 16); a request already on its way cannot be recalled. */
   readonly access: boolean;
   /** Closed without a finished save; `wrote`: the rule was stored and its name failed, so the page reads again. */
   readonly onClose: (wrote: boolean) => void;
@@ -273,6 +294,9 @@ export function NewRuleDialog({
   const locked = held !== null || changed !== null;
   // closed after it may have stored the rule: the page reads again
   const wrote = stored || locked;
+  // what the person may still change: nothing while a save runs, the submission is held or the access is gone; the ready
+  // rule and its switch also nothing once the rule is stored
+  const fixed = busy || locked || !access;
   // whether the person submitted the dialog once: only a dialog never submitted closes when a new rule is no longer
   // permitted, so a creation that may be stored is never given up unseen
   const [submitted, setSubmitted] = useState(false);
@@ -284,8 +308,9 @@ export function NewRuleDialog({
     // the name follows the choice until the person typed one of their own
     if (!named) setName(templateWords(t, words, templates[index]!).name);
   };
+  const allowed = useStillAllowed(access);
   const save = async () => {
-    if (!access) return;
+    if (!allowed()) return;
     let submitted = held;
     if (submitted === null) {
       const found = checked(name, description);
@@ -307,7 +332,7 @@ export function NewRuleDialog({
       // exactly the one submitted, so nothing is named or announced for a rule another admin changed or archived since
       const created = rowStored
         ? await recheckRule(app.tasks, org, id, submitted.spec)
-        : await createRule(app.tasks, org, id, submitted.spec);
+        : await createRule(app.tasks, org, id, submitted.spec, allowed);
       if (created.outcome === 'changed') {
         setChanged(created.rule);
         setBusy(false);
@@ -316,9 +341,16 @@ export function NewRuleDialog({
       setHeld(null);
       setStoredSpec(submitted.spec);
       rowStored = true;
-      await writeRuleProfile(app.tasks, org, id, submitted.name, submitted.description);
+      // the access is asked before the name's read and before its event (`writeRuleProfile`)
+      await writeRuleProfile(app.tasks, org, id, submitted.name, submitted.description, allowed);
       onSaved(submitted.name);
     } catch (error) {
+      // the access went during the save: the next request was not sent, so nothing of it failed; the dialog stays as the
+      // save left it (a held submission held, a stored rule stored) until the access is back
+      if (error instanceof AccessLost) {
+        setBusy(false);
+        return;
+      }
       // a refusal of the hub stored nothing; any other failure of the creation may have stored it, so the submission is
       // held as it is (a refused name keeps the stored rule's fields as before)
       if (!rowStored && !(error instanceof HubError && error.status >= 400 && error.status < 500)) setHeld(submitted);
@@ -341,7 +373,7 @@ export function NewRuleDialog({
         }}
         data-testid="automation.new.form"
       >
-        <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy || stored || locked}>
+        <fieldset className="flex min-w-0 flex-col gap-2" disabled={fixed || stored}>
           <legend className="mb-1 text-sm font-medium text-theme-text">{t('automation.new.template')}</legend>
           {templates.map((template, index) => {
             const shown = templateWords(t, words, template);
@@ -376,7 +408,7 @@ export function NewRuleDialog({
           id={id}
           name={name}
           description={description}
-          busy={busy || locked}
+          busy={fixed}
           invalid={invalid}
           onName={(text) => {
             setNamed(true);
@@ -389,7 +421,7 @@ export function NewRuleDialog({
             type="checkbox"
             className="h-4 w-4"
             checked={enabled}
-            disabled={busy || stored || locked}
+            disabled={fixed || stored}
             onChange={(event) => setEnabled(event.target.checked)}
             data-testid="automation.new.enabled"
           />
@@ -475,6 +507,9 @@ export function ProfileDialog({
   const [busy, setBusy] = useState(false);
   const [invalid, setInvalid] = useState<'name' | 'description' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // the page closes the dialog once the rule is no longer editable (the scope or the admin right lost): a closed dialog
+  // sends no further request of its save
+  const allowed = useStillAllowed(true);
   const save = async () => {
     const found = checked(name, description);
     if ('invalid' in found) {
@@ -485,9 +520,10 @@ export function ProfileDialog({
     setBusy(true);
     setFailure(null);
     try {
-      await writeRuleProfile(app.tasks, org, rule, found.name, found.description);
+      await writeRuleProfile(app.tasks, org, rule, found.name, found.description, allowed);
       onSaved(found.name);
     } catch (error) {
+      if (error instanceof AccessLost) return;
       setFailure(writeCode(error));
       setBusy(false);
     }

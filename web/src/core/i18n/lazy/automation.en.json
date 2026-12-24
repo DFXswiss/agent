@@ -158,7 +158,7 @@
   "new.failed": "The rule could not be saved: {reason}",
   "new.name-failed": "The rule is stored, but its name could not be saved: {reason}. \"Save rule\" tries the name again.",
   "new.held": "It is not known whether this rule was stored. \"Try again\" finishes exactly this rule; nothing in it can be changed until then.",
-  "new.no-access": "You may no longer add rules here, so nothing is sent; the rule stays as it was submitted.",
+  "new.no-access": "You may no longer add rules here, so nothing more is sent; the rule stays as it was submitted.",
   "new.changed": "The rule exists and was changed or archived by another admin since it was stored, so nothing more was saved.",
   "new.changed-link": "Open the rule",
   "template.children_done_parent_done.name": "Sub-tasks done, parent done",

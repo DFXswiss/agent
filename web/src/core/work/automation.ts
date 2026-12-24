@@ -476,25 +476,41 @@ export async function recheckRule(
   return { outcome: holdsSpec(found, spec) ? 'stored' : 'changed', rule: found };
 }
 
+/** A further request of a save not sent, because the reader lost the access it needs since the save began (invariant
+ *  16): a request already on its way cannot be recalled, but none follows it. */
+export class AccessLost extends Error {
+  constructor() {
+    super('access_lost');
+    this.name = 'AccessLost';
+  }
+}
+
+/** Refuses the next request of a save once `allowed` says the access is gone (`AccessLost`). */
+function stillAllowed(allowed: () => boolean): void {
+  if (!allowed()) throw new AccessLost();
+}
+
 /**
  * Creates the rule `id` under the ID the client chose once (module comment) and answers the stored rule. The rule is read
  * first: a save repeated after a lost answer finds the rule its first save stored and leaves it as it is, so a `PUT` is
  * sent only for an ID the organization holds no rule of (`404`). Nobody else knows that ID before the hub stored it, so
  * the `PUT` replaces nothing. The rule found is `stored` only when it is exactly `spec` (`recheckRule`); one another
  * admin changed or archived since is `changed`. A stored rule is never sent whole: the switch follows with the version
- * of a rule (#2277).
+ * of a rule (#2277). `allowed` is asked before the `PUT`: once false, nothing is stored (`AccessLost`).
  */
 export async function createRule(
   context: Pick<TasksContext, 'client'>,
   org: string,
   id: string,
   spec: RuleSpec,
+  allowed: () => boolean = () => true,
 ): Promise<Creation> {
   try {
     return await recheckRule(context, org, id, spec);
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
+  stillAllowed(allowed);
   const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/rules/${seg(id)}`, { body: spec });
   const rule = isRecord(body) ? parseRule(body.rule) : null;
   return rule !== null && rule.id === id ? { outcome: 'stored', rule } : out();
@@ -558,15 +574,21 @@ export function readRuleNames(context: TasksContext, org: string): Promise<numbe
 }
 
 /** Seals the name and description of the rule `ref` (`changeOrgEvent`: the newest event read first, refused while it is
- *  locked); an empty description is left out. */
+ *  locked); an empty description is left out. `allowed` is asked before that read and again before the event is sent:
+ *  once false, nothing more is sent (`AccessLost`). */
 export async function writeRuleProfile(
   context: TasksContext,
   org: string,
   ref: string,
   name: string,
   description: string,
+  allowed: () => boolean = () => true,
 ): Promise<void> {
-  await changeOrgEvent(context, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
+  stillAllowed(allowed);
+  await changeOrgEvent(context, org, RULE_KIND, ref, () => {
+    stillAllowed(allowed);
+    return { name, ...(description !== '' && { description }) };
+  });
 }
 
 /** One row per rule of reads made one after another (the live rules and the archived ones, side by side): a rule
