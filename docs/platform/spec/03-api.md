@@ -1452,7 +1452,7 @@ as changed): it is taken while it is eligible among all candidates (strain count
 candidates as without a choice.
 A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice (`placement_offline` and `placement_full` are no longer given; kept as known reasons of stored tasks).
 Running sessions, their prompts and resumes, their subagents and their work VMs are not touched.
-A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one.
+A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one, except in the cases the request is denied (§4.6.2).
 While the hub switch `child_anywhere` is on, with none it waits without a device until one has room, or the request is denied `workvm_unavailable` where no other device could ever start it, never on its parent's closed device (rule E-92, ADR-1774 gap V5).
 That fallback to the parent's device while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 

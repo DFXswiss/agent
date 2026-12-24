@@ -172,7 +172,8 @@ def free_placement() -> bool:
 def child_anywhere() -> bool:
     """Whether the child of a `subagent.request` is placed by the one order of every candidate, its parent's device
     judged like any other, and waits without a device when none has room (the switch `child_anywhere`, ADR-2020
-    package ML-17, ADR-1774 gap V5, `agent_hub.operations.placement`). Off, its parent's device keeps it as before."""
+    package ML-17, ADR-1774 gap V5, `agent_hub.operations.placement`). Off, the decision of before
+    (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md` section 4.6.2)."""
     return _bound["child_anywhere"]
 
 
