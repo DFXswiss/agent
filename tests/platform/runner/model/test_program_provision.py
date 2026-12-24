@@ -558,6 +558,11 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
 
 
+async def unguessed(_env: Any, _session_id: str) -> bool:
+    """`access.backfilled` of a world without a store: no holder here was guessed by the upgrade."""
+    return False
+
+
 @pytest.fixture
 def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The cache rows `owner_target` reads (`credentials.cache.cached`) and what it opens."""
@@ -598,6 +603,7 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(access, "owner_opened", opened)
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     return state
 
 
@@ -1030,7 +1036,9 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     async def taken(_env: Any, found: Any, *_args: Any) -> Any:
         return found
 
-    async def keep_held(_env: Any, _session_id: str, holder: str | None, kind: str | None = None) -> None:
+    async def keep_held(
+        _env: Any, _session_id: str, holder: str | None, kind: str | None = None, **_confirmed: bool
+    ) -> None:
         env.held, env.held_kind = holder, kind  # the session's row of a delivery (`access.keep_held`; no store here)
 
     async def held(_env: Any, _session_id: str) -> str | None:
@@ -1044,6 +1052,7 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     monkeypatch.setattr(access, "keep_held", keep_held)
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)
@@ -1251,7 +1260,9 @@ def _purge_world(
     # so the session's row is a dict of the context
     context.held, context.held_kind = {}, {}
 
-    async def keep_held(_env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+    async def keep_held(
+        _env: Any, session_id: str, holder: str | None, kind: str | None = None, **_confirmed: bool
+    ) -> None:
         context.held[session_id], context.held_kind[session_id] = holder, kind
 
     async def held(_env: Any, session_id: str) -> str | None:
@@ -1265,6 +1276,7 @@ def _purge_world(
     monkeypatch.setattr(access, "keep_held", keep_held)
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=env, tasks={}))
     monkeypatch.setattr(gateways, "live_sessions", live)
     monkeypatch.setattr(session_records, "get", row)

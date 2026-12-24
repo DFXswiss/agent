@@ -1141,6 +1141,7 @@ def test_no_running_session_is_stopped_by_the_upgrade_that_backfills_its_holder(
         expected = [("entry:a", "subscription"), (owner, "subscription"), (owner, "api_key")]
         assert [(await held_holder(found, sid), await held_kind(found, sid)) for sid in sids] == expected
         assert (await held_holder(found, stopped), await held_kind(found, stopped)) == (None, None)
+        assert [await access.backfilled(env, sid) for sid in [*sids, stopped]] == [True, True, True, False]
         found.set_desired(state(*(listed(n, None) for n in (1, 2, 3)), subscriptions=OLD_HUB))  # no order
         delivered = len(found.credentials())
         for sid in sids:
@@ -1150,6 +1151,51 @@ def test_no_running_session_is_stopped_by_the_upgrade_that_backfills_its_holder(
         for sid in sids:
             assert all(transition[0] != "failed" for transition in await found.kit.transitions(sid))
         assert [(await held_holder(found, sid), await held_kind(found, sid)) for sid in sids] == expected
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_backfilled_holder_of_an_interrupted_change_is_withdrawn_when_its_first_delivery_fails(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """Review 1 of #2371 at 4315424a, finding 1, over the real store, the real migration SQL and the real renewal: the
+    guest holds entry `a`, the order moves the session to `b` (bound before its delivery), and the daemon stops after
+    the put and before its record - the write-ahead of #2311 (`access.before_delivery`) left the row NULL, `a` or `b`.
+    The upgrade's migration fills `entry:b` from the binding, a guess it marks (`access.backfilled`). A failed first
+    delivery of `b` after it withdraws the access as before the holder was kept (`credential_undelivered`) - never `a`
+    left live under the order of `b`; a delivery the guest takes keeps the session and clears the mark."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        real = access.keep_held
+
+        async def stops(
+            env: Any, session_id: str, holder: str | None, kind: str | None = None, confirmed: bool = True
+        ) -> None:
+            if holder == "entry:b" and confirmed:
+                raise RuntimeError("stopped")  # the daemon stops between the put of `b` and its record
+            await real(env, session_id, holder, kind, confirmed)
+
+        monkeypatch.setattr(access, "keep_held", stops)
+        found.set_desired(obeying(listed(1, on_file("b", 2))))
+        with pytest.raises(RuntimeError):
+            await renew(found, sid)
+        monkeypatch.setattr(access, "keep_held", real)
+        assert await held_holder(found, sid) is None
+        restart(found)
+        async with found.env.pool.connection() as conn:
+            await conn.execute(BACKFILL.read_text(encoding="utf-8"))
+        env = found.kit.session_env
+        assert (await held_holder(found, sid), await access.backfilled(env, sid)) == ("entry:b", True)
+        if refused:
+            refused_once(found)
+        await renew(found, sid)
+        withdrawn = sid in access.provisions(found.context).withdrawn
+        assert withdrawn is refused
+        assert (f"credential_undelivered session_id={sid} access=subscription" in found.log()) is refused
+        assert await held_holder(found, sid) == (access.HELD_NONE if refused else "entry:b")
+        assert not await access.backfilled(env, sid)
 
     case(store_dsn, tmp_path, body)
 
@@ -1276,10 +1322,12 @@ def test_a_change_of_holder_the_guest_took_before_its_record_is_never_named_as_t
         sid = await started(found, 1, on_file("a"))
         real = access.keep_held
 
-        async def store_fails(env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+        async def store_fails(
+            env: Any, session_id: str, holder: str | None, kind: str | None = None, confirmed: bool = True
+        ) -> None:
             if holder == "entry:b":
                 raise RuntimeError("store")  # the guest took `b`; its record never comes
-            await real(env, session_id, holder, kind)
+            await real(env, session_id, holder, kind, confirmed)
 
         monkeypatch.setattr(access, "keep_held", store_fails)
         found.set_desired(obeying(listed(1, on_file("b", 2))))

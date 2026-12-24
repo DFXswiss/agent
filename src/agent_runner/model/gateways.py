@@ -1039,11 +1039,15 @@ async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp
     holder is live then, and the next renewal tries again. Another holder, and an unknown one (a delivery that changed
     the holder whose outcome is not known), are not kept: the access is withdrawn. A live session provisioned before
     the holder was kept gets its holder from the runner migration `20261224013500_session_held_holder_backfill` before
-    the first renewal, so the upgrade alone never lands here.
+    the first renewal; that holder is a guess - the row may have been NULL because a change of the holder was cut
+    off -, so until a delivery confirms it (`access.backfilled`) a failed delivery is not kept either and withdraws as
+    before the holder was kept (`UNDELIVERED`).
     Not `runner.session.model_key`, which `operator.bind` rewrites before a delivery, and which names no owner of a
     further family's login."""
     found = await access.held(env, session.id)
-    return found is not None and found in (access.HELD_NONE, access.holder_of(stamp))
+    if found == access.HELD_NONE:
+        return True
+    return found == access.holder_of(stamp) and not await access.backfilled(env, session.id)
 
 
 async def _deliver(env: SessionEnv, session: LocalSession, stamp: Stamp, body: Mapping[str, Any]) -> bool:

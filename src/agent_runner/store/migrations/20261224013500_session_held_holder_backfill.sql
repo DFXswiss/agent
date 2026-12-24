@@ -14,9 +14,17 @@
 --    record of that kind (`model.gateways.owner_target`); a platform key's stamp names its owner the same way.
 -- A session of a further program keeps NULL (the record ID its holder names is not stored); its renewal keeps what it
 -- holds unless an order or a verified end of a release takes it away (`model.gateways`). It never writes a secret.
+-- A NULL row may also be one whose change of the holder the write-ahead of #2311 (`model.access.before_delivery`) left
+-- unknown when the delivery was cut off, so a filled holder is only a guess: `runner.session.held_backfilled` marks it
+-- (`model.access.backfilled`) until a delivery the guest took, or a withdrawal it took, confirms the row
+-- (`model.access.keep_held`); a failed delivery of a marked holder withdraws the access (`credential_undelivered`,
+-- `model.gateways._same_holder_kept`), as before the holder was kept. `IF NOT EXISTS` lets the fill run again.
+ALTER TABLE runner.session ADD COLUMN IF NOT EXISTS held_backfilled boolean NOT NULL DEFAULT false;
+
 UPDATE runner.session AS s
 SET held_holder = 'entry:' || b.file_name,
-    held_access = COALESCE(s.held_access, 'subscription')
+    held_access = COALESCE(s.held_access, 'subscription'),
+    held_backfilled = true
 FROM runner.operator_binding AS b
 WHERE b.session_id = s.id
   AND s.held_holder IS NULL
@@ -24,7 +32,8 @@ WHERE b.session_id = s.id
 
 UPDATE runner.session AS s
 SET held_holder = 'owner:' || s.credential_owner::text,
-    held_access = COALESCE(s.held_access, s.model_access)
+    held_access = COALESCE(s.held_access, s.model_access),
+    held_backfilled = true
 WHERE s.held_holder IS NULL
   AND s.state NOT IN ('stopped', 'failed')
   AND s.credential_owner IS NOT NULL
