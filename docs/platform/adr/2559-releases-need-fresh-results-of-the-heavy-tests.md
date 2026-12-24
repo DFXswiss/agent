@@ -6,7 +6,7 @@ It amends [ADR-863](863-heavy-suites-only-by-manual-start.md), [ADR-889](889-one
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) and [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md): the checks no push runs reach a release through the results of the heavy tests.
 It amends [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): `DFXswiss/agent` never gets the controller entry that starts heavy checks by itself.
 It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the release suites and their statuses on the release pull request are gone, and a dispatched run posts the status `heavy results check`.
-Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): a pull request into `develop` renews the rows of everything it touches, heavy tests run singly when they are due, and of the two releases only `staging` -> `main` is held by the results.
+Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): a pull request into `develop` renews the rows of everything it touches and is held only for those, the release `staging` -> `main` is held for all rows within 72 hours, and heavy tests run singly when they are due.
 Every sentence below on a run of all suites as the way to results, or on a condition for `develop` -> `staging` reads that way.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -16,7 +16,7 @@ Every sentence below on a run of all suites as the way to results, or on a condi
   Into `staging` a person starts the check by hand; into `main` the release gate makes it by itself.
   The limit is exactly 72 hours at the moment of judging, without a reserve; point 14 names the gap that remains until the merge.
   Without an order nothing runs, and after 72 hours no release passes.
-  Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): a pull request renews what it touches, tests run singly, and only the release into `main` needs all results.
+  Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): a pull request into `develop` is held only for what it touches, the release `staging` -> `main` for all rows within 72 hours, and tests run singly.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -141,7 +141,7 @@ Every sentence below on a run of all suites as the way to results, or on a condi
 - A change of the check or of the scripts it uses needs new pins in `tests/platform/test_ci_start_rule.py`, so a person's review sees it.
 - `docs/platform/test-results.csv` need not be complete when this decision is merged.
   While a result is missing, failed or too old, the check at both release pull requests is red and nothing else is; the owner wants it so.
-  Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): of the releases only `staging` -> `main` is held, and a pull request answers for the rows of what it touches.
+  Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-a-pull-request-renews-what-it-touches): a pull request into `develop` is held only for what it touches, and the release `staging` -> `main` for all rows within 72 hours.
 - If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 23).
 - An administrator applies both rulesets of `docs/platform/runbooks/ci-rules/`, each status from the source GitHub Actions and without a bypass actor; this decision changes no ruleset itself:
   - `staging` (`staging.json`): `check`, `static`, `release source branch`, `heavy results check`; until then nothing enforces point 19.
@@ -180,7 +180,7 @@ It covers two lists: the results of the heavy tests (`docs/platform/test-results
 7. A missing row and a value `0`, which means never measured, are red.
 8. The check starts nothing.
    What no pull request touched and grew old is handed in singly, with the command for what is due.
-9. `develop` -> `staging` is not held by the results; that replaces points 18 and 19 as a condition.
+9. The release pull request `develop` -> `staging` waits for no result; that replaces points 18 and 19 as a condition.
    `platform-heavy-results-check.yml` stays as a voluntary check whose status informs.
    `docs/platform/runbooks/ci-rules/staging.json` no longer names `heavy results check`; an administrator who applied the earlier version takes that status out of the ruleset of `staging` again, and this decision changes no ruleset itself.
 

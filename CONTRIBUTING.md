@@ -329,7 +329,7 @@ The review does not change files.
   For `github.merge` the hub's merge executor refuses every other head with its reason `checks` (`agent_hub.mergepolicy.assess`; since WP-29c of [ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) the runner's pre-check judges no light checks).
   The device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6 or of version 7 before WP-29c, still refuse it with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
-  The release pull request `develop` -> `staging` needs nothing more: results of the heavy tests hold only the release into `main` ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md), amendment of 2026-12-24).
+  The release pull request `develop` -> `staging` needs nothing more: a pull request into `develop` is held only for what it touches, and `staging` -> `main` for all rows ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Renew what you touch").
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
@@ -720,7 +720,7 @@ The owner's rule of 2026-12-24 ([ADR-2559](docs/platform/adr/2559-releases-need-
 - **The release `staging` -> `main` needs every row of both lists renewed within the last 72 hours, and every test passed.**
   There is no deduction, a `0` means never measured and holds the release, and the check starts nothing.
   What no pull request touched and grew old is run and entered singly.
-  `develop` -> `staging` is not held by results.
+  The release pull request `develop` -> `staging` waits for no result.
 - A row comes only from a real run, through its script, never by hand or estimated; a failed test is entered as failed, and a response time over 100 ms is entered and named.
 - The order in a feature pull request: finish the code, run and measure what it touches (singly, with `test.run`), enter the rows, push, then Review 1 and the light checks of that head.
 - Only the pull requests that create the two lists may enter rows without a value.

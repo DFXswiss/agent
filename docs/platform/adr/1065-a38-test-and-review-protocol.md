@@ -6,7 +6,8 @@ Extends
 `main` needs before its merge) and [ADR-902](902-no-ci-before-review-1.md) (what the light checks after Review 1
 cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites-only-by-manual-start.md) and
 [ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`; its amendment of 2026-12-19 (section 11, the default CI budget) ends that override: the heavy suites start by hand again, also there.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11), and only `staging` -> `main` is held by them (section 3 stays as it is).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11).
+There a pull request into `develop` is held only for the results of what it touches, and `staging` -> `main` for all of them; section 3 stays as it is.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
