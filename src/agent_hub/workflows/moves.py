@@ -32,8 +32,9 @@ every writer of a task holds it before the task's row and every audited write un
 commit's flush of the write-ahead log (module section "Durability"). That wait is the chain's, shared by every audited
 write; the step holds the lock for the update of at most `BATCH` task rows and the move's row, one append of their
 audit rows and its commit - the append and the commit about 1 ms in the median, up to 150.1 ms at 100,000 tasks, and
-5,190.8 ms once when its commit waited for the disk during a checkpoint (inventory M-PR2190). Their frames are read after the commit (`announce`), so the read
-of the rows and the tables beside them holds no lock a request may wait for. The tasks of a status come in the order of
+5,190.8 ms once when its commit waited for the disk during a checkpoint (inventory M-PR2190). Their frames are read
+after the commit (`announce`), so the read of the rows and the tables beside them holds no lock a request may wait
+for. The tasks of a status come in the order of
 their IDs above the move's cursor - the status it works on and the highest ID it moved of it -, so no step and no read
 walks the index entries of the tasks moved before (`step`). A status of which the topic holds no task leaves the move's
 list; at most `PROBES_MAX` such statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task
