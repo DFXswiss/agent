@@ -2314,8 +2314,9 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     """The guard counts 180 candidates of both programs and serves; before the decision reads the records it serves,
     another connection commits the 181st, of the other family than the one the guard's count was cut by. The read of
     the served records judges the aggregate in its own statement and fails closed: a session of the first program gets
-    no release of X (`released_in` with `private`), one pinned to the second program no record of X
-    (`shared.admin_records`). One candidate fewer serves it again."""
+    no release of X (the prepared lists' own count, `candidate_rows.admin_read` with `shared.admin_within_bound`, read
+    `prepared`), one pinned to the second program no record of X (`shared.admin_records`). One candidate fewer serves it
+    again."""
     direction, pinned = case
     caplog.set_level("INFO", logger="agent_hub.subscriptions")
     scene = _mixed(keys, direction)
@@ -2329,7 +2330,7 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     order = _decide(keys, scene.session, T0 + timedelta(seconds=1))
     assert retained == [(keys.org,)]
     assert not (order is not None and order.source == SHARED), order
-    assert set(_closed_reads(caplog)) == {"records" if pinned else "releases"}
+    assert set(_closed_reads(caplog)) == {"records" if pinned else "prepared"}
     for _orgs, found in reads:
         assert found == []  # the private organization holds no release of its own
     assert _counted(keys, scene.private) == LIMIT + 1
