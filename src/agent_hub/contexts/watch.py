@@ -1093,13 +1093,15 @@ _START_FACTS = (
     + " ELSE false END,"
     " CASE WHEN s.state = 'failed' AND s.state_reason = %(model_access)s THEN (SELECT 1 FROM hub.credential c"
     " WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s) LIMIT 1) IS NOT NULL ELSE false END,"
-    " (SELECT bool_or(CASE WHEN ts.task_id = s.task_id THEN w.told_key END IS DISTINCT FROM u.conflict_key)"
-    " FROM unnest(%(link_sessions)s::uuid[], %(link_wgs)s::uuid[], %(link_epochs)s::int[], %(link_tags)s::text[],"
-    " %(link_keys)s::text[]) u(session_id, wg, epoch, tag, conflict_key)"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = u.wg AND w.epoch = u.epoch AND w.tag = u.tag"
-    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id WHERE u.session_id = s.id),"
+    " COALESCE(u.untold, false),"
     f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL"
     " FROM unnest(%(sessions)s::uuid[]) k(id) JOIN hub.session s ON s.id = k.id JOIN hub.task t ON t.id = s.task_id"
+    " LEFT JOIN (SELECT u.session_id, bool_or((SELECT CASE WHEN ts.task_id = u.task_id THEN w.told_key END"
+    " FROM hub.pr_link_watch w LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
+    " WHERE w.wg_id = u.wg AND w.epoch = u.epoch AND w.tag = u.tag) IS DISTINCT FROM u.conflict_key) AS untold"
+    " FROM unnest(%(link_sessions)s::uuid[], %(link_tasks)s::uuid[], %(link_wgs)s::uuid[], %(link_epochs)s::int[],"
+    " %(link_tags)s::text[], %(link_keys)s::text[]) u(session_id, task_id, wg, epoch, tag, conflict_key)"
+    " GROUP BY u.session_id) u ON u.session_id = s.id"
 )
 """The facts `_startable` decides on, of every candidate session of a report in one statement, each session by its
 primary key: its task (the columns of `taskstate.TaskRow`), the session's state and reason, `_RESTART_FACTS` (the first
@@ -1112,8 +1114,10 @@ last two only for a failure whose reason needs them (`CASE`). The stop and the c
 `LIMIT 1`, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality alone into a hashed subplan that
 reads every `session.control` row of the index, or every model credential, once per statement (their generic plans
 did). Then the two facts `_conflict` decides before it wakes a task: whether a reported conflict of the session's task
-is untold - the key a session of the task was told of (`_TOLD`, the watch row by its primary key) differs from the
-item's key; an item whose key was told is answered `told` - and whether the task row is free for a writer's lock
+is untold - the key a session of the task was told of (`_TOLD`) differs from the item's key; an item whose key was told
+is answered `told` - read once per reported link (each watch row by its primary key in a scalar subquery) and
+aggregated per session (`u`, joined by the session), so the read grows with the report's links, never with their
+product with the candidates - and whether the task row is free for a writer's lock
 (`taskstate.ROW_LOCK` with `SKIP LOCKED`, which also holds the key share of `_task_free` that keeping the notice takes).
 `_startable` runs the statement in a savepoint it rolls back, so the probe keeps no lock: the report takes its prompt
 and audit locks before any row (`_lock`)."""
@@ -1173,6 +1177,7 @@ def _startable(
 
     if not candidates:
         return []
+    sessions_task = {session: task_id for task_id, session in candidates.items()}  # each task's newest main session
     params = {
         "sessions": list(candidates.values()),
         "access_causes": list(health.ACCESS_CAUSES),
@@ -1181,6 +1186,7 @@ def _startable(
         "model_access": recovery.MODEL_ACCESS,
         "model_kinds": list(recovery.MODEL_KINDS),
         "link_sessions": [session for session, _item in noticed],
+        "link_tasks": [sessions_task[session] for session, _item in noticed],
         "link_wgs": [item.wg_id for _session, item in noticed],
         "link_epochs": [item.epoch for _session, item in noticed],
         "link_tags": [item.tag for _session, item in noticed],

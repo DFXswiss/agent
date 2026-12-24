@@ -126,6 +126,14 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
     assert "Index Cond: ((session_id = s.id) AND (action = 'session.control'::text))" in start_plan, start_plan
     # the owner's model credential by the owner, not one hashed read of every model credential
     assert "(owner_id = t.owner_id)" in start_plan, start_plan
+    # the told key once per reported link, by the watch row's primary key, aggregated per session: no scan of the
+    # watch rows and no read of the report's links per candidate session (ADR-2431, Review 1 at 3c4e9bf)
+    assert "Index Scan using pr_link_watch_pkey on pr_link_watch w" in start_plan, start_plan
+    assert "Seq Scan on pr_link_watch" not in start_plan, start_plan
+    assert "Aggregate" in start_plan, start_plan
+    # the probe of each candidate's task row by its primary key under a row lock (`SKIP LOCKED`, rolled back)
+    assert "LockRows" in start_plan, start_plan
+    assert "Index Scan using task_pkey on task f" in start_plan, start_plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 
