@@ -184,8 +184,14 @@ export const backlogTasksPath = (org: string, board: string, ask: PartAsk, zone:
 export const sprintsPath = (org: string, board: string, state: SprintState, limit: number): string =>
   withParams(`/v1/orgs/${e(org)}/boards/${e(board)}/sprints`, { state, limit: String(limit) });
 
-export const sprintPath = (org: string, sprint: string, act = ''): string =>
-  `/v1/orgs/${e(org)}/sprints/${e(sprint)}${act === '' ? '' : `/${act}`}`;
+/** The route of a sprint, or of an act on it; each written out, so the Routes table of agent-parity.md finds it. */
+export const sprintPath = (org: string, sprint: string, act?: 'start' | 'complete' | 'archive'): string => {
+  const [o, s] = [e(org), e(sprint)];
+  if (act === 'start') return `/v1/orgs/${o}/sprints/${s}/start`;
+  if (act === 'complete') return `/v1/orgs/${o}/sprints/${s}/complete`;
+  if (act === 'archive') return `/v1/orgs/${o}/sprints/${s}/archive`;
+  return `/v1/orgs/${o}/sprints/${s}`;
+};
 
 // --- the reads ---
 
