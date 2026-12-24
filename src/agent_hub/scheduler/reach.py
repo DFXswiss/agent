@@ -318,11 +318,14 @@ def admin_subscriptions(
     if program is not None:
         return _further_admin(connection, private, owner, served, union=union, program=program)
     releases = shared.released_in(connection, [private, *union], None, private=private)
-    alone = frozenset(str(release.id) for release in releases if private in release.orgs())
-    by_device = {
-        device: frozenset(str(release.id) for release in releases if {private, *orgs} & set(release.orgs()))
-        for device, orgs in served.items()
+    # each release's organizations once, and each distinct set of the devices once: the candidates share few sets
+    released_for = [(str(release.id), frozenset(release.orgs())) for release in releases]
+    alone = frozenset(record for record, orgs in released_for if private in orgs)
+    by_set = {
+        orgs: frozenset(record for record, released in released_for if not released.isdisjoint((private, *orgs)))
+        for orgs in set(served.values())
     }
+    by_device = {device: by_set[orgs] for device, orgs in served.items()}
     kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [OWN_SUBSCRIPTION, OWN_API_KEY])).fetchall()}
     return Subscriptions(
         tuple((str(release.id), str(release.owner)) for release in releases),

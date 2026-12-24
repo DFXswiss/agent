@@ -23,7 +23,8 @@ active admin of `ADMIN_ORGS` organizations that release `ADMIN_RELEASED` subscri
 `shared.ADMIN_PRIVATE_LIMIT` - and every candidate acting in each of them, so the one rule serves every candidate.
 Measured as well: the rule per device (`shared.admin_orgs_by_device`, one statement over every candidate with the
 count of the volume bound), what such a session may run on by device (`reach.admin_subscriptions`), the devices that
-open none of it (`reach.lacking`) and the whole check with the switch on (`load.with_reach`)."""
+open none of it (`reach.lacking`) and the whole check with the switch on (`load.with_reach`). Its rows are seeded after
+the figures above are taken, so those keep timing the estate they always timed."""
 
 from __future__ import annotations
 
@@ -219,16 +220,17 @@ INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
 SELECT c.id, %(writer)s, false, jsonb_build_array(n.o), %(now)s FROM c JOIN n ON n.id = c.id
 """
 """`ADMIN_RELEASED` further subscriptions of the writer per admin organization, each released for that one."""
-SEEDED_HERE = (
-    *SEEDED,
-    "hub.access_decision",
-    "hub.credential",
-    "hub.audit",
-    "hub.access_limit",
+SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
+ADMIN_SEEDED = (
     "hub.org",
+    "hub.org_member",
+    "hub.device",
     "hub.wg",
+    "hub.wg_device",
+    "hub.credential",
     "hub.subscription_use",
 )
+"""The tables `_admin_private` writes to, analysed before its figures are taken."""
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
@@ -310,7 +312,12 @@ def _admin_figures(
     assert len(found.released) == ADMIN_ORGS * ADMIN_RELEASED
     assert len(reach.lacking(connection, devices, found, now)) < len(devices)
     assert reach.preference(connection, None, writer) is not None  # `load.with_reach` below judges the session
+    union = sorted({org for orgs in served.values() for org in orgs})
     figures = {
+        "shared.withheld_sets": _slowest(lambda: shared.withheld_sets(connection, private, [tuple(union)])),
+        "shared.released_in (private and its admin organizations)": _slowest(
+            lambda: shared.released_in(connection, [private, *union], None, private=private)
+        ),
         "shared.admin_orgs_by_device": _slowest(
             lambda: shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
         ),
@@ -331,6 +338,17 @@ def _admin_figures(
     return figures
 
 
+def _admin_measured(
+    desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase, candidates: list[Any]
+) -> dict[str, list[float]]:
+    """#2397: seeds `_admin_private` once the other figures are taken (its rows would change the plans of the statements
+    those figures time), quiets its tables and takes `_admin_figures` on a fresh connection of the hub's pool."""
+    private, private_wg = _admin_private(desk, owner)
+    quiet(database, *ADMIN_SEEDED)
+    with desk.hub.pool.connection() as connection:
+        return _admin_figures(desk, connection, candidates, private, private_wg)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_production_volume(
@@ -344,7 +362,6 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     hub = desk.hub
     task, session = _estate(desk, owner)
     _seed(desk, owner, task, session)
-    private, private_wg = _admin_private(desk, owner)
     grant_operator(desk, fleet, desk.scene.writer)
     quiet(migrated_db, *SEEDED_HERE)
     now, online = hub.clock(), hub.config.device_online_seconds
@@ -401,8 +418,6 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["load.with_reach"] = _slowest(
             lambda: load.with_reach(connection, candidates, desk.wg, writer, task=task, now=now)
         )
-        # #2397: a new session of the writer's private organization over the same candidates
-        figures.update(_admin_figures(desk, connection, candidates, private, private_wg))
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -412,6 +427,8 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         hub_time, lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices"))
     )
     figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
+    # #2397, seeded after the figures above so their statements read the estate they always read
+    figures.update(_admin_measured(desk, owner, migrated_db, candidates))
     print(
         "\n".join(
             f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
