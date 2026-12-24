@@ -25,8 +25,9 @@ Their projector rebuilds them instead, in its normal bounded steps:
    - `gh_sync_reason`: no reason of a tie or of a fact from the future (but of S4's kinds, below), and a reason of
      kind `delivery` (recorded closed) is not recorded again; a delivery that fails again for an object keeps its
      reason open or opens one when the object has none of that cause (`store.note_reason`; the reason names the newest
-     failing delivery), and takes the reason over where the open one names a later delivery the replay has not
-     reached (`store.SUPERSEDE`), so that one's repair of itself leaves the earlier failure its reason. When a
+     failing delivery), and gets a reason of its own where the open one names a later delivery the replay has not
+     reached (`store.SUPERSEDE`), so that one's repair of itself leaves the earlier failure its reason and the later
+     delivery keeps its own until its replay settles it. When a
      replayed delivery applies without error for an object - its fact new or newer, or a `label` `created` that
      inserts its label -
      it closes the object's open `failed` and `field_missing` reasons up to its own `seq`, which a failed first

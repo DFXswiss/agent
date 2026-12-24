@@ -14,7 +14,7 @@ deliveries in the same order write the same rows (the projector's rebuild replay
 - the reason of a delivery the projector could not apply names the newest failing delivery of its object and cause: a
   later failure supersedes an open one (`SUPERSEDE`: closed, and one at the later delivery opened), so a replay's
   `REPAIR` of an earlier delivery never closes the reason of a later one that still fails; a delivery that fails
-  again in a replay takes the reason over from a later one the replay has not reached (`SUPERSEDE`);
+  again in a replay while the open reason names a later one gets a reason of its own beside it (`SUPERSEDE`);
 - `OPEN`, `CLOSE`, `REPAIR`, `REPAIR_OWN` and `SUPERSEDE` move the running totals of the open reasons by kind and
   cause in the same
   statement (`hub.gh_total`, `agent_hub.ghmirror.totals`), so the figures count no reason;
@@ -248,22 +248,27 @@ OPEN = (
 """The opening of a reason; `head_sha` is the commit a reason of S4's kinds names (`Subject.head_sha`), else NULL."""
 SUPERSEDE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
-    " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq <> %(seq)s"
+    " AND object_id = %(object)s AND owner = %(owner)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s"
     " RETURNING kind, cause),"
     " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
-    " head_sha) SELECT %(id)s, kind, %(object)s, %(repository)s, %(owner)s, cause, %(detail)s, %(seq)s, %(now)s,"
-    " %(head)s FROM c LIMIT 1"
+    " head_sha) SELECT %(id)s, %(kind)s, %(object)s, %(repository)s, %(owner)s, %(cause)s, %(detail)s, %(seq)s,"
+    " %(now)s, %(head)s WHERE NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = %(kind)s"
+    " AND s.object_id = %(object)s AND s.owner = %(owner)s AND s.cause = %(cause)s AND s.closed_at IS NULL"
+    " AND s.seq = %(seq)s)"
     " RETURNING kind, cause) INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause,"
     " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
     " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
 )
-"""A delivery that fails for an object with an open reason of the same cause from another delivery: that reason is
-closed by it and one at its `seq` opened in its place, in one statement with the totals' move (`gh_sync_reason` keeps
-every row, closed once). Outside a rebuild the other delivery is an earlier one, as the projector takes the deliveries
-in the order of `seq`: the open reason names the newest failing delivery, and a replay's `REPAIR` of an earlier one
-never closes it. In a rebuild's replay the open reason may name a later delivery, not replayed yet: the reason then
-names the replayed delivery that fails again, so the later one's own repair (`REPAIR_OWN`) never closes the only
-reason of the earlier failure; when the later delivery fails again too, its replay takes the reason back."""
+"""A delivery that fails for an object with an open reason of the same cause: the reasons of earlier deliveries are
+closed by it, and one at its `seq` is opened unless it has an open one already, in one statement with the totals' move
+(`gh_sync_reason` keeps every row, closed once). Outside a rebuild the open reason is an earlier delivery's, as the
+projector takes the deliveries in the order of `seq`: it is superseded, so the open reason names the newest failing
+delivery and a replay's `REPAIR` of an earlier one never closes it. In a rebuild's replay the open reason may name a
+later delivery, not replayed yet: that reason stays as it is - it still protects the later delivery, whose replay may
+end in a tie or a refused time that opens no reason - and the replayed delivery that fails again gets a reason of its
+own beside it, so the later one's repair of itself (`REPAIR_OWN`) never closes the only reason of the earlier failure.
+The object then has two open reasons of the cause until a newer fact closes the earlier one (`REPAIR`), the later
+delivery fails again and supersedes it, or a later rebuild finds the earlier delivery repaired."""
 FIND_OPEN = (
     "SELECT cause FROM hub.gh_sync_reason WHERE kind = %s AND object_id = %s AND owner = %s AND closed_at IS NULL"
 )
@@ -353,18 +358,18 @@ def note_reason(
     connection: Any, subject: Subject, cause: str, seq: int, now: datetime, *, detail: str | None = None
 ) -> None:
     """The reason of a delivery the projector could not apply: recorded closed for a delivery whose object cannot be
-    read (`record_reason`), else opened for the object; when the object has an open one of the same cause from
-    another delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason names the
-    failing delivery the projector took last: the newest one outside a rebuild. A replay calls it too for a delivery
-    that fails again - also where the open reason names a later delivery the replay has not reached -, for kind
-    `delivery` only where the record names a commit no record of its delivery names yet (S4,
+    read (`record_reason`), else opened for the object; when the object has an open one of the same cause from an
+    earlier delivery, that one is superseded by one at this delivery (`SUPERSEDE`), so the open reason names the
+    newest failing delivery. A replay calls it too for a delivery that fails again: where the open reason names a
+    later delivery the replay has not reached, this delivery gets a reason of its own beside it (`SUPERSEDE`). For
+    kind `delivery` a replay calls it only where the record names a commit no record of its delivery names yet (S4,
     `agent_hub.ghmirror.projector._failed`)."""
     if subject.kind == "delivery":
         record_reason(connection, subject, cause, seq, now, detail=detail)
         return
     if cause not in open_causes(connection, subject):
         open_reason(connection, subject, cause, seq, now, detail=detail)
-    else:  # the statement supersedes the open reason only when it names another delivery
+    else:  # the statement supersedes the reasons of earlier deliveries and opens none beside this delivery's own
         connection.execute(
             SUPERSEDE,
             {

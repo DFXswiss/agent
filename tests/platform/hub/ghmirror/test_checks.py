@@ -1050,11 +1050,11 @@ def _failing_for(patch: pytest.MonkeyPatch, seqs: set[int]) -> None:
     patch.setattr(store, "apply", apply)
 
 
-def test_a_replayed_failure_takes_the_reason_over_from_a_later_delivery(writer: Connection) -> None:
+def test_a_replayed_failure_gets_its_reason_beside_a_later_delivery_s(writer: Connection) -> None:
     """Review 2 of #2432: run 1 completes with `success`, a later completed `failure` of it fails in the
     projector, and a delayed copy of its queued state fails too, so the open reason names that last delivery.
-    After only the last one's error is fixed, a rebuild replays the failing `failure`, which takes the reason
-    over (`store.SUPERSEDE`), and then the queued copy, which writes nothing and repairs only its own delivery:
+    After only the last one's error is fixed, a rebuild replays the failing `failure`, which gets a reason of
+    its own (`store.SUPERSEDE`), and then the queued copy, which writes nothing and repairs only its own delivery:
     the head stays `unknown` over two rebuilds, never the held `success`. With the other error fixed as well
     the replay writes the `failure`."""
     sent = [

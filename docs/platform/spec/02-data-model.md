@@ -1515,7 +1515,7 @@ audit row.
   - Notes: why a fact of the mirror is not current (ADR-2032 S3a, plan section 5.1): a tie, a known event without a field, a body that is no JSON object, a failed projection, a fact refused because its time lies more than five minutes after its delivery's arrival (`future`);
     a reason of an object names its repository and stays open, one per object and cause, until a newer fact of the object closes it;
     a later delivery that fails for the object with the same cause supersedes it (closed, one at that delivery opened): the open reason names the newest failing delivery;
-    in a rebuild's replay a delivery that fails again supersedes the open reason of a later delivery the replay has not reached the same way, and that delivery's replay takes it back when it fails again;
+    in a rebuild's replay a delivery that fails again while the open reason names a later delivery, which the replay has not reached, gets a reason of its own beside it, so the object may have two open reasons of one cause until a newer fact closes the earlier one or the later delivery fails again and supersedes it;
     a reason of kind `delivery` (no object readable) names the repository where the payload does and is a recorded event: closed as it is recorded, counted with the delivery's outcome in `gh_count`, and no part of the gauge of open reasons;
     appended, closed once (class `kept`), not exported
     Since S4 (hub migration `20261223164829_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (its run and attempt as one number, run ID times 1,000 plus the attempt, as the row is keyed; `checks.reason_object`).
