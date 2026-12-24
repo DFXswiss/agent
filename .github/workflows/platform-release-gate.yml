@@ -225,8 +225,8 @@ jobs:
           # Bound the wait for older judgments. An undecided head stays pending for the next event.
           ORDER_WAIT_SECONDS: ${{ github.event_name == 'pull_request' && 15 || 120 }}
           # The judgement has to end so many seconds after the start of the script, the wait above, the checks of
-          # both lists and every call of GitHub included. What is left up to the job's limit is for the job's setup before
-          # it and, after a judgement that broke, for the `pending` it posts (CLOSING_SECONDS). Measured on
+          # both lists and every call of GitHub included. What is left up to the job's limit is for the job's setup
+          # before it and, after a judgement that broke, for the `pending` it posts (CLOSING_SECONDS). Measured on
           # 2026-12-24 on a machine with one core: the heavy results check takes 16 to 18 s per head, half of
           # it the fetch, the response times check 1 to 2 s.
           JUDGE_SECONDS: ${{ github.event_name == 'pull_request' && 40 || 150 }}

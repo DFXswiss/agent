@@ -182,7 +182,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "2fb27de908c9b9460a8370dcb0f5093c145faf2d447ae6313d84dd2fb3519c30",
+    f"{WF}{RELEASE_GATE_FILE}": "daec0d3ec641319565895d470bfb735f225b942d7de72ded6069c044498cafe1",
     f"{WF}{HEAVY_CHECK_FILE}": "758904110fdfebeb0a4adbcfab6ff6396d928525dd982f18d6303f691422aac2",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
