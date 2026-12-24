@@ -55,8 +55,9 @@
 # forgeable by a workflow a branch adds, as above.
 #
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
-# gate only reads docs/platform/test-results.csv, at exactly the head, so no heavy suite runs on a staging head; what
-# the release needs of that file says "What a pull request tests and measures":
+# gate only reads docs/platform/test-results.csv and docs/platform/measurements/response-times.csv, at exactly the
+# head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
+# measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
@@ -104,8 +105,8 @@
 # older judging run of this workflow is queued or running, and a run that finds a newer judging run - at its start or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
-# A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a heavy
-# results check that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open
+# A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a check
+# of one of the two lists that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open
 # release pull request it can read to pending before it ends red (fail closed), so an older run it superseded never
 # leaves an older `success` standing. JUDGE_SECONDS ends before the limit of the job, because a run the job limit kills
 # posts nothing. Runs that GitHub skipped or cancelled are passed

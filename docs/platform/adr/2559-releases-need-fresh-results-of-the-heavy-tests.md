@@ -76,6 +76,7 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 ### `staging` -> `main`: automatic
 
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
+    The item `response times` beside it judges the measurements of the endpoints the same way.
     The gate judges on the events it already had and on its schedule, so no workflow, no new status and no minute of the CI budget is added.
 14. A green gate turns to `failure` on the first judgement after the 72 hours ended.
     The gate judges when the release pull request `staging` -> `main` is opened, reopened, edited, marked ready or gets a new head, on a comment with a release record, on a run of a light workflow on `staging` (not the first attempt of a push run), on a dispatch on `main` and on its schedule.
@@ -173,6 +174,6 @@ This decision keeps what was decided for this repository and why:
 
 Not built yet, each in a pull request of its own:
 
-- No light check compares the rows with what a pull request touches, so until then the author and both reviews see to it.
+- No light check compares the rows of the heavy tests with what a pull request touches, so until then the author and both reviews see to it.
 - No command starts what is due: `scripts/heavy_results_check.py` names it, `scripts/heavy_tests.py` prints the commands of one run, and `heavy-results.yml` runs all suites at once.
 - The rows of the three runs that are a job of `platform-web` come only from the list of jobs of a run of `heavy-results`.

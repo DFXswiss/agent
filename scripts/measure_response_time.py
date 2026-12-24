@@ -253,7 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("\n".join(tests))
             return 0
         return measure(args.endpoint, tests, args.file)
-    except (Unmeasured, OSError, ValueError) as error:  # also a file of another form or one that cannot be written
+    except (Unmeasured, OSError, ValueError, LookupError) as error:  # another form of the file, no user postgres
         print(f"{args.endpoint}: not measured: {error}", file=sys.stderr)
         return 2
 

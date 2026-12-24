@@ -369,6 +369,23 @@ def test_a_measurement_that_cannot_be_entered_is_none(
     assert capsys.readouterr().err.count("GET /a: not measured: ") == 2
 
 
+def test_a_machine_without_the_user_postgres_measures_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The server refuses to run as root, so root hands its directory to that user."""
+
+    def chown(*_: object) -> None:
+        raise LookupError("no such user: 'postgres'")
+
+    monkeypatch.setattr(measure, "programs", lambda: tmp_path)
+    monkeypatch.setattr(measure.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(measure.shutil, "chown", chown)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(tmp_path / "times.csv")]) == 2
+    assert "GET /a: not measured: no such user" in capsys.readouterr().err
+
+
 def test_the_recorder_writes_only_successful_answers_in_the_form_the_file_takes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
