@@ -796,8 +796,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo head base",
         604800,
     ),
-    # a38_review and a38: contracts/changes/FIX-02.md
-    "github.comment": ("repo number body a38_review github_identity", "comment_id url a38", "repo number body", 86400),
+    # a38_review and a38: contracts/changes/FIX-02.md; release_record and local_ci_record: pull-request-records.md
+    # (contracts/changes/PULL-RECORDS-RELEASE.md, PULL-RECORDS-LOCAL-CI.md)
+    "github.comment": (
+        "repo number body a38_review github_identity release_record",
+        "comment_id url a38 local_ci_record release_record",
+        "repo number body",
+        86400,
+    ),
     "github.list_issues": (
         "repo state labels sort direction per_page page github_identity",
         "issues next_page truncated note",
@@ -813,16 +819,17 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "github.create_issue": ("repo title body labels github_identity", "number url id", "repo title body", 86400),
+    # notice and notice_record: pull-request-records.md (contracts/changes/PULL-RECORDS-CLOSING-NOTICE.md)
     "github.update_issue": (
-        "repo number state state_reason title body labels github_identity",
-        "number url state state_reason title labels",
+        "repo number state state_reason title body labels github_identity notice",
+        "number url state state_reason title labels notice_record",
         "",
         None,
     ),
-    # HOT-30: no state, merge or review field
+    # HOT-30: no state, merge or review field; notice and notice_record as for github.update_issue
     "github.update_pull_request": (
-        "repo number title body draft labels github_identity",
-        "number url title state draft labels",
+        "repo number title body draft labels github_identity notice",
+        "number url title state draft labels notice_record",
         "",
         None,
     ),
@@ -888,8 +895,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # visual: pull-request-records.md, "The visual review as a record" (contracts/changes/PULL-RECORDS-VISUAL.md)
     "review.verdict": (
-        "repo number head_sha outcome summary evidence record",
+        "repo number head_sha outcome summary evidence record visual",
         "verdict_id repo number head_sha outcome profile review_record",
         "repo number head_sha session",
         2592000,

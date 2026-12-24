@@ -6794,7 +6794,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
   - Result: `{number,url,id,draft}`
 - Type: `github.comment`
-  - Params: `{repo,number,body,a38_review?}`
+  - Params: `{repo,number,body,a38_review?,release_record?:{head_sha,type,outcome,findings}}`; `release_record` names the facts of a release review or security review of a release pull request (pull request records, kind `release`, H3f in section 8.3)
   - Formal checks (runner): allow-list (when set); body 1–65536; the name rule first (ADR-657, as for `github.create_pull_request`, also for an A38 review comment and a local CI report); the comment gate (ADR-382): the visible rule, or the format check of the comment's kind (A38 review comment, local CI report);
     `params_invalid` pointer `/params/body`, message `comment_rules=<codes>: …`, registered as a local rejection
   - Dedupe fields: repo, number, sha256(body)
@@ -6805,6 +6805,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a repository without `.github/a38.json` is refused with the guard's `not_configured` sentence, adopter of A38 or not (KONZEPT E-80, `agent_runner.github.a38_report`); a marker counts in the raw text, also inside code, as the guard reads it;
     every pass lane of an A38 review comment names the model its review session ran with - `provider`, `model` (the catalog label) and `model_number` (the model ID) of a subagent session of the task as the hub records it -, else `params_invalid` (`a38_models: …`), and an unreadable hub is `upstream_error` (KONZEPT E-80, `agent_runner.github.a38_models`);
     those three checked texts, only in the record's title, lane and machine-block lines, are the one exception of the name rule
+    `local_ci_record?` (a local CI report, H3g) and `release_record?` (H3f) name what the hub decided of the comment's record: `{accepted:true,posted?}` or `{refused,message}`.
+    With `posted:false` the record alone counts (`records_decide`): nothing was posted, and the result names no `comment_id` and no `url`.
 - Type: `github.rebase`
   - Params: `{repo,branch,onto,upstream?,expected_sha?}`
   - Formal checks (runner): allow-list (when set) for `repo` and the upstream, given or the fork's parent (`repo_not_allowed`); branch not protected; `repo` a fork with the right to push, `upstream` its parent (`merge_unsupported`); the branch head created by this task (`not_found`) and equal to `expected_sha` (`non_fast_forward`);
@@ -6839,14 +6841,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: 24 h
   - Result: `{number,url,id}`
 - Type: `github.update_issue`
-  - Params: `{repo,number,state?,state_reason?,title?,body?,labels?}`
+  - Params: `{repo,number,state?,state_reason?,title?,body?,labels?,notice?:{text}}`; `notice` only with `state` `closed` and no other field: the session's notice why it closes a pull request (pull request records, kind `notice`, H3h in section 8.3)
   - Formal checks (runner): allow-list (when set); number ≥ 1; at least one of `state`, `title`, `body`, `labels` (`params_invalid`); `state` `open`/`closed`; `state_reason` only together with a fitting `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`); title 1–256; body ≤ 65536; title, body and labels by the name rule (ADR-657, pre-check `text_gate.issue_checked`);
     `labels` replaces every label of the issue (`[]` removes all); on a pull request's number only `state` (it closes or reopens the pull request), any other field `not_found` with nothing changed (a pull request's title, text, labels and draft state are `github.update_pull_request`'s)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
-  - Result: `{number,url,state,state_reason,title,labels}`
+  - Result: `{number,url,state,state_reason,title,labels,notice_record?}`; `notice_record` `{refused,message}` when the update is done but the hub kept no notice record (`not_core`, `not_kept`)
 - Type: `github.update_pull_request`
-  - Params: `{repo,number,title?,body?,draft?,labels?}`
+  - Params: `{repo,number,title?,body?,draft?,labels?,notice?:{text}}`; `notice` only with `labels` that name `waits-for:<login>`: the session's notice what the pull request waits for (kind `notice`, H3h in section 8.3)
   - Formal checks (runner): allow-list (when set); number ≥ 1; at least one of `title`, `body`, `draft`, `labels` (`params_invalid`); title 1–256; title, body and labels by the name rule (ADR-657);
     body ≤ 65536 and the comment gate's visible rule (ADR-382, as for `github.create_pull_request`, also the rule of KONZEPT E-80 for the text and a given `title`: no A38 marker, no review record title, no review result, `text_rules.pull_shape`, pointer `/params/title` for the title);
     the required parts of the repository's rule (CONTRIBUTING.md "Pull request text" at the pull request's base branch, ADR-702 amendment of 2026-12-14) judge only the parts the operation sets:
@@ -6875,7 +6877,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
-  - Result: `{number,url,title,state,draft,labels}`: the pull request after the change
+  - Result: `{number,url,title,state,draft,labels,notice_record?}`: the pull request after the change; `notice_record` as for `github.update_issue`
 - Type: `github.list_pull_requests`
   - Params: `{repo,state?,base?,sort?,direction?,per_page?,page?}`
   - Formal checks (runner): allow-list (when set); `state` `open`(default)/`closed`/`all`; `base` branch syntax; `sort` `created`(default)/`updated`; `direction`, `per_page`, `page` as for `github.list_issues`
@@ -6999,7 +7001,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a commit without checks yet is waited for), `timed_out` or `restart`): `failure` when a finished run (conclusion other than `success`, `neutral`, `skipped`) or a status (`failure`, `error`) failed, else `pending` while one is not finished, `none` without any; every page of the check runs is read (up to 1000;
     a commit with more is refused as an invalid GitHub answer instead of judged on a part, ADR-692)
 - Type: `review.verdict`
-  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]}}`
+  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]},visual?:{base_sha,defects,files:[{status,path,sha,previous?}]}}`
+    `visual`, never beside `record`, is the visual review of the head's changed screenshot baselines as a record (pull request records, H3f (visual) in section 8.3).
   - Formal checks (runner): summary 1–4000, evidence ≤ 50 (ref 1–1000); with `separate_duties` a session that made, pushed or rebased `head_sha` is `rights_denied` (KOR-51, ADR-094 §§4, 6); no GitHub request; target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals `summary` and `evidence` under the session key and the party open decision D-538-3 names checks and writes them
   - Formal checks of `record` (runner, `contracts/ops/objects.json#/$defs/review_record`, pull request records):
     - `run` 1 or 2, `passes` 1–5, `models` 1–8 model IDs (one per lane, in lane order), `findings` at most 100.
@@ -7010,7 +7013,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer` and `review_recorded`.
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
-  - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without); `review_record` only for a verdict with `record` toward a hub that decided it: `{accepted:true}` (the record is stored) or `{refused,message}` (`not_core`, `not_kept`: no record)
+  - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without)
+    `review_record` only for a verdict with `record` or `visual` toward a hub that decided it: `{accepted:true}` (the record is stored; `decides:true` beside it for a visual record that alone counts) or `{refused,message}` (`not_core`, `not_kept`: no record)
 - Type: `security.report`
   - Params: `{repo,ref,tool,passed,findings:{critical,high,medium,low,info},run_id?,summary?}`
   - Formal checks (runner): `tool` `^[A-Za-z0-9._+-]{1,64}$`; `run_id` a `test.run` of this task (`not_found`) (KOR-51); target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals the report's text and findings under the session key and the party open decision D-538-3 names checks and writes them

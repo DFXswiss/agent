@@ -123,6 +123,15 @@ def test_the_closing_is_recorded_once_per_head(writer: psycopg.Connection[Any], 
         )
         is None
     )
+    # a listed repository the hub reads only for the overview is not coordinated: no closing record (ADR-1516)
+    writer.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (scene.repo,))
+    third = "d" * 40
+    assert (
+        hub_records.closing(
+            writer, task=scene.task, repo="dfxswiss/agent", number=NUMBER, head=third, carried=(None, None), at=again
+        )
+        is None
+    )
     assert len(kept(writer)) == 2
 
 
