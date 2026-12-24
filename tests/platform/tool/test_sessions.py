@@ -334,6 +334,11 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {"working": 1, "waiting": 0, "no_agent": 0}
     hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"total": 1})
     assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
+    # KEPT-COUNTS: while the hub counts the tasks again it answers no figure, and the tool shows that, never a figure
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"counting": {"reason": "building"}})
+    assert tool.run("task", "overview")[1]["counts"] == {"counting": {"reason": "building"}}
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"counting": {"reason": "later"}})
+    assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
     del hub.hooks[("GET", "/v1/me/tasks/counts")]
     assert tool.run("task", "overview", "--org", org)[1]["counts"]["total"] == 1
     assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (

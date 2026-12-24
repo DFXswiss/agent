@@ -37,7 +37,7 @@ import { useI18n } from '../../i18n';
 import { Unlocking } from '../../unlock/Unlocking';
 import { CaptureForm } from './CaptureForm';
 import { useDirectory, useOrgView } from './hooks';
-import { CountsFailed, type PickedWorkgroup, showAll, useTaskCounts } from './TaskCounters';
+import { CountingNote, CountsFailed, type PickedWorkgroup, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, TicketFilters, useTicketChips } from './TicketFilters';
 import {
@@ -167,6 +167,7 @@ export function TaskListScreen() {
       <Unlocking org={org} wg={wg} />
       <Overview figures={figures} {...showAll(loaded, `${base}/all`, t('tasks.show-all'))} testId="tasks.summary">
         <CountsFailed loaded={loaded} />
+        <CountingNote loaded={loaded} testId="tasks.summary.counting" />
         {create}
         <TaskTable
           org={org}

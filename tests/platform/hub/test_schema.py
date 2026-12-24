@@ -288,6 +288,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_attention_count_mark",),
             ("task_attention_count_unmark",),
             ("task_count_mark",),
+            # a write of the kept counts' state by other code than this release's job (ADR-108 section 1b part 2,
+            # Review 2 of #2239, migration 20261223162335_task_counts_by)
+            ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
