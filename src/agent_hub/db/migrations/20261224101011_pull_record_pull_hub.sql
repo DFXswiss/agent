@@ -16,8 +16,8 @@
 -- - `ready_head`, `ready_operation`, `ready_actor`, `ready_at`: the Ready check H3e accepted for a session (its head, its
 --   operation, the GitHub account it acts as, the time); all three of head, operation and time or none
 --   (`pull_record_pull_ready`).
--- - `ready_outcome`: what the hub's writer made of it (`done`, `reverted`, `stale`, `expired`, `claimed`,
---   `refused:<code>`, `failed`); NULL while it waits.
+-- - `ready_outcome`: what the hub's writer made of it (`claimed` while it writes, then `done`, `reverted`,
+--   `revert_failed`, `refused:<code>` or `failed`; `stale` or `expired` without a write); NULL while it waits.
 --
 -- Two partial indexes keep the jobs' reads of one bounded range: `pull_record_pull_due` the rows to read of one
 -- organization, the oldest read first, and `pull_record_pull_ready_due` the Readies that wait for the writer. Nothing is
