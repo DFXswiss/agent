@@ -501,9 +501,8 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
     if counted is None:
         return _final(connection, case, now, "no_person")
     count, _newest, progress = counted
-    if count >= MAX_CONTINUATIONS:
-        return _final(connection, case, now, BOUND_REACHED, count)
-    if not progress:
-        return _final(connection, case, now, NO_PROGRESS, count)
+    bounded = BOUND_REACHED if count >= MAX_CONTINUATIONS else None if progress else NO_PROGRESS
+    if bounded is not None:  # the bound first, then a continuation that changed nothing (step 4)
+        return _final(connection, case, now, bounded, count)
     written = _write(connection, case, ORDERED, now, answers=count + 1)
     return Decided(ORDERED if written else None, case.cause, session.device if written else None)

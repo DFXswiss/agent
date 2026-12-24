@@ -553,7 +553,8 @@ def test_again_registers_an_undecided_continuation_with_its_turn(store_dsn: str,
         assert (env.turns, env.prompts) == ([TURN, TURN], [(MAIN, PROMPT, TEXT)] * 2)
         assert env.agains == [False, True]
         # marked `again` it creates nothing, so it carries the attempt the hand-over bound (Review 2 at 25f020d)
-        assert env.attempts[0] is not None and env.attempts == [env.attempts[0]] * 2
+        assert env.attempts[0] is not None
+        assert env.attempts == [env.attempts[0]] * 2
 
     _run(store_dsn, body)
 
@@ -1400,7 +1401,9 @@ def test_the_refusal_of_an_earlier_attempt_never_settles_the_registration_the_gu
         assert (env.agains, await _confirmed(pool), await _attempt(pool)) == ([False], None, first)
         assert await delivery.run_once(ctx) == 1  # once more, unmarked: the guest creates the row anew
         second = env.attempts[1]
-        assert first is not None and second is not None and first != second
+        assert first is not None
+        assert second is not None
+        assert first != second
         assert (env.agains, await _confirmed(pool), await _attempt(pool)) == ([False, False], VM, second)
         await _refused(pool, PROMPT, "delivery_failed", first)  # the guest's first refusal, read only now
         assert (await _refused_at(pool), await delivery.settled(ctx, NOTICE)) == (False, None)
@@ -1428,7 +1431,8 @@ def test_only_a_refusal_that_names_the_bound_attempt_or_none_settles_it_held(
         await _idle(pool)
         assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
         bound = env.attempts[0]
-        assert bound is not None and await _attempt(pool) == bound
+        assert bound is not None
+        assert await _attempt(pool) == bound
         attempt = {"bound": bound, "none": None, "earlier": BOUND_ATTEMPT}[named]
         await _refused(pool, PROMPT, "delivery_failed", attempt)
         expected = None if named == "earlier" else delivery.HELD
