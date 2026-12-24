@@ -5,11 +5,12 @@ as they come. Nothing here talks to GitHub: every path the tool asks is one of t
 from __future__ import annotations
 
 import json
+import shlex
 from typing import Any
 
 import pytest
 
-from agent_platform import cistart
+from agent_platform import cistart, cli, lookup
 from agent_platform.errors import NEXT_FOR_REASON
 from agent_runner.crypto.ids import uuid7
 
@@ -74,6 +75,22 @@ def test_a_start_is_asked_once_with_its_sorted_names(tool: Tool, hub: HubFake, w
     assert (found["ok"], found["start"], found["wg_id"]) == (True, stored, wg)
     sent = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
     assert sent == [{"repo": "dfxswiss/agent", "number": 42, "head_sha": HEAD, "checks": ["browser", "e2e"]}]
+
+
+def test_the_documented_example_runs_with_every_placeholder_filled_in(tool: Tool, hub: HubFake, wg: str) -> None:
+    """Each placeholder of the example means one thing: `<name>` is the repository's, never also the check's, so
+    filling every placeholder in once gives a command that starts the check."""
+    [example] = [entry.doc.example for entry in lookup.entries(cli.build_parser()) if entry.command == "pr ci-start"]
+    values = {"<owner>": "DFXswiss", "<name>": "Agent", "<n>": "42", "<sha>": HEAD, "<check>": "browser"}
+    for placeholder, value in values.items():
+        example = example.replace(placeholder, value)
+    assert "<" not in example, example
+    program, *argv = shlex.split(example)
+    assert program == "agent-platform"
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 200, start(checks=["browser"]))
+    assert tool.run(*argv, "--wg", wg)[1]["ok"] is True
+    sent = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
+    assert sent == [{"repo": "dfxswiss/agent", "number": 42, "head_sha": HEAD, "checks": ["browser"]}]
 
 
 @pytest.mark.parametrize(
