@@ -270,6 +270,7 @@ def device_for(
     *,
     setting: bool = False,
     runtime: str | None = None,
+    needs: str | None = None,
 ) -> UUID | Waits | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); `Waits`
     when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
@@ -284,10 +285,12 @@ def device_for(
     device of `capacity.move`, not for one that runs the child's program, so such a child could wait for a device that
     never starts it), so with candidates that run it but none usable with room the answer is `Waits` with `routable`
     False; the registration takes the reviewer's fallback for both (`agent_hub.operations.register._review_fallback`).
+    `needs`: a feature the child's access needs of its device besides that runtime (`combinations.Combination.needs`: a
+    reviewer whose only usable subscription is a further record of its organization); only such a device is a candidate.
     That is `_by_order` while the switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits`
     (module docstring)."""
     decide = _by_order if load.child_anywhere() else _beside_parent
-    return decide(connection, task, parent_device, now, online_seconds, setting=setting, runtime=runtime)
+    return decide(connection, task, parent_device, now, online_seconds, setting=setting, runtime=runtime, needs=needs)
 
 
 def _by_order(
@@ -299,6 +302,7 @@ def _by_order(
     *,
     setting: bool,
     runtime: str | None,
+    needs: str | None,
 ) -> UUID | Waits | None:
     """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
     outdated = outdated_parent(connection, task, parent_device)
@@ -330,6 +334,8 @@ def _by_order(
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
+    if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)
+        candidates = load.with_runtime(connection, candidates, needs)
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     if runtime is not None and not candidates:
@@ -502,6 +508,7 @@ def _beside_parent(
     *,
     setting: bool,
     runtime: str | None,
+    needs: str | None,
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off: the decision before ML-17, unchanged, with the bookings of
     every eligible candidate read at once (`with_room`) instead of once per candidate.
@@ -538,6 +545,8 @@ def _beside_parent(
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
+    if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)
+        candidates = load.with_runtime(connection, candidates, needs)
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)

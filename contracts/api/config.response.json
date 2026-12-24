@@ -494,6 +494,10 @@
         "hub_leads_pulls": {
           "type": "boolean",
           "description": "ADR-1417 addendum of 2026-12-24 (contracts/changes/ADR-1417.md): the hub leads every open pull request of a task in the core repositories - it switches the working mode coordinator on for the responsible task (way hub), asks for the quick checks before Review 1, orders conflicts at once and names a reason for every wait; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "org_kas": {
+          "type": "boolean",
+          "description": "ADR-418 and ADR-1892 as amended on 2026-12-23: the KAS login of the mail provider belongs to the organization - every active admin stores, reads, reveals and removes the organization's one kas record and moves an own kas record from before to it (GET, PUT and DELETE /v1/orgs/{org}/kas, POST /v1/orgs/{org}/kas/reveal and /kas/move), and a user's PUT /v1/me/credentials/kas is 403 forbidden with reason org_owned; off, nothing new is stored, moved or shown - the routes do not exist and a user stores a kas record as before - while an organization's kas record stored while it was on stays stored, listed in program_records, sealed again by every rotation and kept from sessions; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

@@ -15,7 +15,9 @@ device state of the old device (`GET /v1/device/state`, also announcing `run.pla
 follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{task}/prompts`) and the pass of the
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`); since RUNNER-NOT-UPDATED also
 the version stored on a connection (`runner_version.record`, with `runner_below_since`), the session rows of a task
-(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`).
+(`rows.task_sessions`, with `runner_not_updated`) and the cut-off of an event (`events.store.session_device`);
+what a production rollout runs on the devices (`release.rollout`, `_rollout_figures`), and the operator's pause route
+(`PUT /v1/platform/devices/{device}/pause`, closing and opening in turn).
 
 With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
 request): the parts the rule adds are left out there.
@@ -29,6 +31,7 @@ printed next to the figure (`client`), never held to the bound."""
 from __future__ import annotations
 
 import importlib
+import itertools
 import os
 import time
 from collections.abc import Callable
@@ -74,8 +77,13 @@ BOUNDED = frozenset(
         "GET /v1/orgs/{org}/devices",
         "GET /v1/platform/fleet",
         "runner_version.record (connect)",
+        "runner_version.record (connect, another release)",
+        "PUT /v1/platform/devices/{device}/pause",
         "rows.task_sessions",
         "events.store.session_device",
+        "release.rollout pause, takeover and reopen",
+        "release.rollout runs",
+        "release.rollout devices",
     }
 )
 """The calls held to the bound here: those the rule adds or whose figure its change decides, and the scheduler's
@@ -200,6 +208,15 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
+RELEASES = 1000
+"""Stored release requests beside the two of the takeover: years of releases (`release.rollout._older`)."""
+_RELEASES = f"""
+INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,
+  proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at)
+SELECT {V7}, lpad(to_hex(i), 64, '0'), {V7}, {V7}, i, repeat('a', 40), repeat('b', 40), repeat('c', 40), {V7}, i,
+  repeat('x', 1024), 'y', %(now)s + i * interval '1 second', %(now)s, 'void', 'expired', {V7}, %(now)s, %(now)s
+FROM generate_series(1, %(count)s) i
+"""
 WAITING_STARTS = 1000
 """Live waiting central work starts spread over the devices for the fleet call (WORK-DISK, `starts.waiting`): far more
 than the fleet ever has waiting at once."""
@@ -254,6 +271,11 @@ def _http_figures(
     at_hub("GET /v1/platform/fleet", lambda: _ok(browser.get("/v1/platform/fleet")))
     waits = browser.get("/v1/platform/fleet").json()["devices"]
     assert sum((device["work_starts"] or {}).get("waiting", 0) for device in waits) == WAITING_STARTS
+    # ADR-075 addenda 11 and 12: the operator closes and opens the device in turn, so every call writes
+    if not BASE:
+        bodies = itertools.cycle(({"paused": True, "reason": "Hardware maintenance"}, {"paused": False}))
+        pause = f"/v1/platform/devices/{scene.other_device.id}/pause"
+        at_hub("PUT /v1/platform/devices/{device}/pause", lambda: _ok(browser.put(pause, json=next(bodies))))
     at_hub("GET /v1/me/devices", lambda: _ok(browser.get("/v1/me/devices")))
     at_hub("GET /v1/device/state (old device)", lambda: _ok(fleet.client(scene.device).get("/v1/device/state")))
     # the same device announcing the placed test runs (ADR-1776: the section `run_placements`); run on a hub from before
@@ -312,6 +334,48 @@ def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str]:
         connection.execute(sessions, {**values, "count": RESTING, "state": "idle"})
         connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
     return task, session
+
+
+def _rollout_figures(desk: Desk, now: Any, online: int, figures: dict[str, list[float]]) -> None:
+    """What a production rollout runs on the devices (`agent_hub.release.rollout`, ADR-075 addendum 12), each command
+    with its statements and its audit row in a transaction of its own that is rolled back, so the estate stays; beside
+    `RELEASES` stored release requests. The list is read with every device one of the platform."""
+    rollout = importlib.import_module("agent_hub.release.rollout")
+    device, commit = UUID(desk.scene.other_device.id), "0" * 40
+    older, newer = f"{1:064x}", f"{2:064x}"
+    with seeding(desk.hub.pool) as connection:
+        connection.execute(_RELEASES, {"now": now, "count": RELEASES})
+        connection.execute("ANALYZE hub.release_request")
+
+    def rolled_back(work: Callable[[Any], object]) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            work(connection)
+
+    def pause_and_reopen(connection: Any) -> None:
+        assert rollout.pause(connection, device, commit, older, now).done
+        assert rollout.pause(connection, device, commit, newer, now).done
+        assert rollout.reopen(connection, device, commit, newer, now).text.startswith("The device is open")
+
+    # the connection of a runner of another release each time, with the history row it keeps (rule E-66)
+    old, commits = UUID(desk.scene.device.id), itertools.cycle(["a" * 40, "b" * 40])
+    with desk.hub.pool.connection() as connection:
+        figures["runner_version.record (connect, another release)"] = _slowest(
+            lambda: runner_version.record(connection, old, runner_version.Reported(None, next(commits)), now)
+        )
+    figures["release.rollout pause, takeover and reopen"] = _slowest(lambda: rolled_back(pause_and_reopen))
+    figures["release.rollout runs"] = _slowest(
+        lambda: rolled_back(lambda connection: rollout.runs(connection, device, commit, now, online))
+    )
+    own = "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE kind = 'org' RETURNING id"
+    with seeding(desk.hub.pool) as connection:
+        moved = [row[0] for row in connection.execute(own).fetchall()]
+    with desk.hub.pool.connection() as connection:
+        assert len(rollout.devices(connection, now, online)) > DEVICES
+        figures["release.rollout devices"] = _slowest(lambda: rollout.devices(connection, now, online))
+    with seeding(desk.hub.pool) as connection:
+        connection.execute(
+            "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = ANY(%s)", (UUID(desk.org), moved)
+        )
 
 
 @pytest.mark.timing
@@ -392,6 +456,8 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
             figures["failover.outdated.monitor_work"] = _slowest(
                 lambda: outdated.monitor_work(connection, resting, now)
             )
+    if not BASE:
+        _rollout_figures(desk, now, online, figures)
     client = _http_figures(desk, fleet, task, monkeypatch, figures)
     started = time.perf_counter()
     failover_sweep.sweep(hub.app.state.hub)

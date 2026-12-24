@@ -946,9 +946,9 @@ A new head needs a new Review 1 comment before its next full run.
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
-  ADR-1478 amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on
-  push with `github.workflow_dispatch` when its Review 1 job names them, in parallel with Review 1 and without the
-  label `ci` (section "Working mode: coordinator").
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect as well
+  (ADR-1478 as amended on 2026-12-24); only a Review 1 job that names them, which the hub gives only while the switch
+  `coordinator_light_on_push` is on, asks for an earlier start (section "Working mode: coordinator").
   A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
   defect either.
@@ -1550,9 +1550,11 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
    names the reason).
-   A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
-   parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
-   task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
+   The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as
+   amended on 2026-12-24).
+   Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
+   `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise, and
+   the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
    repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
