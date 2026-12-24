@@ -130,9 +130,12 @@ GITHUB_NOT_CONNECTED = (
     " platform asks the task owner to connect and then continues it. Do not explain what is missing and do not offer"
     " workarounds."
 )
-RULE_SWITCHES = frozenset({"pull_records", "finding_classes", "task_todos", "records_decide"})
+RULE_SWITCHES = frozenset(
+    {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
+)
 """The hub's switches the rules file states sentences by (``switched``; docs/platform/pull-request-records.md): the
-runner names those that are on in ``harness.rule_switches``."""
+runner names those that are on in ``harness.rule_switches`` - ``pull_records_all_repositories`` only to a guest with the
+change RECORDS-ALL-RULES (``agent_runner.rules.switches``)."""
 SWITCH_LINE = re.compile(r"<!-- switch: (!?[a-z_]+(?: !?[a-z_]+)*) -->")
 """The line that opens a block of the rules file: its lines hold while every named switch is on and every ``!name`` is
 off."""

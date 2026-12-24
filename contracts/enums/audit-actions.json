@@ -1194,6 +1194,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
@@ -2419,6 +2423,10 @@
     },
     {
       "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_reopen",
       "group": "task"
     },
     {

@@ -29,8 +29,8 @@
 // - `ORG_KEY_MISSING` (ADR-1892, open questions): the organization has an epoch of its key above every epoch this admin
 //   holds - its key has not reached the admin yet, or the admin who made the epoch was removed or demoted, so its
 //   wraps count for nobody. The load and the reveal name it for a record under such an epoch, and the store and the
-//   move for the hub's `epoch_stale` when a fresh read of the wraps (`orgKeysStrict` reads them on every call) still holds
-//   no newer epoch; a newer one that arrived meanwhile is a real concurrent rotation, whose refusal stays
+//   move for the hub's `epoch_stale` when a fresh read of the wraps (`orgKeysStrict` reads them on every call) still
+//   holds no newer epoch; a newer one that arrived meanwhile is a real concurrent rotation, whose refusal stays
 //   (`epoch_stale`: the store tries once more, the move reports it). Without any epoch held it comes from
 //   `ensureOrgKey`.
 //
@@ -176,8 +176,8 @@ async function openOrgKas(
 
 /** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
  *  failure of the record). The keys are read before, outside that catch: a failed or malformed answer of the wraps
- *  (`orgKeysStrict`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as the
- *  delete does (`liveTakeover`): the caller reports the failed read, never an unreadable record. */
+ *  (`orgKeysStrict`), like any failed request of the hub (`HubError`), says nothing about the record and is thrown, as
+ *  the delete does (`liveTakeover`): the caller reports the failed read, never an unreadable record. */
 async function openedOrCode(
   context: RequestsContext,
   org: string,

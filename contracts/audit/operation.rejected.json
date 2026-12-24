@@ -71,12 +71,45 @@
         "findings_limit",
         "harm_missing",
         "finding",
+        "visual_facts",
         "stale_head",
         "not_reviewer",
         "review_recorded",
-        "open_todos_limit"
+        "open_todos_limit",
+        "visual_recorded"
       ],
-      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a github.comment of a visual review comment rejected while the switches records_decide and pull_records_visual_review are on: visual_recorded; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+    },
+    "local_ci_record": {
+      "type": "string",
+      "enum": [
+        "ci_facts",
+        "not_kept",
+        "stale_head",
+        "not_linked",
+        "local_ci_recorded"
+      ],
+      "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switches pull_records, pull_records_local_ci and records_decide are on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"): the reason; nothing was stored or posted; a repetition of the registration answers it; missing for every other registration"
+    },
+    "notice_record": {
+      "type": "string",
+      "enum": [
+        "notice_facts",
+        "not_worker"
+      ],
+      "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+    },
+    "release_record": {
+      "type": "string",
+      "enum": [
+        "release_facts",
+        "not_synced",
+        "not_release",
+        "stale_head",
+        "not_preparer",
+        "release_recorded"
+      ],
+      "description": "github.comment rejected params_invalid by check H3f (release) while the hub's switches pull_records and pull_records_release are on (docs/platform/pull-request-records.md, kind release): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     },
     "review_ended": {
       "type": "boolean",

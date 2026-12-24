@@ -143,12 +143,13 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False) -> str:
+def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False, outside: bool = False) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
-    finding (`CLASSES_PROMPT`)."""
+    finding (`CLASSES_PROMPT`). `outside` is `agent_hub.records.outside.on`: a hand-back then asks for the records of
+    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`)."""
     if order.kind == machine.HAND_BACK:
-        return hand_back(order, repo, number)
+        return hand_back(order, repo, number, outside=outside)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
     return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
@@ -183,13 +184,25 @@ HAND_BACK_END = (
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
 coordinator")."""
+HAND_BACK_OUTSIDE = (
+    "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
+    " workflows run on their own triggers, and a person marks it ready (ask with human.question and the reason"
+    " reserved_approval once both records of the head exist without a merge blocker)."
+    " Where the platform answers review_record not_core, the review stays a comment."
+)
+"""The step a hand-back adds while the hub keeps pull requests outside the core repositories
+(`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
+the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
+`pull_records_all_repositories`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
 
-def hand_back(order: Order, repo: str | None, number: int | None) -> str:
+def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False) -> str:
     """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
-    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason."""
+    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason; with `outside`
+    (`text`) also the step of the records outside the core repositories."""
     if repo is not None and number is not None:
         what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
     else:
@@ -199,7 +212,8 @@ def hand_back(order: Order, repo: str | None, number: int | None) -> str:
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    return "\n".join((head, first, *HAND_BACK_STEPS[1:], HAND_BACK_END))
+    steps = (HAND_BACK_STEPS[1], HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    return "\n".join((head, first, *steps, HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (
@@ -352,6 +366,12 @@ HUB_CLOSING = (
 )
 """The first step of a closing job whose comment the hub posts (`Order.hub`); Ready stays the session's step
 (`READY`)."""
+RECORDED_CLOSING = (
+    "1. Both reviews of this head report no defect and every check of the head passed. The hub keeps the closing of"
+    " this head as its closing record (docs/platform/pull-request-records.md, switch records_decide): post no comment."
+)
+"""The first step of a closing job whose closing the hub's `closing` record alone keeps (`Order.recorded`); Ready stays
+the session's step (`READY`)."""
 HUB_LABEL = (
     '0a. The hub sets the label "ci" of the draft itself, so its light checks start (ADR-902; owner decision of'
     " 2026-12-21, ADR-1417 section 6): set no label."
@@ -402,6 +422,8 @@ WRITE_BACK_REVIEW = (
 def _closing(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
     given back (`write_back`)."""
+    if order.kind == machine.CLOSING and order.recorded:
+        return [RECORDED_CLOSING, CLOSING_STEPS[1]]
     if order.kind == machine.CLOSING:
         posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
         return [*posted, CLOSING_STEPS[1]]
@@ -531,7 +553,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
-        named = "its review record" if order.records else f"comment {order.comments[0]}"
+        named = "its review record" if order.records or order.comments[0] is None else f"comment {order.comments[0]}"
         if order.carried[0] is not None:
             steps.append(
                 f"0. Review 1 of head {_short(order.carried[0])} ({named}) carries over to this"
@@ -635,31 +657,49 @@ CARRIED_LINE = (
 )
 """The fact line of an A38 record the hub carried over to the closed head; a reader of the pull request and the
 measurement of ADR-1468 count carried heads by it."""
+CARRIED_RECORD_LINE = (
+    "- Carried over: the hub's review record of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""`CARRIED_LINE` of a review row that a review record wrote (`comment_id` None, switch `records_decide`): it names
+no comment."""
+RECORDS_LINE = "- A38 records: {first} and {second}"
+"""The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
+one by its comment, or as the hub's review record; never a comment `None`."""
 
 
 def closing_comment(order: Order, repo: str, number: int) -> str:
     """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
-    links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
+    links the two A38 records by their comment IDs - a review row of a review record names no comment (`comment_id`
+    None, switch `records_decide`), so it names the hub's review record instead (`RECORDS_LINE`) - and restates no
+    review result: the platform refuses a comment that
     reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
     record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
     carried = [
-        CARRIED_LINE.format(comment=comment, head=head)
+        CARRIED_RECORD_LINE.format(head=head) if comment is None else CARRIED_LINE.format(comment=comment, head=head)
         for comment, head in zip(order.comments, order.carried, strict=True)
         if head is not None
     ]
     where = "of this head" if not carried else "that count for this head"
+    # a review row of a review record names no comment (`records_decide`): the text then names the hub's records
+    recorded = review1 is None or review2 is None
+    kept = "are kept by the hub" if recorded else "are posted above"
+    named = (
+        RECORDS_LINE.format(first=_named(review1), second=_named(review2))
+        if recorded
+        else f"- A38 records: comments {review1} and {review2}"
+    )
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: both A38 records {where} are posted above and every check of"
-            " the head passed.",
+            f"Finished at head {_short(order.head)}: both A38 records {where} {kept} and every check of the head"
+            " passed.",
             "",
             "<details>",
             "<summary>Facts</summary>",
             "",
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
-            f"- A38 records: comments {review1} and {review2}",
+            named,
             *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
@@ -667,6 +707,11 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             "</details>",
         )
     )
+
+
+def _named(comment: int | None) -> str:
+    """An A38 record of the closing comment's facts: its comment, or the hub's review record (`comment_id` None)."""
+    return "the hub's review record" if comment is None else f"comment {comment}"
 
 
 def hub_closing_comment(write: machine.Write, repo: str, number: int) -> str:

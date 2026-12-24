@@ -196,6 +196,9 @@ export interface PreparedCapture {
     readonly topic_id?: string;
     /** `todo` while the hub has the task handling on (ADR-1012); absent otherwise. */
     readonly handling?: 'todo';
+    /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
+     *  has `task_todos` on); absent without a list. */
+    readonly todos?: readonly unknown[];
   };
 }
 
@@ -267,7 +270,20 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
-  await readOwn(context, prepared.org, prepared.wg, prepared.body.events, answer.events);
+  // the task's own events and the texts of the order's to-dos (`orderTodos.ts`) with the positions of the answer's
+  // `events` and `todos`, in one ingestion under the generation checked above: a sign-out while it runs adds no event
+  // of this session to the next one's store
+  const events = prepared.body.events;
+  const todos = prepared.body.todos ?? [];
+  const results = (list: unknown, count: number): unknown[] =>
+    Array.from({ length: count }, (_, index) => (Array.isArray(list) ? list[index] : undefined));
+  await readOwn(
+    context,
+    prepared.org,
+    prepared.wg,
+    [...events, ...todos],
+    [...results(answer.events, events.length), ...results(answer.todos, todos.length)],
+  );
   return answer.task;
 }
 

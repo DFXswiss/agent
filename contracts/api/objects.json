@@ -12932,6 +12932,278 @@
               "type": "null"
             }
           ]
+        },
+        "local_ci": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "ran_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "runner_version": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "omitted": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "markdown",
+                        "readme",
+                        "guard_docs"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "passed": {
+                  "type": "boolean"
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "pass": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fail": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "timeout": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "not_applicable": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "pass",
+                    "fail",
+                    "error",
+                    "timeout",
+                    "not_applicable"
+                  ],
+                  "additionalProperties": false
+                },
+                "jobs": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "result": {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "fail",
+                          "error",
+                          "timeout",
+                          "not_applicable"
+                        ]
+                      },
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      "duration_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "result",
+                      "exit_code",
+                      "duration_ms",
+                      "timeout_ms"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "base_sha",
+                "ran_at",
+                "runner_version",
+                "private",
+                "omitted",
+                "passed",
+                "counts",
+                "jobs"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the facts of a local CI record (docs/platform/pull-request-records.md, \"The local CI record\"), null for every other kind: the base and the time of the run its report names, the runner version of the device that registered it (null while unknown), whether the report says the repository is private, why it omitted its jobs, whether every job passed as the report's check counts it (passed: a pass with exit code 0 within its limit, or an omitted job with exit code 0; true for a repository that is not private), the count of jobs per result and the jobs in the report's order; it says nothing of the job set the guard requires or of the order to Review 1"
+        },
+        "codes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "finished",
+                  "review1_carried",
+                  "review2_carried",
+                  "told",
+                  "started",
+                  "gave_up",
+                  "waits_for_person",
+                  "review2_model",
+                  "closed",
+                  "waits_for"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the codes of a closing or notice record, which the page words from its catalog (migration 20261223201000_pull_record_codes); null for every other kind and for a record written without codes"
+        },
+        "login": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the GitHub login a person-wait names (codes waits_for and waits_for_person), else null"
+        },
+        "release": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "release_review",
+                    "security_review"
+                  ]
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail"
+                  ]
+                },
+                "findings": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "base": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [
+                "type",
+                "outcome",
+                "findings",
+                "base"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "visual": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "rejected"
+                  ]
+                },
+                "defects": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "files": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "base_sha",
+                "result",
+                "defects",
+                "files",
+                "digest"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -12945,7 +13217,7 @@
         "review"
       ],
       "additionalProperties": false,
-      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
+      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub and set for a session's notice, review null for every kind but review, local_ci (sent by a hub of the local CI record, absent before) null for every kind but local_ci, codes and login named by a hub from 20261223201000_pull_record_codes on, release (its type, outcome, count of findings and the base branch the hub keeps for the pull request) null for every kind but release; the hub always writes release, an answer of a hub from before it lacks it; visual (20261223202000_pull_record_visual) the clear facts of a visual review record - the reviewed head, approved or rejected, its defects, the number and digest of its baselines - and null for every other kind (absent from an older hub)"
     },
     "pull_record_pull": {
       "type": "object",
@@ -12975,7 +13247,8 @@
             },
             "todos_left": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "description": "the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now (open, done or dropped); a done to-do a finding opens again counts at the pull request that first left it, not here"
             }
           },
           "required": [
@@ -13071,7 +13344,8 @@
         },
         "todos_left": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "the to-dos the review records of the pull request opened as new to-dos, each once, whatever their state now (open, done or dropped); a done to-do a finding opens again counts at the pull request that first left it, not here"
         },
         "contained_open_todos": {
           "type": "integer",

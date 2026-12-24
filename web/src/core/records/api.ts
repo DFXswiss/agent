@@ -24,7 +24,8 @@
 // The to-dos (the contracts of DFXswiss/agent#2291, `contracts/api/task-todo*.json`; the task names the organization):
 // - `readTaskTodos`: `GET /v1/tasks/{task}/todos?after=` - the to-dos of a task by position, 50 a page, `after` the
 //   `next_after` of the page before, and the task's count of open to-dos the hub keeps (`{todos, next_after,
-//   open_todos}`).
+//   open_todos}`); and the run of each review record the page's to-dos came from (`review_runs`, #2413), which a row
+//   of a review's to-do carries as `run` (absent from an older hub).
 //
 // Writes of a person (the hub decides the rights of the table "The to-do list of a task" and answers the to-do as it
 // stored it with the task's count of open to-dos, `{todo, open_todos}`):
@@ -32,6 +33,7 @@
 //   the event route (`POST /v1/events`); then `POST /v1/tasks/{task}/todos {todo_id}` with that ID.
 // - `finishTodo`: `POST …/todos/{todo}/done {repo, number, head_sha}` - done by that pull request at that head.
 // - `dropTodo`: `POST …/todos/{todo}/drop {}` - a person only.
+// - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import type { PullRef } from '../pulls/address';
@@ -49,6 +51,7 @@ import {
   isPullRecordPull,
   isSha,
   isTodo,
+  isUuid,
   MAX_FINDINGS,
   PAGE,
   type PullCounts,
@@ -231,6 +234,9 @@ export async function readFindings(context: Pick<Client, 'client'>, org: string,
 export interface TodoRow {
   readonly todo: Todo;
   readonly text: string | null;
+  /** The run of the review record a review's to-do came from (`review_runs` of the list, #2413); absent for any other
+   *  to-do and from an older hub. */
+  readonly run?: 1 | 2;
 }
 
 export interface TodoPage {
@@ -248,6 +254,13 @@ const POSITION_MAX = 2147483647;
 const isOpenTodos = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= OPEN_TODOS_MAX;
 
+/** `review_runs` of the list (#2413): the run of each review record by its ID, at most a page of them; absent from an
+ *  older hub. */
+const isReviewRuns = (value: unknown): value is Readonly<Record<string, 1 | 2>> =>
+  isRecord(value) &&
+  Object.keys(value).length <= PAGE &&
+  Object.entries(value).every(([record, run]) => isUuid(record) && (run === 1 || run === 2));
+
 /** One page of the to-dos of the task `task` of the workgroup `wg`, by position, after the position `after` (null: the
  *  first page; module comment). */
 export async function readTaskTodos(
@@ -263,13 +276,19 @@ export async function readTaskTodos(
   const next = answer.next_after;
   if (
     !(next === null || (Number.isSafeInteger(next) && (next as number) >= 1 && (next as number) <= POSITION_MAX)) ||
-    !isOpenTodos(answer.open_todos)
+    !isOpenTodos(answer.open_todos) ||
+    !(answer.review_runs === undefined || isReviewRuns(answer.review_runs))
   )
     return invalid();
   const todos: Todo[] = answer.todos;
+  const runs = new Map(Object.entries((answer.review_runs ?? {}) as Readonly<Record<string, 1 | 2>>));
   const texts = await readTodoTexts(context, org, wg, task, todos);
+  const runOf = (todo: Todo): { run?: 1 | 2 } => {
+    const run = todo.origin === 'review' && todo.record_id !== null ? runs.get(todo.record_id) : undefined;
+    return run === undefined ? {} : { run };
+  };
   return {
-    rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null })),
+    rows: todos.map((todo) => ({ todo, text: texts.get(todo.id) ?? null, ...runOf(todo) })),
     nextAfter: next as number | null,
     openTodos: answer.open_todos,
   };
@@ -338,6 +357,12 @@ export async function finishTodo(
 /** Drops an open to-do (a person only, module comment). */
 export async function dropTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
   const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/drop`, { body: {} });
+  return written(answer, task, todo);
+}
+
+/** Opens a done or dropped to-do again (a person only, module comment). */
+export async function reopenTodo(context: Pick<Client, 'client'>, task: string, todo: string): Promise<Written> {
+  const answer = await context.client.request('POST', `${todosPath(task)}/${enc(todo)}/reopen`, { body: {} });
   return written(answer, task, todo);
 }
 

@@ -280,7 +280,12 @@ def gate_round(
     current = SimpleNamespace(head_sha=HEAD, base_sha=EARLIER)
     monkeypatch.setattr(approval_gate, "reviews_sync", reviews_sync)
     monkeypatch.setattr(approval_gate, "current_pull", lambda _api, _repo, _number: current)
-    monkeypatch.setattr(a38_guard, "assess_pull", lambda *_args, **_kwargs: assessed)
+
+    def assess(*_args: Any, **named: Any) -> Any:
+        ASSESSED.append(named)
+        return assessed
+
+    monkeypatch.setattr(a38_guard, "assess_pull", assess)
     seen: list[approval_gate.Facts] = []
     evaluate = approval_gate.evaluate
 
@@ -300,6 +305,30 @@ def gate_round(
 
 
 UNREAD_REASON = approval_gate.RECORDS_UNREAD
+ASSESSED: list[dict[str, Any]] = []
+"""The named arguments of each call of the guard's assessment in `gate_round`."""
+NOT_CLEAN = {**CLEAN_RUN, "defects": 1, "clean": False}
+
+
+@pytest.mark.parametrize(
+    ("answers", "switch", "review_at"),
+    [
+        ({HEAD: record(5, review1=CLEAN_RUN)}, True, AT),
+        ({HEAD: record(5)}, True, ""),
+        ({HEAD: record(5, review1=NOT_CLEAN)}, True, ""),
+        ({HEAD: record(5, review1=CLEAN_RUN)}, False, None),
+    ],
+    ids=["clean-record", "no-record", "record-with-defects", "comments-decide"],
+)
+def test_the_guard_orders_the_report_after_the_review_1_record_while_the_records_decide(
+    monkeypatch: pytest.MonkeyPatch, answers: Any, switch: bool, review_at: str | None
+) -> None:
+    """While the review records decide, the gate hands the guard the time of the clean, counting Review 1 record of
+    the head (`Reviews.review1_at` -> `read_facts` -> `assess_sync` -> `assess_pull` `review_at`), '' without one, so
+    the guard fails closed with its own reason; while the comments decide it names none."""
+    ASSESSED.clear()
+    gate_round(monkeypatch, answers, switch=switch)
+    assert [named.get("review_at") for named in ASSESSED] == [review_at]
 
 
 @pytest.mark.parametrize(

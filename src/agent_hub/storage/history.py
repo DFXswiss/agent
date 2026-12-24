@@ -1158,6 +1158,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
+        "request_binding": (
+            "kept",
+            "never deleted or changed (no UPDATE or DELETE grant, 20261224005232_request_binding)",
+        ),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
         "context_start_failure": ("kept", "never deleted"),
         "community_epoch": ("kept", "never deleted or changed"),

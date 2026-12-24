@@ -446,27 +446,30 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def writer(connection: Any, owner_kind: str) -> bool:
+    def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
         of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
-        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions."""
+        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions; with `share` off the
+        organization's row is read without a lock."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
         root = context.config.platform_root_key
-        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root)
+        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root, share=share)
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        # a device that may not write for the owner takes no lock of it: the writer is checked first, then the owner's
-        # lock is taken (the write takes it next as well, `records.put_record`) and the writer and the request checked
-        # again under it - a change of the owner's key holders, of a requesting admin's right (the organization's log
-        # holds the same row) or of the renewal's election that committed while this write waited is seen by them
-        if not writer(connection, owner_kind):
+        # a device that may not write for the owner takes no lock of it: the writer is checked first without any lock
+        # (two writers of one organization never both hold its row shared and then both ask for it exclusively), then
+        # the owner's lock is taken (the write takes it next as well, `records.put_record`) and the same writer check
+        # and the request with its admin right checked under it - a change of the owner's key holders, of a requesting
+        # admin's right (the organization's log holds the same row) or of the renewal's election that committed while
+        # this write waited is seen by them
+        if not writer(connection, owner_kind, share=False):
             raise HubError("forbidden")
         records.lock_owner(connection, owner_id, owner_kind)
-        if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
+        if not writer(connection, owner_kind, share=True) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
@@ -499,7 +502,8 @@ async def put_device_credential(
         )
         # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
         # names another one - the former owner's slot read empty after the record moved - is refused, and the
-        # transaction with its write rolls back
+        # transaction with its write rolls back; the binding takes no lock of the request's row, so this write waits
+        # for nothing a request's transition holds (`hub.request_binding`)
         if body.request_id is not None and not bind_record(
             connection, UUID(body.request_id), str(body.record["header"]["id"])
         ):

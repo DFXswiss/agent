@@ -1,9 +1,11 @@
 """The records of a pull request answer within 100 ms (the owner's rule for every Agent API endpoint, ADR-1191 section
 6; docs/platform/pull-request-records.md, "The Agent API"): `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` with its
-counts and records at the head, every page of `.../records` and `/v1/orgs/{org}/records/{record}/findings`, at a
-production-like volume - 5 coordinated repositories of 400 pull requests each, every pull request with 14 records over
-3 heads (both review runs at each head, four other kinds at the two newer ones), and one busy pull request with 300
-heads of 2 review records of 50 findings each and 2 notices each (1,200 records, 30,000 findings).
+counts and records at the head, every page of `.../records` and `/v1/orgs/{org}/records/{record}/findings`, on a scene
+of 5 coordinated repositories of 400 pull requests each, every pull request with 18 records over 3 heads (both review
+runs at each head, four other kinds at the two newer ones, the local CI record with 12 jobs, the visual review record
+with its clear facts of #2353, and the release record of each type at the two newer ones, #2351), and one busy pull
+request with 300 heads of 2 review records of 50 findings each and 2 notices each and the release record of each type
+at its head (1,202 records, 30,000 findings).
 
 Measured, `ROUNDS` times each: the pull request of 20 pull requests and of the busy one, every page of the records of
 the busy one and of 5 others, and the findings of 40 records of the busy one - every single request through the hub app
@@ -35,6 +37,34 @@ ROUTES = (
 )
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 HEAD = "lpad(to_hex(h), 40, '0')"
+CI_JOBS = 12
+LOCAL_CI_FACTS = ", ".join(
+    f"CASE WHEN k.kind = 'local_ci' THEN {value} END"
+    for value in (
+        "repeat('e', 40)",
+        f"%(now)s - make_interval(mins => {HEADS} * 10 - h * 10 + k.n)",
+        "true",
+        f"ARRAY(SELECT 'job-' || j FROM generate_series(1, {CI_JOBS}) j)",
+        f"array_fill('pass'::text, ARRAY[{CI_JOBS}])",
+        f"array_fill(0, ARRAY[{CI_JOBS}])",
+        f"array_fill(1000, ARRAY[{CI_JOBS}])",
+        f"array_fill(600000, ARRAY[{CI_JOBS}])",
+        f"array_fill(repeat('d', 64), ARRAY[{CI_JOBS}])",
+    )
+)
+"""The facts of a local CI record of `CI_JOBS` jobs (`base_sha` to `ci_digests`), null on every other kind."""
+RELEASES = (
+    "(VALUES ('release_review', 'pass', 0::smallint, 7), ('security_review', 'fail', 2::smallint, 8))"
+    " AS k(type, outcome, findings, n)"
+)
+"""The release record of each type (#2351): a passed release review and a failed security review."""
+VISUAL = (
+    "CASE WHEN k.kind = 'visual_review' THEN lpad(to_hex(h + 1000000), 40, '0') END,"
+    " CASE WHEN k.kind = 'visual_review' THEN 'approved' END, CASE WHEN k.kind = 'visual_review' THEN 0 END,"
+    " CASE WHEN k.kind = 'visual_review' THEN 3 END, CASE WHEN k.kind = 'visual_review' THEN repeat('e', 64) END"
+)
+"""The clear facts of a visual review record (migration `20261223202000_pull_record_visual`), NULL on every other
+kind: the reviewed head, an approval without defects of three baselines and their digest."""
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
 SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
@@ -45,13 +75,15 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author', false, 'open', 'develop',
   %(now)s, %(now)s, 'waiting', true, false, false, %(now)s, 'reconcile'
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
-  models, blockers, todos, hints)
+  models, blockers, todos, hints, base_sha, ran_at, ci_private, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,
+  ci_timeouts_ms, ci_digests, visual_base_sha, visual_result, visual_defects, visual_files, visual_digest)
 SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, k.kind, {HEAD},
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   %(now)s - make_interval(mins => {HEADS} * 10 - h * 10 + k.n), k.run, CASE WHEN k.run IS NULL THEN NULL ELSE 2 END,
   CASE WHEN k.run IS NULL THEN NULL ELSE ARRAY['model-a', 'model-b'] END, CASE WHEN k.run IS NULL THEN NULL ELSE 1 END,
-  CASE WHEN k.run IS NULL THEN NULL ELSE 2 END, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END
+  CASE WHEN k.run IS NULL THEN NULL ELSE 2 END, CASE WHEN k.run IS NULL THEN NULL ELSE 3 END, {LOCAL_CI_FACTS},
+  {VISUAL}
 FROM hub.core_pull p CROSS JOIN generate_series(1, {HEADS}) h
 CROSS JOIN (VALUES ('review', 1::smallint, 1), ('review', 2::smallint, 2), ('local_ci', NULL, 3),
   ('visual_review', NULL, 4), ('closing', NULL, 5), ('notice', NULL, 6)) AS k(kind, run, n)
@@ -70,6 +102,18 @@ SELECT {V7}, %(org)s, %(wg)s, p.repo_id, 1, k.kind, {HEAD},
 FROM hub.core_pull p CROSS JOIN generate_series(1, {BUSY_HEADS}) h
 CROSS JOIN (VALUES ('review', 1::smallint, 1), ('review', 2::smallint, 2), ('notice', NULL, 3), ('notice', NULL, 4))
   AS k(kind, run, n)
+WHERE p.org_id = %(org)s AND p.number = 1 AND p.head_sha = lpad(to_hex({BUSY_HEADS}), 40, '0');
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, release_type,
+  release_outcome, release_findings, release_base)
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, 'release', {HEAD}, %(wg)s, %(wg)s,
+  %(now)s - make_interval(mins => {HEADS} * 10 - h * 10 + k.n), k.type, k.outcome, k.findings, 'staging'
+FROM hub.core_pull p CROSS JOIN generate_series(2, {HEADS}) h CROSS JOIN {RELEASES}
+WHERE p.org_id = %(org)s AND NOT (p.number = 1 AND p.head_sha = lpad(to_hex({BUSY_HEADS}), 40, '0'));
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, release_type,
+  release_outcome, release_findings, release_base)
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, 1, 'release', p.head_sha, %(wg)s, %(wg)s, %(now)s - make_interval(mins => k.n),
+  k.type, k.outcome, k.findings, 'staging'
+FROM hub.core_pull p CROSS JOIN {RELEASES}
 WHERE p.org_id = %(org)s AND p.number = 1 AND p.head_sha = lpad(to_hex({BUSY_HEADS}), 40, '0');
 INSERT INTO hub.pull_finding (record_id, position, org_id, class, harm)
 SELECT r.id, f, %(org)s, CASE WHEN f <= 10 THEN 'merge_blocker' WHEN f <= 30 THEN 'task_todo' ELSE 'hint' END,
@@ -116,9 +160,21 @@ def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
     pulls = [busy] + [f"{base}/pulls/example-org/repo-{1 + n % REPOS}/{2 + n}" for n in range(20)]
     # the warm-up, not measured: the busy pull request's records and the head's records of each
     busy_rows, _took = pages(busy)
-    assert len(busy_rows) == BUSY_HEADS * 4
+    assert len(busy_rows) == BUSY_HEADS * 4 + 2
     head = timed(busy)[0]
-    assert [item["kind"] for item in head["head_records"]] == ["review", "review", "notice"]
+    found = [(item["kind"], (item.get("release") or {}).get("type")) for item in head["head_records"]]
+    assert found == [
+        ("review", None),
+        ("review", None),
+        ("release", "release_review"),
+        ("release", "security_review"),
+        ("notice", None),
+    ]
+    # a head of the other pull requests holds a visual review record, which the pull request answers with its facts
+    other = timed(pulls[1])[0]["head_records"]
+    assert [item["visual"] for item in other if item["kind"] == "visual_review"] == [
+        {"base_sha": f"{HEADS + 1_000_000:040x}", "result": "approved", "defects": 0, "files": 3, "digest": "e" * 64}
+    ]
     reviews = [item["id"] for item in busy_rows if item["kind"] == "review"][:40]
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)

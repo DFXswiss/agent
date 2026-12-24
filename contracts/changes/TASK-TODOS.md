@@ -57,3 +57,19 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - While the switch `task_todos` is off, `todos` is refused like every unknown field of the body (`400 request_invalid` with the pointer of the body), as before this change, and every other answer and statement of the creation is unchanged.
 - Fixtures: `tasks-create.request/valid/todos.json`, `invalid/todos-empty.json`, `invalid/todos-not-an-event.json`; `tasks-create.response/valid/todos.json`; `audit/task.create/valid/todos.json`, `invalid/todos-zero.json`.
 - Existing codes only; no new route, kind or type.
+
+## A person reopens a to-do (PR-2411)
+
+- New endpoint `POST /v1/tasks/{task}/todos/{todo}/reopen` (`task-todo-reopen`, owner `TASK-TODOS`, right `task:write` and the membership of the task's organization, as done and drop): `api/task-todo-reopen.request.json` `{}` → `api/task-todo-reopen.response.json` `{todo, open_todos}`, with `valid` and `invalid` fixtures of both.
+- A done or dropped to-do is open again; an open one is `409 conflict` with `detail.reason` `todo_state`, the task at 200 open to-dos `413 quota_exceeded` `open_todos_limit`, a to-do of another task or none `404 not_found`.
+- New audit action `task.todo_reopen` (`{todo_id, position, state}`, the person as actor; never the text), with fixtures.
+- It belongs to the switch `task_todos`: while it is off the route answers `404 not_found` like an unknown path.
+- An older client never names the route; existing codes only; no new operation type, kind or field of another route.
+
+## The text's event of a to-do of an order (PR-2412)
+
+- `ops/objects.json#/$defs/task_todo` gains the optional `text_event_id`: the ID of the event `task.todo` the creation stored as the text of a to-do of origin `order`, null for every other origin; a column of the to-do's row, which every read and write of a to-do already reads, so no statement is added.
+- A hub of this change sends it in every to-do of an answer (`task-todos`, `org-pull-todos`, `task-todo-post`, `task-todo-done`, `task-todo-drop` and the results of the four operation types); an older hub sends none, and a reader then shows no text of a to-do of an order.
+- The readers of a to-do of an order (`agent-platform todo list`, the web) take its text only from that event, with the to-do's `ref` and its `created_by` as author; an event that does not open, or no `text_event_id`, is no text, never another event.
+- While the switch `task_todos` is off, the routes do not exist, as before.
+- Fixtures: `task-todos.response/valid/order.json` names it for a to-do of an order and null for a person's; `invalid/text-event-not-an-id.json`.

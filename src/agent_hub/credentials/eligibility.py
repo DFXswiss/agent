@@ -241,11 +241,11 @@ def is_org(connection: Connection, owner_id: UUID | str) -> bool:
     return connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (owner_id,)).fetchone() is not None
 
 
-def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes) -> set[UUID]:
+def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes, *, share: bool = True) -> set[UUID]:
     """The devices eligible for the org's credential key: exactly the readers of the org's `cred` scope in the hub's
     verified log (`agent_hub.wraps.rules.org_cred_readers`: active devices assigned to a workgroup of it, decertified
-    platform devices left out, KM-35)."""
-    return {UUID(reader) for reader in org_cred_readers(connection, UUID(str(org_id)), root_key)}
+    platform devices left out, KM-35); with `share` off the org's row is read without a lock."""
+    return {UUID(reader) for reader in org_cred_readers(connection, UUID(str(org_id)), root_key, share=share)}
 
 
 def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) -> set[UUID]:
@@ -258,20 +258,26 @@ def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) ->
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
-def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+def holds(
+    connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes, *, share: bool = True
+) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
     (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
     the user's `CK` sealed for the platform key. An organization's records (its company records and, ADR-1892, its
     subscriptions) only its devices read: no organization's key is sealed for the platform key. Writes keep the
-    eligibility rule (`is_eligible`, `writes_for`)."""
+    eligibility rule (`is_eligible`, `writes_for`). With `share` off an organization's row is read without a lock."""
     if is_org(connection, owner_id):
-        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
+        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key, share=share)
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
 
 
-def writes_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+def writes_for(
+    connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes, *, share: bool = True
+) -> bool:
     """The device may write a record of the owner: eligible for a user's `CK` (`is_eligible`), or, for an
-    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`)."""
+    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`). With
+    `share` off an organization's row is read without a lock: only for a check the caller repeats under the
+    organization's lock (`PUT /v1/device/credentials/{owner}/{kind}`)."""
     if is_org(connection, owner_id):
-        return holds(connection, device_id, owner_id, root_key)
+        return holds(connection, device_id, owner_id, root_key, share=share)
     return is_eligible(connection, device_id, owner_id)

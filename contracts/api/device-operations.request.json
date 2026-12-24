@@ -469,6 +469,293 @@
           ],
           "additionalProperties": false
         },
+        "local_ci_record": {
+          "oneOf": [
+            {
+              "type": "object",
+              "description": "for a github.comment of a local CI report (marker DFX-LOCAL-CI:v1, machine block schema dfx-local-ci/v2) that passed the local checks, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): the clear facts of the run the report states beside the sealed parameters - repo (owner/name) and number of the comment, head_sha and base_sha of the report, ran_at (its recorded_at, whole seconds UTC), private, omitted (why it omitted its jobs: markdown, readme or guard_docs; absent for none) and its jobs in their order, each with its id, result, exit code, duration and time limit in milliseconds and the digest of its definition (agent_cli.local_ci_gate.job_digest); never a command, a job's name or a file. A report the device cannot read this way names only that it is unreadable. While the hub's switch pull_records or pull_records_local_ci is off it ignores the field",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+                  "maxLength": 201
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "head_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                },
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+                },
+                "ran_at": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "omitted": {
+                  "type": "string",
+                  "enum": [
+                    "markdown",
+                    "readme",
+                    "guard_docs"
+                  ]
+                },
+                "jobs": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "result": {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "fail",
+                          "error",
+                          "timeout",
+                          "not_applicable"
+                        ]
+                      },
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      "duration_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "digest": {
+                        "type": "string",
+                        "description": "the digest of the job's definition the run executed: SHA-256 in lower-case hex of its id, name, command and exact time limit in seconds (agent_cli.local_ci_gate.job_digest); the job's name and command themselves are never sent",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "result",
+                      "exit_code",
+                      "duration_ms",
+                      "timeout_ms",
+                      "digest"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "repo",
+                "number",
+                "head_sha",
+                "base_sha",
+                "ran_at",
+                "private",
+                "jobs"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "a local CI report whose machine block the device cannot read as a record (another schema, another repository, more than 32 jobs or out of the bounds): only its repo and number, so the hub knows that the comment is a report",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+                  "maxLength": 201
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "unreadable": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "repo",
+                "number",
+                "unreadable"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "notice_record": {
+          "type": "object",
+          "description": "for a github.update_issue or github.update_pull_request that passed the local checks and whose parameters name a notice, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"Closing and notice records\", check H3h): the clear facts of the session's notice beside the sealed parameters - repo (owner/name), number, whether the update closes the pull request, and the GitHub login a waits-for:<login> label of the update names (null without one); the hub stores the notice record of the head it keeps. While the hub's switch pull_records or pull_records_notice is off it ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "closes": {
+              "type": "boolean"
+            },
+            "waits_for": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "closes",
+            "waits_for"
+          ],
+          "additionalProperties": false
+        },
+        "release_record": {
+          "type": "object",
+          "description": "for a github.comment that passed the local checks and whose parameters name a release_record, only to a hub whose device state publishes limits.release_record exactly true (docs/platform/pull-request-records.md, kind release, check H3f (release)): the clear facts of the release record beside the sealed parameters - repo (owner/name), number, head_sha, the type (release_review, security_review), the outcome (pass, fail) and the count of findings it reports against the head. The hub judges type and outcome against its closed lists itself (release_facts)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "type": {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,31}$"
+            },
+            "outcome": {
+              "type": "string",
+              "pattern": "^[a-z]{1,8}$"
+            },
+            "findings": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "type",
+            "outcome",
+            "findings"
+          ],
+          "additionalProperties": false
+        },
+        "visual_record": {
+          "type": "object",
+          "description": "for a review.verdict that passed the local checks and whose parameters name visual, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the clear facts of the visual review of screenshot baselines beside the sealed parameters - repo (owner/name), number, head_sha, the reviewed head whose code reviews it carries (base_sha), approved or rejected (the verdict's outcome), its defects, the number of changed baselines and their digest (agent_cli.a38_visual.files_digest); the paths stay sealed. Never beside review_record. While the hub's switch pull_records or pull_records_visual_review is off it ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "approved",
+                "rejected"
+              ]
+            },
+            "defects": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_sha",
+            "result",
+            "defects",
+            "files",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "visual_comment": {
+          "type": "object",
+          "description": "for a github.comment that passed the local checks and whose text is a visual review comment (the markers of agent_cli.a38_visual), only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the pull request it is posted on. While the hub's switches records_decide and pull_records_visual_review are on and the repository is a listed coordinated core repository, the registration is rejected with params_invalid and review_record {refused: visual_recorded}: the visual review record decides and no comment is posted; otherwise the hub ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

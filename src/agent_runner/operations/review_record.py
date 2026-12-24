@@ -19,6 +19,15 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
 - `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
   field `review_record` the verdict's result names from it (`agent_runner.reviews.executors.verdict`), so the session
   reads whether its record was stored.
+
+The visual review as a record (docs/platform/pull-request-records.md, "The visual review as a record"): a
+`review.verdict` with the parameter `visual` (ADR-1525) has `visual_record` named instead - the repository, number,
+head, the reviewed head, `approved` or `rejected` (the verdict's outcome), the defects, the number of changed baselines
+and their digest (`agent_cli.a38_visual.files_digest`; the paths stay sealed) - and a `github.comment` whose text is a
+visual review comment has `visual_comment` named (its repository and number), both only toward a hub of `limits.api`
+`HUB_VISUAL` (`hub_takes_visual`). The hub's answer `{accepted: true, decides: true}` says that the record alone
+counts (switches `records_decide` and `pull_records_visual_review`): the session posts no visual review comment, and
+the hub refuses one (`visual_recorded`).
 """
 
 from __future__ import annotations
@@ -27,28 +36,88 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from agent_cli import a38_visual
+
 TYPE = "review.verdict"
+COMMENT_TYPE = "github.comment"
 DATA = "review_record"
 """The key of the facts in the registration and of the hub's answer."""
+VISUAL_DATA = "visual_record"
+"""The key of the facts of a visual review record in the registration."""
+COMMENT_DATA = "visual_comment"
+"""The key of a visual review comment's pull request in the registration."""
 PARAM = "record"
 """The parameter of `review.verdict` that names the facts."""
+VISUAL_PARAM = "visual"
+"""The parameter of `review.verdict` that names a visual review."""
 HUB_API = 12
 """`limits.api` of a hub that takes `review_record`."""
+HUB_VISUAL = 13
+"""`limits.api` of a hub that takes `visual_record` and `visual_comment` and may answer `decides`."""
 PREFIX = "review_record="
 REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
-def hub_takes(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `review_record` in a registration (`limits.api` `HUB_API` or more)."""
+def _api(desired: Mapping[str, Any] | None) -> int:
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
+def hub_takes(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `review_record` in a registration (`limits.api` `HUB_API` or more)."""
+    return _api(desired) >= HUB_API
+
+
+def hub_takes_visual(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `visual_record` and `visual_comment` in a registration (`limits.api` `HUB_VISUAL` or more)."""
+    return _api(desired) >= HUB_VISUAL
+
+
+def _changes(visual: Mapping[str, Any]) -> list[a38_visual.Change]:
+    return [
+        a38_visual.Change(str(item["status"]), str(item["path"]), str(item["sha"]), str(item.get("previous", "")))
+        for item in visual["files"]
+    ]
+
+
+def visual_field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
+    """`visual_record` of a checked `review.verdict` with `visual`, or `visual_comment` of a checked `github.comment`
+    whose text is a visual review comment (`a38_visual.parse_record` reads it), towards a hub that takes them
+    (`enabled`, `hub_takes_visual`; module docstring); empty otherwise. The digest is computed here from the sealed
+    list of baselines, so the hub never sees a path."""
+    if not enabled:
+        return {}
+    if op_type == COMMENT_TYPE:
+        if a38_visual.parse_record(params.get("body")) is None:
+            return {}
+        return {COMMENT_DATA: {"repo": str(params["repo"]), "number": int(params["number"])}}
+    visual = params.get(VISUAL_PARAM)
+    if op_type != TYPE or not isinstance(visual, Mapping):
+        return {}
+    changes = _changes(visual)
+    return {
+        VISUAL_DATA: {
+            "repo": str(params["repo"]),
+            "number": int(params["number"]),
+            "head_sha": str(params["head_sha"]).lower(),
+            "base_sha": str(visual["base_sha"]).lower(),
+            "result": "approved" if params["outcome"] == "passed" else "rejected",
+            "defects": int(visual["defects"]),
+            "files": len(changes),
+            "digest": a38_visual.files_digest(changes),
+        }
+    }
+
+
+def field(op_type: str, params: Mapping[str, Any], *, enabled: bool, visual: bool = False) -> dict[str, Any]:
     """`review_record` of a checked `review.verdict` with `record` towards a hub that takes it (`enabled`; module
-    docstring); empty otherwise and for every other type. The facts are the checked parameters (`checks.TYPES`), carried
-    in their order; the head in lower case, as the hub keeps it."""
+    docstring), or the facts of a visual review towards a hub that takes them (`visual`, `visual_field`); empty
+    otherwise and for every other type. The facts are the checked parameters (`checks.TYPES`), carried in their order;
+    the head in lower case, as the hub keeps it."""
+    found = visual_field(op_type, params, enabled=visual)
+    if found:
+        return found
     record = params.get(PARAM)
     if not enabled or op_type != TYPE or not isinstance(record, Mapping):
         return {}
@@ -95,6 +164,14 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     "not_reviewer": "This session's task has no link of this pull request, so it does not review it.",
     "review_recorded": "A review record of this run exists for this head already; a newer head needs its own.",
     "open_todos_limit": "The task's list of to-dos is full (200 open to-dos).",
+    "visual_facts": (
+        "A visual review names another head as the reviewed head, no defect when it passes and at least one when it"
+        " rejects, at most 50 defects and 1 to 100 changed baselines."
+    ),
+    "visual_recorded": (
+        "The visual review record decides for this repository: post no visual review comment, the verdict with visual"
+        " is the visual review."
+    ),
 }
 """The hub's reasons of H3f (`review_record: {refused}`) with their sentences: `not_core` and `not_kept` with an
 accepted verdict, every other one with its rejection."""
@@ -112,9 +189,23 @@ def parse(value: object) -> tuple[bool, str | None]:
     a verdict accepted without one (`{refused}`), `(False, None)` when the answer names none; `ValueError` otherwise."""
     if value is None:
         return False, None
-    if isinstance(value, Mapping) and set(value) == {"accepted"} and value["accepted"] is True:
+    if _accepted(value):
         return True, None
     return False, parse_refused(value)
+
+
+def _accepted(value: object) -> bool:
+    """`{accepted: true}`, or `{accepted: true, decides: true}` of a visual review record the record alone counts
+    for."""
+    if not isinstance(value, Mapping) or value.get("accepted") is not True:
+        return False
+    return set(value) == {"accepted"} or (set(value) == {"accepted", "decides"} and value["decides"] is True)
+
+
+def decides(value: object) -> bool:
+    """Whether an accepted answer says that the visual review record alone counts (`{accepted: true, decides: true}`,
+    switches `records_decide` and `pull_records_visual_review`): the session then posts no visual review comment."""
+    return _accepted(value) and isinstance(value, Mapping) and value.get("decides") is True
 
 
 def parse_refused(value: object) -> str | None:
@@ -127,11 +218,12 @@ def parse_refused(value: object) -> str | None:
     return reason
 
 
-def kept(stored: bool, reason: str | None) -> dict[str, Any]:
+def kept(stored: bool, reason: str | None, *, decided: bool = False) -> dict[str, Any]:
     """What of an accepted answer of a `review.verdict` the pipeline keeps with the checks (`DATA`): the stored record
-    or the reason the hub stored none; empty when the answer named neither."""
+    (with `decides` when the record alone counts, `decided`) or the reason the hub stored none; empty when the answer
+    named neither."""
     if stored:
-        return {DATA: {"accepted": True}}
+        return {DATA: {"accepted": True, "decides": True} if decided else {"accepted": True}}
     if reason is not None:
         return {DATA: {"refused": reason}}
     return {}
@@ -147,7 +239,7 @@ def result(checked: Mapping[str, Any] | None) -> dict[str, Any]:
     except ValueError:
         return {}
     if stored:
-        return {DATA: {"accepted": True}}
+        return {DATA: {"accepted": True, "decides": True} if decides(found) else {"accepted": True}}
     if reason is not None:
         return {DATA: {"refused": reason, "message": message(reason)}}
     return {}
