@@ -1668,7 +1668,7 @@ audit row.
     the merge condition `merge_blockers` does not read this column but counts the same sum over the review records at exactly the head it assesses
     (`agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, ADR-2294 point 5) and reads only whether that sum is above 0, unknown while that head has no review record),
     the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains;
-    each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by a job of the part that builds it), 0 for every existing row;
+    each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by the job `records.contained` that transaction queues in `release_todos_due`, migration `20261224090000_release_todos_due`), 0 for every existing row;
     `open_blockers` is written only for a record at the current head and is not reset when the head moves, since no decision reads it
     (the merge condition counts at the assessed head, as above, and the Agent API serves the merge blockers of the review records at the current head instead, `agent_hub.records.store.pull_extension`),
     `record_agreed` and `record_differed` integer NOT NULL default 0, each CHECK >= 0 (migration `20261223190000_pull_record_agreement`, the review record of [pull request records](../pull-request-records.md)):
@@ -1676,6 +1676,7 @@ audit row.
     they keep their values, and no migration drops them, since the hub deletes no stored data without a rule that allows it
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
+    index (`repo_id`, `number`) WHERE `release` AND `state` = `open` (`core_pull_open_release`, the rows the count of the job `records.contained` writes, migration `20261224090000_release_todos_due`)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
   - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`).
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
@@ -1808,11 +1809,19 @@ audit row.
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
     `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
   - Keys: UNIQUE (`repo_id`, `number`, `branch`), index (`checked_at`) WHERE `state` <> `reached`
+    Index (`repo_id`, `branch`, `number`) WHERE `state` = `outstanding` (`core_pull_stage_outstanding`, what a release pull request contains, migration `20261224090000_release_todos_due`).
   - Notes: whether the change of a merged core pull request is contained in a later branch of its repository's release flow, as the job `glance.stages` checked it at GitHub (contracts/changes/TASK-GLANCE.md); every overwrite is kept by `hub.keep_row()` (bump columns `checked_at`, `branch_sha`).
 - Table: `core_pull_revert` [AO] **(new, TASK-GLANCE)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `by_number` (not `number`), `found_at`
   - Keys: UNIQUE (`repo_id`, `number`, `by_number`), index (`repo_id`, `by_number`)
   - Notes: a merged core pull request and the merged pull request whose title is GitHub's revert title of it (`Revert "<title>"`), merged after it into the same base; append-only (`hub.refuse_change()`, E-66).
+- Table: `release_todos_due` **(new, [pull request records](../pull-request-records.md), section "Releases")**
+  - Columns: `repo_id` PK → `core_repo`, `org_id`, `requested_at`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE (no DELETE)
+  - Keys: index (`requested_at`) WHERE `counted_at` IS NULL (`release_todos_due_open`)
+  - Notes: since migration `20261224090000_release_todos_due`: the open request of the count of the open to-dos a repository's release pull requests contain (`core_pull.contained_open_todos`), one row per repository, written only while the switch `task_todos` is on.
+    A writer queues its repository with one upsert after its last write of a task, a pull request or a link (a new request time, `counted_at` NULL): a change of a task's count of open to-dos, a stage row that is new or whose state changed, a new task link of a merged pull request, and a release pull request that is new or whose state, base or head changed.
+    The job `records.contained` reads the open rows, the oldest first, counts each repository in a short transaction of its own under a transaction-level advisory lock of the repository, and sets `counted_at` only while `requested_at` is still the one it read.
+    Never deleted; overwritten by every request, the count itself is in `core_pull`, whose changes `hub.keep_row()` keeps (E-66 class 3c); exported with its organization.
 - Table: `merge_obligation` [AO] **(new, ADR-1153)**
   - Columns: `id` PK, `org_id`, `wg_id`, `task_id`, `epoch` NULL and `tag` NULL (the link of `pr_link`, both or neither), `repo_id` NULL → `core_repo` and `number` NULL (the core pull request, both or neither; at least one of link and core pull request), `opened_at`
   - Keys: UNIQUE (`wg_id`, `epoch`, `tag`), UNIQUE (`repo_id`, `number`), index (`task_id`)
@@ -2459,6 +2468,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
   - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job` (counted again by the job `tasks.counts` from `task` and `task_attention`)
+  - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

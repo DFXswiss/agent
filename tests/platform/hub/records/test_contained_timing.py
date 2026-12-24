@@ -1,0 +1,227 @@
+"""U-HUB-records-contained (timing, ADR-1191): every statement of the count of the open to-dos a release pull request
+contains (`agent_hub.records.contained`) stays within 100 ms on each single call, on a real PostgreSQL, at the volume of
+the core repositories in production and above it.
+
+No request counts: the queue's statements run in the transactions of the writers of a task's count, a stage row, a task
+link and a pull request, and the job's statements each in a short transaction of its own; each one is bounded like a
+request's (ADR-1191 section 3). Seeded: `MERGED` merged pull requests of one repository with their stage rows for
+`staging` and `main`, `OUTSTANDING` of them not yet in `main` (half of those not yet in `staging` either), each
+linked to one of `TASKS` tasks with open to-dos; `OPEN` open pull requests; two open release pull requests
+(`develop` into `staging`, `staging` into `main`); and `QUEUED` more repositories with a row of the queue, half of them
+open. Measured,
+every call and never an average: the three statements of the queue (a task, a repository, a device's link), the job's
+read of the open rows, its claim, its count - unchanged, and after a change of a contained task's count, so it writes -
+and its mark. The plans of the count and of the job's read must use the partial indexes `core_pull_open_release`,
+`core_pull_stage_outstanding` and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.records import contained
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
+
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_stage",
+    "hub.core_pull_task",
+    "hub.task",
+    "hub.release_todos_due",
+)
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+BOUND = 0.100
+CALLS = 20
+MERGED = 20_000
+OPEN = 3_000
+OUTSTANDING = 600
+"""The merged pull requests not yet in `main`: the first half not in `staging` either, the second half in `staging`."""
+TASKS = 2_000
+QUEUED = 1_000
+ORG = UUID("01930000-0000-7000-8000-000000000003")
+REPO = UUID("01930000-0000-7000-8000-0000000000a1")
+NAME = "invented-org/invented-releases"
+INTO_STAGING = MERGED + OPEN + 1
+INTO_MAIN = MERGED + OPEN + 2
+SHA = "c" * 40
+
+
+def task_id(n: int) -> UUID:
+    """The seeded task `n` (1 to `TASKS`)."""
+    return UUID(f"{n:08x}-0000-7000-8000-000000000000")
+
+
+def task_of(number: int) -> int:
+    """The task a merged pull request is linked to."""
+    return (number - 1) % TASKS + 1
+
+
+def _seed(owner: psycopg.Connection[Any], now: Any) -> None:
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        (REPO, ORG, NAME),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, open_todos)"
+        " SELECT (lpad(to_hex(n), 8, '0') || '-0000-7000-8000-000000000000')::uuid, %s, %s, %s, 'working', %s, %s,"
+        " %s, n %% 5 FROM generate_series(1, %s::integer) AS n",
+        (ORG, ORG, ORG, now, now, now, TASKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', false,"
+        " CASE WHEN n > %s THEN 'open' ELSE 'merged' END, 'develop', 'feature', lpad(to_hex(n), 40, '0'), %s, %s,"
+        " CASE WHEN n > %s THEN NULL ELSE %s::timestamptz END, 'waiting', true, false, false, %s, 'reconcile'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, REPO, MERGED, now, now, MERGED, now, now, MERGED + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, number, 'Release', 'dev-one', false, 'open', base, head, %s, %s, %s,"
+        " 'release', true, false, true, %s, 'reconcile' FROM (VALUES (%s::integer, 'staging', 'develop'),"
+        " (%s::integer, 'main', 'staging')) AS r (number, base, head)",
+        (ORG, REPO, SHA, now, now, now, INTO_STAGING, INTO_MAIN),
+    )
+    # the stages: every merged pull request is in `staging` and `main`, but the `OUTSTANDING` newest
+    first = MERGED - OUTSTANDING + 1
+    middle = MERGED - OUTSTANDING // 2 + 1
+    owner.execute(
+        "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at, carrier_sha,"
+        " checked_at) SELECT gen_random_uuid(), %(org)s, %(repo)s, n, b.branch, s.state,"
+        " CASE WHEN s.state = 'reached' THEN 'ancestor' END, CASE WHEN s.state = 'reached' THEN %(now)s::timestamptz"
+        " END, CASE WHEN s.state = 'reached' THEN %(sha)s END, %(now)s"
+        " FROM generate_series(1, %(merged)s::integer) AS n, (VALUES ('staging'), ('main')) AS b (branch),"
+        " LATERAL (SELECT CASE WHEN n < %(first)s OR (b.branch = 'staging' AND n >= %(middle)s) THEN 'reached'"
+        " ELSE 'outstanding' END AS state) s",
+        {"org": ORG, "repo": REPO, "now": now, "sha": SHA, "merged": MERGED, "first": first, "middle": middle},
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, (lpad(to_hex((n - 1) %% %s + 1), 8, '0')"
+        " || '-0000-7000-8000-000000000000')::uuid, 'title', %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, REPO, TASKS, now, MERGED),
+    )
+    # more repositories with a row of the queue, every other one open
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " SELECT gen_random_uuid(), %s, 'invented-org/queued-' || n, now(), 'ok', 60, false"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, QUEUED),
+    )
+    owner.execute(
+        "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at, counted_at)"
+        " SELECT id, org_id, %s, CASE WHEN row_number() OVER (ORDER BY id) %% 2 = 0 THEN %s::timestamptz END"
+        " FROM hub.core_repo WHERE full_name LIKE 'invented-org/queued-%%'",
+        (now, now),
+    )
+    owner.execute(
+        "ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_stage, hub.core_pull_task, hub.task, hub.release_todos_due"
+    )
+
+
+def _expected(owner: psycopg.Connection[Any]) -> tuple[int, int]:
+    """The counts of the two releases by the definition, computed here: into `staging` the pull requests outstanding at
+    `staging` (all merged into `develop`), into `main` those outstanding at `main` that reached `staging`."""
+    first = MERGED - OUTSTANDING + 1
+    middle = MERGED - OUTSTANDING // 2 + 1
+    into_staging = {task_of(n) for n in range(first, middle)}
+    into_main = {task_of(n) for n in range(middle, MERGED + 1)}
+    counts = dict(owner.execute("SELECT id, open_todos FROM hub.task WHERE org_id = %s", (ORG,)).fetchall())
+    return (
+        sum(int(counts[task_id(n)]) for n in into_staging),
+        sum(int(counts[task_id(n)]) for n in into_main),
+    )
+
+
+def _counted(writer: psycopg.Connection[Any]) -> tuple[int, int]:
+    rows = dict(
+        writer.execute(
+            "SELECT number, contained_open_todos FROM hub.core_pull WHERE repo_id = %s AND number = ANY(%s)",
+            (REPO, [INTO_STAGING, INTO_MAIN]),
+        ).fetchall()
+    )
+    return int(rows[INTO_STAGING]), int(rows[INTO_MAIN])
+
+
+def _each_call(label: str, call: Callable[[], object]) -> None:
+    call()  # the first call warms the plan cache, as the job's first pass does
+    for index in range(CALLS):
+        started = time.perf_counter()
+        call()
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+
+
+def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
+    return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_count_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    now = clock()
+    _seed(owner, now)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    contained_task = task_id(task_of(MERGED))  # linked to pull requests outstanding at `main`
+    # the queue, in the transactions of the writers
+    task_params = {"task": contained_task, "now": now}
+    assert "core_pull_task_task" in _plan(writer, contained.TASK, task_params)
+    _each_call("queue of a task", lambda: writer.execute(contained.TASK, task_params))
+    _each_call("queue of a repository", lambda: writer.execute(contained.REPO, {"repo": REPO, "now": now}))
+    linked = {"org": ORG, "name": NAME, "number": MERGED, "now": now}
+    _each_call("queue of a device's link", lambda: writer.execute(contained.LINKED, linked))
+    # the job
+    assert "release_todos_due_open" in _plan(writer, contained.DUE, (contained.TAKE,))
+    found = writer.execute(contained.DUE, (contained.TAKE,)).fetchall()
+    assert len(found) == contained.TAKE
+    _each_call("open rows", lambda: writer.execute(contained.DUE, (contained.TAKE,)).fetchall())
+
+    def claim() -> None:
+        with writer.transaction():
+            assert writer.execute(contained.CLAIM, (REPO,)).fetchone() == (True,)
+
+    _each_call("claim", claim)
+    plan = _plan(writer, contained.COUNT, {"repo": REPO})
+    assert "core_pull_open_release" in plan, plan
+    assert "core_pull_stage_outstanding" in plan, plan
+    with writer.transaction():
+        assert writer.execute(contained.COUNT, {"repo": REPO}).rowcount == 2
+    assert _counted(writer) == _expected(owner)
+    unchanged: list[int] = []
+
+    def count() -> None:
+        with writer.transaction():
+            unchanged.append(writer.execute(contained.COUNT, {"repo": REPO}).rowcount)
+
+    _each_call("count, unchanged", count)
+    assert set(unchanged) == {0}
+    # a contained task's count changes before every call, so each call writes the count of the release into `main`
+    for index in range(CALLS):
+        writer.execute("UPDATE hub.task SET open_todos = %s WHERE id = %s", (index % 3 + 10, contained_task))
+        started = time.perf_counter()
+        with writer.transaction():
+            written = writer.execute(contained.COUNT, {"repo": REPO}).rowcount
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"count, changed call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        assert written == 1  # the task is contained in the release into `main` only
+    assert _counted(writer) == _expected(owner)
+
+    def mark() -> None:
+        with writer.transaction():
+            writer.execute(contained.DONE, {"repo": REPO, "requested": now, "now": now})
+
+    _each_call("mark", mark)
+    row = writer.execute("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", (REPO,)).fetchone()
+    assert row == (now,)

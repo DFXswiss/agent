@@ -262,8 +262,8 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
+from agent_hub.records import contained, outside
 from agent_hub.records import operations as todo_ops
-from agent_hub.records import outside
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -1068,6 +1068,7 @@ def _todo_work(
         operation=UUID(request.operation_id),
         now=now,
         beyond=outside.on(switches),
+        count_contained=contained.on(switches),
     )
 
 

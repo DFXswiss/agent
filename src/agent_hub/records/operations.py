@@ -159,10 +159,12 @@ def perform(
     operation: UUID,
     now: datetime,
     beyond: bool = False,
+    count_contained: bool = False,
 ) -> dict[str, Any]:
     """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer. `beyond`
     (switch `pull_records_all_repositories` on): a `task.todo_done` may name a pull request outside the core
-    repositories (`todos.done_pull`)."""
+    repositories (`todos.done_pull`). `count_contained` (switch `task_todos` on): the write queues the count of the
+    release pull requests last (`agent_hub.records.store`)."""
     task = session.task
     try:
         with connection.transaction():  # a savepoint: a refused work writes nothing
@@ -178,6 +180,7 @@ def perform(
                     now=now,
                     session=session.session_id,
                     todo_id=operation,
+                    count_contained=count_contained,
                 )
                 action = todos.ADD
             else:
@@ -194,6 +197,7 @@ def perform(
                     head=head,
                     now=now,
                     session=session.session_id,
+                    count_contained=count_contained,
                 )
                 action = todos.DONE
             todos.record(
