@@ -32,7 +32,7 @@
 # that push run is the release pull request's (branch protection and the approval gate read the check runs of the
 # head's commit, whatever their event, and a check run belongs to the commit). A pull request into staging or main
 # that is no release pull request gets no run of its own (never a skipped `check`): `release source branch` fails it
-# and blocks it. A newer commit on a branch cancels a dispatched run at once (the job `platform-pr-check` of
+# and blocks it. A newer commit on a branch cancels a dispatched run at once (the chain link `platform-pr-check` of
 # ci-cancel.yml, the same group). No label starts it.
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
@@ -142,7 +142,6 @@ jobs:
           RESULT: pending
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
-          LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
         run: |
           # ADR-2111: every value reaches this script through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -151,8 +150,9 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          start=$(gh api "$jobs" --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .started_at | fromdate][0] // empty' \
-            2> /dev/null || true)
+          read -r start job < <(gh api "$jobs" \
+            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+            2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
           took=$((now - start))
           case "$RESULT" in
@@ -174,9 +174,14 @@ jobs:
             cancelled)
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              if [[ "$job" =~ ^[0-9]+$ ]]; then
+                limit=$(gh api "$api/check-runs/$job/annotations" \
+                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
+              fi
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$LIMIT" =~ ^[0-9]+$ ]] && [ "$took" -ge $((LIMIT * 60 - 15)) ]; then
+              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
                 description="cancelled by the time limit"
               fi
               ;;
@@ -437,7 +442,6 @@ jobs:
           RESULT: ${{ job.status }}
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
-          LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
         run: |
           # ADR-2111: every value reaches this script through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
@@ -446,8 +450,9 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          start=$(gh api "$jobs" --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .started_at | fromdate][0] // empty' \
-            2> /dev/null || true)
+          read -r start job < <(gh api "$jobs" \
+            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+            2> /dev/null || true) || true
           if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
           took=$((now - start))
           case "$RESULT" in
@@ -469,9 +474,14 @@ jobs:
             cancelled)
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              if [[ "$job" =~ ^[0-9]+$ ]]; then
+                limit=$(gh api "$api/check-runs/$job/annotations" \
+                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
+              fi
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$LIMIT" =~ ^[0-9]+$ ]] && [ "$took" -ge $((LIMIT * 60 - 15)) ]; then
+              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
                 description="cancelled by the time limit"
               fi
               ;;

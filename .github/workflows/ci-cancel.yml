@@ -1,6 +1,6 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once", in one run per
 # push (ADR-957): a push to a feature branch, or the close of a pull request, starts one run of this workflow, and its
-# one job starts a chain of called workflows (ADR-957, amendment of 2026-12-24): each link, ci-cancel-<target>.yml,
+# one job starts a chain of called workflows (ADR-957, addendum "One canceller row"): each link, ci-cancel-<target>.yml,
 # holds the concurrency group of one heavy suite or light workflow on that branch with `cancel-in-progress: true`, so it
 # cancels that target's running or waiting run, and calls the next link: test, platform-runner, platform-web,
 # platform-web-e2e, platform-static, platform-pr-check, then ci-cancel-nothing.yml, whose one job is skipped by

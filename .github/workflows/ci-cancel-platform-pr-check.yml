@@ -1,6 +1,7 @@
-# A link of the canceller chain of ci-cancel.yml (ADR-957, amendment of 2026-12-24): its one job holds the concurrency
-# group of platform-pr-check.yml on the branch with `cancel-in-progress: true`, which cancels that target's older run, and
-# calls ci-cancel-nothing.yml, the skipped end of the chain. A job that calls a workflow runs on no runner and lists no check of its own. It runs only when called.
+# A link of the canceller chain of ci-cancel.yml (ADR-957, addendum "One canceller row"): its one job holds the
+# concurrency group of platform-pr-check.yml on the branch with `cancel-in-progress: true`, which cancels that target's
+# older run, and calls ci-cancel-nothing.yml, the skipped end of the chain. A job that calls a workflow runs on no
+# runner and lists no check of its own. It runs only when called.
 name: ci cancel platform-pr-check
 
 on:

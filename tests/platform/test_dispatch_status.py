@@ -82,7 +82,7 @@ def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name
     assert status_steps(job) == [steps[1], steps[-1]]
     # the checkout comes after the pending post: nothing of the head runs before it
     assert str(steps[2].get("uses") or "").startswith("actions/checkout@")
-    assert job["permissions"] == ds.PERMISSIONS
+    assert job["permissions"] == ds.LIGHT_PERMISSIONS
     assert load(name)["permissions"] == {"contents": "read"}
 
 
@@ -168,7 +168,8 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
         for job in (load(path.name).get("jobs") or {}).values():
             for step in status_steps(job):
                 found += 1
-                assert step["run"] == ds.STATUS_RUN, path.name
+                light = path.name in LIGHT_FILES
+                assert step["run"] == (ds.LIGHT_RUN if light else ds.STATUS_RUN), path.name
                 conditions = {condition for _name, condition, _result in ds.STEPS.values()}
                 conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS}
                 assert step["if"] in conditions, path.name
@@ -205,6 +206,7 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
 
 def test_the_status_script_takes_every_value_from_env() -> None:
     assert "${{" not in ds.STATUS_RUN
+    assert "${{" not in ds.LIGHT_RUN
     for name, _condition, result in ds.STEPS.values():
         assert "${{" not in name
         assert result in ("pending", "cancelled", "${{ job.status }}")
@@ -383,6 +385,137 @@ def test_a_result_that_is_not_posted_fails_the_step(tmp_path: Path, result: str)
     assert code == 1
     assert len(calls) == 3
     assert "::error::the commit status" in output
+
+
+# --- the light jobs' script under bash with a fake `gh` that answers each read --------------------------------------
+
+FAKE_LIGHT_GH = """#!/bin/bash
+if [ "$2" = -X ]; then
+  printf '%s\\n' "$*" >> "$FAKE_LOG"
+  if [ -n "$FAKE_FAIL" ]; then exit 1; fi
+  exit 0
+fi
+printf 'read %s\\n' "$2" >> "$FAKE_LOG"
+if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
+case "$2" in
+  */jobs) case "$4" in *started_at*) echo "$FAKE_START 77" ;; *) echo "$FAKE_PART" ;; esac ;;
+  */check-runs/77/annotations) echo "$FAKE_LIMIT" ;;
+  */runs\\?*) echo "$FAKE_USUAL" ;;
+  */git/ref/*) echo "$FAKE_TIP" ;;
+esac
+"""
+"""The reads answer with the value the step's `--jq` filter would give: the job's start (epoch seconds) and ID, the
+first failed step, the count of the job's time limit annotations, the usual minutes and the branch's tip; the jq filters themselves run on GitHub's runner, shown on #2526."""
+
+
+def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_LIGHT_GH, encoding="utf-8")
+    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (bin_dir / tool).chmod(0o755)
+    log = tmp_path / "log"
+    full = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "FAKE_LOG": str(log),
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "DFXswiss/agent",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_REF_NAME": "feature",
+        "GITHUB_WORKFLOW_REF": "DFXswiss/agent/.github/workflows/platform-static.yml@refs/heads/feature",
+        "CONTEXT": "platform-static / static (workflow_dispatch)",
+        "COMMIT": COMMIT,
+        "HEAD_INPUT": HEAD,
+        "FAKE_TIP": HEAD,
+        "FAKE_START": _ago(0),
+    } | env
+    if "AGO" in full:
+        full["FAKE_START"] = _ago(int(full.pop("AGO")))
+    done = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", ds.LIGHT_RUN], env=full, capture_output=True, text=True, check=False
+    )
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return done.returncode, calls, done.stdout + done.stderr
+
+
+def _posted(calls: list[str]) -> list[str]:
+    return [call for call in calls if call.startswith("api -X POST")]
+
+
+def _ago(seconds: int) -> str:
+    return str(int(subprocess.run(["date", "-u", "+%s"], capture_output=True, text=True, check=True).stdout) - seconds)
+
+
+@pytest.mark.parametrize(
+    ("env", "state", "description"),
+    [
+        ({"RESULT": "success", "AGO": "308"}, "success", "passed in 5:0"),
+        ({"RESULT": "failure", "FAKE_PART": "Static checks for this branch"}, "failure", "failed: Static checks for"),
+        ({"RESULT": "failure", "FAKE_PART": ""}, "failure", "failed"),
+        ({"RESULT": "cancelled", "FAKE_TIP": "b" * 40}, "error", "cancelled by a newer commit"),
+        ({"RESULT": "cancelled", "FAKE_LIMIT": "1"}, "error", "cancelled by the time limit"),
+        ({"RESULT": "cancelled", "FAKE_LIMIT": "0"}, "error", "cancelled"),
+        ({"RESULT": "skipped"}, "error", "unknown result"),
+    ],
+    ids=["passed", "failed-step", "failed", "newer-commit", "time-limit", "cancelled", "unknown"],
+)
+def test_the_light_script_says_what_happened(
+    tmp_path: Path, env: dict[str, str], state: str, description: str
+) -> None:
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    (post,) = _posted(calls)
+    assert post.startswith(f"api -X POST repos/DFXswiss/agent/statuses/{HEAD} -f state={state} ")
+    assert f"-f description={description}" in post
+    assert post.endswith(" -f target_url=https://github.com/DFXswiss/agent/actions/runs/42")
+    if description == "cancelled":
+        assert "-f description=cancelled -f target_url" in post
+
+
+def test_a_running_light_job_says_since_when_and_how_long_it_usually_takes(tmp_path: Path) -> None:
+    start = _ago(10)
+    clock = subprocess.run(["date", "-u", "-d", f"@{start}", "+%H:%M"], capture_output=True, text=True, check=True)
+    code, calls, _output = run_light(tmp_path, {"RESULT": "pending", "FAKE_START": start, "FAKE_USUAL": "5"})
+    assert code == 0
+    assert f"-f description=running since {clock.stdout.strip()} UTC, usually about 5 min -f" in _posted(calls)[0]
+    reads = [call for call in calls if call.startswith("read ")]
+    assert reads == [
+        "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs",
+        "read repos/DFXswiss/agent/actions/workflows/platform-static.yml/runs?event=workflow_dispatch&status=success"
+        "&per_page=10",
+    ]
+
+
+@pytest.mark.parametrize("result", ["pending", "success", "failure", "cancelled"])
+def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_READ_FAIL": "1"})
+    assert code == 0
+    (post,) = _posted(calls)
+    short = {"pending": "running since ", "success": "passed in 0:0", "failure": "failed -f", "cancelled": "cancelled -f"}
+    assert f"-f description={short[result]}" in post
+
+
+def test_a_light_text_from_the_reads_is_cut_to_what_github_keeps(tmp_path: Path) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": "failure", "FAKE_PART": "x" * 300})
+    assert code == 0
+    description = _posted(calls)[0].split(" -f description=")[1].split(" -f target_url=")[0]
+    assert description == ("failed: " + "x" * 300)[:140]
+
+
+def test_a_light_result_that_is_not_posted_fails_the_step(tmp_path: Path) -> None:
+    code, calls, output = run_light(tmp_path, {"RESULT": "success", "FAKE_FAIL": "1"})
+    assert code == 1
+    assert len(_posted(calls)) == 3
+    assert "::error::the commit status" in output
+
+
+def test_the_light_head_input_counts_only_as_a_full_lower_case_sha(tmp_path: Path) -> None:
+    code, calls, _output = run_light(tmp_path, {"RESULT": "success", "HEAD_INPUT": "$(touch x)"})
+    assert code == 0
+    assert _posted(calls)[0].startswith(f"api -X POST repos/DFXswiss/agent/statuses/{COMMIT} ")
+    assert not (tmp_path / "x").exists()
 
 
 def test_the_descriptions_are_short_fixed_words() -> None:

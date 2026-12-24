@@ -269,3 +269,28 @@ The pull request of this addendum checked it on GitHub (its text names the runs,
 - The decisive probe: a branch created at an existing commit of the pull request that changes six files against its parent and carries the filter started no run either, while the pushes of other branches kept starting theirs.
   So GitHub compares a new branch without a new commit as no change at all, not the commit with its parent.
 `tests/platform/test_ci_start_rule.py` pins both triggers, models GitHub's path filter (a run only when a changed file matches; a new branch without a new commit and an empty commit change none) and checks which pushes and closes start a canceller run.
+
+## Addendum: one canceller row
+
+### Context
+
+The owner saw on #2501 that a running test run was only the word `pending` with a cut-off name, buried above six skipped rows `ci cancel / cancel older runs (<target>) / nothing to run`.
+Each of the six jobs of `ci-cancel.yml` called `ci-cancel-nothing.yml`, and GitHub lists every called job, also a skipped one, as a check of the head.
+
+### Options considered
+
+- The hub cancels the older runs itself: it already plans `ci_cancel` intents, but only in shadow, its writer for this organization is not set up, and its operation scope for DFXswiss/agent may only dispatch; the cancellation would also depend on the reader's polling and miss a branch without a pull request.
+- One job that cancels through the API (`gh run cancel`): one row, but it takes a runner on every push of a feature branch, which ADR-902 forbids before Review 1.
+- One chain of called workflows, each holding one target's group: one row, no runner and the same groups.
+
+### Decision
+
+`ci-cancel.yml` keeps its triggers and starts one chain: its one job `cancel older runs` calls `ci-cancel-test.yml`, and each link `ci-cancel-<target>.yml` holds the concurrency group of its target with the same key and `cancel-in-progress: true` and calls the next link, in the order test, platform-runner, platform-web, platform-web-e2e, platform-static, platform-pr-check, then `ci-cancel-nothing.yml`.
+A job that calls a workflow lists no check of its own, so a head shows one skipped row: `cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / platform-pr-check / nothing to run`.
+GitHub nests at most ten workflows; the chain uses eight.
+The heavy suites come first: a light run the hub dispatches in the seconds the chain runs cancels the link that holds its group and the links after it, and its own group cancels the older light run.
+The groups, their keys and what a push or a close cancels are unchanged.
+
+### Verification
+
+- The push of #2526 at 1bc6fda0 listed exactly the one skipped row above as the head's only check run.
