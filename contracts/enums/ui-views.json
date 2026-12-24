@@ -181,6 +181,7 @@
       "/o/:org/t/:task/children",
       "/o/:org/t/:task/watchers",
       "/o/:org/t/:task/worklogs",
+      "/o/:org/t/:task/rule-runs",
       "/o/:org/t/:task/todos",
       "/o/:org/topics",
       "/o/:org/topics/all",
