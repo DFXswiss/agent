@@ -1,7 +1,7 @@
 """The rebuild of the mirror's fact tables by its own projector (ADR-2032 S3a, section 3.10 amendment of 2026-12-23).
 
-The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review`, S4's `gh_check_run`, `gh_status`
-and `gh_workflow_run`, and the reviews' `gh_review` and `gh_review_thread` (`TABLES`), are written only from the
+The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review`, the reviews' `gh_review` and
+`gh_review_thread`, and S4's `gh_check_run`, `gh_status` and `gh_workflow_run` (`TABLES`), are written only from the
 append-only `hub.github_delivery_raw`, each row naming its delivery in `seq` and written at its delivery's
 `received_at`. They are
 not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table
@@ -34,10 +34,14 @@ Their projector rebuilds them instead, in its normal bounded steps:
      `github_mirror_checks_model` was off have their first projection here, so the replay opens their `tie` and
      `future` reasons once, as a first projection does, and a fact of them written as new or newer closes the object's
      open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`), never a later one's; so do the reviews'
-     kinds, whose deliveries an earlier version skipped (`store.FIRST_IN_REPLAY`). A repository's fact
-     written as new or newer marks the rows of its ID `moved` as at the first projection (`store._moved`, opened only
-     where the row has none open) and closes its own row's `moved` reason up to its `seq` (`store.REPAIRED_MOVED`), so
-     the rebuild the binding's migration requests opens the `moved` reasons of the deliveries stored before it;
+     kinds, whose deliveries an earlier version skipped (`store.FIRST_IN_REPLAY`), except that a review's
+     `field_missing` and `failed` reasons close only by a dismissal and a thread's by nothing
+     (`agent_hub.ghmirror.reviewstore`). A review delivery whose object cannot be read names no commit, so its replay
+     records no reason of kind `delivery` (`projector._failed`): one an earlier version skipped gets none. A
+     repository's fact written as new or newer marks the rows of its ID `moved` as at the first projection
+     (`store._moved`, opened only where the row has none open) and closes its own row's `moved` reason up to its `seq`
+     (`store.REPAIRED_MOVED`), so the rebuild the binding's migration requests opens the `moved` reasons of the
+     deliveries stored before it;
    - `gh_count`: nothing - each delivery stays counted once, as its first projection counted it (also as `failed`).
 
    A rebuild is so idempotent: two in a row end in the same rows, events, open reasons and counts;
@@ -59,14 +63,16 @@ TABLES = (
     "gh_label",
     "gh_pull",
     "gh_repo",
+    "gh_review",
+    "gh_review_thread",
     "gh_check_run",
     "gh_status",
     "gh_workflow_run",
-    "gh_review",
-    "gh_review_thread",
 )
-"""The mirror's tables the projector rebuilds, emptied in this order; `gh_check_run`, `gh_status` and `gh_workflow_run`
-are S4's (`CHECK_TABLES`), the last two the reviews' (`REVIEW_TABLES`)."""
+"""The mirror's tables the projector rebuilds, emptied in this order; `gh_review` and `gh_review_thread` are the
+reviews' (`REVIEW_TABLES`), the last three S4's (`CHECK_TABLES`). S4's tables come last, so a step that reaches them
+with the switch off ends the clearing at once (`CLEARED`) and no table follows that a later step with it on would
+clear without them."""
 CHECK_TABLES = frozenset({"gh_check_run", "gh_status", "gh_workflow_run"})
 """S4's tables, cleared only while the switch `github_mirror_checks_model` is on (`clear_step`)."""
 REVIEW_TABLES = frozenset({"gh_review", "gh_review_thread"})
@@ -183,8 +189,9 @@ CLEARED = (
     " WHERE name = 'projector'"
 )
 """The end of the clearing; `checks_cleared` records whether it emptied S4's tables, which is so exactly when this
-step runs with the switch on: a step with it off skips S4's tables and ends here at once, and the clearing passes a
-table of S4 only once a step with the switch on found it empty (no delivery is projected while it clears)."""
+step runs with the switch on: S4's tables are the last of `TABLES`, so a step with it off skips them and ends here at
+once, and the clearing passes a table of S4 only once a step with the switch on found it empty (no delivery is
+projected while it clears)."""
 STATEMENTS = (*CLEAR.values(), REQUEST, START, CLEARED_THROUGH, CLEARED)
 """The statements of the rebuild beside the projector's; `tests/platform/hub/ghmirror/test_timing.py` times each."""
 
@@ -209,9 +216,11 @@ def clear_step(
     deleted rows of, or `cleared` when every table is empty and the position went back to 0. S4's tables
     (`CHECK_TABLES`) are cleared only while the switch `github_mirror_checks_model` is on (`checks_on`): with it off the
     replay skips their events, so their rows stay as they were, and the projector marks the range as not projected
-    (`projector.ADVANCE_CHECKS`)."""
+    (`projector.ADVANCE_CHECKS`). The cursor `after` belongs to `table` alone: every further table, also behind a
+    skipped one, is cleared from its first key."""
     for name in TABLES[TABLES.index(table) :]:
         if name in CHECK_TABLES and not checks_on:
+            after = START_KEY
             continue
         found = connection.execute(CLEAR[name], clear_params(after, BATCH)).fetchone()
         if found is not None:

@@ -22,8 +22,8 @@
 --
 -- Both are of the class `projection` (`agent_hub.storage.history`), rebuilt from `hub.github_delivery_raw` by the
 -- projector itself (`agent_hub.ghmirror.rebuild`, which empties them too); nothing else deletes a row. The kinds of
--- `gh_sync_reason` and the tables a rebuild clears are widened to the reviews'; every stored row satisfies the narrower
--- constraints they replace. The projector's rebuild is requested, so the reviews of the deliveries stored before this
+-- `gh_sync_reason` (NOT VALID, below) and the tables a rebuild clears are widened to the reviews'; every stored row
+-- satisfies the narrower constraints they replace. The projector's rebuild is requested, so the reviews of the deliveries stored before this
 -- migration, which the projector counted as skipped, are projected as well.
 
 CREATE TABLE hub.gh_review (
@@ -59,9 +59,13 @@ CREATE TABLE hub.gh_review_thread (
   PRIMARY KEY (id, owner)
 );
 
+-- The kinds of `gh_sync_reason` are widened NOT VALID, like every earlier widening of a check (0010_agent_access,
+-- 20261219160000_audit_read_wait_repeat): the table is retained, so a validation would scan all of it under the lock
+-- of the change, and every stored row has a kind of the narrower check, which still holds for it. `gh_position` holds
+-- one row, so its check is replaced as before.
 ALTER TABLE hub.gh_sync_reason DROP CONSTRAINT gh_sync_reason_kind_check;
 ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (kind IN ('delivery', 'repository',
-  'pull', 'label', 'comment', 'check_run', 'status', 'workflow_run', 'pull_review', 'review_thread'));
+  'pull', 'label', 'comment', 'check_run', 'status', 'workflow_run', 'pull_review', 'review_thread')) NOT VALID;
 ALTER TABLE hub.gh_position DROP CONSTRAINT gh_position_clear_table_check;
 ALTER TABLE hub.gh_position ADD CONSTRAINT gh_position_clear_table_check CHECK (clear_table IN ('gh_a38_review',
   'gh_comment', 'gh_label', 'gh_pull', 'gh_repo', 'gh_check_run', 'gh_status', 'gh_workflow_run', 'gh_review',

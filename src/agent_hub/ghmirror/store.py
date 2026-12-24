@@ -400,7 +400,9 @@ projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open no `tie` o
 their first projection did."""
 FIRST_IN_REPLAY = CHECK_KINDS | {"pull_review", "review_thread"}
 """The kinds whose first projection a rebuild's replay may be: S4's (`CHECK_KINDS`) and the reviews', whose deliveries
-an earlier version skipped (`agent_hub.ghmirror.reviews`)."""
+an earlier version skipped (`agent_hub.ghmirror.reviews`). A delivery of the reviews whose object cannot be read names
+no commit, so a replay records no reason of kind `delivery` for it (`agent_hub.ghmirror.projector._failed`): such a
+record would block nothing, and no index finds an earlier record of its delivery without a commit."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:

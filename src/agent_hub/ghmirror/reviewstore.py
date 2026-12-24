@@ -10,8 +10,14 @@ own owner and never changes or reads the other's):
 - a review (`hub.gh_review`): the stored row's order key (`FIND_REVIEW`, `FOR UPDATE`), the decision of S3a
   (`store.decide`: the later submission time wins, the same digest is the same fact, a different one a tie kept as the
   larger digest with the reason `tie`; a dismissal is final, as a deletion is), the write (`WRITE_REVIEW`) and the
-  reasons (`store._Step.settle`); a fact whose time lies more than five minutes after its delivery's arrival writes
-  nothing and gets the reason `future` (`store._guarded`);
+  reasons; a fact whose time lies more than five minutes after its delivery's arrival writes nothing and gets the
+  reason `future` (`store._guarded`). A delivery of a review that fails (`field_missing`, `failed`) may have lost the
+  review's dismissal, which no later fact of another state supersedes, so its reason stays open until a dismissal of
+  the review is written (`store._Step.settle`, which closes every open reason of the review): a fact written as new or
+  newer that is no dismissal closes only the reasons `tie` and `future` (`SETTLED`), and a skipped fact changes no
+  reason, also in a rebuild's replay. Every order of the same deliveries, and every rebuild, ends in the same state of
+  the row, and wherever that state is no dismissal such a reason stays open; a consumer reads a review as approving only
+  where its row names `APPROVED` and the review has no open reason;
 - a review thread (`hub.gh_review_thread`): one statement (`WRITE_THREAD`) that merges the fact into the row, so every
   order of the deliveries ends in the same row - a thread payload carries no time of its resolution (webhook-facts.md
   cap 14), and a redelivery (ADR-2032 S1c) may bring an older one after a newer one. The row's `resolution` is NULL
@@ -33,8 +39,11 @@ from typing import Any
 from agent_hub.ghmirror.checkstore import _upsert
 from agent_hub.ghmirror.facts import Facts, fact_digest
 from agent_hub.ghmirror.reviews import REVIEW, PullReviewFact, ThreadFact
-from agent_hub.ghmirror.store import WRITES, Found, Subject, _guarded, _Step, decide
+from agent_hub.ghmirror.store import REPAIR, SKIP, TIES, WRITES, Found, Subject, _guarded, _Step, decide
 
+SETTLED = ("tie", "future")
+"""The causes a review's fact written as new or newer that is no dismissal closes (`store.REPAIR`, of its own and
+earlier deliveries); its `field_missing` and `failed` reasons stay open (module docstring)."""
 REVIEW_COLUMNS = tuple(item.name for item in fields(PullReviewFact) if item.name != "as_of")
 FIND_REVIEW = (
     "SELECT as_of, fact_digest, state = 'DISMISSED' FROM hub.gh_review WHERE id = %s AND owner = %s FOR UPDATE"
@@ -62,13 +71,17 @@ def _review(step: _Step, fact: PullReviewFact) -> None:
     found = None if row is None else Found(row[0], bytes(row[1]), bool(row[2]))
     decision = decide(found, fact.as_of, digest, fact.dismissed)
     subject = Subject(REVIEW, fact.id, fact.repository_id, owner)
-    if not _guarded(step, subject, decision, fact.as_of):
-        return  # a skip, or a time refused with its reason `future`
+    if decision == SKIP or not _guarded(step, subject, decision, fact.as_of):
+        return  # a skip changes no reason, also in a replay (module docstring); a time refused gets its reason `future`
     if decision in WRITES:
         values: list[Any] = [getattr(fact, name) for name in REVIEW_COLUMNS]
         written = (owner, digest, step.delivery.seq, fact.as_of, step.delivery.received_at)
         step.connection.execute(WRITE_REVIEW, [*values, *written])
-    step.settle(subject, decision)
+    if fact.dismissed or decision in TIES:
+        step.settle(subject, decision)
+    else:  # a newer fact that is no dismissal: the fact a failed delivery lost may have been the dismissal
+        seq = step.delivery.seq
+        step.connection.execute(REPAIR, (step.now, seq, REVIEW, fact.id, owner, list(SETTLED), seq))
 
 
 def _thread(step: _Step, fact: ThreadFact) -> None:

@@ -11,7 +11,8 @@ kept; a text, a line, a diff and every URL are no facts:
   13), its author, its state as GitHub's list of a pull request's reviews names it (upper case), the
   commit it reviewed and its submission time - what `agent_hub.automerge.rules.reviews.review_of` and
   `agent_runner.github.merge._review` read of a review. Its order is the submission time, and a dismissal is final
-  (`agent_hub.ghmirror.store.decide`, as a deletion), since GitHub keeps the submission time of a dismissed review.
+  (`agent_hub.ghmirror.store.decide`, as a deletion), since GitHub keeps the submission time of a dismissed review;
+  the state of a `dismissed` is its action, whatever its state field holds.
 - **`pull_request_review_comment`** `created`, `edited` and `deleted` and **`pull_request_review_thread`** `resolved`
   and `unresolved` (`ThreadFact`, `hub.gh_review_thread`): the review thread the comment or the thread names, by the ID
   of its first comment - a comment's own ID when it answers none, else the comment it answers (`in_reply_to_id`, which
@@ -108,7 +109,7 @@ def _number_of(payload: Mapping[str, Any], kind: str, object_id: int) -> int:
     return int(_need(_number(_obj(payload.get("pull_request")).get("number")), "pull_request.number", kind, object_id))
 
 
-def _review(payload: Mapping[str, Any], repository_id: int) -> PullReviewFact:
+def _review(payload: Mapping[str, Any], repository_id: int, action: str) -> PullReviewFact:
     item = _obj(payload.get("review"))
     review_id = int(_need(_id(item.get("id")), "review.id"))
 
@@ -116,13 +117,16 @@ def _review(payload: Mapping[str, Any], repository_id: int) -> PullReviewFact:
         return _need(value, f"review.{field}", REVIEW, review_id)
 
     user, commit = _obj(item.get("user")), item.get("commit_id")
+    # a dismissal's state is its action, as a thread event's resolution is (`_thread`): no state field turns it into
+    # another state, and one that cannot be read still dismisses the review
+    state = DISMISSED if action == "dismissed" else need(_state(item.get("state")), "state")
     return PullReviewFact(
         review_id,
         repository_id,
         _number_of(payload, REVIEW, review_id),
         _id(user.get("id")),
         _text(user.get("login"), LOGIN_BYTES),
-        need(_state(item.get("state")), "state"),
+        state,
         None if commit is None else need(_sha(commit), "commit_id"),
         need(_time(item.get("submitted_at")), "submitted_at"),
     )
@@ -162,7 +166,7 @@ def read(event: str, payload: Mapping[str, Any]) -> Facts:
         return Facts(repo=repo, skipped=f"{event}.{name}")
     found = _need(repo, "repository")
     if event == "pull_request_review":
-        return Facts(repo=found, pull_review=_review(payload, found.id))
+        return Facts(repo=found, pull_review=_review(payload, found.id, action))
     if event == "pull_request_review_comment":
         return Facts(repo=found, thread=_comment_thread(payload, found.id))
     return Facts(repo=found, thread=_thread(payload, found.id, action))

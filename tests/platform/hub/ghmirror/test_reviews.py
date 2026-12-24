@@ -13,9 +13,9 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo, iso
-from agent_hub.ghmirror import cli, facts, reviews
+from agent_hub.ghmirror import cli, facts, reviews, reviewstore
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.ghmirror.support import HEAD, Connection, Sent, counts, deliver, double, project_all
+from tests.platform.hub.ghmirror.support import HEAD, Connection, Sent, counts, deliver, double, project_all, stored
 from tests.platform.hub.ghmirror.test_binding import FORGER, OWNER, forged
 
 NOW = FIXED_NOW
@@ -234,6 +234,126 @@ def test_a_rebuild_ends_in_the_same_rows_and_reasons(writer: Connection) -> None
             rows(writer, OPEN),
         )
         assert after == before
+
+
+def changed(sent: Sent, *, drop: tuple[str, ...] = (), **change: object) -> Sent:
+    """`sent` with the review's fields `change` set and `drop` removed."""
+    item = {key: value for key, value in {**sent.payload["review"], **change}.items() if key not in drop}
+    return Sent(sent.event, {**sent.payload, "review": item})
+
+
+def held(writer: Connection) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    return rows(writer, REVIEW_ROW), rows(writer, OPEN)
+
+
+def rebuild(writer: Connection, minutes: int) -> None:
+    later = NOW + timedelta(minutes=minutes)
+    with writer.transaction():
+        cli.request_rebuild(writer, later)
+    project_all(writer, later)
+
+
+def assert_two_rebuilds_keep(writer: Connection, before: tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]) -> None:
+    for minutes in (1, 2):  # twice: a second rebuild neither changes a row nor opens or closes a reason
+        rebuild(writer, minutes)
+        assert held(writer) == before
+
+
+@pytest.mark.parametrize("state", [7, None, "not a state", "approved"], ids=["number", "null", "no_state", "approved"])
+def test_a_dismissal_is_final_in_every_order_whatever_its_state_field_holds(writer: Connection, state: object) -> None:
+    """Review 2 of #2258: the state of a `dismissed` is its action, so one whose state field cannot be read still
+    dismisses the review, and no approval before or after it brings the review back, also not after two rebuilds."""
+    repo = double()
+    dismissal = changed(review(repo, "dismissed", 2000, "dismissed"), state=state)
+    sent = [review(repo, "submitted", 2000, "approved"), dismissal, review(repo, "edited", 3000, "approved")]
+    for order in itertools.permutations(sent):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, list(order), NOW)
+            before = held(writer)
+            assert [(row[6], row[8]) for row in before[0]] == [("DISMISSED", at(2000))], order
+            assert before[1] == [], order
+            assert_two_rebuilds_keep(writer, before)
+
+
+def test_a_dismissal_that_lacks_a_field_keeps_the_review_blocked_in_every_order(writer: Connection) -> None:
+    """Review 2 of #2258: a dismissal without its submission time cannot be written; it may have ended the review, so
+    its reason `field_missing` stays open beside every approval before or after it - a copy, a newer one, two rebuilds -
+    and only a dismissal of the review closes it."""
+    repo = double()
+    approval = review(repo, "submitted", 2000, "approved")
+    broken = changed(review(repo, "dismissed", 2000, "dismissed"), drop=("submitted_at",))
+    sent = [approval, broken, approval, review(repo, "edited", 3000, "approved")]
+    lost = [("pull_review", 301, OWNER, "field_missing", "review.submitted_at")]
+    for order in itertools.permutations(sent):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, list(order), NOW)
+            before = held(writer)
+            assert [(row[6], row[8]) for row in before[0]] == [("APPROVED", at(3000))], order
+            assert before[1] == lost, order
+            assert_two_rebuilds_keep(writer, before)
+            deliver(writer, [review(repo, "dismissed", 2000, "dismissed")], NOW)
+            dismissed = (OWNER, 301, 7, 12, gh.user_id("reviewer"), "reviewer", "DISMISSED", HEAD, at(2000), "delivery")
+            assert held(writer) == ([dismissed], [])
+
+
+def test_a_review_delivery_that_fails_otherwise_keeps_its_reason_beside_a_later_approval(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A review delivery that fails with another error than a missing field (the projector's catch-all, here with
+    S4's switch off) opens the reason `failed` of the review it names, which a later approval does not close; a rebuild
+    in which the failed delivery applies writes its dismissal, which closes the reason."""
+    repo = double()
+
+    def broken(step: Any, fact: Any) -> None:
+        raise ValueError(step, fact)
+
+    monkeypatch.setattr(reviewstore, "_review", broken)
+    deliver(writer, [review(repo, "dismissed", 2000, "dismissed")], NOW)
+    assert counts(writer)[("failed", "pull_request_review")] == 1
+    monkeypatch.undo()
+    deliver(writer, [review(repo, "submitted", 2000, "approved")], NOW)
+    found = held(writer)
+    assert [row[6] for row in found[0]] == ["APPROVED"]
+    assert found[1] == [("pull_review", 301, OWNER, "failed", "ValueError")]
+    rebuild(writer, 1)
+    after = held(writer)
+    assert [row[6] for row in after[0]] == ["DISMISSED"]
+    assert after[1] == []
+    assert_two_rebuilds_keep(writer, after)
+
+
+def test_a_review_without_its_commit_or_with_a_state_that_is_no_text(writer: Connection) -> None:
+    repo = double()
+    deliver(writer, [changed(review(repo, "submitted", 2000), commit_id=None)], NOW)
+    assert [row[7] for row in rows(writer, REVIEW_ROW)] == [None]  # GitHub's commit of a review may be null
+    deliver(writer, [changed(review(repo, "submitted", 2500, review_id=302), state=7)], NOW)
+    assert rows(writer, OPEN) == [("pull_review", 302, OWNER, "field_missing", "review.state")]
+
+
+def test_an_action_that_is_no_name_is_counted_as_unknown(writer: Connection) -> None:
+    repo = double()
+    number = review(repo, "submitted", 2000)
+    deliver(writer, [Sent(number.event, {**number.payload, "action": 7}), review(repo, "Not An Action", 2000)], NOW)
+    assert rows(writer, REVIEW_ROW) == []
+    assert counts(writer)[("skipped", "pull_request_review.unknown")] == 2
+
+
+def test_a_thread_event_that_names_no_thread_is_recorded_at_its_first_projection_only(writer: Connection) -> None:
+    """A thread event whose comments name two threads names no object: its first projection records it closed (kind
+    `delivery`), a rebuild records it no second time, and one an earlier version skipped - stored before the projector's
+    position, as a deployment finds it - gets no record from the replay, since it names no commit."""
+    repo = double()
+    two = thread(repo, "resolved", (501, None), (601, None))
+    records = "SELECT seq FROM hub.gh_sync_reason WHERE kind = 'delivery' ORDER BY seq"
+    skipped = stored(writer, two, NOW)
+    writer.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (skipped,))
+    projected = deliver(writer, [two], NOW)[0].seq
+    assert rows(writer, records) == [(projected,)]
+    for minutes in (1, 2):
+        rebuild(writer, minutes)
+        assert rows(writer, records) == [(projected,)]
+        assert rows(writer, THREAD_ROW) == []
+        assert rows(writer, OPEN) == []
 
 
 def test_the_reading_of_each_event() -> None:
