@@ -543,12 +543,13 @@ On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of
 - The store is copied with `cp -a --reflink=auto`; `pg_ctl` is found as the runner finds it (`AGENT_PG_BIN`, the unit's `PATH`, `/usr/lib/postgresql/16/bin`, `/usr/lib/postgresql/15/bin`).
 - No image and no work VM: `release.images … state=unchanged`, `workvm=not_installed`.
 - The `login` extra stays, without a Chromium on the host.
-- Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
+- Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing or another version (doctor `login_cli version_mismatch`), with `npm install -g --prefix /usr/local`: the first directory of the unit's `PATH`, so the daemon finds the installed version first.
+  A red install names its cause in the line before `reason=claude_install`: `release.host claude_install_output …` or `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` (platform-release.md, the table of red lines).
 - The second agent program's login program follows the `linux-arm64` build of `scripts/macos-package/lock.json`, the golden's musl tarball of `images/versions.json` (a test keeps both equal).
   It is downloaded as root, checked against its SHA-256 and installed at `/Library/Application Support/DFXAgentRunner/host/bin/codex`, the runner's fixed login command (`release.host … program=installed_<version>`, then `current`).
   With it there the runner announces `login.program`, so `agent-platform program login --org` reaches this executor; a release without that build reports `program=not_pinned`.
 - A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra and its label `agent.login.screen` must be `window`, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions, or `login_image_screen=<label|none> wanted=window`); without an image there is nothing to check.
-- A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
+- A release that changes that Playwright version, or whose host holds an image without the label `agent.login.screen=window` (every image built before 2026-12-24), names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
   The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`).
   Only that assignment changes, also on an `Environment=` line shared with other variables.
   Its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
@@ -562,8 +563,8 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 
 **By hand, on the hub host** (an administrator's shell; `<commit>` is the release commit, 40 hex):
 
-1. Only when the release changes the `login` extra's Playwright version: build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
-   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed.
+1. Only when the release changes the `login` extra's Playwright version, or the image the unit names lacks the label `agent.login.screen=window` (every image built before 2026-12-24): build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine.
+   Without it, step 2 ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>` or `release.switch login_image_screen=<label|none> wanted=window`, and nothing changed.
    Take the image's ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
    Leave the unit as it is: step 2 writes the ID into it at the right moment.
 2. The update itself, the script of the release commit piped to Python as root as the release command does (never a file in a directory another account can write):
