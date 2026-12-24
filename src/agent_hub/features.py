@@ -559,8 +559,10 @@ ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an o
 reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
 record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
 `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
-deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
-admins the organization's key: without it they answer `404 not_found`. Off, nothing new is stored, moved or shown: the
+deletable and rotated with the user's `CK`. The organization's KAS login is on exactly while both this switch and
+`org_subscriptions`, whose wraps give the admins the organization's key, are on (`routes.org_kas_on`; the agent tool
+and the web client read both alike): with either off everything is as with this switch off - the routes answer
+`404 not_found` and a user stores a `kas` record as before. Off, nothing new is stored, moved or shown: the
 routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
 stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
 sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it

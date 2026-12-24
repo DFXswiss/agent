@@ -58,6 +58,8 @@ const MOBILE_SPECS = [
   'topic-settings.spec.ts',
   // the automation rules (ADR-906 section 8, WM-15a): their pages, the rule's page and its dialogs on a phone
   'automation.spec.ts',
+  // the rules on the task page (ADR-906 section 8, WM-15b): the offer, the runs, their full list and the history
+  'automation-task.spec.ts',
   // the status board of a topic and its sub-pages (ADR-906 sections 3 and 10, WM-20): one column at a time on a phone
   'board.spec.ts',
 ].map((name) => `**/e2e/${name}`);

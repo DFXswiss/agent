@@ -311,6 +311,40 @@ def test_boundary_raises_the_alarm_once_and_logs_the_recovery() -> None:
     ]
 
 
+def test_a_load_during_the_check_keeps_the_work_vms_and_a_real_mismatch_is_named() -> None:
+    """2026-12-24: the watcher's load cut the runner's listing off and the guard deleted every work VM of the device,
+    for the `BOUNDARY_TTL` until the next check (red before: not held, `anchor_mismatch`). A filter that really
+    deviates ends them at once, and the alarm says how."""
+    anchor = (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr")
+    whole = healthy()[anchor][1]
+    assert whole is not None
+    half = "\n".join(line for line in whole.splitlines() if line.startswith(("pass", "block")))[:400]
+    half = half.rpartition("\n")[0] + "\n"
+    reads = [(half, "pfctl: DIOCGETRULE: Resource busy\n"), (whole, ""), (half, "")]
+    fake = FakeRun(healthy())
+    lines: list[str] = []
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        done = fake(argv, timeout)
+        if tuple(argv) == anchor:
+            done.stdout, done.stderr = reads.pop(0)
+        return done
+
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching(), log=lines.append)
+
+    async def rounds() -> list[bool]:
+        first = await boundary.holds()
+        assert (lines, len(reads)) == ([], 1)
+        boundary.checked_at -= service.BOUNDARY_TTL
+        return [first, await boundary.holds()]
+
+    assert asyncio.run(rounds()) == [True, False]
+    assert len(lines) == 1
+    assert lines[0].startswith("runner.alert workvm_boundary problems=anchor_mismatch missing=")
+    assert lines[0].endswith(" additional=-")
+    assert "601" not in lines[0]
+
+
 def test_a_missing_watcher_is_checked_again_soon() -> None:
     """While only the watcher is missing the check is repeated after `WATCHER_RECHECK`, not after the full TTL: a
     device whose watcher is back offers work VMs within seconds."""

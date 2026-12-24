@@ -479,8 +479,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
     ),
     ("invalid_argument", "kas_org_option"): (
-        "`--org` goes only with `--from-kas` (on a hub with `org_kas` on): it names the organization whose KAS login "
-        "and subscriptions it takes."
+        "`--org` goes only with `--from-kas` (on a hub with `org_kas` and `org_subscriptions` on): it names the "
+        "organization whose KAS login and subscriptions it takes."
     ),
     ("invalid_argument", "kas"): (
         "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
@@ -513,7 +513,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<org_id>`, or moves an own one there with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "org_kas_off"): (
-        "The organization's KAS login is switched off on this hub (`org_kas`), or the hub does not have it yet; "
+        "The organization's KAS login is switched off on this hub (`org_kas` or `org_subscriptions` off), or the hub "
+        "does not have it yet; "
         "nothing was changed. Until it is switched on the KAS login is your own as before: `agent-platform "
         "credentials set-kas` and `credentials list`."
     ),
