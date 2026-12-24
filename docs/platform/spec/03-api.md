@@ -3415,7 +3415,7 @@ A login clears only when it stored a new version; a repeat clears nothing.
 The owner's upload of a new version of the second program's primary record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time; a repeat of the stored bytes keeps them |
 | `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record,...}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule).
-`program_records` (ADR-1882 as amended on 2026-12-21 and 2026-12-24): the organization's `openai_subscription` records, at most 201, the primary one first, then its `kas` record (ADR-418 as amended on 2026-12-23, listed whatever the switch `org_kas`), each sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
+`program_records` (ADR-1882 as amended on 2026-12-21 and 2026-12-24): the organization's `openai_subscription` records, at most 201, the primary one first, then its `kas` record (ADR-418 as amended on 2026-12-23, listed whatever the switch `org_kas` says, while `org_subscriptions` is on, without which this route is not served), each sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
 Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, state, reading, need) without `fable_state` and `duplicate`.
 The `kas` record is no subscription and has no address: `addresses` names the two subscription kinds only.
 An admin's agent paired to a platform session gets no `kas` item (the KAS login never reaches a session, ADR-418 as amended).
@@ -3767,9 +3767,9 @@ device that holds the organization's credential key, as `claude.login` of the or
 device_not_assigned` for any other device), which stores the login as the organization's `openai_subscription` record
 under that key (`PUT /v1/device/credentials/{org}/openai_subscription` with the `request_id`).
 The sealed body may name `subscription_id`, `name` and `note` (ADR-1882 as amended on 2026-12-24); `slot` is then that ID, and without it the login is the owner's primary record's.
-The slot is a stored `openai_subscription` record of the owner or, for an organization while the switch `org_program_subscriptions` is on, the ID of a new further one; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
+The slot is a stored `openai_subscription` record of the owner or, for an organization while the switch `org_program_subscriptions` is on, the ID of a new further one, never that of one an admin removed; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
 The hub stores such a login only for a device that announced `model.program_records` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record.
-The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once and never again after its removal.
+The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of
 DFXswiss/agent, given through the approving person's own connected account.
@@ -5506,7 +5506,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the latter no longer for a platform device once a central executor that takes the measurement is eligible for the owner, §4.16a, ADR-538 step P2: it hands its renewal over instead; a central executor that takes the measurement writes such a renewal also when another executor measures - one handed to it, or its own after the duty moved, `expected_version` keeping a stale write out)
   - Request → Response: `{owner_id,record,expected_version,request_id?}` → `{version}`; never the primary record (`403 forbidden`)
   - A further `openai_subscription` record of an organization is written by the same rules (ADR-1882 as amended on 2026-12-24): while answering a `program.login` whose `slot` is its ID, or without a request as a re-seal or renewal.
-    Only the login creates one, once per request and while the switch `org_program_subscriptions` is on, else `403 forbidden`; while `multi_agent` is off every such write is `403 forbidden`.
+    Only the login creates one, once per request, while the switch `org_program_subscriptions` is on and never one an admin removed, else `403 forbidden`; while `multi_agent` is off every such write is `403 forbidden`.
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
   - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` (§4.10), `400 request_invalid` at `/outcome` otherwise

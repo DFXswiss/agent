@@ -488,7 +488,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no device that opens it takes the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
    When every subscription is used up and the owner holds an API key of the family, the attempt runs on that key.
-   An attempt whose model no base prefers any more has no model to fall back to; it keeps its combination, and the sweep asks only which feature it needs (`child_retry.needed`).
+   The reverse holds as well: the attempt of a reviewer that was refused on the owner's API key runs on a subscription once one is usable again.
+   An attempt whose model no base prefers any more has no model to fall back to; it takes over the combination of the refused reviewer, and the sweep asks only which feature it needs (`child_retry.needed`).
 5. **The views.**
    "My subscriptions", its summary and its usage list every record of the organization for its members.
    A further record no device opens is shown with its reading and as not usable without a release, as a refused subscription is (`quotas.unopened`), and it counts as not usable in every figure.
@@ -540,15 +541,15 @@ These points bind the changes that build the rest; "Not built" below names what 
    A rename, a note and a logout are writes of the next version; the logged-out form is a body without a token and with `relogin` `logged_out`.
    This closes the gap that the organization's record had no route to log it out or to remove it.
 2. **The switch.**
-   `org_program_subscriptions` is on in `dev` and `local` and off in `stg` and `prd`.
-   It is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
+   The switch `org_program_subscriptions` is asked only where a further record is created: the browser's `PUT`, the device's `PUT` and a `program.login` for a new record.
    A stored record is read, written and removed whatever it says, and a removal is possible even while `multi_agent` is off.
 3. **The list.**
    `program_records` of `GET /v1/orgs/{org}/subscriptions` names every record with its reading, state and need, the primary one first; an older client reads `kind` and `record` as before.
 4. **The login.**
    A `program.login` may name its subscription (`subscription_id`, and `slot` in plaintext); without one it is the primary record's.
    Logins of different records run side by side.
-   The hub binds the request to the record, so it creates that record once and never again after its removal.
+   The hub binds the request to the record, so it creates that record once.
+   A record an admin removed is never created again by a login: neither by one that was open at the removal nor by a new one that names its ID (`records.removed`, the audit of the deletion).
    It stores such a login only for a device that announced `model.program_records`: an older runner would write it into the primary record.
 5. **The devices.**
    A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).

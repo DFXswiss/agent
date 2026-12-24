@@ -385,6 +385,20 @@ def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
     return int(cast(tuple[int], row)[0])
 
 
+_REMOVED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE org_id = %s AND target_id = %s AND action = 'credential.delete')"
+)
+"""Whether an organization's record of an ID was removed (`removed`), one probe of `audit_org_target_action_newest`."""
+
+
+def removed(connection: Connection, org: UUID, record_id: UUID) -> bool:
+    """A record of the organization with this ID was removed before: the audit of its deletion (`delete_identity`,
+    written in the deletion's transaction and never deleted) is the trace the hard deletion leaves. A login that names
+    such an ID creates no record (ADR-1882, "Built: the records are managed by ID" point 4)."""
+    row = connection.execute(_REMOVED, (org, str(record_id))).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
 def program_full(kind: str) -> HubError:
     """The refusal of one more subscription of the program `kind` beyond its `MAX_SUBSCRIPTIONS`: `size_exceeded` whose
     reason names the program (`PROGRAM_FULL`), since the other program's limit may have places left."""

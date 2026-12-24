@@ -606,12 +606,14 @@ async def put_device_subscription(
             raise HubError("forbidden")
         if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
-        # a further subscription of the second program is created only while its switch is on, and once per login: a
-        # request that stored its record already never creates it again after an admin removed it
+        # a further subscription of the second program is created only while its switch is on, once per login, and never
+        # again after an admin removed it, also by a login that was open at the removal: judged under the owner's lock,
+        # which the removal holds as well
         create = not program or (
             _creates_program(context)
             and body.request_id is not None
             and bound_record(connection, UUID(body.request_id)) is None
+            and not (found is None and records.removed(connection, owner_id, record_id))
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(

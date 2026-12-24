@@ -106,6 +106,7 @@ from agent_hub.credentials.records import (
     identity_key,
     load_subscription,
     program_full,
+    removed,
 )
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
@@ -638,7 +639,8 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
 def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
     """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
     the organization the request names, else the sender's own primary one - or, for an organization, a new further one
-    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`);
+    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
+    also the one of a further one an admin removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
     device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
     login into the primary record, so it is `409 peer_outdated` with that device."""
@@ -648,6 +650,8 @@ def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UU
     found = load_subscription(connection, slot)
     named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
     if not named and (found is not None or not org or not create):
+        raise HubError("request_invalid", detail={"pointers": ["/slot"]})
+    if found is None and removed(connection, owner, slot):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
     if found is None and held_subscriptions(connection, owner, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
         raise program_full(PROGRAM_SUBSCRIPTION)

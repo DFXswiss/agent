@@ -9,7 +9,7 @@ The primary record is made by a login on a device as before (`_primary`), a furt
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
@@ -33,8 +33,9 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
+from tests.platform.hub.subscriptions.test_org_program_subscription import OWNER_RELATIONS, _concurrent, _own, _store
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
-from tests.platform.hub.subscriptions.test_org_program_subscription import _own, _store
+from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
 
 KIND = "openai_subscription"
@@ -513,6 +514,67 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     _full(_second(studio), "second")
 
 
+def _creating(studio: Studio, kind: str) -> Callable[[Any], Any]:
+    """The store of a new further subscription of the kind by the admin, for a transaction of the test."""
+    admin, record_id = studio.scene.admin, str(uuid7())
+    first = kind == first_program.KIND
+    record = first_program._org_record(studio, record_id, 1, admin) if first else _sealed(studio, admin, record_id)
+    with studio.hub.pool.connection() as connection:
+        key = records.identity_key(connection, UUID(admin.id))
+    assert key is not None
+
+    def create(connection: Any) -> Any:
+        return records.put_identity(
+            connection,
+            owner=records.Owner(UUID(studio.org), records.ORG),
+            record_id=UUID(record_id),
+            record=record,
+            expected_version=0,
+            author=records.Author(id=UUID(admin.id), kind="user", sig_public=key),
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+            kind=kind,
+            org_subscriptions=True,
+        )
+
+    return create
+
+
+def _full_error(error: Any, program: str) -> None:
+    assert isinstance(error, HubError), error
+    assert (error.code, error.detail) == ("size_exceeded", {"reason": f"{program}_program_full"})
+
+
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_two_creations_at_once_never_pass_the_limit(desk: Any, monkeypatch: pytest.MonkeyPatch, program: str) -> None:
+    """The other program is full and one place of this one is left: the second creation waits for the organization's
+    lock (`records.lock_owner`), counts the first one's record and is refused; both programs end exactly full."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    kind, other = (first_program.KIND, KIND) if program == "first" else (KIND, first_program.KIND)
+    _fill(studio, other, 3)
+    _fill(studio, kind, 2)
+    result = _concurrent(studio, _creating(studio, kind), _creating(studio, kind), waits_on=OWNER_RELATIONS)
+    _full_error(result, program)
+    assert _counts(studio) == (3, 3)
+
+
+def test_two_transfer_starts_at_once_never_pass_the_limit(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second program is full and one place of the first one is left: a transfer's start reserves it, and a second
+    start waits for the same lock and finds none left."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    mine = [_mine(studio) for _ in range(2)]
+    _fill(studio, KIND, 3)
+    _fill(studio, first_program.KIND, 2)
+    first, second = (_starting(studio, admin, UUID(uuid7()), item, "domain=example.com") for item in mine)
+    _full_error(_concurrent(studio, first, second, waits_on=OWNER_RELATIONS), "first")
+    pending = "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending'"
+    assert studio.rows(pending, studio.org) == [(1,)]
+    assert _counts(studio) == (2, 3)
+
+
 # --- the list ------------------------------------------------------------------------------------------------------
 
 
@@ -660,6 +722,24 @@ def test_a_login_stores_the_record_it_names_and_no_other(desk: Any) -> None:
     assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     _refused(_write(studio, sealed, 0, request_id=_id), 403, "forbidden")
     assert _held(studio) == [(primary, True, 1)]
+
+
+def test_a_login_never_brings_back_a_removed_record(desk: Any) -> None:
+    """A further record an admin removed: the login of it that was open at the removal stores nothing, and no new login
+    names its ID, while the switch is on; a login of an ID nobody used still creates its record."""
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    record_id = _created(studio)
+    request_id = _login(studio, record_id)
+    assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    for version in (1, 2):
+        answer = _write(studio, _sealed(studio, device, record_id, version), version - 1, request_id=request_id)
+        _refused(answer, 403, "forbidden")
+    _refused(_ask(studio, admin, record_id)[1], 400, "request_invalid", "/slot")
+    assert _held(studio) == []
+    other = str(uuid7())
+    assert _write(studio, _sealed(studio, device, other), 0, request_id=_login(studio, other)).status_code == 200
+    assert _held(studio) == [(other, False, 1)]
 
 
 def test_a_login_bound_to_another_record_writes_nothing(desk: Any) -> None:

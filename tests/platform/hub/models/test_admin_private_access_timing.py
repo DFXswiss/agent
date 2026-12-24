@@ -16,7 +16,7 @@ retry, no percentile. The client's measure of each request is printed beside it.
 
 **Warm as production is warm.** The scenes write their subscription records with SQL, not through the credential
 routes, so neither of the two places where production makes the signature checks of a record runs for them: the write
-path (`agent_hub.subscriptions.verdict.keep`, the check of the write itself) and the job
+path (`agent_hub.subscriptions.verdict.prepare`, in a worker outside the request) and the job
 `subscriptions.warm_signatures` (`verdict.warm`, right after a start and every hour, pull request #1942). Without them
 the first decision of a scene checks every candidate's signature itself inside the request (180 checks, about 14 ms)
 together with the other costs of a first call, and measures the state right after a restart before that job has run,
