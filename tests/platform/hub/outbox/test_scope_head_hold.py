@@ -200,7 +200,7 @@ def test_a_session_event_with_an_empty_session_or_task_is_read_one_by_one_and_re
     """`check_header` takes an empty `session` and `task` (`uuid_or_empty`), so a session event may name none: the
     call's one read of the sessions (`_Facts`) leaves such a header out (`_as_uuid`), and its session is read one by
     one with the statement of before (`store.session_device`). That statement refuses the empty text as no UUID, a
-    refusal of the item's content (`DATA_REFUSALS`): the item alone is rejected and the others of the push are stored."""
+    refusal of the item's content (`DATA_REFUSALS`): the item alone is rejected, the others of the push are stored."""
     task, session = outbox.session()
     asked: list[tuple[object, object]] = []
     one_by_one = store.session_device
