@@ -813,6 +813,10 @@ def _one_step(context: Any, move: Move) -> int:
 
 
 SCAN_TOPICS = 20
+FAILURES_MAX = 3
+"""The passes in a row that may fail at the same topic (`reconcile`): the next one passes over it, so a topic whose
+reconciliation fails every time - a defect of its data - never stops the round for every other topic. A round that
+passed over a topic does not settle; the next round looks at the topic again."""
 """The topics one pass of the reconciliation looks at (`reconcile`), each in a transaction of its own: a full round of a
 hub of `n` topics takes `n / SCAN_TOPICS` passes, one per `INTERVAL_SECONDS`."""
 RECONCILE_SQL = (
@@ -850,10 +854,11 @@ def _hold_reconciled(connection: Connection, org: UUID, topic: UUID) -> None:
 
 
 _SCAN_PLACE = (
-    "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at, round_at, settled_at)"
-    " VALUES (1, %(org)s, %(topic)s, %(at)s, %(round_at)s, %(settled_at)s)"
+    "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at, round_at, settled_at, failures, passed_over)"
+    " VALUES (1, %(org)s, %(topic)s, %(at)s, %(round_at)s, %(settled_at)s, %(failures)s, %(passed_over)s)"
     " ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id, topic_id = EXCLUDED.topic_id, at = EXCLUDED.at,"
-    " round_at = EXCLUDED.round_at, settled_at = EXCLUDED.settled_at"
+    " round_at = EXCLUDED.round_at, settled_at = EXCLUDED.settled_at, failures = EXCLUDED.failures,"
+    " passed_over = EXCLUDED.passed_over"
 )
 ROUND_START_SQL = (
     "SELECT least(clock_timestamp(), (SELECT min(a.xact_start) FROM pg_catalog.pg_stat_activity a"
@@ -867,35 +872,42 @@ round began, and the round's reads see what it wrote (`reconciled`)."""
 
 @dataclass(frozen=True)
 class Round:
-    """The state of the round of the reconciliation (`hub.topic_move_scan`): the topics of this pass, whether they
-    start a round, and the start of the round and of the last round that went over every topic."""
+    """The state of the round of the reconciliation (`hub.topic_move_scan`): the topics of this pass, the place they
+    follow, the start of the round and of the last round that went over every topic, the passes in a row that failed
+    at the first of them, and whether the round passed over a topic."""
 
     topics: list[tuple[UUID, UUID]]
     round_at: datetime | None
     settled_at: datetime | None
+    place: tuple[UUID | None, UUID | None] = (None, None)
+    failures: int = 0
+    passed_over: bool = False
 
 
 def _next_topics(connection: Connection) -> Round:
     """The next `SCAN_TOPICS` topics of the round after its place (`hub.topic_move_scan`), in the order of the key of
     `hub.topic_workflow`; from the first topic when it has none, which starts a round (`ROUND_START_SQL`)."""
     place = connection.execute(
-        "SELECT org_id, topic_id, round_at, settled_at FROM hub.topic_move_scan WHERE id = 1"
+        "SELECT org_id, topic_id, round_at, settled_at, failures, passed_over FROM hub.topic_move_scan WHERE id = 1"
     ).fetchone()
     settled = None if place is None else cast(datetime | None, place[3])
+    failures = 0 if place is None else int(place[4])
     if place is None or place[1] is None or place[2] is None:
         (started,) = cast(tuple[datetime], connection.execute(ROUND_START_SQL).fetchone())
         found = connection.execute(
             "SELECT org_id, topic_id FROM hub.topic_workflow ORDER BY org_id, topic_id LIMIT %s", (SCAN_TOPICS,)
         )
-    else:
-        started = cast(datetime, place[2])
-        found = connection.execute(
-            "SELECT org_id, topic_id FROM hub.topic_workflow WHERE (org_id, topic_id) > (%s, %s)"
-            " ORDER BY org_id, topic_id LIMIT %s",
-            (place[0], place[1], SCAN_TOPICS),
-        )
+        topics = [(cast(UUID, row[0]), cast(UUID, row[1])) for row in found.fetchall()]
+        return Round(topics, started, settled, failures=failures)
+    found = connection.execute(
+        "SELECT org_id, topic_id FROM hub.topic_workflow WHERE (org_id, topic_id) > (%s, %s)"
+        " ORDER BY org_id, topic_id LIMIT %s",
+        (place[0], place[1], SCAN_TOPICS),
+    )
     topics = [(cast(UUID, row[0]), cast(UUID, row[1])) for row in found.fetchall()]
-    return Round(topics, started, settled)
+    return Round(
+        topics, cast(datetime, place[2]), settled, (place[0], place[1]), failures=failures, passed_over=bool(place[5])
+    )
 
 
 def reconcile(context: Any) -> int:
@@ -912,7 +924,21 @@ def reconcile(context: Any) -> int:
     topics = current.topics
     recorded = 0
     reached: tuple[UUID | None, UUID | None] | None = None
-    for org, topic in topics:
+    passed_over = current.passed_over
+    failed = False
+    for index, (org, topic) in enumerate(topics):
+        if index == 0 and current.failures >= FAILURES_MAX:
+            # the topic failed every pass that came to it: passed over, so the round goes on; it does not settle
+            LOG.error(
+                "workflows.moves: the reconciliation passes over the topic %s of the organization %s after %d failed"
+                " passes",
+                topic,
+                org,
+                current.failures,
+            )
+            passed_over = True
+            reached = (org, topic)
+            continue
         try:
             # the skip scan over the topic's tasks outside every lock: it may step over many dead index entries
             with context.pool.connection() as connection:
@@ -933,27 +959,40 @@ def reconcile(context: Any) -> int:
                 LOG.error("workflows.moves: the reconciliation of a topic failed with %s", type(error).__name__)
             else:
                 LOG.warning("workflows.moves: the reconciliation of a topic waited too long: %s", type(error).__name__)
+            failed = True
             break
         reached = (org, topic)
     else:
         if len(topics) < SCAN_TOPICS:
             reached = (None, None)
-    if reached is not None:
-        # the end of the round: it went over every topic, so it is the last settled round (`reconciled`)
-        ended = reached == (None, None)
-        place = {
-            "org": reached[0],
-            "topic": reached[1],
-            "at": context.clock(),
-            "round_at": None if ended else current.round_at,
-            "settled_at": current.round_at if ended else current.settled_at,
-        }
-        try:
-            with transaction(context.pool) as connection:
-                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
-                connection.execute(_SCAN_PLACE, place)
-        except _TRANSIENT as error:
-            # the next pass looks at these topics again
+    ended = reached == (None, None)
+    if failed:
+        # the place stays before the failed topic; a pass that failed at the first topic after it counts once more
+        place = reached if reached is not None else current.place
+        failures = current.failures + 1 if reached is None else 1
+    else:
+        place = reached if reached is not None else current.place
+        failures = 0
+    # the end of the round: it went over every topic, so it is the last settled round (`reconciled`) - unless it passed
+    # over one, which the next round looks at again
+    row = {
+        "org": place[0],
+        "topic": place[1],
+        "at": context.clock(),
+        "round_at": None if ended else current.round_at,
+        "settled_at": current.round_at if ended and not passed_over else current.settled_at,
+        "failures": failures,
+        "passed_over": False if ended else passed_over,
+    }
+    try:
+        with transaction(context.pool) as connection:
+            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
+            connection.execute(_SCAN_PLACE, row)
+    except Exception as error:
+        # the next pass looks at these topics again
+        if not isinstance(error, _TRANSIENT):
+            LOG.error("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
+        else:
             LOG.warning("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
     if recorded:
         LOG.warning("workflows.moves: the reconciliation recorded the moves of %d topics", recorded)

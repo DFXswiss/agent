@@ -5,7 +5,9 @@
     ["topic_id", "uuid"],
     ["at", "timestamp with time zone"],
     ["round_at", "timestamp with time zone"],
-    ["settled_at", "timestamp with time zone"]
+    ["settled_at", "timestamp with time zone"],
+    ["failures", "smallint"],
+    ["passed_over", "boolean"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

@@ -395,8 +395,11 @@ the contract changes `contracts/changes/WM-02.md`).
      until then), and an archive of the previous code - which the trigger `workflow_status_archive_noted` notes, because
      it records no move - is taken back only after such a round (`409 moving` before; the round records the move of its
      tasks, which the take-back then waits for like any other).
-     No trigger records the previous code's changes: the round finds them, and a change of the topic probes them
-     itself, so a trigger would only shorten the time until the job finds them (the tests of
+     A topic whose pass fails three times in a row (`moves.FAILURES_MAX`, a defect of its data) is passed over by the
+     next pass, which logs its IDs and goes on, so one topic never stops the round for every other; a round that passed
+     over a topic does not settle, and the next round looks at the topic again.
+     No trigger records the previous code's changes: the round finds them, and a change of the topic keeps their
+     successors in its stored mapping, so a trigger would only shorten the time until the job finds them (the tests of
      `test_topic_move_reconcile` show each such change finished by the round with the end state the triggers gave).
   2. **What readers see.**
      A task holds a status its topic's workflow does not have as a live one while a move of its topic that names that

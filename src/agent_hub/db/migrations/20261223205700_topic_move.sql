@@ -35,6 +35,9 @@
 -- whose transaction began before it had committed when the round began. `noted_at` of a move is the start of the
 -- transaction that last added statuses to it, by the same clock; a move is reconciled when `settled_at` is later - the
 -- round has looked at the topic since, and recorded every status no move named then (the move's read, `reconciled`).
+-- `failures` counts the passes in a row that failed at the topic after the place; after three the next pass passes
+-- over that topic and goes on, so one topic never stops the round, and `passed_over` marks the round, which then does
+-- not settle - the next round looks at the topic again.
 -- The row is the job's own state, replaced by its passes only (class `cursor`) and not exported: a restored hub starts
 -- the round again.
 --
@@ -90,6 +93,8 @@ CREATE TABLE hub.topic_move_scan (
   at       timestamptz NOT NULL,
   round_at   timestamptz NULL,
   settled_at timestamptz NULL,
+  failures   smallint    NOT NULL DEFAULT 0,
+  passed_over boolean    NOT NULL DEFAULT false,
   CONSTRAINT topic_move_scan_place CHECK ((org_id IS NULL) = (topic_id IS NULL))
 );
 
