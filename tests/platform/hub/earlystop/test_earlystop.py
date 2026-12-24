@@ -11,6 +11,7 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1190,9 +1191,10 @@ def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: 
     still be continued, and lists them again after the continuation's turn or with the switch off."""
     task, session, ended = _case(ops)
     _mode(ops, task, "coordinator")
-    run = 2 if kind == "review_2" else None
     at = ended - timedelta(hours=1)
-    order = machine.Order(id=UUID(str(uuid7())), kind=kind, head=coordinated.HEAD, at=at, run=run)
+    order = machine.Order(id=UUID(str(uuid7())), kind=kind, head=coordinated.HEAD, at=at)
+    if kind == "review_2":
+        order = replace(order, run=2, comments=(1,))
     state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=coordinated.HEAD, order=order)
     kept = state.json(_now(ops))
     ops.desk.execute(
