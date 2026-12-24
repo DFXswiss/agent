@@ -823,11 +823,38 @@ describe('a new rule', () => {
     expect(screen.getByTestId('automation.new.open')).toHaveTextContent('Loading the ready rules');
     fireEvent.click(screen.getByTestId('automation.new.open'));
     await act(async () => release());
-    expect(await screen.findByTestId('automation.org.notice')).toHaveTextContent('could not be read');
+    // the failed read is the shared failed-read state with its reason and "Reload", never a notice that stays
+    expect(await screen.findByTestId('automation.new.catalog.failed')).toHaveTextContent('could not be read');
+    expect(screen.queryByTestId('automation.org.notice')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`)).toHaveLength(1);
     fail = false;
     fireEvent.click(screen.getByTestId('automation.new.open'));
     expect(await screen.findByTestId('automation.new')).toBeInTheDocument();
+    // the read that recovered took the failure away: cancelling the dialog returns to a page that reports none
+    fireEvent.click(screen.getByTestId('automation.new.cancel'));
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+    expect(screen.queryByTestId('automation.new.catalog.failed')).toBeNull();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+
+  it('reads the catalog again with the Reload of its failed read, which leaves no failure behind', async () => {
+    const t = await world();
+    hub(t);
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { catalog: { templates: TEMPLATES } };
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    expect(await screen.findByTestId('automation.new.catalog.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('automation.new.catalog.reload'));
+    expect(await screen.findByTestId('automation.new')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('automation.new.cancel'));
+    expect(screen.queryByTestId('automation.new.catalog.failed')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`)).toHaveLength(2);
   });
 
   it('drops the answer of the catalog when the page went away', async () => {
@@ -873,7 +900,7 @@ describe('a new rule', () => {
     mount(t, org(t));
     await ready('automation.org');
     fireEvent.click(screen.getByTestId('automation.new.open'));
-    expect(await screen.findByTestId('automation.org.notice')).toHaveTextContent('no ready rule');
+    expect(await screen.findByTestId('automation.new.catalog.empty')).toHaveTextContent('no ready rule');
     expect(screen.queryByTestId('automation.new')).toBeNull();
   });
 
@@ -2183,6 +2210,8 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     );
     mount(t, org(t));
     await ready('automation.org');
+    // the keyboard's way: "New rule" has the focus when it opens the dialog, and gets it back when the dialog closes
+    screen.getByTestId('automation.new.open').focus();
     fireEvent.click(screen.getByTestId('automation.new.open'));
     const dialog = await screen.findByTestId('automation.new');
     // the read after the save and a catalog asked meanwhile answer only when released: the saved rule was the last the
@@ -2211,6 +2240,9 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     await waitFor(() => expect(screen.getByTestId('automation.org.full')).toBeInTheDocument());
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.queryByTestId('automation.new')).toBeNull();
+    // "New rule" went with the focus in it: the notice of the save takes it, never the page's body
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('automation.org.notice')));
+    expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('is saved');
   });
 
   it('opens no dialog from a catalog that answers after the reader lost the right to add a rule', async () => {
@@ -2261,6 +2293,86 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     await act(async () => {});
     expect(screen.getByTestId('automation.new')).toBeInTheDocument();
     expect(within(screen.getByTestId('automation.new')).getByTestId('automation.new.held')).toBeInTheDocument();
+    // without the access its recovery sends nothing - no creation, no read of the stored rule - and says why
+    const sent = vi.mocked(u.client.request).mock.calls.length;
+    fireEvent.click(within(screen.getByTestId('automation.new')).getByTestId('automation.new.save'));
+    await act(async () => {});
+    expect(
+      vi
+        .mocked(u.client.request)
+        .mock.calls.slice(sent)
+        .map(([method, target]) => `${method} ${target}`),
+    ).toEqual([]);
+    expect(within(screen.getByTestId('automation.new')).getByTestId('automation.new.no-access')).toBeInTheDocument();
+    expect(within(screen.getByTestId('automation.new')).getByTestId('automation.new.save')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+  });
+
+  it('keeps nothing of a full list of rules once the reader lost the scope: no row, no further page', async () => {
+    const t = await world();
+    const archived = Array.from({ length: 5 }, (_, index) =>
+      rule(t, id(100 + index), { state: 'archived', archived_at: AT }),
+    );
+    hub(t, { live: [rule(t, id(1))], archived, page: 2 });
+    mount(t, `${org(t)}/all`);
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3));
+    expect(screen.getByRole('button', { name: /load more/i })).toBeInTheDocument();
+    act(() => stranger(t));
+    expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
+  it('keeps no sealed name of a rule in the heading of its page or of its runs once the reader lost the scope', async () => {
+    for (const [path, open] of [
+      [rulePage, 'automation.rule.not-open'],
+      [(t: World) => `${rulePage(t)}/runs`, 'automation.runs.not-open'],
+    ] as const) {
+      const t = await world({ member: true });
+      hub(t, { runs: [run(1)] });
+      names(t, [[RULE_KIND, RULE, { name: 'Secret plan' }]]);
+      mount(t, path(t));
+      await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Secret plan'));
+      act(() => stranger(t));
+      expect(await screen.findByTestId(open)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent('Secret plan');
+      expect(screen.queryAllByTestId('automation.run')).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  it('hands the focus on to the heading when a control that has it goes with a lost scope', async () => {
+    readable.extra = OTHER_WG;
+    const heading = () => screen.getByRole('heading', { level: 1 });
+    // "New rule" on the list
+    const t = await world();
+    hub(t);
+    mount(t, org(t));
+    await ready('automation.org');
+    screen.getByTestId('automation.new.open').focus();
+    act(() => stranger(t));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    cleanup();
+    // the rule's actions on its page
+    const u = await world();
+    hub(u);
+    names(u, [[RULE_KIND, RULE, { name: 'Old' }]]);
+    mount(u, rulePage(u));
+    await ready('automation.rule.page');
+    screen.getByTestId('automation.rule.tools.more').focus();
+    act(() => stranger(u));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    cleanup();
+    // the choice of the workgroup on the full list of runs
+    const v = await world({ member: true });
+    hub(v, { runs: [run(1)] });
+    mount(v, `${rulePage(v)}/runs`);
+    const choice = await screen.findByTestId('automation.runs.page.workgroup');
+    choice.focus();
+    act(() => stranger(v));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
   });
 });
 
