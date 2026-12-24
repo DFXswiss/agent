@@ -604,8 +604,23 @@ describe('the quick filters of a board', () => {
 });
 
 describe('the full list of a column and the list of the lanes', () => {
+  it('ignores a lane in the address of a board without a swimlane, as the board does', async () => {
+    const w = await boardWorld();
+    const CARDS = `GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`;
+    w.t.client.on(CARDS, () => ({ tasks: [w.rows[A]], readers: [], next_cursor: null, total: 1 }));
+    mountBoard(w.t, `/columns/${TODO}?lane=none`);
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
+    // the hub refuses `lane` for a board without a swimlane (400, pointer /lane)
+    expect(w.t.client.of(CARDS).every((call) => !call.target.includes('lane='))).toBe(true);
+    expect(screen.getByRole('link', { name: 'Back to the board' })).toHaveAttribute(
+      'href',
+      `/o/${w.t.org}/topics/${TOPIC}/board`,
+    );
+  });
+
   it("reads a column's cards page by page and leads back to the board", async () => {
     const w = await boardWorld();
+    w.swimlane = 'urgency';
     w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`, (_body, target) => {
       const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
       return cursor === null
