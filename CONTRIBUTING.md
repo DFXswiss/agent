@@ -677,6 +677,15 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
+  - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
+    Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
+    An input of blanks alone fails in the job `plan`.
+    Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
+    There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
+    `n/a` says that the two cannot be compared (a savepoint, a wait of a pipeline, a whole `executemany`), so it says nothing about the server.
+    Such a run always ends red (`combine`), posts no commit status, and the release gate does not count it.
+    Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.
+    It cancels a running `platform-runner` of the same ref, so never start it on `staging`.
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
@@ -695,7 +704,8 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites.
 It says which rows of `docs/platform/test-results.csv` belong to which suite, how the tests are found in the source, and which tests no suite can run, each with its reason.
 It also names the jobs whose result no test holds, such as the web build and the coverage gates; each has a row `job::<suite>/<job>` of its own.
-`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json`, the hub's list of triggers or another test names other suites.
+`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
+It also fails when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`); that list names other workflows as well.
 `python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
 It starts no test, and no workflow requires it yet.
 

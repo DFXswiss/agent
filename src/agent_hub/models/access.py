@@ -3169,8 +3169,9 @@ TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY ta
 
 def lock_tasks(connection: Connection, sessions: Iterable[UUID]) -> None:
     """Lock the task rows of `sessions`, in the order of the task IDs: two callers never hold them in different
-    orders. A caller that writes audit rows for several sessions takes them all here first, before its first write
-    takes the lock of the audit chain (`decide_again`, `agent_hub.models.occasions.credential_sessions`)."""
+    orders. A caller that writes audit rows for several sessions takes them all here first, right after the lock of the
+    audit chain (`taskstate.lock_task` takes it before the first row; `decide_again`,
+    `agent_hub.models.occasions.credential_sessions`)."""
     for (task,) in connection.execute(TASKS, (sorted(set(sessions)),)).fetchall():
         lock_task(connection, task)
 

@@ -11,6 +11,11 @@
 | `POST /v1/deploy-targets/{id}/proposals` | the device |
 | `PUT /v1/deploy-targets/{id}/status` | the device |
 | `POST /v1/deploy-targets/{id}/signatures` | a member who reads the workgroup |
+| `GET /v1/orgs/{org}/deploy-attention?before=&limit=` | a member of the org: the caller's open deploy requests |
+
+A stored proposal or status, a change of the people to ask and a retirement derive the target's attention records in
+their transaction and publish the `deploy.attention` rows they wrote after the commit (`agent_hub.deploy.attention`,
+ADR-849 section 7).
 
 The device's routes take no browser session: `POST .../proposals` and `PUT .../status` are of the authentication class
 `anon` and authenticate the device by its `X-Deploy-*` headers alone (`entries.authenticate`); `GET .../entries` is
@@ -30,12 +35,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.credentials.routes import user_author
-from agent_hub.deploy import entries, targets
+from agent_hub.deploy import attention, entries, targets
 from agent_hub.deploy.targets import NewTarget, Target
+from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 
@@ -46,6 +54,9 @@ MAX_SAFE_INTEGER = 2**53 - 1
 ENTRY_BYTES = 65536
 """A request body of the device API (ADR-849 section 3.4, `size_exceeded` 413)."""
 _DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,15}")
+ATTENTION_DEFAULT = 50
+ATTENTION_MAX = 100
+"""The page of `GET /v1/orgs/{org}/deploy-attention` (as the attention lists of ADR-076 section 4)."""
 
 
 class CreateBody(BaseModel):
@@ -174,18 +185,23 @@ async def get_target(id: str, context: Context, principal: CurrentPrincipal) -> 
 async def put_ask(id: str, body: AskBody, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     target_id, user = _path(id, write=True), user_id(principal)
 
-    def work(connection: Any) -> int:
-        return targets.set_ask(
+    def work(connection: Any) -> tuple[int, list[Any]]:
+        now = context.clock()
+        version = targets.set_ask(
             connection,
             target_id=target_id,
             ask=[UUID(item) for item in body.ask],
             expected_version=body.expected_version,
             author=user_author(connection, principal),
             user=user,
-            now=context.clock(),
+            now=now,
         )
+        # a person no longer asked leaves the open request's attention, a new one enters it (ADR-849 section 7)
+        return version, attention.refresh(connection, target_id, now)
 
-    return {"version": await _in_transaction(context, work)}
+    version, notified = await _in_transaction(context, work)
+    await rules.publish_rows_async(context, notified)
+    return {"version": version}
 
 
 @router.post("/v1/deploy-targets/{id}/retire", auth="browser", right="wg:write")
@@ -194,10 +210,40 @@ async def retire_target(id: str, body: EmptyBody, context: Context, principal: C
 
     def work(connection: Any) -> None:
         author = user_author(connection, principal)
-        targets.retire(connection, target_id=target_id, author=author, user=user, now=context.clock())
+        now = context.clock()
+        targets.retire(connection, target_id=target_id, author=author, user=user, now=now)
+        # its people leave the attention of its open request (ADR-849 sections 4 and 7); a retired target tells nobody
+        attention.refresh(connection, target_id, now)
 
     await _in_transaction(context, work)
     return {}
+
+
+# --- the attention of open requests (ADR-849 section 7) ---
+
+
+@router.get(
+    "/v1/orgs/{org}/deploy-attention",
+    auth="browser",
+    right="org:member",
+    read_resource="org.deploy_attention",
+)
+async def list_deploy_attention(
+    org: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    org_id, user = _path(org), user_id(principal)
+    count = _count(limit, ATTENTION_DEFAULT, 1, ATTENTION_MAX)
+    cursor = None if before is None else decode_cursor(before)
+
+    def work(connection: Any) -> tuple[list[dict[str, Any]], Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
+        wgs = readable_workgroups(connection, org_id, user)
+        return attention.list_mine(
+            connection, org=org_id, user=user, wgs=wgs, now=context.clock(), before=cursor, limit=count
+        )
+
+    items, following = await _in_transaction(context, work)
+    return {"items": items, "next_before": None if following is None else encode_cursor(*following)}
 
 
 # --- the mailbox (ADR-849 sections 3.5 and 3.6) ---
@@ -236,6 +282,7 @@ async def _device_entry(context: HubContext, request: Request, id: str, kind: st
     appended = await asyncio.to_thread(
         entries.append, context, target_id=target.id, kind=kind, entry=entry, by_user=None
     )
+    await rules.publish_rows_async(context, appended.notified)
     return _seq(appended)
 
 

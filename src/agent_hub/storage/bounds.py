@@ -360,6 +360,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222182519_session_active_order)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "deploy_attention": (
+            "latest",
+            "one row per deploy target and person asked while it has an open request: its attention record (ADR-849)",
+        ),
         "org_access_totals": (
             "latest",
             "one row per organization whose access page an admin opened: its newest counted totals and the count that"

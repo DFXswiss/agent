@@ -4,17 +4,19 @@ how they are sent.
 `deliver(rows)` is called by `agent_hub.notifications.rules.publish_rows` after the commit, for every notification row
 the hub publishes. Only the kinds of `VARIANTS` are pushed - a task is done, failed, waits for an answer or a decision,
 is blocked, was assigned to a person, got a reply on an assigned task, a session waits for the owner's laptop, a
-direct message arrived (ADR-1050), or no subscription of the organization is usable - and
+direct message arrived (ADR-1050), no subscription of the organization is usable, or a deploy request waits for the
+person's approval (`deploy.attention`, ADR-849 section 7) - and
 only to subscriptions of the row's
 recipient. The work runs on a thread of its own (the push services are on the internet; a slow one never delays the
 notification worker or a request).
 
 The payload holds no content (the hub sees no task titles or texts in plaintext, and the push service sees nothing at
 all: the payload is encrypted for the browser, RFC 8291): `v`, the notification `kind`, a `variant` the service worker
-turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`, else
-`/notifications`), a `tag` (`<kind>:<task>`, so a newer notification of the task replaces the older one), the
-`notification_id`, `lang` and the recipient's unread count `unread` (the app badge: the number `publish_rows` read after
-the commit, which the row's stream frame carries as well).
+turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`; the approval
+page `/deploy/<target>/<request>` for `deploy.attention`; else `/notifications`), a `tag` (`<kind>:<task>`, so a
+newer notification of the task replaces the older one), the `notification_id`, `lang` and the recipient's unread
+count `unread` (the app badge: the number `publish_rows` read after the commit, which the row's stream frame carries
+as well).
 
 A push service that answers 404 or 410 no longer knows the subscription: it is deleted. Every other failure is logged
 with the subscription ID and the status only (an endpoint is an address anybody could send to and is never logged) and
@@ -34,6 +36,7 @@ import httpx
 from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
+from agent_hub.notifications import view
 from agent_hub.push import store, webpush
 
 LOG = logging.getLogger("agent_hub.push")
@@ -41,6 +44,7 @@ TTL_SECONDS = 24 * 3600
 """How long a push service keeps a message for a browser that is offline."""
 SEND_TIMEOUT_SECONDS = 10.0
 ANSWER_REASONS = frozenset({"question", "approval"})
+DEPLOY_ATTENTION = "deploy.attention"
 COMPLETED_REF = "completed"
 """The `ref` of the `task.reply` row written when an assigned task is closed (`agent_hub.notifications.rules`)."""
 VARIANTS = {
@@ -51,12 +55,15 @@ VARIANTS = {
     "host.waiting": "laptop",
     "message.direct": "message",
     "model.access_none": "no_access",
+    "deploy.attention": "deploy",
 }
 """The pushed kinds and their variant (`task.attention`: by its reference, `variant`); `host.waiting`: a session waits
 for the owner's laptop (ADR-904 stage S4b); `model.access_none`: no subscription of the organization is usable
-(2026-12-14, to its admins, once per outage). A direct message (ADR-1050 C5) is pushed as the
-variant `message` with the URL `/notifications`: the payload names neither its sender nor its text (the row's `ref`
-with the sender's ID is not part of it)."""
+(2026-12-14, to its admins, once per outage); `deploy.attention`: a deploy request waits for the person's approval
+(ADR-849 section 7), pushed as the variant `deploy` (its own sentence, urgent like a decision) with the URL of its
+approval page. A direct message
+(ADR-1050 C5) is pushed as the variant `message` with the URL `/notifications`: the payload names neither its sender
+nor its text (the row's `ref` with the sender's ID is not part of it)."""
 _context: dict[str, Any] = {}
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="push")
 _pending: list[Future[None]] = []
@@ -95,6 +102,9 @@ def payload(row: Any, lang: str, unread: int) -> bytes:
     """The plaintext of the message of a notification row (module docstring)."""
     org, task = row.org_id, row.task_id
     url = f"/o/{org}/t/{task}" if org is not None and task is not None else "/notifications"
+    deploy = view.detail(row.kind, row.ref) if row.kind == DEPLOY_ATTENTION else None
+    if deploy is not None:  # the approval page of the request (ADR-849 section 7)
+        url = f"/deploy/{deploy['target']}/{deploy['request']}"
     body = {
         "v": 1,
         "kind": row.kind,
@@ -109,7 +119,8 @@ def payload(row: Any, lang: str, unread: int) -> bytes:
 
 
 def _urgency(kind_variant: str) -> str:
-    return "high" if kind_variant in ("answer", "decision", "assigned", "failed", "blocked", "laptop") else "normal"
+    urgent = ("answer", "decision", "assigned", "failed", "blocked", "laptop", "deploy")
+    return "high" if kind_variant in urgent else "normal"
 
 
 def send(context: Any, rows: list[Any], client: httpx.Client) -> int:

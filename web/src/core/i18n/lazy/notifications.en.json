@@ -120,5 +120,6 @@
   "field.sprint_id": "sprint",
   "field.points": "story points",
   "field.start_date": "start date",
-  "field.due_date": "due date"
+  "field.due_date": "due date",
+  "text.deploy.attention": "A production deploy in workgroup “{wg}” of “{org}” waits for your approval"
 }
