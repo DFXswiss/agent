@@ -79,7 +79,7 @@ Early draft publication via `pr.open` is allowed independently of that checklist
 Work continues on the same draft.
 Proposal measurement for A38 migrations or bootstrap may follow publication; it is not a precondition for opening the draft.
 
-A pull request runs only the tests it affects, never a whole suite ([`images/harness/RULES.md`](../images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects)).
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
@@ -212,7 +212,7 @@ Checks and the local CI report stay bound to that exact clean signed final head.
 Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
 The review follows item 4:
 
-1. The affected tests for that head ([`images/harness/RULES.md`](../images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects)).
+1. The runs and measurements [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) asks for.
 2. For A38 adopters: author report publication (unless waived because the author or the latest human Ready actor currently has write/maintain/admin on the target, **or** the change set is independently markdown-only **or** independently confirmed guard-docs, **or** the target is public and its trusted `.github/pr-guard.json` sets `public_ci_on_github`),
    current-base (or exact approved head) policy checks, and the live join required by [a38.md](a38.md) and [a38-guard.md](a38-guard.md).
 3. Independently required GitHub checks on this head (`skipped` and `cancelled` are not green unless the workflow documents that skip).

@@ -1,8 +1,8 @@
 """The platform tests a change touches (HOT-43; `make platform-test-affected`, docs/platform/spec/07-testing.md
 section 3).
 
-How a pull request uses the selection, also one that names all of `tests/platform`, says `images/harness/RULES.md`, "A
-pull request runs only the tests it affects".
+What a pull request has to run says `images/harness/RULES.md`, "What a pull request tests and measures"; this selection
+follows every import and names more than that.
 
 `affected(paths)` maps changed paths to pytest targets:
 

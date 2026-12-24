@@ -393,20 +393,23 @@ MANDATORY = [
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",
-    # a pull request runs only the tests it affects, one by one, never a whole suite; the one place of the rule
-    "## A pull request runs only the tests it affects",
+    # what a pull request tests and measures and what a release needs: the one place of the rule; other repositories
+    # link to the anchor of this heading, so it never changes
+    "## What a pull request tests and measures",
+    "This section is the whole rule for every repository that works this way.",
     "Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.",
-    "This section is the whole rule, and every other text points to it.",
-    "A pull request into `develop` covers all it affects: it runs every affected test, light or heavy, measures every"
-    " affected endpoint again, and renews their rows in the same pull request.",
-    "It is not finished while such a row is not renewed or such a test is red;",
-    "needs every row renewed within the last 72 hours and every test green;",
-    "run them, enter the rows and push before Review 1",
-    "`python3 scripts/affected_tests.py <base commit>`",
-    "name the areas your change affects in the pull request and run the tests of these areas.",
-    "one at a time or in small groups, each named by file or test ID.",
-    "Enter each result on its own, with the time of its run,",
-    "A red test is entered red, and a test that did not run keeps its entry.",
+    "(`run,last_run,duration_seconds,cpu_cores,result`)",
+    "(`endpoint,duration_ms,measured_at`)",
+    "A time of 0, or none, means never run or never measured, and such a row is due.",
+    "Values come only from a real run and only through the repository's script, never by hand or estimated.",
+    "It is not finished while such a row is not renewed or such a run is red;",
+    "An endpoint, when it changes the endpoint's handler or code that handler calls directly;",
+    "A test run, when it changes one of its test files or code of the topic the run belongs to by its definition;",
+    "touches no row by itself: a check names it as a hint and turns nothing red.",
+    "On the finished state of your change and before Review 1: run, enter the rows, push,",
+    "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
+    "Each run is complete in itself:",
+    "It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.",
     "Do not run the suite and look for no way around the check:",
     # ADR-655: what the platform and the guard still enforce
     "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) before"

@@ -853,11 +853,7 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   does.
   That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
-  Its releases need results of the heavy tests that are younger than 72 hours: a person orders the workflow
-  `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
-  Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
-  renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
-  a real run.
+  What its releases need instead says the section "What a pull request tests and measures".
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -904,35 +900,43 @@ judged.
 When a word of that kind cannot be left out of a text (a path, a branch name), do not
 look for a way around the refusal: report the case to the person.
 
-## A pull request runs only the tests it affects
+## What a pull request tests and measures
 
+This section is the whole rule for every repository that works this way.
+Every other text only links to it and adds what exists there alone: the paths of the two lists, the commands, the name
+of the check.
 Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.
-This section is the whole rule, and every other text points to it.
-A text, a job of the platform or a check that still asks for a whole suite does not change it.
+A text, a job of the platform or a check that still asks for one does not change that, and where no check judges this
+rule yet, it holds all the same.
 
-- **What is due.**
-  A pull request into `develop` covers all it affects: it runs every affected test, light or heavy, measures every
-  affected endpoint again, and renews their rows in the same pull request.
-  It is not finished while such a row is not renewed or such a test is red; what it does not affect is not its concern,
+- **The two lists.**
+  A repository keeps one row per test run (`run,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
+  (`endpoint,duration_ms,measured_at`), times in UTC.
+  A time of 0, or none, means never run or never measured, and such a row is due.
+  Values come only from a real run and only through the repository's script, never by hand or estimated.
+  A red run is entered red, a value over 100 ms is entered and named in the pull request, and what did not run keeps its
+  row.
+  A repository without such a list names each run, its result and its time in the pull request's text.
+- **A pull request into `develop`.**
+  It runs every test run it touches, measures every endpoint it touches, and renews their rows itself.
+  It is not finished while such a row is not renewed or such a run is red; what it does not touch is not its concern,
   also when that is old, missing or red.
-  The release pull request `staging` -> `main` needs every row renewed within the last 72 hours and every test green;
-  0 means never measured, and the pull request starts nothing itself.
-- **How to find the affected tests.**
-  In DFXswiss/agent with `python3 scripts/affected_tests.py <base commit>` in a clone of `github.bundle`, elsewhere with
-  the repository's own selection, for example `npx jest --listTests --findRelatedTests <changed files>`.
-  The selection is no order to run all it names.
-  When it finds nothing certain or names a whole test tree (a central file, an unknown path, an error), name the areas
-  your change affects in the pull request and run the tests of these areas.
-- **How to run them.**
-  On the finished state of your change, with `test.run`, one at a time or in small groups, each named by file or test ID.
-  They wait for no review: run them, enter the rows and push before Review 1, so that no entry makes a new head after it.
-  A whole test directory, `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest and a CI script that
-  runs them, under any file name, are a whole suite.
-- **Where the result goes.**
-  Enter each result on its own, with the time of its run, in the same pull request and only with the repository's script
-  from the report of that run, in DFXswiss/agent `scripts/last_test_results.py` into `docs/platform/test-results.csv`.
-  A red test is entered red, and a test that did not run keeps its entry.
-  A repository without such a file names each test, its result and its time in the pull request's text.
+- **What it touches.**
+  An endpoint, when it changes the endpoint's handler or code that handler calls directly; further levels do not count.
+  A test run, when it changes one of its test files or code of the topic the run belongs to by its definition; an import
+  across topics does not count.
+  A central file (configuration, shared helpers, dependencies, the database layer) touches no row by itself: a check
+  names it as a hint and turns nothing red.
+- **How to run.**
+  On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
+  after the review.
+  In a test VM with `test.run`, never on a GitHub runner, one run at a time.
+  Each run is complete in itself: it names its tests by file or test ID and needs no other run.
+  A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
+  manifest and a CI script that runs them, under any file name, are a whole suite.
+- **The release `staging` -> `main`.**
+  It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
+  It starts nothing itself: rows no pull request renewed are run and measured one by one.
 - **When a check still demands the report of a whole suite.**
   Do not run the suite and look for no way around the check: when no waiver applies, name the missing report as a
   remaining point of your last answer.
@@ -979,8 +983,8 @@ A text, a job of the platform or a check that still asks for a whole suite does 
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself: a heavy test your pull request affects runs on its
-  own (section "A pull request runs only the tests it affects").
+  set a label to start a heavy suite, and never start one yourself: the runs your pull request touches go through
+  `test.run` (section "What a pull request tests and measures").
 - The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
   posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
   that head that the A38 guard counts, whichever device posted it.
