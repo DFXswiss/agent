@@ -43,6 +43,9 @@ SKIPPED_DIRS = frozenset(
     {"node_modules", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", "test-results"}
 )
 SKIPPED_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".cast", ".gz", ".tar"})
+# The names of all tests (scripts/last_test_results.py), whose parameters are samples of what this scan forbids; the test
+# files they come from are scanned themselves.
+SKIPPED_FILES = frozenset({"docs/platform/test-results.csv"})
 CODE_SUFFIXES = frozenset(
     {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".json"}
 )
@@ -171,6 +174,8 @@ def scanned_files(root: Path) -> Iterator[Path]:
         for path in candidates:
             rel = path.relative_to(root)
             if not path.is_file() or SKIPPED_DIRS.intersection(rel.parts) or path.suffix in SKIPPED_SUFFIXES:
+                continue
+            if rel.as_posix() in SKIPPED_FILES:
                 continue
             if rel.parts[:2] == (".github", "workflows") and not path.name.startswith(WORKFLOW_PREFIX):
                 continue
@@ -331,6 +336,7 @@ def test_scan_reports_and_skips(tmp_path: Path) -> None:
     (tmp_path / "docs" / "platform" / "a.md").write_text("see " + "10" + DOT + "0.0.1\n")
     (tmp_path / "docs" / "platform" / "b.bin").write_bytes(b"\xff\xfe\x00")
     (tmp_path / "docs" / "platform" / "c.png").write_text("10" + DOT + "0.0.1")
+    (tmp_path / "docs" / "platform" / "test-results.csv").write_text("10" + DOT + "0.0.1")
     (tmp_path / "docs" / "platform" / "node_modules").mkdir()
     (tmp_path / "docs" / "platform" / "node_modules" / "d.md").write_text("10" + DOT + "0.0.1")
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
