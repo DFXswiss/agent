@@ -558,7 +558,7 @@ None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, C10, C11 a
 - **Files:** `web/src/ui/screens/landing/`, `login/`, `invite/`, `recover/`, `connect/`, `security/`, `notfound/`,
   `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `lazy/recover`,
   `catalog/recover-shell`, `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
-  `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `notfound.spec.ts`,
+  `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `shared/notfound.spec.ts`,
   `errors.spec.ts`, `web/e2e/volume/anonymous.spec.ts`, `security.spec.ts` and `unlock.spec.ts` there, and the unit
   tests of these screens.
 - **Acceptance:** section 2 point 5 (for `/` with the limit the owner confirms); one form of address across the

@@ -9,7 +9,14 @@
 // output at the device before anything is stored; "Store the deploy target" seals the record under the workgroup key
 // and stores it, then the card shows the reader's line to install. The hub never sees the label, the repository, the
 // target string or the reader's private key. Every read and write goes through the Agent API.
+//
+// Every active target that opened shows its open deploy request (`core/deploy/openRequest.ts`): the newest proposal of
+// its device that has not expired and is not deployed, with a link to its approval page `/deploy/<target>/<request ID>`,
+// where a person with a key of the device's allowlist approves it. The link is all this card decides; the page checks
+// the device's signature and the text itself.
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { approvalPath, loadOpenRequest, type OpenState } from '../../core/deploy/openRequest';
 import {
   changeAsk,
   type DeployTarget,
@@ -103,6 +110,56 @@ function ReaderLine({ target }: { readonly target: Pick<DeployTarget, 'readerKem
       <code className={`${CODE} select-all`} data-testid="release.targets.reader_line">
         {readerLine(target)}
       </code>
+    </div>
+  );
+}
+
+type OpenLoad =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly code: string }
+  | { readonly kind: 'ready'; readonly state: OpenState };
+
+/** The open deploy request of an active target with the link to its approval page (module comment). */
+function OpenRequestLink({ target }: { readonly target: Pick<DeployTarget, 'id'> }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [load, setLoad] = useState<OpenLoad>({ kind: 'loading' });
+  useEffect(() => {
+    let live = true;
+    loadOpenRequest(app.tasks, target.id, app.tasks.now()).then(
+      (state) => live && setLoad({ kind: 'ready', state }),
+      (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, target.id]);
+  if (load.kind === 'loading') return null;
+  if (load.kind === 'failed') {
+    return (
+      <p className="m-0 text-sm text-gray-600" data-testid="release.targets.request.failed" data-code={load.code}>
+        {t('release.targets.request.failed')}
+      </p>
+    );
+  }
+  const { state } = load;
+  if (state.kind !== 'open') {
+    return (
+      <p className="m-0 text-sm text-gray-600" data-testid={`release.targets.request.${state.kind}`}>
+        {t(state.kind === 'cut' ? 'release.targets.request.cut' : 'release.targets.request.none')}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.targets.request" data-request={state.request}>
+      <p className="m-0 text-sm text-gray-900">{t('release.targets.request.open')}</p>
+      <Link
+        to={approvalPath(target.id, state.request)}
+        className={`${BUTTON} no-underline`}
+        data-testid="release.targets.request.link"
+      >
+        {t('release.targets.request.link')}
+      </Link>
     </div>
   );
 }
@@ -350,6 +407,7 @@ function TargetItem({
           {`${secret.repository} · ${secret.target} · ${secret.environment} · ${secret.branch}`}
         </p>
       )}
+      {secret !== null && target.retiredAt === null && <OpenRequestLink target={target} />}
       <p className="m-0 flex flex-wrap gap-x-2 text-xs text-gray-600">
         <span>{t('release.targets.created')}</span>
         <TimeLabel at={Date.parse(target.createdAt)} testId="release.targets.created" />

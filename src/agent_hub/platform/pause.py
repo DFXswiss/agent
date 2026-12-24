@@ -12,8 +12,8 @@ and not revoked, `agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`); `in
   (`since`: when it was closed). A device that is open: nothing is written (`changed: false`).
 - A device a release request closed (`placement_paused_release`, `agent_hub.release.rollout`, ADR-075 addendum 12) is
   closed for no person yet: `{paused: true, reason}` takes it over (the time stays, the operator and reason replace
-  the request, audited `device.pause`, `changed: true`), so the end of that rollout does not open it; `{paused: false}`
-  opens it like any other.
+  the request, `changed: true`), so the end of that rollout does not open it; its audit row `device.pause {replaced}`
+  names the release request it replaced. `{paused: false}` opens it like any other.
 
 The answer is `{device_id, changed, pause}` (`pause` as in the platform overview, `fleet.pause_json`). The device row is
 locked while it changes, so two operators at the same time get one change and one `changed: false`.
@@ -75,6 +75,7 @@ def set_pause(
         " placement_paused_release = NULL WHERE id = %s",
         (*stored, device),
     )
+    closed: dict[str, Any] = {} if release is None else {"replaced": release}
     append_audit(
         connection,
         AuditRow(
@@ -86,7 +87,7 @@ def set_pause(
             device_id=device,
             target_kind="device",
             target_id=str(device),
-            detail={} if paused else {"since": format_time(since)},
+            detail=closed if paused else {"since": format_time(since)},
         ),
     )
     return {"device_id": str(device), "changed": True, "pause": pause_json(*stored)}

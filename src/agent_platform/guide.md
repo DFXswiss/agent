@@ -1305,6 +1305,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr name --wg <wg_id>                    # name the open links' pull requests to the hub, so ended ones leave the list (write access)
 agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
@@ -1475,8 +1476,9 @@ was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub does not keep the repository yet).
-The hub reads only the core repositories until decision D-2 of ADR-1316 (every repository its Apps are installed on) is built, and no device reads a repository instead.
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub keeps no state row of the repository: only the core repositories have one, see below).
+The row behind `merge_state` exists only for the core repositories, and no device reads a repository instead.
+For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
 `merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
@@ -2671,8 +2673,9 @@ When the subscriptions' addresses are mail accounts of one KAS account at the ma
 `subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
 own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
 sealed like every credential; `credentials list` shows the login only).
-On a hub whose `GET /v1/config` names `org_kas` on, the KAS login belongs to the organization instead (ADR-418 as
-amended on 2026-12-23): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
+On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
+organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
+and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
@@ -2726,7 +2729,7 @@ computers compare its time with their own clocks, so keep them synchronised.
 A refusal of a command of one organization names it (`org_id`) and puts `--org` with it into every command of its
 `next` (also `kas_refused`, `kas_incomplete` and the `org_key_missing` of `subscriptions org-rotate`): run the
 follow-up exactly so, never without `--org`, which would take another organization of your user.
-On a hub without `org_kas` nothing of the organization's is stored, moved or shown.
+On a hub without `org_kas` (or without `org_subscriptions`) nothing of the organization's is stored, moved or shown.
 An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a
 session gets none of it (and its rotation of that organization stays refused), `github connect --org` answers
 `org_rotate_first` while its author has left, and `subscriptions org` names it.
