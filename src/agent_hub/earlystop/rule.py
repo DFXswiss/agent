@@ -75,7 +75,9 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one. A noun or adjective of these stems
   ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are
   work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write
-  ("explain the flag in the README") is still read as an answer.
+  ("explain the flag in the README") is still read as an answer. Inside a request form every German answer verb counts
+  only in its verb forms (`_DE_ANSWER`), never as a noun, an adjective or a compound that begins with its stem: "Kannst
+  du den Vorschlag umsetzen?" is work.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -92,13 +94,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 3
+VERSION = 4
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
 of #2310's merged head): a hub built after #2310 may have sent version 2, and a runner fetches the rule only for a
 version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
-reach it and a report naming 2 would not say which patterns matched."""
+reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
+forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -257,18 +260,64 @@ _ANSWER = (
 )
 """A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
 "recommend")."""
-_ERKLAEREN = r"erklär(?:e|t|en)?"
-"""The imperative forms of "erklären" (erklär, erkläre, erklärt, erklären): the one list of class (2) (`_ASK`), which
-the request form reuses (`_DE_ANSWER`)."""
-_DE_ANSWER = (
-    rf"(?:(?:{_ERKLAEREN}|erklärst)\b(?!-)"
-    r"|(?:beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
-    r"|(?:prüf|schau)\w*[^.;!?]{0,40}?\bob)"
+_DE_ENDINGS = r"(?:e|st|t|en)?"
+"""The endings of a German verb form that asks for an answer in a request form: none (the imperative "sag", "nenn"),
+"-e", "-st", "-t" and "-en" (the infinitive): "sage", "sagst", "sagt", "sagen". A noun, an adjective or a
+participle-adjective goes on after them ("Beschreibung", "Zeiger", "denkbar", "bevorzugte", "erklärende"), so it is no
+verb form. The endings also make words German does not have ("empfiehle", "fassst"), which match nothing."""
+_DE_IMPERATIVE = r"(?:e|t|en)?"
+"""The endings of the imperative forms of class (2) (`_ASK`): none, "-e", "-t" and "-en" ("erklär", "erkläre",
+"erklärt", "erklären")."""
+_DE_JOINED = r"(?:e|t|en)"
+"""The endings of a separable German verb whose particle stands before it ("zusammenfassen", "vorschlagen",
+"vorschlagt"): never none, because "Vorschlag" alone is the noun."""
+_DE_UMLAUT = r"(?:st|t)"
+"""The endings of a stem whose vowel changes in the second and third person ("vorschlägst", "schlägt"): never "-e",
+because "Vorschläge" is the noun."""
+_DE_GAP = r"[^.;!?]{0,40}?"
+"""Between a German answer verb and the word it needs later in its sentence: at most 40 characters ("prüfe, ob ...",
+"fasst du mir die Änderungen zusammen?")."""
+_DE_PARTICLE_END = r"(?=[.;:!?,]|$)"
+"""After the particle of a separable German verb ("zusammen", "vor"): a punctuation mark or the end, where the particle
+of a main clause stands ("schlägst du mir eine Lösung vor?"), so the preposition "vor" inside a clause ("vor dem
+Merge") is none."""
+
+
+def _de_verb(stems: str, endings: str = _DE_ENDINGS, then: str = "") -> str:
+    """The verb forms of the German `stems` (alternatives of a regular expression) with `endings`, ending there: a word
+    boundary that no hyphen follows, so a longer word that begins with a stem (a noun, an adjective, a compound) and a
+    compound with a hyphen ("Zeige-Logik") are none. `then` is a word the verb needs later in its sentence, within
+    `_DE_GAP` (the particle of a separable verb, "ob"). The one construct of every German answer verb (`_DE_ANSWER`,
+    `_ERKLAEREN`)."""
+    found = rf"(?:{stems}){endings}\b(?!-)"
+    return f"{found}{_DE_GAP}{then}" if then else found
+
+
+_ERKLAEREN = _de_verb("erklär", _DE_IMPERATIVE)
+"""The imperative forms of "erklären" (erklär, erkläre, erklärt, erklären): the German verb of class (2) (`_ASK`),
+built with the construct of every German answer verb (`_de_verb`)."""
+_DE_ANSWER_FORMS = (
+    _de_verb("erklär|beschreib|sag|zeig|nenn|empfehl|empfiehl|denk|bevorzug"),
+    _de_verb("zusammenfass|vorschlag", _DE_JOINED),
+    _de_verb("vorschläg", _DE_UMLAUT),
+    _de_verb("fass", then=rf"\bzusammen{_DE_PARTICLE_END}"),
+    _de_verb("schlag", then=rf"\bvor{_DE_PARTICLE_END}"),
+    _de_verb("schläg", _DE_UMLAUT, rf"\bvor{_DE_PARTICLE_END}"),
+    _de_verb("prüf|schau", then=r"\bob"),
 )
-"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
-"empfehlen", "prüfen, ob ...", "schau, ob ..."). Of "erklären" only its verb forms count - those of `_ERKLAEREN` and
-"erklärst" ("erklärst du mir ...?") -, never a noun, an adjective or a compound of the stem: "Kannst du die Erklärung im
-README ergänzen?" and "Kannst du erklärende Kommentare ergänzen?" are work (Review 2 of #2335 at 217e299, point 3)."""
+"""The verb forms of every German answer verb (`_de_verb`): erklären, beschreiben, sagen, zeigen, nennen, empfehlen,
+denken and bevorzugen; zusammenfassen and vorschlagen with the particle before the verb ("zusammenfassen",
+"vorschlagen", "vorschlägst") or at the end of the clause ("fasst du mir die Änderungen zusammen?", "schlag mir eine
+Lösung vor", "schlägst du mir eine Lösung vor?"); prüfen and schauen with "ob" later ("prüfe, ob ...", "schaust du, ob
+...")."""
+_DE_ANSWER = "(?:" + "|".join(_DE_ANSWER_FORMS) + ")"
+"""A verb that asks for an answer in German, read only in its verb forms (`_DE_ANSWER_FORMS`), never as a noun, an
+adjective, a participle-adjective or a compound that begins with its stem: "Kannst du den Vorschlag umsetzen?", "Kannst
+du den Denkfehler beheben?", "Kannst du die bevorzugte Variante umsetzen?" and "Übernimmst du den Vorschlag?" are work
+(the owner's order of 2026-12-24, #2454), as "Kannst du die Erklärung im README ergänzen?" was since Review 2 of #2335
+at 217e299, point 3. A verb form and a noun of the same letters cannot be told apart in the casefolded text: a
+nominalised infinitive ("das Denken") and the noun "Sage" read as verbs, and so does the undeclined participle
+"bevorzugt"."""
 _TAG = r",\s(?:ok|okay|alright|please|bitte|ja)\?"
 """A tag that closes an imperative with a question mark without making it a question ("fix the login bug, ok?"): ok,
 okay, alright, please, bitte, ja. "oder" and "right" close statements and questions ("passt das so, oder?", "looks good,

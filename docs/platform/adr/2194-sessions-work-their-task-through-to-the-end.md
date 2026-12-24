@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-23, the owner's order of the same day).
 Amended on 2026-12-23 by pull request #2310 (the findings of Review 2 of #2194): section "Amendment of 2026-12-23 (#2310)".
 Amended on 2026-12-23 by pull request #2335 (the findings of the first and the second review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
+Amended on 2026-12-24 by pull request #2454 (the owner's order of 2026-12-24 on German answer verbs in a request): section "Amendment of 2026-12-24 (#2454)".
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (a question of a session names one reason of a closed list where the switch `work_through` is on) and [ADR-098](098-working-modes.md) section 3 (the refusals `mode_not_instructed` and `mode_needs` no longer send the session to ask).
 It extends the principle of [ADR-989](989-orchestrator-decides-obvious-choices-itself.md), which the hosted orchestrator follows since 2026-12-11, to every session.
 It amends step 8 of the instruction "fix merge conflicts" of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (its version stays 2) and the job texts of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) that tell a session to ask.
@@ -106,7 +107,7 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
 The contract change is `contracts/changes/EARLY-STOP.md`; the pattern is the moved-target check of ADR-1316 P9b, built from the start on the hub ([E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)): the hub writes a text rule, the guest applies it to the text the hub must not read and names only
 the rule's version and the kind, the hub decides from its own state and continues the session through its notices.
 
-1. **Detection (the guest, `agent_guest.early_stop`; the rule `agent_hub.earlystop.rule`, version 1, version 2 since #2310, version 3 since #2335).**
+1. **Detection (the guest, `agent_guest.early_stop`; the rule `agent_hub.earlystop.rule`, version 1, version 2 since #2310, version 3 since #2335, version 4 since #2454).**
    - When a prompt is accepted whose sender line is not the platform's (an instruction of a person, or text typed into the pane), the control process sets the session's scope: `only` when the instruction restricts the whole task to an answer, a plan or a stop (pattern `only`: it ends with a question mark, opens
      with a stop, also a polite one, asks to answer, explain, plan, review or read only, asks for a plan and nothing after it, or forbids all change or all work, also in German), else `work`; a restriction of a part ("do not change the public API") leaves it `work`.
      A prompt of the platform leaves the scope as it is.
@@ -185,18 +186,25 @@ the rule's version and the kind, the hub decides from its own state and continue
      This is one of the places where the rule leans to answer-only, because every question would otherwise count as work; another is a work clause after a condition or a preposition or time word (above).
      The third is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
      A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
-     Inside a request form, too, "erklären" asks for an answer only in its verb forms, those of class (2) and "erklärst", so "Kannst du die Erklärung im README ergänzen?" is work (amendment of #2335, point 19).
+     Inside a request form every German answer verb asks for an answer only in its verb forms, built like the imperatives of class (2) (`rule._de_verb`), so "Kannst du die Erklärung im README ergänzen?" and "Kannst du den Vorschlag umsetzen?" are work (amendment of #2335, point 19; amendment of #2454, point 1).
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, an imperative of class (2) or (4), or a verb of review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
    - A wrong continuation of a finished turn costs at most two prompts per instruction of a person, one after a turn that did nothing, each telling the session to say so in one sentence and end its turn, and every case is audited.
    - The scope is lost with a restart of the guest's control process until the next instruction of a person, and a wait the hub does not see (a person asked in plain text outside the platform) can be continued.
    - Recognition by text patterns is incomplete in principle: every list of wordings leaves out others, so an unrecognised wording is decided by the direction its kind leans.
      An instruction leans to answer-only for these wordings: a work clause after a condition without punctuation, a work clause that opens with a preposition or a time word, and a request for work worded as another kind of question.
      It leans to answer-only as well for an imperative of class (2) that names a document to write.
-     It does so too for a word inside a request form that begins with a German answer verb stem other than "erklären", a noun, adjective or compound that opens with it, which is read as an answer verb (`rule._DE_ANSWER`).
-     Those stems are beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk and bevorzug, and prüf or schau when a word that begins with "ob" follows within 40 characters of the same sentence; the word counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
-     So "Kannst du den Vorschlag umsetzen?" and "Kannst du den Denkfehler beheben?" are read as answer-only: the early stop is not continued, the session stops, and a person has to continue it.
-     That case is follow-up work, not a defect of this change (the owner's decision of 2026-12-24).
-     It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective or compound of "erklären", also inside a request form.
+     Inside a German request form ("kannst/könntest/würdest/magst du", "könnt ihr", a verb in the second person with "du" or "ihr") a German answer verb counts only in its verb forms (`rule._DE_ANSWER`, one construct `rule._de_verb` for every stem).
+     The verb endings are none, "-e", "-st", "-t" and "-en" (`rule._DE_ENDINGS`).
+     The verb forms are the stems erklär, beschreib, sag, zeig, nenn, empfehl, empfiehl, denk and bevorzug with a verb ending.
+     Zusammenfassen and vorschlagen count with the particle before the verb, as "zusammenfass" or "vorschlag" with "-e", "-t" or "-en", or as "vorschlägst" or "vorschlägt".
+     They count as well as "fass" or "schlag" with a verb ending, or "schlägst" or "schlägt", when within 40 characters of the same sentence the particle "zusammen" or "vor" follows directly before ".", ";", ":", "!", "?", "," or the end.
+     Prüfen and schauen count as "prüf" or "schau" with a verb ending when a word that begins with "ob" follows within 40 characters of the same sentence.
+     A verb form ends at a word boundary that no hyphen follows, and it counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
+     It leans to answer-only for a word that has the letters of such a verb form, which the casefolded text cannot tell apart: for example a nominalised infinitive ("das Sagen"), the noun "Sage" and the undeclined participles "bevorzugt" and "erklärt" are read as answer verbs.
+     It leans to answer-only as well where such a verb form stands in a clause of its own, because it counts anywhere in the request's sentence: "Kannst du den Test so reparieren, wie ich es beschreibe?" is read as answer-only.
+     It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective, participle-adjective or compound that begins with a German answer verb stem, also inside a request form.
+     So "Kannst du den Vorschlag umsetzen?", "Kannst du den Denkfehler beheben?" and "Kannst du die bevorzugte Variante umsetzen?" are work.
+     It leans to work as well for "fassen" without "zusammen" and "schlagen" without "vor", for a particle further away or not directly before one of those marks or the end, and for a zu-infinitive ("vorzuschlagen") or a verb with another prefix ("nachschauen").
      A compound in which a German answer verb stem is not first is work inside a request form as well: "Kannst du die Fehlerbeschreibung ergänzen?" and "Kannst du die Zusammenfassung im README aktualisieren?".
      In English the request form reads an answer verb only where the request or a part joined in it opens, after at most three words such as "please" or "just" (`rule._ANSWER`).
      There "explanation" and "description" do not match, while a word that begins with the stem of an answer verb ("suggestion", "proposal", "comparison") does.
@@ -353,6 +361,21 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     This is no state of a refusal as point 15 rules out, because a new hand-over carries a newer attempt and is taken.
     The runner never reads the late `409`: its registrations of one session go one after the other under the delivery lock, so the earlier call had already ended with the lost answer.
     A limit: a new hand-over after the binding went takes its order from the daemon's process only, so after a restart whose clock went back below an earlier attempt of the same prompt the guest refuses it, and the runner settles it `held`; that continuation is missed, never run without its outcome.
+
+## Amendment of 2026-12-24 (#2454)
+
+Pull request #2454 carries out the owner's order of 2026-12-24 behind the same switch `work_through`; the contract change is `contracts/changes/EARLY-STOP-RULE-4.md`.
+
+1. **Every German answer verb counts only in its verb forms in a request form.**
+   The request form read every word that begins with one of the stems beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk and bevorzug as an answer verb (`rule._DE_ANSWER`), so "Kannst du den Vorschlag umsetzen?" was answer-only and its early stop was not continued.
+   One construct now builds the verb forms of every stem (`rule._de_verb`): the stem, a verb ending and a word boundary that no hyphen follows, and for a separable verb or "ob" the word it needs later in the sentence.
+   "erklären" is no special case any more: its forms in a request form are those of the other stems, and the imperatives of class (2) are built with the same construct (`rule._ERKLAEREN`).
+   "fass" counts only with the particle "zusammen" and "vorschlag" only as a verb form, also split ("schlägst du mir eine Lösung vor?"); "zusammenfassen" counts as well.
+   "Early stop" decision 7 states the forms, the limits and which way each leans.
+2. **The rule, version 4.**
+   #2335 is merged, so a hub built from it may have sent version 3, and a runner fetches the rule only for a version it does not hold (`agent_runner.rules.early_stop.take`).
+   The version rises to 4, and the hub keeps accepting versions 1, 2 and 3 (`rule.VERSIONS`).
+   The form of the rule is unchanged, so the rule needs no guest change and no raise file of its own.
 
 ## Alternatives
 
