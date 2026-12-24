@@ -617,6 +617,10 @@ TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
         " coordinator's wake leave a held one to the next pass), or the sweep of `autofix.wake` tries it later"
         " (`audit_tried`)"
     ),
+    ("contexts/watch.py", 'f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"'): (
+        "`_START_FACTS` of the report's `_startable`: a probe in a savepoint it rolls back (`_Probed`), so it holds no"
+        " row when the report takes its prompt and audit locks (`_lock`)"
+    ),
     ("failover/sweep.py", _SKIPPED): "`_task`: `handle` and `resume` take the audit lock first",
     ("failover/watchdog.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
     ("sessions/overflow.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
