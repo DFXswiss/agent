@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint';
 import i18n from './eslint/i18n.js';
 
 export default tseslint.config(
-  { ignores: ['node_modules/', 'test-results/', 'playwright-report/', 'e2e/.probe/'] },
+  { ignores: ['node_modules/', 'test-results/', 'environment-results/', 'playwright-report/', 'e2e/.probe/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -60,6 +60,34 @@ export default tseslint.config(
           patterns: [
             { group: ['react', 'react-*', 'react/*', '**/ui/**'], message: 'src/core must stay framework-free.' },
           ],
+        },
+      ],
+    },
+  },
+  {
+    // The shared specs also run against the running systems, where they only read (07-testing.md section 6.1): they take
+    // everything from the fixtures and helpers named here, and go around the request guard nowhere.
+    files: ['e2e/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\.\\./(fixtures/(environment|headers)|helpers/(layout-checks|look|navigate))\\.ts$)',
+              message: 'A shared spec imports only the fixtures and helpers that read (07-testing.md section 6.1).',
+            },
+          ],
+        },
+      ],
+      'no-restricted-globals': ['error', 'fetch', 'globalThis', 'process', 'require', 'EventSource', 'WebSocket'],
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'ImportExpression', message: 'A shared spec loads nothing at run time.' },
+        {
+          selector:
+            ':matches(MemberExpression > .property, Property > .key)[name=/^(route|unroute|unrouteAll|routeFromHAR|routeWebSocket|newCDPSession|browser|playwright|storageState|serviceWorkers|staySignedIn|startNetFree)$/]',
+          message: 'A shared spec neither answers requests itself nor goes around the request guard.',
         },
       ],
     },
