@@ -732,13 +732,15 @@ def test_a_broken_archive_is_refused_and_counts_as_absent(tmp_path: Path) -> Non
     whole = {"state": "passed", "exit_code": 0, "reason": None, "asked": ["a"], "files": [], "missing": []}
     export = tmp_path / "export.tar"
     sync.write_export(export, [sync.piece("w", b"w", mode="100644")])
-    for run, files in (
+    broken: list[tuple[object, dict[str, bytes]]] = [
         (None, {"files/a": b"1"}),  # no run.json
         ([], {}),  # no object
         ({**whole, "reason": "other"}, {}),
         ({**whole, "missing": None}, {}),
         (whole, {"files/a": b"1"}),  # a file run.json does not name
-    ):
+        *(({key: value for key, value in whole.items() if key != gone}, {}) for gone in whole),  # a key is missing
+    ]
+    for run, files in broken:
         bad = archive(run, files)
         with pytest.raises(RunnerError):
             resultfiles.read(bad)
