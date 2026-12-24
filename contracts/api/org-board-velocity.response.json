@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-velocity.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/reports/velocity response",
+  "description": "The velocity of the board.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "points",
+            "time",
+            "tasks"
+          ]
+        },
+        "sprints": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "sprint_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              },
+              "started_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "completed_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "committed": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "sprint_id",
+              "number",
+              "started_at",
+              "completed_at",
+              "committed",
+              "completed"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the closed sprints of the board, newest number first, with what each held at its start and its done tasks at its completion, over the workgroups the caller reads"
+        },
+        "average": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the average of completed over the sprints of the page"
+        },
+        "next_before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projected_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time of the job's last step; null before the job first stood at the head of the audit chain and after agent-hub reports-reset until it stands there again"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
+        },
+        "rebuilding": {
+          "type": "boolean",
+          "description": "true while the hub's projection of the audit is being built - before its job first stood at the head of the audit chain, and from agent-hub reports-reset until it stands there again: the answer then reads none of the projection's tables and holds no figures (no days or sprints, figures and average null, no page), projected_at null and current false, the same for every reader; false in every other answer"
+        }
+      },
+      "required": [
+        "board_id",
+        "unit",
+        "sprints",
+        "average",
+        "next_before",
+        "projected_at",
+        "current",
+        "rebuilding"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "report"
+  ],
+  "additionalProperties": false
+}
