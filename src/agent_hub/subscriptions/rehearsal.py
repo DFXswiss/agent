@@ -8,7 +8,8 @@ own statements, each a transaction of its own and as small as a request's:
 
 1. per person with a live browser session, the newest session first: the session's key, the nonces of the key, the
    verified platform state, the holds of the urgency rule and the rows of the summary (`summary.read` without a span);
-2. the head of the audit chain, which the record of a read extends, and the state of the backfill of the prepared rows;
+2. the head of the audit chain, which the record of a read extends, the records of reads that wait for their place in it
+   (`agent_hub.audit.readwait`) and the state of the backfill of the prepared rows;
 3. the prepared rows of the course of every subscription and every token file, in the four step lengths the tables keep
    (`stepcourse.record_parts`, `stepcourse.file_parts`), `PAGE` of them per statement.
 
@@ -48,6 +49,7 @@ LIVE = (
 )
 NONCES = "SELECT count(*) FROM hub.request_nonce WHERE key_id = %s"
 AUDIT_HEAD = "SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1"
+READ_WAIT = "SELECT max(id) FROM hub.audit_read_wait WHERE chained_seq IS NULL"
 RECORDS = (
     "SELECT n.credential_id FROM hub.subscription_newest n WHERE n.credential_id > %s"
     " GROUP BY n.credential_id ORDER BY n.credential_id LIMIT %s"
@@ -81,6 +83,7 @@ class Rehearsal:
         with connection.transaction():
             sessions = connection.execute(LIVE, (now, SESSIONS)).fetchall()
             connection.execute(AUDIT_HEAD).fetchone()
+            connection.execute(READ_WAIT).fetchone()
             connection.execute(steps.FILLED).fetchone()
         seen: set[UUID] = set()
         for key, user in sessions:

@@ -34,7 +34,7 @@ Its sections 2.1 and 2.5 page the course of the summary from the step table of #
    Before the backfill is done the course comes in pages as well, with `prepared` false (ADR-2721; before, it was one page of every subscription computed from the samples).
 5. The page size is set by the cold measurement at the hub (F-PR2469, V11): 10 subscriptions, `coursepages.PAGE`.
    Of 10, 20 and 40 a page, measured cold for 200 shared subscriptions over 90 days, 10 had the lowest median and 99th percentile of a page request, and its read of the course took at most 43 to 47 ms; no size kept every cold request at about 70 ms, since the rest of a request is the part every request reads, the same for every size.
-   Cold page requests over 100 ms remain at page size 10 (4 of 336 in the timing test's cold rounds) and keep V11 open.
+   Cold page requests over 100 ms remain at page size 10 (4 of 336 in the timing test's cold rounds); ADR-2721 repairs them.
 6. The web reads the pages one after the other, draws each page's course and names it incomplete (`subscriptions.history.incomplete`, `data-complete="false"`) until the last one; a complete course of the same range stays shown until the new one is complete; the card "Model availability" draws the past only from a complete course.
    `agent-platform subscriptions history` follows the pages and prints only the last one; more than `subsummary.RESTARTS` restarts in a row is `hub_refused` (`course_changing`).
    The Agent frontend reads only the Agent API.

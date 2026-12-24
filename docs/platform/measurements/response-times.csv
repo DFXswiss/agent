@@ -359,7 +359,7 @@ GET /v1/me/step-confirmations,2.7,2026-12-24T20:23:11.900Z
 POST /v1/me/step-confirmations/{confirmation_id}/confirm,4.8,2026-12-24T20:55:03.351Z
 POST /v1/me/step-confirmations/{confirmation_id}/decline,0,0
 GET /v1/me/subscriptions,3.0,2026-12-24T20:25:36.305Z
-GET /v1/me/subscriptions/summary,23.0,2026-12-24T20:23:19.041Z
+GET /v1/me/subscriptions/summary,17.1,2026-12-24T22:56:59.792Z
 GET /v1/me/subscriptions/usage,2.7,2026-12-24T20:25:52.390Z
 GET /v1/me/subscriptions/usage/hours,3.9,2026-12-24T19:16:06.431Z
 GET /v1/me/tasks/counts,11.3,2026-12-24T20:23:24.742Z
