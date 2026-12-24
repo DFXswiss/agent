@@ -206,6 +206,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 1. **The hub decides per pull request before any reviewer is asked for.**
    While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
    Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
+   An organization that holds further records alone counts as one without a record while none of its devices opens them (amendment of 2026-12-24 below, `review2_fallback._unstartable`).
    It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
 2. **Every gate counts it.**
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
@@ -458,25 +459,31 @@ It supersedes the sentence "one record per organization, not a list" of the amen
 
 1. **The device feature.**
    A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`); no runner announces it yet.
-   The hub orders a further record only to a session on such a device (`Facts.takes_further`), and a view or a reviewer counts one only while an active device assigned to a workgroup of the organization announced it (`shared.takes_further`).
+   The hub orders a further record only to a session on such a device (`Facts.takes_further`).
+   Everything that says what can start counts one only while an active device that runs sessions, assigned to a workgroup of the organization, announced it (`shared.taking_further`).
+   That holds for the reviewer's request, the live read of a task that cannot start the preferred model and the model picker, so what the hub names before a reviewer is asked for is what the request then decides.
+   A list of the organization's subscriptions shows every record the database holds, and one no device opens as not usable (point 5).
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
-   Only two reads are added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`), and a view or a review request asks `shared.takes_further`.
+   Only one read is added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`); the devices of an organization are asked only once it holds a further record or, for a reviewer, when it is an admin's private organization.
 2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
    A lone primary record is judged as before (`_record_step`).
    An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
    A record that needs a login is refused, as an owner's own refused login is.
    Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest selection figure wins, then the fewest placements, then the ID (`access.order_key`).
    A record that is deferred, on probation or refused this session lately is passed over while another one is free.
-   The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason.
+   The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
    The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
+   The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment and goes by the same rule, at its creation and while it waits (`child_retry.needed`).
 5. **The views.**
-   "My subscriptions" lists every record of the organization for its members, and the model picker offers the program on a further record alone once a device opens it.
-   The statements that ask whether a task can start the preferred model at all count a further record too (`review2_fallback.NO_ACCESS`).
+   "My subscriptions", its summary and its usage list every record of the organization for its members.
+   A further record no device opens is shown with its reading and as not usable without a release, as a refused subscription is (`quotas.unopened`), and it counts as not usable in every figure.
+   The model picker offers the program on a further record alone once a device opens it.
+   The statements that ask whether a task can start the preferred model at all name the tasks without a primary and an own record, and count a further record by the rule of point 1 (`review2_fallback.NO_ACCESS`, `HOLDS_FURTHER`, `_unstartable`).
 
 ### Design
 
@@ -555,6 +562,12 @@ The session that runs this task took these decisions under the owner's order; th
 - **A deferred record serves when nothing else is free.**
   The first program lets a new session wait there; an organization's only record of the second program serves while it is deferred, and an organization that holds several is not worse off.
   Both programs meet when the second one goes through the first one's walk.
+- **What can start is gated by the devices, what exists is shown.**
+  The hub never announces the preferred model for a task whose reviewer would then fall back with `credential`, and a list never hides a record an admin stored.
+  The mark "not usable" is the existing state of a refused subscription, so no contract and no page changes.
+- **An only record that needs a login is judged as before.**
+  A primary record that needs a login is refused at the request only once the organization holds a further one; alone it is still ordered, and the reviewer fails before it works.
+  Judging it alike alone would change what an organization with one record gets on every device of today, before the runner's part reports the need per record (point 4); it changes with that part.
 - **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.
 - **The sentence "one record per organization, not a list" is superseded** by the order itself.
 - **The web offers for both programs what it offers for the first one**: the list, the login and the mailbox actions.
@@ -563,7 +576,6 @@ The session that runs this task took these decisions under the owner's order; th
 ### Not built
 
 - The runner's records and renewals by ID, the report of a needed login and the announcement of the device feature (points 4 to 6); until a runner announces it, no login of a named subscription starts.
-- A next attempt of a refused reviewer (`agent_hub.sessions.child_retry`) does not know that it needs the feature: placed on a device without it while the primary record is used up, it gets no access before it works, and the next request falls back with `start_failed`.
 - The transfer to and from a further record.
 - The commands of the agent tool and the rows of the web, with the check of point 8.
 - The reading of the quota per record and the precedence of the first program.

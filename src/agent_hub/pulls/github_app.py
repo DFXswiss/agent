@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import httpx
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -458,8 +458,12 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
         return len(self._entries)
 
     def move_to_end(self, key: EtagKey) -> None:
-        """Mark `key` as the most recently used (an answer of GitHub's `304`)."""
-        self._entries.move_to_end(key)
+        """Mark `key` as the most recently used (an answer of GitHub's `304`); nothing when it is no longer kept: a read
+        that ran beside this one may have dropped it while this one waited for GitHub (`keep`), and the `304` is then
+        still answered from the copy its caller took (Review 2 of #2576: before, the `KeyError` ended the reader's
+        pass)."""
+        if key in self._entries:
+            self._entries.move_to_end(key)
 
     def keep(self, key: EtagKey, value: tuple[str, Any, str], size: int, max_count: int, max_bytes: int) -> None:
         """Keep `value` (ETag, JSON, `Link`) of an answer of `size` bytes under `key` as the newest entry, then drop the
@@ -496,6 +500,10 @@ def kept_totals() -> tuple[int, int]:
 class GitHubApp:
     """The client of one App installation (module docstring). One per hub process: it holds the token and the rate
     guard of the installation in memory."""
+
+    concurrent_reads: ClassVar[bool] = True
+    """Whether requests of this client run beside each other on its event loop (`httpx`'s asynchronous transport), so
+    several builds of the facts of auto-merge read at once (`agent_hub.automerge.hubfacts.at_once`)."""
 
     def __init__(
         self,

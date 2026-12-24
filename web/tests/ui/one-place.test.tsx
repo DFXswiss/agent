@@ -334,6 +334,19 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
       'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
+  // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
+  DeployApprovalList: {
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/home/NetFreeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+    ],
+    reason:
+      'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
+      'hub switch `start_net_free` chooses) and at the head of ' +
+      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'of the one full list `/o/:org/deploys`, never a second form of it',
+  },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
@@ -917,6 +930,11 @@ const SUB_PAGES: Readonly<
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
     // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/deploys': {
+    landing: '/o/:org',
+    // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
+    module: 'src/ui/screens/home/DeploysScreen.tsx',
   },
   '/o/:org/people': {
     landing: '/o/:org',

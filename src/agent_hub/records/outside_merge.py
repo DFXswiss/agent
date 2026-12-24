@@ -13,13 +13,18 @@ the one merge executor carries it out.
    (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of
    docs/platform/github-request-inventory/hub.md) over the reader's client of the outside read, which shares the
    reader's rate guard. At most `PER_PASS` rows per pass and
-   `HOUR_MAX` in any hour are built (`BUILDS`); the build, or why there is none, is kept on the row (`KEEP`), and it is
-   built again once the row changed after it or the build is older than `hubfacts.MAX_AGE_S`.
+   `HOUR_MAX` in any hour are built (`BUILDS`), a row never built first, then the oldest build; a row the installation
+   no longer reaches or the organization lists is kept `out_of_scope` without a call and spends none of the budget. The
+   build, or why there is none, is kept on the row (`KEEP`), and it is built again once the row changed after it or the
+   build is older than `hubfacts.MAX_AGE_S` - for its age only while it is not held for good (`HELD_FOR_GOOD`, or its
+   head asked already; the review findings of #2558).
 2. **The assessment** (`judged`): the kept build becomes `conditions.Facts` as for a core pull request
    (`hubfacts.facts_of`), with Review 1 and Review 2 from the review records of the row's head (`clean` without a merge
    blocker, `defects` with one, `missing` without a record), and the guard counted as the gate's (`guard_source`
-   `approval`) where the head has no guard status at all, since there the records stand in for the comments a guard
-   would count. `assess.assess` judges it with `conditions()` - the hub's merge of every finished pull request
+   `approval`) where the head has no guard status at all and the repository has no A38 guard - the hub's read found no
+   trusted `.github/pr-guard.json` on its default branch (`guard_file` false) -, since there the records stand in for
+   the comments a guard would count; a repository with the file waits for its guard's status as a core pull request
+   does. `assess.assess` judges it with `conditions()` - the hub's merge of every finished pull request
    (`Conditions.self_merge`, switch `hub_self_merge`) - and with the merge blockers of the head's records;
    `engine.passes` and `engine.failing` read the verdict as for a core pull request. A head without any check run or
    status fails the rule `checks` and is named `no_checks` (`NO_CHECKS`): nothing is green without a check, so the hub
@@ -27,11 +32,16 @@ the one merge executor carries it out.
 3. **The request** (`run_pass`, the job `records.outside_merge` every `INTERVAL_SECONDS`): a row with a build of its
    current head that was not asked yet (`CANDIDATES`, one range of `pull_record_pull_merge_ready`) is held by its
    primary key without waiting (`HELD`); when the installation still reaches its repository, the organization does not
-   list it, its base is no release base (`merging.is_release`, which `requests.enqueue_automatic` refuses as well) and
-   the assessment passes, the merge executor is asked once per head (`requests.enqueue_automatic`, origin
-   `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`, `held:<reason>`) until its next build.
+   list it, its base is no release base (`merging.is_release`, which `requests.enqueue_automatic` refuses as well), the
+   hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
+   release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
+   head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
+   `held:<reason>`) until its next build. While a build of its head waits without a hold, the read counts the row busy
+   (`outside_read._BUSY`), so a retarget is read within a minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
-   (`requests.OUTSIDE_PULL`), its assessment is `assessed` (the executor's assessor routes the origin here, after the
+   (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
+   retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
+   assessor routes the origin here, after the
    workgroup's kept criteria), and the writer of the shared provider admits such a repository only while the switch is
    on (`access`). A request into `main` of `dfxswiss/agent` is refused by `requests._insert` in any case.
 
@@ -103,12 +113,20 @@ BUILD_DUE: LiteralString = (
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
-    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR p.merge_built_at < %(stale)s)"
+    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
+    " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND (p.merge_asked IS NOT DISTINCT FROM p.head_sha"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person')))))"
     " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
-    " ORDER BY p.updated_at, p.id LIMIT %(limit)s"
+    " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
-"""The rows of one organization due for a build (module docstring, step 1), the least recently changed first: one range
-of `pull_record_pull_merge_due`, each record one probe of `pull_record_outside_review`."""
+"""The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
+build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
+`20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
+row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base or a merge only a person
+gives) is not rebuilt for its age, only once the row changed (the review findings of #2558)."""
+HELD_FOR_GOOD = ("held:release_base", "held:person")
+"""The holds of a build `BUILD_DUE` rebuilds only once the row changed: neither changes while the head and the read
+stay (the base of the build, and the verdict `person` of a head in no class)."""
 KEEP: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = COALESCE(%(head)s, merge_head),"
     " merge_base = COALESCE(%(base)s, merge_base), merge_facts = COALESCE(%(facts)s, merge_facts),"
@@ -187,7 +205,10 @@ def facts_of(row: Any, now: datetime) -> Facts | None:
     if built_at < now - timedelta(seconds=hubfacts.MAX_AGE_S) or built_at < updated_at:
         return None
     found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), dict(kept), False), conditions())
-    guarded = found.guard == "missing" and found.guard_source != "approval"
+    read = row[10] if isinstance(row[10], Mapping) else {}
+    # the records stand in for the guard only in a repository without it: no trusted `.github/pr-guard.json` on its
+    # default branch (`guard_file` false); one with the file, or whose file does not read, waits for its guard
+    guarded = found.guard == "missing" and found.guard_source != "approval" and read.get("guard_file") is False
     return dataclasses.replace(
         found,
         open=found.open is True and state == "open",
@@ -291,13 +312,18 @@ def _build_due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]
         return list(connection.execute(BUILD_DUE, params).fetchall())
 
 
-async def _build(read: Any, scope: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | None, str | None]:
-    """The build of one row (module docstring, step 1), or why there is none; a hold of the budget is raised."""
+def _in_scope(scope: Any, row: Any) -> bool:
+    """The installation still reaches the row's repository and the organization does not list it, from memory."""
+    repo = str(row[1])
+    return bool(outside_ready.reached(scope, row[4], repo)) and not scope.lists(scope.org_id, repo)
+
+
+async def _build(read: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | None, str | None]:
+    """The build of one row in scope (module docstring, step 1), or why there is none; a hold of the budget is
+    raised."""
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     repo, number = str(row[1]), int(row[2])
-    if not outside_ready.reached(scope, row[4], repo) or scope.lists(scope.org_id, repo):
-        return None, outside_read.OUT_OF_SCOPE
     try:
         built = await hubfacts.build(read, repo, number, protected=PROTECTED_PATHS, now=now)
         built = await merge_inputs.with_inputs(read, repo, built)
@@ -338,11 +364,27 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
     rows = _build_due(context, scope, now, limit) if limit > 0 else []
     read = hubfacts.AppRead(app, context.clock)
     for row in rows:
-        budget.spend(now)
-        built, failure = await _build(read, scope, row, now)
+        built: hubfacts.Built | None = None
+        failure: str | None = outside_read.OUT_OF_SCOPE
+        if _in_scope(scope, row):  # a row out of scope reads nothing of GitHub, so it spends none of the budget
+            budget.spend(now)
+            built, failure = await _build(read, row, now)
         with transaction(context.pool) as connection:
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
     return len(rows)
+
+
+def base_refusal(read: object, base: str) -> str | None:
+    """Why the base of the hub's newest read (`facts.base_ref`, `outside_read.QUERY`) stops a merge at the base of the
+    build `base` (module docstring, step 3; the review findings of #2558): `base_unread` when the read names none,
+    `release_base` for a release base, `base_moved` for another base than the build's, so a pull request retargeted
+    after its build is never asked; None when the read names the build's base."""
+    found = read.get("base_ref") if isinstance(read, Mapping) else None
+    if not isinstance(found, str):
+        return "base_unread"
+    if is_release(found):
+        return "release_base"
+    return None if found == base else "base_moved"
 
 
 def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None:
@@ -356,6 +398,9 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
     found = connection.execute(ROW, (org, repo, int(row[4]))).fetchone()
     if found is None:
         return "pull_unknown"
+    moved = base_refusal(found[10], base)
+    if moved is not None:
+        return moved
     assessment, codes = judged(found, repo, now)
     if assessment.verdict == "merge" and assessment.head_sha == head:
         return None

@@ -237,6 +237,9 @@ RULES: tuple[TableRule, ...] = (
     # 20261219165955_deploy_mailbox)
     TableRule("deploy_target", WG_ROWS),
     TableRule("deploy_entry", WG_ROWS, append_only=True),
+    # the attention records of open deploy requests (ADR-849 section 7): a projection the job `deploy.attention` derives
+    # again; exported like `task_attention`, so an import shows the open requests at once
+    TableRule("deploy_attention", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -322,7 +325,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    # the tasks a person pinned in "Who started whom" (ADR-715; listed first there), open and ended ones: the org's
+    # rows
     TableRule("task_pin", ORG_ROWS),
     # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
     TableRule("repo_watch", ORG_ROWS),

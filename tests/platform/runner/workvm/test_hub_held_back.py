@@ -1,0 +1,151 @@
+"""The hub's reason of a waiting work start reaches the device's log and the session (ML-16 of
+docs/platform/runner-host-inventory.md, contracts/changes/ML-16-WORK-START-HELD-BACK.md).
+
+Defect c: a ticket waited at the hub with the reason `disk`, while the device logged `held_back=none` from its own
+queue and the session read only "Waiting for central VM assignment". The device now passes on what the hub says and
+judges nothing (rule E-76); an answer without the field behaves as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.github import snapshot
+from agent_runner.store.migrate import migrate
+from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import service
+from agent_runner.workvm.manager import STARTING, Starting, Waiter, WorkVms
+
+from .kit import World, session
+
+DISK_MESSAGE = (
+    "Waiting for central VM assignment: the disk of this device does not hold the VM now. This device has 4.0 GiB of"
+    " disk free for 15.0 GiB needed, 12.0 GiB of memory free for 4.0 GiB needed, and 8 cores for 1 asked."
+)
+HELD = {
+    "reason": "disk",
+    "short": ["disk"],
+    "disk": {"need_mib": 15360, "free_mib": 4096},
+    "memory": {"need_mib": 4096, "free_mib": 12288},
+    "cores": {"need": 1, "device": 8},
+    "message": DISK_MESSAGE,
+}
+"""The hub's `held_back` of the production case: 4 GiB of disk for a VM of 15 GiB."""
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+def phases(world: World) -> list[str]:
+    return [line for line in world.logs if line.startswith("runner.workvm start_phases")]
+
+
+def link(answer: dict[str, Any]) -> service.HubLink:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Any) -> Any:
+            del target, body
+            return answer
+
+    return Link(SimpleNamespace())
+
+
+def test_the_link_hands_the_hubs_held_back_on_and_an_old_answer_as_its_state() -> None:
+    answered = asyncio.run(link({"state": "waiting", "held_back": HELD}).start_request({}))
+    assert answered == {"state": "waiting", "held_back": HELD}
+    assert asyncio.run(link({"state": "waiting"}).start_request({})) == "waiting"
+    assert asyncio.run(link({"state": "grant"}).start_request({})) == "grant"
+
+
+def test_the_waiter_keeps_what_the_hub_said_last() -> None:
+    waiter = Waiter("0" * 16)
+    assert manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD}) == "waiting"
+    assert (waiter.reason, waiter.hub_message) == ("disk", DISK_MESSAGE)
+    # a poll before the ticket's retry time, or a hub before ML-16: nothing new, the last word stays
+    assert manager_module._hub_held(waiter, "waiting") == "waiting"
+    assert (waiter.reason, waiter.hub_message) == ("disk", DISK_MESSAGE)
+    busy = {**HELD, "reason": "busy", "message": "Waiting for central VM assignment: another start goes first."}
+    assert manager_module._hub_held(waiter, {"state": "waiting", "held_back": busy}) == "waiting"
+    assert waiter.reason == "busy"
+
+
+def test_an_old_answer_leaves_the_waiter_as_before() -> None:
+    waiter = Waiter("0" * 16)
+    assert manager_module._hub_held(waiter, "waiting") == "waiting"
+    assert (waiter.reason, waiter.hub_message) == (None, None)
+
+
+def test_the_hubs_refused_keeps_the_reason_of_the_devices_own_check() -> None:
+    waiter = Waiter("0" * 16, reason="memory")  # this device's own check refused the grant (`_held_back`)
+    refused = {**HELD, "reason": "refused", "message": "Waiting for central VM assignment: refused."}
+    manager_module._hub_held(waiter, {"state": "waiting", "held_back": refused})
+    assert waiter.reason == "memory"
+    assert waiter.hub_message == "Waiting for central VM assignment: refused."
+
+
+def test_a_reason_outside_the_contract_never_reaches_a_log_line() -> None:
+    waiter = Waiter("0" * 16)
+    manager_module._hub_held(waiter, {"state": "waiting", "held_back": {**HELD, "reason": "disk x=1"}})
+    assert waiter.reason is None
+    manager_module._hub_held(waiter, {"state": "waiting", "held_back": {**HELD, "message": "x" * 900}})
+    assert waiter.hub_message is not None
+    assert len(waiter.hub_message) == manager_module.HUB_MESSAGE_MAX
+
+
+def _central(world: World, answers: list[Any]) -> list[str]:
+    """A work VM request through the hub whose polls get `answers` in turn, then a grant; the actions sent."""
+    actions: list[str] = []
+
+    async def body(vms: WorkVms) -> None:
+        async def send(data: Any) -> Any:
+            actions.append(data["action"])
+            if data["action"] == "close":
+                return "closed"
+            return answers.pop(0) if answers else "grant"
+
+        vms.deps.start_request = send
+        assert (await vms.request(session(), {"cpus": 4}))["created"]
+
+    world.run(body)
+    return actions
+
+
+def test_the_start_logs_the_hubs_reason_as_held_back(world: World) -> None:
+    """Red before: the ticket waited for the disk at the hub, and the line said `held_back=none`."""
+    actions = _central(world, [{"state": "waiting", "held_back": HELD}, "waiting"])
+    assert actions == ["poll", "poll", "poll", "close"]
+    assert phases(world)[-1].endswith(" held_back=disk")
+
+
+def test_a_start_without_the_hubs_reason_logs_as_before(world: World) -> None:
+    _central(world, ["waiting"])
+    assert phases(world)[-1].endswith(" held_back=none")
+
+
+def test_the_session_reads_the_hubs_sentence_while_its_start_waits(world: World) -> None:
+    async def body(vms: WorkVms) -> list[str]:
+        local = session()
+        start = Starting(vm=vms._starting(local, "task", "wvm-0000000a", 4), ticket="a" * 16)
+        waiter = Waiter("a" * 16)
+        vms.hub_calls[waiter.ticket] = waiter
+        before = (await vms._starting_answer(local, start))["message"]
+        manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD})
+        after = (await vms._starting_answer(local, start))["message"]
+        return [before, after]
+
+    before, after = world.run(body)
+    assert before == STARTING + " Waiting for central VM assignment."  # a hub before ML-16 names nothing
+    assert after == f"{STARTING} {DISK_MESSAGE}"

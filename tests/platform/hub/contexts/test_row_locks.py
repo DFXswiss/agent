@@ -3,7 +3,11 @@ writer locks these rows `FOR NO KEY UPDATE`, never `FOR UPDATE`, so an insert th
 holds it `FOR KEY SHARE` until its commit and which then waits for the global audit lock - never waits for a writer
 that holds the audit lock, and that writer never waits for it. The one exception is a write of a task's `rank`, a key:
 a board move and `PUT /v1/tasks/{task}/fields` with `rank` take `FOR UPDATE` of the moved task and of a spread's
-neighbours before the audit lock (`KEY_WRITES`, `taskstate.KEY_LOCK`), as their update would anyway.
+neighbours (`KEY_WRITES`, `taskstate.KEY_LOCK`), as their update would anyway - without waiting, under the audit lock.
+
+The order of the audit lock and the task rows (`taskstate`, module docstring; the deadlocks of 2026-12-22 to
+2026-12-24): the audit lock first, then the rows, so no writer waits for the audit lock while it holds a task's row -
+on a real PostgreSQL with the production cycle, and in the source (`TASK_ROW_LOCKS`).
 
 The rule twice: in the source (no other statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and
 on a real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still
@@ -14,6 +18,9 @@ from __future__ import annotations
 
 import ast
 import re
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -21,6 +28,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditHeld, try_audit_lock
 from agent_hub.sessions import taskstate
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.device.support import Fleet
@@ -33,27 +41,13 @@ EXEMPT: frozenset[str] = frozenset()
 """Files the scan leaves out: none (each deliberate lock is one entry of `KEY_WRITES`)."""
 KEY_WRITES: dict[tuple[str, str], str] = {
     ("sessions/taskstate.py", 'KEY_LOCK = "FOR UPDATE"'): (
-        "the lock of a write of a task's `rank` (`PUT /v1/tasks/{task}/fields`, `lock_task(..., key=True)`), taken"
-        " first because the update takes it anyway (boards/test_lock_order.py, the move beside an insert)"
-    ),
-    (
-        "boards/ranks.py",
-        'f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)',
-    ): "the moved tasks of `POST /v1/tasks/rank` (`move_many`): the rank lock, these rows, then the audit lock",
-    ("boards/ranks.py", '"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",'): (
-        "the neighbours of a spread (`lock_neighbours`), locked when the spread is planned, before the audit lock"
-        " (boards/test_lock_order.py, the drop with a spread beside an insert)"
-    ),
-    (
-        "boards/ranks.py",
-        'connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (ids,))',
-    ): (
-        "the neighbours again where they are written (`store_neighbours`): `move_many` writes them before its audit"
-        " rows, the fields route after `lock_neighbours` took them, so it waits for nothing there"
+        "the lock of a write of a task's `rank` (`PUT /v1/tasks/{task}/fields`, `lock_task(..., key=True)`; a move of"
+        " many and a spread's neighbours, `boards/ranks.py`), taken first because the update takes it anyway, after the"
+        " audit lock and without waiting (`taskstate.KEY_ROWS`, boards/test_lock_order.py)"
     ),
 }
-"""The `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key (`rank`) and takes
-the lock before the audit lock."""
+"""The `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key (`rank`). Its uses
+name `taskstate.KEY_ROWS` (`TASK_ROW_LOCKS`)."""
 _SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
 SEEN: dict[tuple[str, str], str] = {
     ("auth/passkeys_manage.py", _SUFFIX): "passkey",
@@ -78,6 +72,8 @@ SEEN: dict[tuple[str, str], str] = {
     # ADR-418: the organization's KAS login; `_STORED`, a constant of its module, reads `hub.credential` alone
     ("credentials/orgkas.py", _SUFFIX): "credential",
     ("credentials/records.py", _SUFFIX): "credential",
+    # the organization's `kas` record (`orgkas.stored(..., lock=True)`), a row of `hub.credential`
+    ("credentials/orgkas.py", _SUFFIX): "credential",
     (
         "macbooking/store.py",
         'return _booking(connection.execute(query + (" FOR UPDATE" if lock else ""), (wg_id,)).fetchone())',
@@ -378,6 +374,309 @@ def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> Non
         assert _probe(ops, f"{lock} FOR KEY SHARE", session)
         assert not _probe(ops, f"{lock} {taskstate.ROW_LOCK}", session)
     assert task
+
+
+_AUDIT_LOCKS = (
+    "SELECT count(*) FILTER (WHERE granted), count(*) FILTER (WHERE NOT granted) FROM pg_catalog.pg_locks"
+    " WHERE locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1"
+    " AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())"
+)
+"""The holders and the waiters of the global audit lock in the test's own database (a single `bigint` key: `classid`
+0, `objid` the key, `objsubid` 1)."""
+
+
+def _audit_locks(ops: Ops) -> tuple[int, int]:
+    """The holders and the waiters of the global audit lock now (`_AUDIT_LOCKS`)."""
+    [(holders, waiters)] = ops.desk.rows(_AUDIT_LOCKS, AUDIT_LOCK)
+    return int(holders), int(waiters)
+
+
+def _until(ops: Ops, done: Any) -> None:
+    """Poll `done` (a read of `pg_locks`) every 20 ms for at most 10 s - no fixed sleep: each step goes on once the
+    database shows the state it waits for."""
+    deadline = time.monotonic() + 10
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert done(), _audit_locks(ops)
+
+
+def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
+    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production cycle of 2026-12-22 to 2026-12-24 (`deadlock detected` up to 58 times an hour; `503` on
+    `POST /v1/device/pr-watch` and `POST /v1/device/work-start`), step by step with the hub's own code: a registration
+    (B) holds the global audit lock (`operations.register`, step 2); a pr-watch report with a conflict (A) queues for it
+    (`contexts.watch._lock`); a session's transition (C) locks its task (`taskstate.lock_task`, the statement
+    `SELECT ... FROM hub.task WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE` of the database log) and its
+    session row and then asks for the audit lock to append its audit rows (`transitions.apply`); then B locks the task
+    (`taskstate.lock_tasks`). Before, C held the task's row while it queued for the audit lock behind A, and B waited
+    for that row: B and C waited for each other, and PostgreSQL aborted A as well - A's deadlock check found the cycle
+    through C's place behind it in the queue and could not move C ahead - and then C or B. Now `lock_task` takes the
+    audit lock before the row (`taskstate.lock_tasks_sent`): C queues for it holding no row, B takes the row, commits,
+    and A and C follow. The steps never depend on timing: B goes on from its audit lock only once A and C wait for it,
+    so a regression deadlocks on every run."""
+    from agent_hub.operations import register as registration  # noqa: PLC0415
+    from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
+
+    scene(checkpoints)  # the report's link, of a task of its own
+    task, session = ops.session()  # the task of the transition and of the registration
+    body = ops.request(session)
+    gate = {"open": False}
+    checked = registration._check_header
+
+    def held_open(*args: Any) -> None:
+        """B, right after its audit lock: on only once A and C wait for that lock (the production order)."""
+        checked(*args)
+        if not gate["open"]:
+            gate["open"] = True
+            _until(ops, lambda: _audit_locks(ops)[1] >= 2)
+
+    def transition() -> None:
+        """C: the locks of `transitions.apply` - the task, its session, then the audit lock of its audit rows."""
+        with ops.hub.pool.connection() as writer, writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '20s'")  # a regression fails, it never hangs
+            assert taskstate.lock_task(writer, task) is not None
+            writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (session,))
+            writer.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+
+    monkeypatch.setattr(registration, "_check_header", held_open)
+    with ThreadPoolExecutor(max_workers=3) as worker:
+        registering = worker.submit(ops.register, body)
+        _until(ops, lambda: _audit_locks(ops) == (1, 0))  # B holds the audit lock
+        reporting = worker.submit(report, checkpoints, item())
+        _until(ops, lambda: _audit_locks(ops) == (1, 1))  # A waits for it
+        transitioning = worker.submit(transition)  # C: queues behind A, then B goes on to the task's row
+        try:
+            transitioning.result(timeout=30)
+        except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+            pytest.fail(f"the transition held the task's row while it waited for the audit lock: {exc!r}")
+        reported = reporting.result(timeout=30)
+        registered = registering.result(timeout=30)
+    assert reported[0] == 200, reported  # the report was no victim of the cycle
+    assert registered.status_code == 200, registered.text
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE id = %s", body["operation_id"]) == [(1,)]
+
+
+def test_a_task_writer_waits_for_the_audit_lock_holding_no_row(ops: Ops) -> None:
+    """`taskstate.lock_task` takes the global audit lock first: while another transaction holds it, the writer waits
+    for it and holds no lock of the task's row meanwhile (another writer takes the row at once); once it has the row,
+    it holds the audit lock as well. With `audit_tried` (a job that only tries the audit lock) it takes the row
+    alone."""
+    task, _session = ops.session()
+    row = f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}"
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with ops.hub.pool.connection() as holder, holder.transaction():
+            holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+
+            def writer() -> bool:
+                with ops.hub.pool.connection() as connection, connection.transaction():
+                    connection.execute("SET LOCAL lock_timeout = '20s'")
+                    assert taskstate.lock_task(connection, task) is not None
+                    return _audit_locks(ops) == (1, 0)  # it holds the audit lock now, nobody waits
+
+            writing = worker.submit(writer)
+            _until(ops, lambda: _audit_locks(ops) == (1, 1))  # the writer waits for the audit lock
+            assert _probe(ops, row, task)  # and holds no lock of the task's row meanwhile
+        assert writing.result(timeout=30)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        with ops.hub.pool.connection() as job, job.transaction():
+            job.execute("SET LOCAL lock_timeout = '2s'")  # a regression raises LockNotAvailable, it never hangs
+            assert taskstate.lock_task(job, task, audit_tried=True) is not None
+            assert not _probe(ops, row, task)
+            with pytest.raises(AuditHeld):  # what such a job does next: it only tries the audit lock
+                try_audit_lock(job)
+
+
+def test_a_tried_task_lock_tries_the_audit_lock_first(ops: Ops) -> None:
+    """`taskstate.try_lock_task` (a job that waits for no lock): `AuditHeld` while another transaction holds the audit
+    lock, with the task's row never touched; else the row `NOWAIT` under the audit lock."""
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        with ops.hub.pool.connection() as job, pytest.raises(AuditHeld), job.transaction():
+            taskstate.try_lock_task(job, task)
+        assert _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)
+    with ops.hub.pool.connection() as job, job.transaction():
+        assert taskstate.try_lock_task(job, task) is not None
+        assert _audit_locks(ops) == (1, 0)
+
+
+def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> None:
+    """`lock_task(..., key=True)` (a move in the rank): the audit lock, then the row `FOR UPDATE NOWAIT`
+    (`taskstate.KEY_ROWS`). An insert that names the task holds its `FOR KEY SHARE` and waits for the audit lock next,
+    so the key writer raises `LockNotAvailable` at once (the move answers `409 conflict`) instead of waiting for it -
+    a wait would be a deadlock."""
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
+
+        def move() -> None:
+            with ops.hub.pool.connection() as mover, mover.transaction():
+                mover.execute("SET LOCAL lock_timeout = '2s'")  # a regression waits 2 s and fails the timing below
+                taskstate.lock_task(mover, task, key=True)
+
+        started = time.monotonic()
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            move()
+        assert time.monotonic() - started < 1
+    with ops.hub.pool.connection() as mover, mover.transaction():
+        assert taskstate.lock_task(mover, task, key=True) is not None
+
+
+_SKIPPED = '" FOR NO KEY UPDATE SKIP LOCKED",'
+_HELD_HERE = (
+    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE pid = pg_catalog.pg_backend_pid()"
+    " AND locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1 AND granted)"
+)
+"""Whether the transaction of the connection holds the global audit lock already."""
+
+
+def test_the_audit_lock_a_task_writer_now_holds_longer(
+    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The cost of the order (ADR-1191): a writer that took the audit lock only for its first audit row now holds it
+    from its task lock on. Measured on the paths of the production cycle with the hub's own code: for every
+    `taskstate.lock_tasks_sent` whose transaction did not hold the audit lock yet, the time from that call to the
+    transaction's first append to the chain (`audit.chain._append`) - the hold the order adds; a call under a held
+    audit lock adds nothing. The figures are printed (`audit-hold`); the bound of ADR-1191 is on statements, which
+    this changes by one advisory lock per such call."""
+    from agent_hub.audit import chain  # noqa: PLC0415
+    from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
+
+    starts: dict[int, float] = {}
+    added: list[float] = []
+    held = {"before": 0}
+    sent, append = taskstate.lock_tasks_sent, chain._append
+
+    def timed_sent(connection: Any, task_ids: Any, **options: Any) -> Any:
+        if connection.execute(_HELD_HERE, (AUDIT_LOCK,)).fetchone()[0]:
+            held["before"] += 1
+        else:
+            starts.setdefault(id(connection), time.perf_counter())
+        return sent(connection, task_ids, **options)
+
+    def timed_append(connection: Any, rows: Any, **options: Any) -> Any:
+        start = starts.pop(id(connection), None)
+        if start is not None:
+            added.append(time.perf_counter() - start)
+        return append(connection, rows, **options)
+
+    scene(checkpoints)
+    task, session = ops.session()
+    monkeypatch.setattr(taskstate, "lock_tasks_sent", timed_sent)
+    monkeypatch.setattr(chain, "_append", timed_append)
+    flows: dict[str, Callable[[], object]] = {
+        "registration": lambda: ops.decide(session),
+        "pr-watch report": lambda: report(checkpoints, item()),
+        "session transition": lambda: ops.outbox.push(
+            ops.outbox.transition(ops.outbox.position() + 1, session, "idle")
+        ),
+        "operation result": lambda: ops.finish(ops.decide(session)[0]),
+    }
+    lines = []
+    for name, flow in flows.items():
+        starts.clear()
+        added.clear()
+        held["before"] = 0
+        flow()
+        figures = sorted(added)
+        top = f"{figures[-1] * 1000:.2f}" if figures else "-"
+        lines.append(
+            f"audit-hold {name}: added={len(figures)} max_ms={top}"
+            f" under_held_lock={held['before']} without_append={len(starts)}"
+        )
+    with capsys.disabled():
+        print("\n" + "\n".join(lines))
+    assert task
+
+
+TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
+    ("boards/ranks.py", 'f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}",'): (
+        "a spread's neighbours (`lock_neighbours`): `WAIT_AUDIT_LOCK` right before, then without waiting"
+    ),
+    (
+        "boards/ranks.py",
+        'connection.execute(f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (ids,))',
+    ): "a spread's neighbours where they are written (`store_neighbours`): `WAIT_AUDIT_LOCK` right before",
+    (
+        "boards/ranks.py",
+        'f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (list(tasks),)',
+    ): "the moved tasks of `POST /v1/tasks/rank` (`move_many`): the rank lock, `WAIT_AUDIT_LOCK`, these rows",
+    ("capacity/marks.py", _SKIPPED): "`expire`: `try_audit_lock` first, the job never waits",
+    (
+        "capacity/rebalance.py",
+        'task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()',
+    ): "`_locked`: `try_audit_lock` first, the job never waits",
+    ("capacity/starts.py", _SKIPPED): "`_lock_owner`: the work start holds the audit lock before (its lock order)",
+    (
+        "capacity/stuck.py",
+        'row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED",'
+        " (task_id,)).fetchone()",
+    ): "`clear_stale`: `try_audit_lock` first",
+    ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
+        "`_task_free`: `TRY_AUDIT_LOCK` right before (the report holds it from `_lock`; the open-pull guard and the"
+        " coordinator's wake leave a held one to the next pass), or the sweep of `autofix.wake` tries it later"
+        " (`audit_tried`)"
+    ),
+    ("failover/sweep.py", _SKIPPED): "`_task`: `handle` and `resume` take the audit lock first",
+    ("failover/watchdog.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
+    ("sessions/overflow.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
+    ("supervision/store.py", 'tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"'): (
+        "`step`: `TRY_AUDIT_LOCK` right before - the job never waits, a held audit lock is the next pass's"
+    ),
+    (
+        "workflows/moves.py",
+        'f" AND org_id = %s FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"',
+    ): "`_move`, a step of a move: `WAIT_AUDIT_LOCK` right before, bounded by the step's `lock_timeout`",
+    ("workplan/store.py", '" WHERE sprint_id = %s ORDER BY id FOR NO KEY UPDATE",'): (
+        "`_members`: `WAIT_AUDIT_LOCK` right before"
+    ),
+    ("workplan/task_fields.py", '" FOR NO KEY UPDATE OF t",'): (
+        "the sub-tasks that follow a task into its sprint: in the fields route after `lock_task` took the audit lock"
+    ),
+}
+"""Every statement of the hub outside `sessions/taskstate.py` that locks a row of `hub.task` itself (filled below),
+each with where it takes the global audit lock before it - the one order of `agent_hub.sessions.taskstate`: the
+audit lock, then the task rows. A new one fails `test_every_task_row_lock_comes_after_the_audit_lock` until it is
+listed here with its reason."""
+_TASK_ROW_CLAUSE = re.compile(
+    r"(?:\bFOR (?:NO KEY )?UPDATE\b|\{(?:taskstate\.)?(?:ROW_LOCK|KEY_ROWS|KEY_LOCK)\}|\bFOR \{\w+\})"
+    r"(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT| \{\w+\}|\)|\"|$|,)"
+)
+
+
+def task_row_locks(root: Path = SOURCE) -> list[tuple[str, str]]:
+    """`(file, line)` of every lock clause of the hub's code (but `sessions/taskstate.py`) whose statement locks rows
+    of `hub.task` - `FOR UPDATE`, `FOR NO KEY UPDATE`, `ROW_LOCK`, `KEY_ROWS`, `KEY_LOCK`, a strength given at run
+    time -, read as `offenders` reads a statement (its `OF` list, module constants, no docstrings or comments)."""
+    found: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.py")):
+        name = path.relative_to(root).as_posix()
+        source = path.read_text(encoding="utf-8")
+        if name == "sessions/taskstate.py" or "hub.task" not in source:
+            continue
+        constants, prose = _module(source)
+        lines = source.splitlines()
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if index + 1 in prose or stripped.startswith("#"):
+                continue
+            code = stripped.split("  # ")[0]
+            for clause in _TASK_ROW_CLAUSE.finditer(code):
+                statement = _statement(lines, index)
+                head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
+                named = [constants[word] for word in re.findall(r"\b\w+\b", head) if word in constants]
+                if "task" in _locked(" ".join([*named, head]), clause.group(1)):
+                    found.append((name, stripped))
+    return found
+
+
+def test_every_task_row_lock_comes_after_the_audit_lock() -> None:
+    """The guard of the one lock order: `taskstate.lock_tasks_sent` takes the audit lock right before the rows, and
+    every other statement that locks a task's row is listed in `TASK_ROW_LOCKS` with where its transaction took the
+    audit lock first (or only tries it, which never waits)."""
+    assert sorted(set(task_row_locks())) == sorted(TASK_ROW_LOCKS)
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:

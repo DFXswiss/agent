@@ -7,12 +7,13 @@
 A row of `docs/platform/test-results.csv` belongs to the light tests (`light`: path prefixes, and the tests of
 `tests/platform/light-consistency.json`) or to the heavy suite with the longest path of `rows` that fits. A path that
 ends with `/` is a directory, any other one is exactly that file. The tests below the paths of `outside` are in no
-suite, because no workflow runs them: a person may enter their results, and only a failure of them counts.
+suite, because no heavy suite runs them (`make platform-e2e` runs those of the harness of `e2e/platform`): a person may
+enter their results, and no fresh pass of them is needed.
 
 `tests_of` finds the tests in the source without running or importing anything, so it needs no dependency:
 
 - pytest: the syntax tree. Module functions `test*`, and the methods `test*` of classes `Test*` and of subclasses of
-  `TestCase`, with those they inherit from a class of the same file. A test imported from another file is not seen.
+  `TestCase`, with those they inherit from a class of the same file.
 - Vitest and Playwright: the calls of `describe`, `it` and `test` with the titles they spell (`scan`). Vitest names a
   title with a placeholder by its spelling, as `vitest list` does; Playwright only knows the finished title.
 
@@ -21,16 +22,23 @@ definition names under `jobs` of its suite: `job::<suite>/<job>`, the job with t
 
 A title the source does not spell out (`it(check.name, ...)`, a Playwright title with `${...}`) is a pattern: at least
 one row must fit it, and every row that fits is judged. So a value that is new in the data of such a title is not
-noticed as missing, and neither is a second test of the same name: both are cases of one row. A test that code of
-another file registers is not seen; the row its run writes is one without a test, so the check says so. A file this
-module cannot read for certain is named as unreadable, never passed over: so is one with a form of a test it does not
-follow, such as a test inside of an `if` or `try` of a pytest file, `it` with `.each` on the next line, a skipped test
-with a computed title, or a test under another name than `it` or `test`.
+noticed as missing, and neither is a second test of the same name: both are cases of one row. A test function imported
+from another file, and a test that code of another file registers, is not seen; the row its run writes is one without a
+test, so the check says so then, but a run that skips it stays unnoticed.
+
+A file with a form of a test this module knows of and does not follow is named as unreadable, never passed over:
+
+- pytest: a test inside of an `if` or `try`, a name `test*` or `Test*` assigned from something else than a plain value,
+  and a class with tests that has a base from another file or under another name.
+- Vitest and Playwright: `it` or `test` used as a value (in a list, a condition, a bracket, an argument, a
+  destructuring), bound with `.bind`, called as a member of another object or under another name, a namespace import of
+  the runner, `mergeTests`, `.each` on the next line, and a skipped test with a computed title.
 """
 
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -44,7 +52,7 @@ JOB = "job::"
 LIGHT = "light"
 """What `Definition.suite_of` answers for a light test."""
 OUTSIDE = "outside"
-"""What it answers for a test that no workflow runs."""
+"""What it answers for a test below a path of `outside`."""
 
 
 class DefinitionError(ValueError):
@@ -81,10 +89,12 @@ class Definition(NamedTuple):
     suites: tuple[Suite, ...]
     discovery: Mapping[str, Discovery]
     light_rows: tuple[str, ...]
+    light_list: str
+    """The file `light_tests` comes from."""
     light_tests: frozenset[str]
     """Files and pytest node IDs of `tests/platform/light-consistency.json`, relative to the repository."""
     outside: Mapping[str, str]
-    """Directories with tests that no workflow runs, each with its reason."""
+    """Directories with tests that no heavy suite runs, each with its reason."""
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
 
@@ -141,16 +151,66 @@ def reasons(entries: Any, key: str) -> dict[str, str]:
     return found
 
 
+KEYS = {
+    "the definition": {
+        "schema",
+        "max_age_hours",
+        "margin_minutes",
+        "suites",
+        "discovery",
+        "light",
+        "outside",
+        "skipped",
+    },
+    "a suite": {"name", "workflow", "called_by", "check", "discovery", "rows", "jobs"},
+    "a discovery": {"root", "files"},
+    "light": {"rows", "list"},
+    "outside": {"rows", "reason"},
+    "skipped": {"tests", "reason"},
+}
+MAX_AGE_HOURS = 24 * 366
+"""More than any use of the check, and few enough hours for every calculation with dates."""
+
+
+def known_keys(data: Any) -> None:
+    """A key nobody reads is a wish that has no effect, for example a misspelled one."""
+    parts = [("the definition", data), ("light", data["light"])]
+    parts += [("a suite", suite) for suite in data["suites"]]
+    parts += [("a discovery", place) for place in data["discovery"].values()]
+    parts += [(name, entry) for name in ("outside", "skipped") for entry in data[name]]
+    for what, part in parts:
+        if unknown := sorted(part.keys() - KEYS[what]):
+            raise DefinitionError(f"{DEFINITION}: {what} has the unknown key {unknown[0]!r}")
+
+
+def whole(data: Mapping[str, Any], key: str) -> int:
+    value = data[key]
+    if type(value) is not int:
+        raise DefinitionError(f"{DEFINITION}: {key} is no whole number")
+    return value
+
+
+def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the definition: of a key written twice JSON takes the last one, and a reader sees the first."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        names = [name for name, _value in pairs]
+        twice = next(name for name in names if names.count(name) > 1)
+        raise DefinitionError(f"{DEFINITION}: the key {twice!r} is written twice in one object of it or of its list")
+    return found
+
+
 def load(root: Path) -> Definition:
     """The definition of the repository `root`; `DefinitionError` for one out of its form."""
     try:
-        data = json.loads((root / DEFINITION).read_text(encoding="utf-8"))
+        data = json.loads((root / DEFINITION).read_text(encoding="utf-8"), object_pairs_hook=once)
         if data["schema"] != SCHEMA:
             raise DefinitionError(f"{DEFINITION}: schema {data['schema']!r} is not {SCHEMA!r}")
-        light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"))
+        known_keys(data)
+        light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
-            max_age_hours=int(data["max_age_hours"]),
-            margin_minutes=int(data["margin_minutes"]),
+            max_age_hours=whole(data, "max_age_hours"),
+            margin_minutes=whole(data, "margin_minutes"),
             suites=tuple(
                 Suite(
                     name=suite["name"],
@@ -168,22 +228,29 @@ def load(root: Path) -> Definition:
                 for kind, entry in data["discovery"].items()
             },
             light_rows=texts(data["light"]["rows"], "rows of light"),
+            light_list=data["light"]["list"],
             light_tests=frozenset(
                 [*texts(light["platform"], "platform"), *(f"web/{test}" for test in texts(light["web"], "web"))]
             ),
             outside=reasons(data["outside"], "rows"),
             skipped=reasons(data["skipped"], "tests"),
         )
-    except (KeyError, TypeError, AttributeError) as error:
+    except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise DefinitionError(f"{DEFINITION}: {type(error).__name__}: {error}") from error
+    if definition.max_age_hours > MAX_AGE_HOURS:
+        raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS}")
     if not 0 <= definition.margin_minutes < definition.max_age_hours * 60:
         raise DefinitionError(f"{DEFINITION}: margin_minutes does not lie within max_age_hours")
+    if jobs := [name for name in definition.skipped if name.startswith(JOB)]:
+        raise DefinitionError(f"{DEFINITION}: {jobs[0]} is a job, and no job is a listed skip")
     names = {suite.name for suite in definition.suites}
     if not names or len(names) != len(definition.suites) or names & {LIGHT, OUTSIDE}:
         raise DefinitionError(f"{DEFINITION}: the suites have no names of their own")
     for suite in definition.suites:
         if suite.discovery not in FINDERS.keys() & definition.discovery.keys():
             raise DefinitionError(f"{DEFINITION}: {suite.name}: no discovery {suite.discovery!r}")
+        if len(set(suite.jobs)) != len(suite.jobs):
+            raise DefinitionError(f"{DEFINITION}: {suite.name}: a job is named twice")
     return definition
 
 
@@ -195,10 +262,23 @@ class Found(NamedTuple):
     stand_in: str = ""
     """The row `vitest list` writes for a computed title, the name of its variable: no test, and no run fills it."""
 
+    def fits(self, row: str) -> bool:
+        if self.pattern is None:
+            return row == self.name
+        return row != self.stand_in and self.pattern.fullmatch(row) is not None
+
 
 class Inventory(NamedTuple):
+    root: Path
     tests: list[Found]
     unreadable: dict[str, str]
+
+
+def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
+    """Every test file of the definition with its kind."""
+    for kind, (top, patterns) in definition.discovery.items():
+        for path in sorted({path for pattern in patterns for path in (root / top).rglob(pattern)}):
+            yield kind, path
 
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
@@ -206,17 +286,40 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
     a file and goes to the caller; so does a source this module cannot follow to its end."""
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
-    for kind, (top, patterns) in definition.discovery.items():
-        for path in sorted({path for pattern in patterns for path in (root / top).rglob(pattern)}):
-            file = path.relative_to(root).as_posix()
-            try:
-                tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
-            except (SourceError, SyntaxError, UnicodeDecodeError) as error:
-                unreadable[file] = f"{type(error).__name__}: {error}"
-            except RecursionError as error:
-                why = "a class that inherits one of its own name, or too deep a nesting"
-                raise SourceError(f"{file}: {why}") from error
-    return Inventory(tests, unreadable)
+    for kind, path in sources(root, definition):
+        file = path.relative_to(root).as_posix()
+        try:
+            tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
+        except (SourceError, SyntaxError, UnicodeDecodeError) as error:
+            unreadable[file] = f"{type(error).__name__}: {error}"
+        except RecursionError as error:
+            why = "a class that inherits one of its own name, or too deep a nesting"
+            raise SourceError(f"{file}: {why}") from error
+    return Inventory(root, tests, unreadable)
+
+
+def standing(root: Path, definition: Definition, rows: Iterable[str]) -> set[str]:
+    """Those of `rows`, all below `outside`, whose test the source still holds. A file that is not readable for certain,
+    or of a kind no finder reads, keeps all of its rows."""
+    by_file: dict[str, list[str]] = {}
+    for row in rows:
+        by_file.setdefault(file_of(row), []).append(row)
+    kept: set[str] = set()
+    for file, own in by_file.items():
+        if not (root / file).is_file():
+            continue
+        name = file.rpartition("/")[2]
+        kinds = [
+            kind
+            for kind, place in definition.discovery.items()
+            if any(fnmatch.fnmatchcase(name, form) for form in place.files)
+        ]
+        try:
+            tests = list(FINDERS[kinds[0]]((root / file).read_text(encoding="utf-8"), file)) if kinds else None
+        except (SourceError, SyntaxError, UnicodeDecodeError, RecursionError):
+            tests = None
+        kept.update(row for row in own if tests is None or any(test.fits(row) for test in tests))
+    return kept
 
 
 def functions(nodes: Iterable[ast.AST]) -> Iterator[str]:
@@ -246,10 +349,71 @@ def certain(body: Iterable[ast.stmt], nested: bool = False) -> None:
                     raise SourceError(f"line {inner.lineno}: a test inside of another statement or class")
 
 
+PLAIN_VALUES = (
+    ast.Constant,
+    ast.JoinedStr,
+    ast.List,
+    ast.Tuple,
+    ast.Set,
+    ast.Dict,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.Compare,
+)
+"""Values that are no function and no class, whatever name they get."""
+
+
+def assigned(body: Iterable[ast.stmt]) -> Iterator[tuple[str, ast.stmt, bool]]:
+    """Every name a module or class assigns, also below an `if` or `try`, and whether its value is a plain one."""
+    for node in body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                plain = isinstance(target, ast.Name) and isinstance(node.value, PLAIN_VALUES)
+                yield from ((part.id, node, plain) for part in ast.walk(target) if isinstance(part, ast.Name))
+        yield from assigned(blocks(node))
+
+
+def blocks(node: ast.AST) -> Iterator[ast.stmt]:
+    """The statements inside of a statement: of a class, an `if`, a `try`, a `with`, a `match` or a loop."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            yield child
+        elif isinstance(child, ast.excepthandler | ast.match_case):
+            yield from blocks(child)
+
+
+UNITTEST = {"TestCase", "IsolatedAsyncioTestCase"}
+
+
+def certain_bases(body: Sequence[ast.stmt], classes: Mapping[str, ast.ClassDef], renamed: set[str]) -> None:
+    """Refuses a class that may inherit tests this file does not show: from another file, or under another name."""
+    harmless = {"object", *(f"unittest.{name}" for name in UNITTEST)}
+    for node in body:
+        if isinstance(node, ast.ImportFrom) and node.module == "unittest":
+            harmless.update(alias.name for alias in node.names if alias.name in UNITTEST and alias.asname is None)
+    for node in classes.values():
+        for base in map(ast.unparse, node.bases):
+            if base in harmless or (base in classes and base not in renamed):
+                continue
+            if node.name.startswith("Test") or any(functions(node.body)) or re.search("Test|Case", base):
+                raise SourceError(f"line {node.lineno}: the class {node.name} may inherit tests of {base}")
+
+
 def pytest_tests(source: str, file: str) -> Iterator[Found]:
     body = ast.parse(source).body
     certain(body)
     classes = {node.name: node for node in body if isinstance(node, ast.ClassDef)}
+    names = list(assigned(body))
+    for name, node, plain in names:
+        if name.startswith(("test", "Test")) and not plain:
+            raise SourceError(f"line {node.lineno}: {name} may be a test under another name")
+    certain_bases(body, classes, {name for name, _node, _plain in names})
 
     def lineage(node: ast.ClassDef) -> Iterator[ast.ClassDef]:
         yield node
@@ -281,13 +445,28 @@ ANNOTATIONS = {".skip", ".fail", ".fixme"}
 """Playwright calls these with a condition and a reason in place of a title and a body as well."""
 ALIAS = re.compile(
     r"(?<![\w$.])(?:(?:describe|suite|it|test)\s+as\s+([\w$]+)"
-    r"|([\w$]+)\s*(?::[^=;(){}]*)?=\s*(?:[\w$.]+\.extend\b"
+    r"|([\w$]+)\s*(?::[^=;(){}]*)?=\s*(?:[\w$.]+\.extend\b|(?:[\w$]+\.)?mergeTests\b"
     r"|(?:[^;=]*\?\s*)?(?:describe|suite|it|test)(?:\.\w+)*\s*(?![\w$.(<`])))"
 )
 """Another name for a function that registers tests."""
 NAMED_LIKE_ONE = re.compile(r"(?<![\w$.])[\w$]*(?:Test|It|_test|_it)(?![\w$])")
 """A name that says so, such as one of `test.extend` in another file."""
+RUNNERS = {"describe", "suite", "it", "test"}
+IMPORT = re.compile(r"(?<![\w$.])(?:import|export)\b([^;'\"`()]*?)\bfrom\s*['\"]([^'\"\n]*)['\"]")
+NAMESPACE = re.compile(r"\*\s*as\s")
+MEMBER = re.compile(
+    r"(?:\.\s*(?:describe|suite|it|test)|\[\s*['\"](?:describe|suite|it|test)['\"]\s*\])((?:\.\w+)*)\s*(?=[(`<])"
+)
+"""A runner's function as a member of another object: `v.it('...', f)`, `base.test('...', f)`."""
+BOUND = {".bind", ".call", ".apply"}
+MERGED = re.compile(r"(?<![\w$])mergeTests\s*\(")
+KEPT_NAME = re.compile(r"(?:const|let|var)\s+(?:describe|suite|it|test)\s*(?::[^=;(){}]*)?=\s*(?:[\w$]+\.)?$")
+"""An assignment that gives a runner's function a name this module reads."""
+MEMBER_TARGET = re.compile(r"[\w$]\.[\w$]+\s*=\s*$")
+"""An assignment to a member, such as `RuleTester.it = it`: the tests its owner registers come from another file."""
 BEFORE_REGEX = {"return", "typeof", "case", "of", "in", "do", "else", "await", "yield", "void", "delete", "throw"}
+BEFORE_STRING = {"from", "import", "as", "extends", "keyof", "satisfies", "is", "default"}
+"""Words with a string right behind them, also without a space (`from'./a'`), next to those of `BEFORE_REGEX`."""
 REGEX = re.compile(r"/(?![*/>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[a-z]*")
 SPACE = re.compile(r"(?:\s|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
 IDENTIFIER = re.compile(r"[\w$]*")
@@ -331,7 +510,14 @@ def token_end(source: str, at: int, before: int) -> int:
     character of the code before it, which tells a regex from a division."""
     char = source[at]
     if char in "'\"":
-        return string_end(source, at)
+        word = re.search(r"[\w$]+$", source[max(0, at - 10) : at])
+        if word and before == at - 1 and word.group() not in BEFORE_REGEX | BEFORE_STRING:
+            return at + 1  # the apostrophe of a word in the text of JSX (`don't`)
+        end = string_end(source, at)
+        behind = before < at and (operand(source, before) or source[before] == ">")
+        if behind and source[before - 1 : before + 1] != "=>" and CALL.search(source, at, end):
+            raise SourceError(f"line {line(source, at)}: a test behind a quote that may be text")
+        return end
     if char == "`":
         return template_end(source, at)
     if char != "/":
@@ -340,11 +526,15 @@ def token_end(source: str, at: int, before: int) -> int:
         if source.startswith(start, at):
             end = source.find(stop, at + 2)
             return len(source) if end < 0 else end + (len(stop) if stop == "*/" else 0)
+    regex = None if operand(source, before) else REGEX.match(source, at)
+    return regex.end() if regex else at
+
+
+def operand(source: str, before: int) -> bool:
+    """Whether the code that ends at `before` is a value, behind which no string and no regex starts."""
     code = source[max(0, before - 10) : before + 1]
     word = re.search(r"[\w$]+$", code)
-    operand = word.group() not in BEFORE_REGEX if word else code.endswith((")", "]", "}", "<"))
-    regex = None if operand else REGEX.match(source, at)
-    return regex.end() if regex else at
+    return word.group() not in BEFORE_REGEX if word else code.endswith((")", "]", "}", "<"))
 
 
 def code(source: str, at: int = 0) -> Iterator[int]:
@@ -419,8 +609,57 @@ def outline(source: str) -> tuple[dict[int, re.Match[str]], dict[int, int]]:
     return calls, ends
 
 
+def as_values(source: str, places: set[int], calls: Mapping[int, re.Match[str]]) -> None:
+    """Refuses a file that uses `it` or `test` as a value: what is done with it is not followed. A file that imports
+    some of the names has the others as names of its own."""
+    imports = [found for found in IMPORT.finditer(source) if found.start() in places]
+    for found in imports:
+        if found.group(2) in ("vitest", "@playwright/test") and NAMESPACE.search(found.group(1)):
+            raise SourceError(f"line {line(source, found.start())}: a namespace import of the test runner")
+    taken = {name for found in imports for name in re.findall(r"[\w$]+", found.group(1))} & RUNNERS
+    for word in WORD.finditer(source):
+        inside = any(found.start() <= word.start() < found.end() for found in imports)
+        if word.start() not in places or word.start() in calls or inside or word.group() not in (taken or RUNNERS):
+            continue
+        at = word.end()
+        steps: set[str] = set()
+        while step := STEP.match(source, at):
+            at = step.end()
+            steps.add(f".{step.group(1)}")
+        after = source[skip_space(source, at) :][:1]
+        before = source[: word.start()].rstrip()
+        name = re.search(r"[\w$]+$", before)
+        key = after == ":" and before.endswith(("{", ","))
+        declared = name is not None and name.group() not in BEFORE_REGEX - {"typeof"} | {"default"}
+        if not steps <= PLAIN | TABLES | {".describe"} or key or declared or after in ("=", "(", "`", "<"):
+            continue
+        start = source[max(0, word.start() - 200) : word.start()]
+        if not (KEPT_NAME.search(start) or MEMBER_TARGET.search(start)):
+            raise SourceError(f"line {line(source, word.start())}: {word.group()} used as a value")
+
+
+def members(source: str, places: set[int], calls: Mapping[int, re.Match[str]], ends: Mapping[int, int]) -> None:
+    """Refuses a runner's function called as a member of another object, bound to one or merged under another name."""
+    inside = {place for call in calls.values() for place in range(call.start(), call.end())}
+    for found in MEMBER.finditer(source):
+        steps = set(re.findall(r"\.\w+", found.group(1)))
+        if found.start() in places and found.start() not in inside and steps <= PLAIN | TABLES | {".describe"}:
+            bracket = found.end()
+            # one argument alone is `regex.test(text)`
+            if steps & TABLES or bracket not in ends or len(arguments(source, bracket, ends)) > 1:
+                raise SourceError(f"line {line(source, found.start())}: a test of another object")
+    for at, call in calls.items():
+        if BOUND & set(re.findall(r"\.\w+", call.group(2))):
+            raise SourceError(f"line {line(source, at)}: {call.group()} is not followed")
+    for found in MERGED.finditer(source):
+        if found.start() in places and not KEPT_NAME.search(source[max(0, found.start() - 200) : found.start()]):
+            raise SourceError(f"line {line(source, found.start())}: mergeTests under another name than test")
+
+
 def other_forms(source: str, places: set[int], calls: Mapping[int, re.Match[str]], ends: Mapping[int, int]) -> None:
     """Refuses a file that calls `it` or `test` in a form `CALL` does not follow, or under another name."""
+    as_values(source, places, calls)
+    members(source, places, calls, ends)
     for word in WORD.finditer(source):
         if word.start() not in places or word.start() in calls:
             continue
@@ -436,7 +675,7 @@ def other_forms(source: str, places: set[int], calls: Mapping[int, re.Match[str]
         if called and steps <= PLAIN | TABLES | {".describe"}:
             raise SourceError(f"line {line(source, word.start())}: a call of {word.group()} in a form not followed")
     names = {name for found in ALIAS.finditer(source) if found.start() in places for name in found.groups() if name}
-    names -= {"describe", "suite", "it", "test"}
+    names -= RUNNERS
     for name in sorted(names):
         for used in re.finditer(rf"(?<![\w$.]){re.escape(name)}((?:\.\w+)*)\s*[(<`]", source):
             modifiers = set(re.findall(r"\.\w+", used.group(1)))
@@ -484,8 +723,9 @@ def title_bracket(source: str, call: re.Match[str], table: bool, ends: Mapping[i
     return bracket
 
 
-def scan(source: str) -> Iterator[tuple[Title, ...]]:
-    """The titles of every test of a Vitest or Playwright file, from its outermost `describe` to its own."""
+def scan(source: str, annotations: bool = True) -> Iterator[tuple[Title, ...]]:
+    """The titles of every test of a Vitest or Playwright file, from its outermost `describe` to its own. Only
+    Playwright has `annotations`: `test.skip(condition, 'why')` is no test there."""
     calls, ends = outline(source)
     open_groups: list[tuple[int, Title]] = []
     test_end = 0
@@ -506,7 +746,7 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
             # a test holds no other one: this is a function of its own with such a name, or an annotation; a real test
             # stands here only when brackets in a text of JSX made the one before it too long
             given = arguments(source, bracket, ends)
-            reasoned = modifiers & ANNOTATIONS and len(given) > 1 and source[given[1]] in "'\"`"
+            reasoned = modifiers & ANNOTATIONS and len(given) == 2 and source[given[1]] in "'\"`"
             if modifiers & TABLES or (len(given) > 1 and not reasoned):
                 raise SourceError(f"line {line(source, at)}: a test inside of a test")
             continue
@@ -515,8 +755,8 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
         name = title(source, bracket)
         if name.computed and not group and modifiers & (ANNOTATIONS | {".only"}):
             given = arguments(source, bracket, ends)
-            reasoned = len(given) < 2 or source[given[1]] in "'\"`"
-            if call.group(1) == "test" and ".only" not in modifiers and reasoned:
+            reasoned = len(given) < 2 or (len(given) == 2 and source[given[1]] in "'\"`")
+            if annotations and call.group(1) == "test" and ".only" not in modifiers and reasoned:
                 continue  # `test.skip(phone, 'why')` of Playwright
             raise SourceError(f"line {line(source, at)}: a skipped or single test with a computed title")
         if group:
@@ -527,7 +767,7 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
 
 
 def vitest_tests(source: str, file: str) -> Iterator[Found]:
-    for titles in scan(source):
+    for titles in scan(source, annotations=False):
         yield found_of(file, titles, any(name.computed for name in titles))
 
 

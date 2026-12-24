@@ -9,6 +9,8 @@
 // - The organization card (`OrgCard.tsx`): the five task states as its tiles, the page's one summary (C14: five
 //   figures), each tile the switch of its list in the card.
 // - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and its trend, a card of its own.
+// - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
+//   while there is one; the list "Needs a decision" of the sub-page starts with them as well.
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`).
 // - One quiet line: "Situations", the way to the hub's situations of the open tasks (HOT-53) at their one place, the
 //   sub-page `/o/:org/situation?show=…` (`HomeSituationScreen` below: their tiles, what each means and its list), and,
@@ -39,6 +41,7 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
+import { DeployApprovalList } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
 import { Overview, TileHint, tileScope, useAcross } from './Overview';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
@@ -253,6 +256,8 @@ export function HomeScreen() {
           what waits for the reader and the reader's own tasks (the prototype's Home) */}
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
       <ModelAvailability state={availability} />
+      {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7) */}
+      <DeployApprovalList org={org} wgName={wgName} />
       <HomeCards org={org} state={state} userId={userId} directory={directory} now={now} />
       <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="home.links">
         <SituationsLink org={org} />
@@ -324,6 +329,8 @@ export function HomeSituationScreen() {
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
+  // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
+  const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
@@ -393,10 +400,18 @@ export function HomeSituationScreen() {
           {...(show === 'decision' && {
             lead: (
               <>
+                {/* the open deploy requests that wait for the reader's approval (ADR-849 section 7) */}
+                <DeployApprovalList
+                  org={org}
+                  wgName={(id) => workgroupLabel(t, directory, state, id)}
+                  onCount={setDeploys}
+                  testId="home.situation.deploys"
+                />
                 <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
               </>
             ),
-            leading: requests,
+            // both lead the list: once both were read, it says nothing waits only while neither waits
+            leading: requests + deploys,
           })}
         />
       )}

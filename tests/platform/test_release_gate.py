@@ -1268,6 +1268,30 @@ def test_a_rerun_of_the_newest_failed_run_is_pending_not_the_older_green_one(tmp
     assert run.description(SUITE_CONTEXTS["platform-runner.yml"]) == "running (attempt 2)"
 
 
+COMPARISON = "platform-runner storage comparison"
+
+
+def test_a_storage_comparison_is_no_run_of_the_suite(tmp_path: Path) -> None:
+    """A manual run with the input `storage_comparison` carries its own title: it neither fails nor holds a suite that
+    passed, never passes one that did not run, and never hides a failed run."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-runner.yml").read_text(encoding="utf-8"))
+    named = f"${{{{ inputs.storage_comparison && '{COMPARISON}' || 'platform-runner' }}}}"
+    assert workflow["run-name"] == named
+    assert f'COMPARISON = "{COMPARISON}"' in committed_script()
+    context = SUITE_CONTEXTS["platform-runner.yml"]
+    ended = {**run_of(2000, "failure", "workflow_dispatch"), "display_title": COMPARISON}
+    running = {**run_of(2001, None, "workflow_dispatch", status="in_progress"), "display_title": COMPARISON}
+    runs, jobs = green_runs()
+    runs["platform-runner.yml"][0]["display_title"] = "platform-runner"
+    runs["platform-runner.yml"] += [ended, running]
+    assert run_release_gate(tmp_path / "green", runs=runs, jobs=jobs).final() == "success"
+    runs["platform-runner.yml"][0]["conclusion"] = "failure"
+    assert run_release_gate(tmp_path / "red", runs=runs, jobs=jobs).final(context) == "failure"
+    runs["platform-runner.yml"] = [{**ended, "conclusion": "success"}]
+    jobs["2000"] = [{"name": "combine", "conclusion": "success"}]
+    assert run_release_gate(tmp_path / "alone", runs=runs, jobs=jobs).final(context) == "pending"
+
+
 def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
     runs, jobs = green_runs()
     runs["test.yml"].insert(0, run_of(900, "failure", "workflow_dispatch"))
@@ -2406,6 +2430,8 @@ MUTATIONS = (
     ("no-head-filter", 'run.get("head_sha") == head and ', ""),
     ("any-event", 'and run.get("event") in EVENTS', ""),
     ("any-repo", 'and (run.get("head_repository") or {}).get("full_name") == repo', ""),
+    ("comparison-counts", 'and not (workflow == COMPARED and run.get("display_title") == COMPARISON)', ""),
+    ("comparison-title-anywhere", "workflow == COMPARED and run.get", "run.get"),
     ("no-job-check", "for job in jobs:", "for job in []:"),
     ("no-jobs-allowed", "if not jobs:", "if False:"),
     (
@@ -2720,6 +2746,29 @@ def green_fork_run(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
+def newer_storage_comparison(tmp_path: Path, script: str) -> bool:
+    runs, jobs = green_runs()
+    runs["platform-runner.yml"].append(
+        {**run_of(2000, "failure", "workflow_dispatch"), "display_title": COMPARISON},
+    )
+    return _gate(tmp_path, script, runs=runs, jobs=jobs).final() == "success"
+
+
+@scenario
+def failed_push_run_titled_as_a_comparison(tmp_path: Path, script: str) -> bool:
+    """The title of a push run is its commit's: in every workflow but platform-runner it hides no run."""
+    held = []
+    for number, (name, row) in enumerate({**LIGHT, **HEAVY}.items()):
+        if name == "platform-runner.yml":
+            continue
+        runs, jobs = green_runs()
+        runs[name].append({**run_of(2000, "failure", "push"), "display_title": COMPARISON})
+        run = _gate(tmp_path / str(number), script, runs=runs, jobs=jobs)
+        held.append(run.final() == "failure" and run.rows()[row]["state"] == "failure")
+    return all(held)
+
+
+@scenario
 def final_job_skipped(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     jobs[str(runs["platform-static.yml"][0]["id"])][-1]["conclusion"] = "skipped"
@@ -3002,6 +3051,8 @@ MUTATION_SCENARIO = {
     "no-head-filter": "run_of_older_head_unfiltered",
     "any-event": "green_pull_request_run",
     "any-repo": "green_fork_run",
+    "comparison-counts": "newer_storage_comparison",
+    "comparison-title-anywhere": "failed_push_run_titled_as_a_comparison",
     "no-job-check": "final_job_skipped",
     "no-jobs-allowed": "run_without_jobs",
     "skip-allowed": "final_job_skipped",
