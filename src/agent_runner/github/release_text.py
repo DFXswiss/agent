@@ -51,9 +51,10 @@ PULL_MAX = 2_147_483_647
 
 @dataclass(frozen=True)
 class Release:
-    """What the device acts on: the pull request, its head and the end of the approval's validity."""
+    """What the device acts on: the pull request, `main` and the head it merges, the end of the approval's validity."""
 
     pull: int
+    base: str
     head: str
     not_after: datetime
 
@@ -90,4 +91,4 @@ def parse(text: str) -> Release | None:
     issued, not_after = _time(values["issued"]), _time(values["not-after"])
     if issued is None or not_after is None or not timedelta(0) < not_after - issued <= MAX_VALIDITY:
         return None
-    return Release(pull=int(values["pull"]), head=values["head"], not_after=not_after)
+    return Release(pull=int(values["pull"]), base=values["base"], head=values["head"], not_after=not_after)

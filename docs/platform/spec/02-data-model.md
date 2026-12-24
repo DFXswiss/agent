@@ -1958,6 +1958,7 @@ audit row.
   - Columns: `release_id` PK → `release_request`, `org_id`, `wg_id`, `request_id` UNIQUE (the `device_request` of kind `github.release_review`), `merge_request_id` UNIQUE, `person_id`, `device_id`,
     `outcome` NULL CHECK in (`given`,`review_not_connected`,`review_no_access`,`review_refused`,`review_stale`,`review_invalid`,`review_unreachable`), `outcome_at` NULL (set with it), `created_at`
   - Notes: the GitHub approval the ordering release approval released; the outcome is set once, a request that ended without one keeps it NULL; never deleted (E-66).
+    An approval given again after a merge request refused for want of the GitHub approval replaces the row's request, merge request, person, device and outcome; `row_history` keeps the earlier ones.
 - Table: `device_response`
   - Columns: (`request_id`,`seq`) PK, `envelope` text, `created_at`
   - Notes: no picture from runners of this release on: their `verify` response names its frame only (ADR-100 amendment of 2026-12-12); the `verify` rows written before, and those of a runner of the previous release until it is updated, carry the sealed picture (the hub cannot read the body; not deleted, E-66)

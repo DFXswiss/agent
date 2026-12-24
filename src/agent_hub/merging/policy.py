@@ -58,6 +58,9 @@ failed, so the executor keeps the request queued and assesses it again once the 
 makes them due first (`agent_hub.automerge.hubfacts.due`) - instead of refusing it (incident of 2026-12-22: agent#2035
 was refused three times for it and then merged by hand)."""
 APPROVALS_MISSING = "approvals_missing"
+NOT_MERGEABLE = "not_mergeable"
+"""The rule of the assessment that fails while GitHub does not report the head as cleanly mergeable: also while only the
+approving review is missing (`agent_hub.automerge.release_hold`)."""
 REVIEW_PENDING = "github_approval_pending"
 """The reason of a release request that waits for the GitHub approval of its head (ADR-1821 section 7,
 `executor._review_wait`)."""

@@ -15,7 +15,9 @@
 // - One button per approval: the gesture of one registered approval key that has not approved this request, over
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
-//   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
+//   merge request's state. There is no second round for a request, with one exception (section 7): when its merge
+//   request was refused only for want of the GitHub approval, the person fixes the named cause and approves the same
+//   request again with one gesture ("Approve again") while it is valid. The page never signs by itself, and a sign-in is
 //   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
 //   page never says that two devices or two people are needed - two distinct keys are.
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -26,6 +28,7 @@ import { isLive, reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
+  againKey,
   type ApprovalRequest,
   counted,
   findProposal,
@@ -34,6 +37,7 @@ import {
   loadReleasePull,
   type Proposal,
   releaseTarget,
+  renewable,
   send,
   type SendFailed,
   sign,
@@ -204,7 +208,7 @@ const unclear = (cause: unknown): boolean =>
   !(cause instanceof HubError) || cause.status >= 500 || cause.code === 'unavailable';
 
 type Notice =
-  | { readonly kind: 'done' | 'cancelled' | 'unclear' }
+  | { readonly kind: 'done' | 'unsealed' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
 
 function Flow({
@@ -267,11 +271,20 @@ function Flow({
 
   /** Sends a kept approval; after an unclear answer the hub's own state decides what the page shows. */
   const deliver = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
+    let sealed = true;
     try {
-      const approval = await send(app.tasks, signed, (made) => sealReview(app.tasks, made));
+      const approval = await send(
+        app.tasks,
+        signed,
+        (made) => sealReview(app.tasks, made),
+        () => {
+          sealed = false;
+        },
+      );
       setKept(null);
       setView({ ...ready, approval });
-      setNotice({ kind: 'done' });
+      // only the approval that orders the merge gives the GitHub approval: before it nothing is missing
+      setNotice({ kind: sealed || approval.state !== 'ordered' ? 'done' : 'unsealed' });
     } catch (caught) {
       const failed = caught as SendFailed;
       const cause = failed.failure;
@@ -544,11 +557,14 @@ function Ready({
   const reason = approval?.reason ?? null;
   // what the page sees itself while the hub still says open - a closed pull request, a request past its not-after -
   // withholds the approval with its reason; it never relabels the hub's state or count
-  const withheld = state !== 'open' ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
+  const renews = renewable(approval);
+  const withheld = state !== 'open' && !renews ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
   // open with two counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
   // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
   const stalled = state === 'open' && count >= REQUIRED_KEYS;
   const offered = state === 'open' && withheld === null && !stalled;
+  // the merge was refused only for want of the GitHub approval: the same request takes one more approval
+  const again = renews && withheld === null ? againKey(keys, approval!) : null;
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
@@ -591,7 +607,7 @@ function Ready({
           wrap
         />
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
-          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${state}`)}
+          {t(`release.approve.state.${stalled ? 'stalled' : renews ? 'refused' : state}`)}
         </p>
         {reason !== null && (
           <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>
@@ -630,7 +646,7 @@ function Ready({
           />
         )}
       </div>
-      {kept !== null && offered && (
+      {kept !== null && (offered || again !== null) && (
         // the kept approval: sent again with the same bytes, no new gesture
         <button
           type="button"
@@ -641,6 +657,18 @@ function Ready({
           data-credential={kept.key.credentialId}
         >
           {busy ? t('release.approve.working') : t('release.approve.resend')}
+        </button>
+      )}
+      {kept === null && again !== null && (
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy}
+          onClick={() => onApprove(again)}
+          data-testid="release.approve.again"
+          data-credential={again.credentialId}
+        >
+          {busy ? t('release.approve.working') : t('release.approve.again')}
         </button>
       )}
       {kept === null && offered && count < REQUIRED_KEYS && unused.length > 0 && (

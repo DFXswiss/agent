@@ -145,7 +145,8 @@ def _takes(item: dict[str, Any], purpose: str) -> bool:
 def _central(
     ordered: list[dict[str, Any]], purpose: str, preferred: str | None, central: frozenset[str]
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """A central executor takes the purpose in place of a platform device (module docstring, `central`)."""
+    """A central executor takes the purpose in place of a platform device, never of a preferred device of an
+    organization (module docstring, `central`)."""
     if purpose not in CENTRAL_PURPOSES or not central:
         return ordered, preferred
     kinds = {item["device_id"]: item["kind"] for item in ordered}

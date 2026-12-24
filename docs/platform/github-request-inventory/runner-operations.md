@@ -300,7 +300,7 @@ Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, a
 Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), once per approved release and at most four times while GitHub's answers are unclear.
 
 - `_account` reads `GET /user` and `GET /repos/{r}`: which account the token is and what it may do now, an identity read (`c-token`, as R-134).
-- `_unmoved` reads `GET /repos/{r}/pulls/{n}`: the released commit is checked right before the write, so a kept or mirrored answer would not do (`c-direct`).
+- `_unmoved` reads `GET /repos/{r}/pulls/{n}` and `GET /repos/{r}/git/ref/heads/main`: the released commit and its base are checked right before the write, so a kept or mirrored answer would not do (`c-direct`).
 - `_standing` reads `GET /repos/{r}/pulls/{n}/reviews`: whether the account's approval stands already, so an unclear answer never leads to a second review (`c-direct`).
 - `_give` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit; the delivery `pull_request_review` confirms it to the hub.
 

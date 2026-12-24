@@ -9,6 +9,8 @@
 -- `release_review` is that one review per release request: the device request, the merge request that waits for it, the
 -- person, the device and - once the device answered - its outcome as a plain code (`given`, or why it wrote no review;
 -- the sealed answer itself is for the person only). `outcome` is set once; a request that ended without one keeps NULL.
+-- When the merge request was refused for want of the review and the person approves the same release again, the row takes
+-- the new device request and merge request; the row history keeps the earlier ones.
 --
 -- The hub deletes no row (rule E-66). Additive: the previous hub code neither reads nor writes the table and never
 -- stores a request of the new kind.

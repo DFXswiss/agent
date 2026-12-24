@@ -69,6 +69,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
@@ -104,8 +105,15 @@ FACTS_WAIT_SECONDS = 1800
 REVIEW_WAIT_SECONDS = 1800
 """How long a release request waits for the GitHub approval of its head at most, from its creation (ADR-1821 section 7,
 `_review_wait`): the lifetime of the device request (15 minutes) and time to approve at GitHub by hand."""
-WAITS = {policy.FACTS_PENDING: FACTS_WAIT_SECONDS, policy.REVIEW_PENDING: REVIEW_WAIT_SECONDS}
-"""The reasons a queued request is only looked at for (`_still_pending`), each with its limit."""
+REVIEW_GRACE_SECONDS = 120
+"""How much longer it waits once the approval is given: the reader builds the facts that count it (`_review_limit`)."""
+REVIEW_OVERLAP_SECONDS = 10
+"""How long before a release request went back the device may have answered unseen: the answer was on its way while the
+request was judged (`_review_moved`)."""
+WAITS = frozenset({policy.FACTS_PENDING, policy.REVIEW_PENDING})
+"""The reasons a queued request is only looked at for (`_still_pending`), each with a limit of its own."""
+REVIEW_FAILS = frozenset({policy.APPROVALS_MISSING, policy.NOT_MERGEABLE})
+"""What fails while only the GitHub approval of a release is missing (`_review_wait`)."""
 ENQUEUED = "enqueued"
 """The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
 without an attempt (module docstring, "In the merge queue")."""
@@ -374,13 +382,15 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     of #2043: it would hold the pull request's one live request). While the switch `records_decide` is on, the facts
     are judged as the assessment judges them (`hubfacts.fresh` with `records`): facts of a build without the switch that
     may carry what a review comment decided keep the request waiting for the next build. A release request that waits
-    for its GitHub approval (`policy.REVIEW_PENDING`) keeps the same rules with its own limit (`WAITS`) and is claimed
-    once that approval may have changed (`_review_moved`)."""
+    for its GitHub approval (`policy.REVIEW_PENDING`) keeps the same rules with its own limit (`_review_limit`) and is
+    claimed once that approval may have changed (`_review_moved`)."""
     from agent_hub.automerge import hubfacts, review_columns  # noqa: PLC0415 - auto-merge imports the merging area
 
     if row[REASON] not in WAITS or row[CANCEL]:
         return False
-    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=WAITS[str(row[REASON])]):
+    review = release_review.of_merge(connection, row[ID]) if row[REASON] == policy.REVIEW_PENDING else None
+    limit = FACTS_WAIT_SECONDS if review is None else _review_limit(review)
+    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=limit):
         return False
     if _authority(connection, row, now) is not None:
         return False
@@ -391,18 +401,24 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     if found is None or found[0] is not True:
         return False
     fresh = hubfacts.fresh(tuple(found[1:11]), now, records=review_columns.records())
-    if row[REASON] == policy.REVIEW_PENDING:
-        return not _review_moved(connection, row, found[5] if fresh else None)
+    if review is not None:
+        return not _review_moved(row, review, found[5] if fresh else None)
     return not fresh
 
 
-def _review_moved(connection: Connection, row: tuple[Any, ...], built: datetime | None) -> bool:
+def _review_limit(review: release_review.Review) -> int:
+    """How long a release request waits for its GitHub approval from its creation: `REVIEW_WAIT_SECONDS`, and a little
+    longer (`REVIEW_GRACE_SECONDS`) once the approval is given, so one given at the very end is still counted."""
+    given = review.approved or review.outcome == release_review.GIVEN
+    return REVIEW_WAIT_SECONDS + (REVIEW_GRACE_SECONDS if given else 0)
+
+
+def _review_moved(row: tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
     """Whether a release request that waits for its GitHub approval is due again: the device answered since the request
-    went back, or the reader built the facts of the head anew since (`built`, None while they are not fresh) - then an
-    approval somebody gave at GitHub counts too. A failure is always due: it ends the wait."""
+    went back (or right before, `REVIEW_OVERLAP_SECONDS`), or the reader built the facts of the head anew since
+    (`built`, None while they are not fresh) - then an approval somebody gave at GitHub counts too."""
     since = cast(datetime, row[UPDATED])
-    found = release_review.of_merge(connection, row[ID])
-    if found is not None and found.at is not None and (found.outcome != release_review.GIVEN or found.at >= since):
+    if review.at is not None and review.at > since - timedelta(seconds=REVIEW_OVERLAP_SECONDS):
         return True
     return built is not None and built > since
 
@@ -485,23 +501,30 @@ def _review_wait(connection: Connection, row: tuple[Any, ...], assessment: Asses
     """What the GitHub approval of a release (ADR-1821 section 7) makes of its request: `policy.REVIEW_PENDING` while it
     waits, the reason that ends it, None when the assessment alone decides.
 
-    It waits while the only failing criterion is `approvals_missing`, or while nothing fails and the review the release
-    approval ordered has no outcome yet, at most `REVIEW_WAIT_SECONDS`. A definite failure of the device ends it once
-    the approval is known to be missing; when nothing fails, the write follows and GitHub's own rule decides."""
+    It waits while nothing but the missing approval fails (`REVIEW_FAILS`), at most `_review_limit`. GitHub answers
+    `blocked` for a missing review as for any other protection, so `not_mergeable` counts only while the kept facts say
+    that the review alone holds the merge, or that GitHub is still computing (`release_hold`); a conflict, a red or
+    missing required check and every other protection leave the assessment to refuse at once. Where nothing fails (the
+    workgroup asks for no approval) it waits until the device answered or the facts count an approval. A definite
+    failure of the device ends the wait while the approval is known to be missing; when nothing fails, the write follows
+    and GitHub's own rule decides."""
     if row[ORIGIN] != release_text.ORIGIN:
         return None
     passes = _passes(assessment, pinned(row))
     failing = set(assessment.blockers or assessment.reasons)
-    if not passes and (assessment.passes or failing != {policy.APPROVALS_MISSING}):
+    if not passes and (assessment.passes or not failing or not failing <= REVIEW_FAILS):
         return None
     found = release_review.of_merge(connection, row[ID])
-    if passes and (found is None or found.approved or found.outcome is not None):
+    held = policy.NOT_MERGEABLE in failing and found.hold is None  # by something else than the review
+    if held or (passes and (found.approved or found.outcome is not None)):
         return None
-    if found is not None and found.outcome is not None and found.failure is not None:
+    if found.outcome is not None and found.failure is not None:
         return found.failure
-    if cast(datetime, row[CREATED]) > now - timedelta(seconds=REVIEW_WAIT_SECONDS):
+    if cast(datetime, row[CREATED]) > now - timedelta(seconds=_review_limit(found)):
+        if found.approved and found.hold == release_hold.SETTLING:
+            release_review.reread(connection, row[ORG], int(row[NUMBER]), now)  # GitHub's answer follows no event
         return policy.REVIEW_PENDING
-    return None if passes or found is None else found.failure
+    return None if passes else found.failure
 
 
 def _wait_queued(connection: Connection, row: tuple[Any, ...], now: datetime, reason: str) -> None:
@@ -769,10 +792,11 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
             return "lost"
         if written.outcome == "refused":
             reason = SCOPE_REFUSED if out_of_scope else "github_refused"  # ADR-1778: outside the known scope
-            review = None if out_of_scope else release_review.of_merge(connection, fresh[ID])
-            if review is not None and review.failure is not None:  # the review the release ordered never came
-                _end(connection, fresh, "refused", review.failure, clock(), reasons=(review.failure, reason))
-                return review.failure
+            released = fresh[ORIGIN] == release_text.ORIGIN and not out_of_scope
+            missing = release_review.of_merge(connection, fresh[ID]).failure if released else None
+            if missing is not None:  # the GitHub approval of the release never came
+                _end(connection, fresh, "refused", missing, clock(), reasons=(missing, reason))
+                return missing
             _end(connection, fresh, "refused", reason, clock())
             return reason
         return _back(connection, fresh, written, clock())

@@ -37,14 +37,15 @@ registerKind(RELEASE_REVIEW, {
     (body.login === undefined || matches(body.login, LOGIN_RE)),
 });
 
-/** The sealed request for a signed approval, to the first device in the hub's order that may read the person's
- *  credentials by the verified logs; null when no device can give the GitHub approval. */
+/** The sealed request for a signed approval, to a device that may read the person's credentials by the verified logs:
+ *  the one the hub prefers, else the first online one in the hub's order, else the first of the others (it may come
+ *  back in the request's lifetime); null when no device can give the GitHub approval. */
 export async function sealReview(context: RequestsContext, signed: Signed): Promise<Envelope | null> {
   const { devices, preferred } = await devicesFor(context, 'release_review', { wg: signed.wg });
-  const able = devices.filter((device) => device.can.includes('release_review')).map((device) => device.device_id);
-  const device = [...new Set(preferred === null ? able : [preferred, ...able])].find(
-    (id) => deviceKeys(context.store, id) !== null,
-  );
+  const able = devices.filter((device) => device.can.includes('release_review'));
+  const byPresence = [...able.filter((device) => device.online), ...able.filter((device) => !device.online)];
+  const order = [...(preferred === null ? [] : [preferred]), ...byPresence.map((device) => device.device_id)];
+  const device = order.find((id) => deviceKeys(context.store, id) !== null);
   if (device === undefined) return null;
   const body = {
     text: signed.proposal.request.text,

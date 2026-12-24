@@ -17,7 +17,13 @@ person's own connected account (`agent_runner.github.release_review`).
 - `of_merge`: what the executor waits for (`agent_hub.merging.executor`); `views`: what the release page shows.
 
 A request that ended or expired without an outcome is `review_unanswered`: nobody knows whether a review was written,
-and the person may still approve at GitHub by hand, so the executor's bounded wait goes on.
+and the person may still approve at GitHub by hand, so the executor's bounded wait goes on. The same holds when the
+approval ordered no review (an older browser, no device).
+
+**Again after a failure.** A merge request that was refused for want of the review (`RENEWABLE`) does not use the
+release request up: while the text is valid and nothing moved, the person fixes the cause and approves the same text
+again with a new gesture (`approvals.approve`). That approval orders a new merge request, and `keep` puts its review in
+the place of the last one; the row history keeps the earlier one.
 """
 
 from __future__ import annotations
@@ -29,8 +35,10 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.merging.policy import APPROVALS_MISSING
 from agent_hub.release.text import REPO
 from agent_hub.requests import store
 
@@ -51,17 +59,24 @@ FAILURES = frozenset(
 OUTCOMES = FAILURES | {GIVEN}
 UNANSWERED = "review_unanswered"
 """No device answered the request in its lifetime (module docstring); never stored."""
+RENEWABLE = FAILURES | {UNANSWERED, APPROVALS_MISSING}
+"""The reasons of a refused merge request after which the same release text may be approved again (module docstring)."""
+RENEWS = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state = 'refused' AND reason = ANY(%s)"
 OF_MERGE = (
-    "SELECT v.outcome, v.outcome_at, coalesce((SELECT (f.facts ->> 'approvals')::integer > 0 FROM hub.core_repo r"
-    " JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = m.number AND f.head_sha = m.head_sha"
-    " WHERE r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL), false)"
-    " FROM hub.release_review v JOIN hub.merge_request m ON m.id = v.merge_request_id WHERE v.merge_request_id = %s"
+    "SELECT v.release_id IS NOT NULL, v.outcome, v.outcome_at, coalesce((f.facts ->> 'approvals')::integer > 0, false),"
+    f" f.facts ->> '{release_hold.KEY}'"
+    " FROM hub.merge_request m LEFT JOIN hub.release_review v ON v.merge_request_id = m.id"
+    " LEFT JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = m.number AND f.head_sha = m.head_sha"
+    " WHERE m.id = %s"
 )
-"""The review of a merge request and whether the kept facts of its head count an approval: unique keys only."""
+"""The review of a merge request, and what the kept facts of its head say about the approval: unique keys only."""
 VIEWS = (
     "SELECT v.release_id, v.outcome, v.outcome_at, d.state, d.expires_at FROM hub.release_review v"
+    " JOIN hub.release_request q ON q.id = v.release_id AND q.merge_request_id = v.merge_request_id"
     " JOIN hub.device_request d ON d.id = v.request_id WHERE v.release_id = ANY(%s)"
 )
+"""The reviews of the releases' present merge requests: an approval given again without one shows none."""
 RECORD = (
     "UPDATE hub.release_review v SET outcome = %s, outcome_at = %s FROM hub.release_request q"
     " WHERE v.request_id = %s AND v.outcome IS NULL AND q.id = v.release_id RETURNING q.org_id, q.number"
@@ -75,19 +90,22 @@ MOVED = (
 
 @dataclass(frozen=True)
 class Review:
-    """The review a merge request waits for: the device's outcome (None: none yet), its time, and whether the facts of
-    the head count an approval at GitHub, whoever gave it."""
+    """The review a merge request waits for: whether its approval ordered one, the device's outcome (None: none yet),
+    its time, whether the facts of the head count an approval at GitHub, whoever gave it, and what those facts say about
+    GitHub's hold (`agent_hub.automerge.release_hold`, None: nothing of the review)."""
 
+    ordered: bool
     outcome: str | None
     at: datetime | None
     approved: bool
+    hold: str | None
 
     @property
     def failure(self) -> str | None:
-        """Why no review came of the request, None once it was given or somebody approved at GitHub."""
+        """Why no review came, None once it was given or somebody approved at GitHub."""
         if self.approved or self.outcome == GIVEN:
             return None
-        return self.outcome or UNANSWERED
+        return self.outcome or (UNANSWERED if self.ordered else APPROVALS_MISSING)
 
 
 def release(
@@ -105,10 +123,14 @@ def release(
 
 
 def keep(connection: Connection, row: tuple[Any, ...], request: store.RequestRow, now: datetime) -> None:
-    """The review of the ordered release request `row` (`approvals._COLUMNS`)."""
+    """The review of the ordered release request `row` (`approvals._COLUMNS`), in the place of the one of a merge
+    request that was refused for want of its review (module docstring)."""
     connection.execute(
         "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id, device_id,"
-        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id) DO UPDATE SET"
+        " request_id = EXCLUDED.request_id, merge_request_id = EXCLUDED.merge_request_id,"
+        " person_id = EXCLUDED.person_id, device_id = EXCLUDED.device_id, outcome = NULL, outcome_at = NULL,"
+        " created_at = EXCLUDED.created_at",
         (row[0], row[2], row[3], request.id, row[7], request.user_id, request.device_id, now),
     )
 
@@ -117,13 +139,23 @@ def record(connection: Connection, request: UUID, outcome: str, now: datetime) -
     """The device's outcome of the request (module docstring); the first one stays."""
     found = connection.execute(RECORD, (outcome, now, request)).fetchone()
     if found is not None and outcome == GIVEN:
-        connection.execute(MOVED, {"at": now, "org": found[0], "repo": REPO, "number": found[1]})
+        reread(connection, found[0], found[1], now)
 
 
-def of_merge(connection: Connection, merge_request: UUID) -> Review | None:
-    """The review the merge request waits for; None when its approval ordered none."""
-    row = connection.execute(OF_MERGE, (merge_request,)).fetchone()
-    return None if row is None else Review(row[0], row[1], bool(row[2]))
+def reread(connection: Connection, org: UUID, number: int, now: datetime) -> None:
+    """Make the reader build the facts of the release pull request anew: it changed at `now` as far as the hub knows."""
+    connection.execute(MOVED, {"at": now, "org": org, "repo": REPO, "number": number})
+
+
+def renews(connection: Connection, merge_request: UUID) -> bool:
+    """Whether the merge request ended refused for want of the review, so the release may be approved again (module
+    docstring)."""
+    return connection.execute(RENEWS, (merge_request, sorted(RENEWABLE))).fetchone() is not None
+
+
+def of_merge(connection: Connection, merge_request: UUID) -> Review:
+    """The review the merge request of origin `release` waits for, also when its approval ordered none."""
+    return Review(*cast(tuple[Any, ...], connection.execute(OF_MERGE, (merge_request,)).fetchone()))
 
 
 def _state(outcome: str | None, at: datetime | None, state: str, expires: datetime, now: datetime) -> dict[str, Any]:

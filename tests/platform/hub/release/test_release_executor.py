@@ -21,6 +21,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    github_facts,
     release_text,
     scene_release,
 )
@@ -43,6 +44,7 @@ def _ordered(checkpoints: Checkpoints, *, hours: int = 12) -> None:
         assert status == 200, body
     assert body["state"] == "ordered"
     checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
+    github_facts(checkpoints)  # somebody approved the head at GitHub: the request does not wait (section 7)
 
 
 def _run(checkpoints: Checkpoints) -> Writer:

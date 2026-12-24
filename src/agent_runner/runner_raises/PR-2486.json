@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not know the device request that gives the GitHub approval of a release for the person who approved it, so a release it is chosen for would wait for an approval nobody gives"}

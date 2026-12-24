@@ -116,6 +116,26 @@ describe('sealReview', () => {
   });
 });
 
+describe('the choice of the device', () => {
+  it('takes the preferred device, else an online one before an offline one, whatever the order of the hub', async () => {
+    const t = await withDevice();
+    const away = await actor('dev-away');
+    await t.world.admitDevice(t.me, away, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const can = ['release_review'];
+    const offline = t.row(away.id, { online: false, can });
+    const online = t.row(t.device.id, { can });
+    const chosen = async (devices: unknown[], preferred: string | null = null) => {
+      t.client.request = () => Promise.resolve({ devices, preferred }); // the answer as given, in any order
+      return (await sealReview(t.context, signedOf(t.wg)))!.header.device;
+    };
+    expect(await chosen([offline, online])).toBe(t.device.id);
+    expect(await chosen([online, offline], away.id)).toBe(away.id);
+    // nobody is online: the request waits for the device in its lifetime
+    expect(await chosen([offline])).toBe(away.id);
+  });
+});
+
 describe('githubApprovalOf', () => {
   const at = '2026-12-24T10:00:00.000Z';
 

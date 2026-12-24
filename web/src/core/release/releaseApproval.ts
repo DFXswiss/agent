@@ -322,21 +322,52 @@ export class SendFailed extends Error {
  *  ADR-1821): the same approval is sent again, its same entry posted to the mailbox first. */
 export const UNDELIVERED = 'signature_undelivered';
 
+/** The reasons of a refused merge request after which the hub takes a new approval of the same release text
+ *  (`agent_hub.release.review.RENEWABLE`, ADR-1821 section 7): only the GitHub approval was missing. */
+export const RENEWABLE: readonly string[] = [
+  'review_not_connected',
+  'review_no_access',
+  'review_refused',
+  'review_stale',
+  'review_invalid',
+  'review_unreachable',
+  'review_unanswered',
+  'approvals_missing',
+];
+
+/** Whether the ordered request may be approved again: its merge request ended for want of the GitHub approval. */
+export const renewable = (request: ApprovalRequest | null): boolean => {
+  const merge = request?.mergeRequest ?? null;
+  return merge !== null && merge.state === 'refused' && merge.reason !== null && RENEWABLE.includes(merge.reason);
+};
+
+/** The key that approves again: one that counts for the request already, so its count stays, else one that does not. */
+export const againKey = (keys: readonly ApprovalKey[], request: ApprovalRequest): ApprovalKey | null => {
+  const unused = unusedKeys(keys, request);
+  return keys.find((key) => !unused.includes(key)) ?? unused[0] ?? null;
+};
+
 /** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
  *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
  *  `SendFailed` carrying what was stored - after `signature_undelivered` the entry counts as not stored, so the next
  *  send posts the same entry again (the mailbox answers a repeat with its `seq`). `seal` seals the GitHub approval of
  *  the same act (`releaseReview.sealReview`, null when no device can give it), anew on every try: a sealed request is
- *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. */
+ *  valid for minutes only, and the hub releases one for the approval that orders the merge, never a second one. A
+ *  `seal` that fails (the device list does not read, a hub before this purpose) never holds the approval up: it goes
+ *  without the GitHub approval, and `unsealed` tells the page, which says so. */
 export async function send(
   context: Context,
   signed: Signed,
   seal: (signed: Signed) => Promise<Envelope | null> = () => Promise.resolve(null),
+  unsealed: () => void = () => undefined,
 ): Promise<ApprovalRequest> {
   let current = signed;
   try {
     if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
-    const review = await seal(current);
+    const review = await seal(current).catch(() => {
+      unsealed();
+      return null;
+    });
     const { proposal, key, signature } = current;
     const answer = await context.client.request('POST', approvalsPath(current.wg), {
       body: {
@@ -357,8 +388,10 @@ export async function send(
   }
 }
 
-/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). */
+/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). A request
+ *  that may be approved again holds the key of its first approval, so there it did not take this one yet. */
 export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
   request !== null &&
   request.requestId === signed.proposal.request.requestId &&
+  !renewable(request) &&
   request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);

@@ -11,8 +11,9 @@ body and writes only when every check holds, in this order:
    presence and user verification (`crypto.deploysig.sshsig.verify_webauthn`), and the text has not expired;
 3. the person's own GitHub account is connected on their record: a GitHub App's record and the operator's account are
    never used, so no bot and no account of the platform ever approves;
-4. fresh reads at GitHub: the account may write the repository (another review would not count), and the pull request is
-   open from `staging` into `main` of exactly this repository at exactly the text's head.
+4. fresh reads at GitHub: the account may write the repository (another review would not count), the pull request is
+   open from `staging` into `main` of exactly this repository at exactly the text's head, and `main` is still at the
+   text's base.
 
 Then it submits one review `APPROVE` with `commit_id` the text's head, no text. It changes no other review.
 
@@ -119,13 +120,17 @@ async def _account(github: GitHubClient) -> tuple[int, str]:
 
 
 async def _unmoved(github: GitHubClient, release: Release) -> None:
-    """The pull request is the release's: open, `staging` into `main` of this repository, at exactly the text's head."""
+    """The pull request is the release's: open, `staging` into `main` of this repository, at exactly the text's head,
+    with `main` itself at exactly the text's base (the base a pull request names may be older than the branch)."""
     pull = _dict((await github.request("GET", f"/repos/{release_text.REPO}/pulls/{release.pull}")).data)
     head, base = _dict(pull.get("head")), _dict(pull.get("base"))
     names = [_name(side.get("repo")) for side in (head, base)]
     found = (pull.get("state"), head.get("ref"), base.get("ref"), head.get("sha"), *names)
     repo = release_text.REPO.lower()
     if found != ("open", release_text.HEAD_BRANCH, release_text.BASE, release.head, repo, repo):
+        raise Ended(STALE)
+    ref = await github.request("GET", f"/repos/{release_text.REPO}/git/ref/heads/{release_text.BASE}")
+    if _dict(_dict(ref.data).get("object")).get("sha") != release.base:
         raise Ended(STALE)
 
 

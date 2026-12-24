@@ -92,6 +92,7 @@ class GitHub:
             "head": {"ref": "staging", "sha": HEAD, **side},
             "base": {"ref": "main", "sha": BASE, **side},
         }
+        self.main = BASE  # the tip of `main`
         self.on_post: Callable[[Json], httpx.Response] = self.store
         self.refuse: dict[str, int] = {}
         self.now = WALL  # the device's clock while the request runs
@@ -116,6 +117,7 @@ class GitHub:
             root: {"full_name": "DFXswiss/agent", "permissions": {"push": self.push}},
             f"{root}/pulls/{PULL}": self.pull,
             f"{root}/pulls/{PULL}/reviews": self.reviews,
+            f"{root}/git/ref/heads/main": {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.main}},
         }
         assert request.method == "GET", request
         assert path in answers, request
@@ -267,6 +269,14 @@ def test_what_does_not_verify_never_reaches_github(store_dsn: str, body: Callabl
 def test_a_pull_request_that_is_not_the_releases_gets_no_review(store_dsn: str, side: str, change: Json) -> None:
     github = GitHub()
     (github.pull if side == "" else github.pull[side]).update(change)
+    refused(run(store_dsn, github, body_of(release())), "review_stale", github)
+
+
+def test_a_main_that_moved_since_the_text_gets_no_review(store_dsn: str) -> None:
+    """The base the pull request names may lag behind the branch, so the branch itself is read."""
+    github = GitHub()
+    github.main = "9" * 40
+    assert github.pull["base"]["sha"] == BASE
     refused(run(store_dsn, github, body_of(release())), "review_stale", github)
 
 
@@ -429,7 +439,8 @@ def test_the_device_reads_a_release_text_exactly_as_the_hub_does() -> None:
         found = release_text.parse(text)
         assert (found is None) == (wanted is None), text
         if found is not None and wanted is not None:
-            assert (found.pull, found.head, found.not_after) == (wanted.pull, wanted.head, wanted.not_after)
+            assert (found.pull, found.base, found.head) == (wanted.pull, wanted.base, wanted.head)
+            assert found.not_after == wanted.not_after
     assert release_text.parse(good) is not None
 
 

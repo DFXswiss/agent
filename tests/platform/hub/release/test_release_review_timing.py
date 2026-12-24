@@ -86,9 +86,9 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
         )
         owner.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
-            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
+            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE idempotency_key LIKE 'release-%'"
         )
-        current["review"] = release.sealed()
+        current["review"], current["signature"] = release.sealed(), signature
 
     def order() -> None:
         body = {
@@ -97,7 +97,7 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
             "text": release.text,
             "proposal_sig": release.signed,
             "credential_id": key.credential_id,
-            "signature": signature,
+            "signature": current["signature"],
             "review": current["review"],
         }
         answered = ok(writer.browser.post(path(checkpoints), json=body, extensions=NOT_CONTRACT))
@@ -114,6 +114,16 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
             "outcome": "given",
         }
 
+    def refused() -> None:
+        """An ordered release whose merge was refused for want of its review, and the person's new gesture."""
+        reset()
+        order()
+        owner.execute(
+            "UPDATE hub.merge_request SET state = 'refused', reason = 'review_not_connected', ended_at = now()"
+            " WHERE state = 'queued'"
+        )
+        current["review"], current["signature"] = release.sealed(), key.approve(release.text)
+
     def answer() -> None:
         request = current["review"]["header"]["id"]
         ok(client.post(f"/v1/device/requests/{request}/responses", json=current["answer"], extensions=NOT_CONTRACT))
@@ -122,6 +132,7 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     measured = {
         "POST release-approvals (orders, with the review)": _measure(timer, order, reset),
+        "POST release-approvals (orders again after a refused review)": _measure(timer, order, refused),
         "POST device response with the outcome": _measure(timer, answer, ordered),
     }
     params = {"repo": "DFXswiss/agent", "number": NUMBER}
@@ -130,16 +141,20 @@ def test_the_github_approval_of_a_release_stays_below_100_ms(
     )
     assert release.shown()["state"] == "given"
     [(merge,)] = owner.execute("SELECT id FROM hub.merge_request WHERE state = 'queued'").fetchall()
+    measured["executor read of the review"] = _reads(hub, UUID(str(merge)))
+    _within(measured)
+
+
+def _reads(hub: Any, merge: UUID) -> list[float]:
+    """The executor's read of the given review of `merge`."""
     reads = []
     with hub.pool.connection() as connection:
         for _ in range(CALLS):
             started = time.perf_counter()
-            found = review.of_merge(connection, UUID(str(merge)))
+            found = review.of_merge(connection, merge)
             reads.append(time.perf_counter() - started)
-            assert found is not None
             assert found.outcome == "given"
-    measured["executor read of the review"] = reads
-    _within(measured)
+    return reads
 
 
 def _within(measured: dict[str, list[float]]) -> None:

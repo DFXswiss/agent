@@ -4382,9 +4382,9 @@ side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; a
 `github.release_review` (`agent_runner.github.release_review`, ADR-1821 section 7) gives the GitHub approval of a release of DFXswiss/agent for the person who approved it.
 The device refuses a request that an agent or a session signed, parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
-It reads at GitHub, never from a kept answer: the account, its right to write the repository, the pull request (open, `staging` into `main`, at the text's head) and the account's newest review.
+It reads at GitHub, never from a kept answer: the account, its right to write the repository, the pull request (open, `staging` into `main`, at the text's head), the head of `main` (the text's base) and the account's newest review.
 Only then it submits one review `APPROVE` with that head as `commit_id`; an approval that stands already is the result, and after an unclear answer everything is read again before another write (at most 4 tries).
-It answers `done` with the outcome, which it also posts beside the sealed response; its slot is the release text, and the runner announces the feature `github.release_review`.
+It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and the runner announces the feature `github.release_review`.
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

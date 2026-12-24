@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from psycopg.types.json import Jsonb
 
 from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
@@ -318,6 +319,23 @@ def facts(
         None if parents is None else parents[1],
         None if parents is None else tree,
         read_at or hub.clock(),
+    )
+
+
+def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *, approvals: int = 1) -> None:
+    """The reader's facts of the head as the merge executor reads them (`hub.core_pull_facts`), built one second from
+    now: `kept`, else facts that name nothing but the number of GitHub approvals."""
+    now = checkpoints.outbox.hub.clock() + timedelta(seconds=1)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(%s, p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
+        " source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"approvals": approvals} if kept is None else kept),
+        now,
+        now,
+        NUMBER,
     )
 
 

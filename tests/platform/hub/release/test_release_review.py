@@ -14,6 +14,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_core.signing import b64url_encode
 from agent_hub.device.features import RELEASE_REVIEW as FEATURE
 from agent_hub.merging import executor, policy
 from agent_hub.release import gate, review
@@ -27,6 +28,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    github_facts,
     path,
     release_text,
     scene_release,
@@ -53,6 +55,7 @@ class Release:
         assert grant(checkpoints, self.writer.id, base="main", release=True)[0] == 200
         _mailbox, self.target = configure_mailbox(checkpoints)
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+        self.keys: list[Any] = []
         self.text = release_text(self.hub.clock())
         self.seq, self.signed = self.target.propose(self.text)
         self.announce([FEATURE])
@@ -67,6 +70,7 @@ class Release:
 
     def approve(self, sealed: Any = None, **options: Any) -> tuple[int, Any]:
         key = options.pop("key", None) or enroll(self.checkpoints, self.writer.id)
+        self.keys.append(key)
         return approve(
             self.checkpoints,
             self.writer,
@@ -91,7 +95,10 @@ class Release:
         return envelope
 
     def requests(self) -> list[tuple[Any, ...]]:
-        return self.desk.rows("SELECT id::text, kind, state, user_id::text, device_id::text FROM hub.device_request")
+        return self.desk.rows(
+            "SELECT id::text, kind, state, user_id::text, device_id::text FROM hub.device_request"
+            " ORDER BY created_at, id"
+        )
 
     def answer(self, envelope: Any, outcome: str | None, *, final: bool = True) -> tuple[int, Any]:
         request_id = envelope["header"]["id"]
@@ -114,6 +121,15 @@ class Release:
         executor.run_pass(self.hub.pool, self.hub.clock, assessor=engine, writer=writer)
         [row] = self.desk.rows("SELECT state, reason, attempts FROM hub.merge_request")
         return tuple(row)
+
+
+def changed_before(release: Release, owner: psycopg.Connection[Any]) -> None:
+    """The reader's row last changed five minutes ago on the hub's clock: the scene reads its pull request at the wall
+    clock, and the trigger never moves the time of a change back."""
+    old = release.hub.clock() - timedelta(minutes=5)
+    owner.execute("ALTER TABLE hub.core_pull DISABLE TRIGGER core_pull_changed")
+    release.desk.execute("UPDATE hub.core_pull SET changed_at = %s, read_at = %s WHERE number = 1830", old, old)
+    owner.execute("ALTER TABLE hub.core_pull ENABLE TRIGGER core_pull_changed")
 
 
 STEP = executor.FACTS_RECHECK_SECONDS + 1
@@ -238,34 +254,15 @@ def test_the_executor_waits_for_the_review_and_merges_once_it_counts(
     for _ in range(3):  # no answer yet: looked at, never assessed again
         assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
     assert len(engine.assessed) == 1
-    old = release.hub.clock() - timedelta(minutes=5)
-    # the scene reads its pull request at the wall clock, and the trigger never moves the time of a change back
-    owner.execute("ALTER TABLE hub.core_pull DISABLE TRIGGER core_pull_changed")
-    release.desk.execute("UPDATE hub.core_pull SET changed_at = %s, read_at = %s WHERE number = 1830", old, old)
-    owner.execute("ALTER TABLE hub.core_pull ENABLE TRIGGER core_pull_changed")
+    changed_before(release, owner)
     assert release.answer(envelope, "given") == (200, {})
     changed = release.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = 1830")
     assert changed == [(release.hub.clock(),)]  # the reader builds the facts anew
     assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)  # not counted yet
     engine.refuse = ()
-    _built(release, approvals=1)
+    github_facts(checkpoints)
     assert release.run(engine, writer, after=STEP) == ("merged", None, 0)
     assert [head for _id, head, _method in writer.calls] == [HEAD]
-
-
-def _built(release: Release, *, approvals: int) -> None:
-    """The reader's facts of the head built now, with that many GitHub approvals."""
-    now = release.hub.clock() + timedelta(seconds=1)
-    release.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,"
-        " jsonb_build_object('approvals', %s::integer), true, %s, GREATEST(%s, p.read_at, p.changed_at)"
-        " FROM hub.core_pull p WHERE p.number = 1830 ON CONFLICT (repo_id, number) DO UPDATE SET"
-        " facts = EXCLUDED.facts, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
-        approvals,
-        now,
-        now,
-    )
 
 
 def test_a_passing_assessment_still_waits_for_the_ordered_review(checkpoints: Checkpoints, required: int) -> None:
@@ -280,13 +277,156 @@ def test_a_passing_assessment_still_waits_for_the_ordered_review(checkpoints: Ch
     assert len(writer.calls) == 1
 
 
+def test_without_an_ordered_review_it_waits_until_an_approval_counts(checkpoints: Checkpoints, required: int) -> None:
+    """An older browser, or no device: the facts show no approval, so GitHub would refuse the write as well."""
+    release = Release(checkpoints)
+    release.ordered(required, sealed=False)
+    writer = Writer()
+    assert release.run(Engine(), writer) == ("queued", policy.REVIEW_PENDING, 0)
+    release.hub.clock.advance(STEP)
+    github_facts(checkpoints, approvals=0)
+    assert release.run(Engine(), writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
+    assert writer.calls == []
+    release.hub.clock.advance(STEP)
+    github_facts(checkpoints)
+    assert release.run(Engine(), writer, after=STEP) == ("merged", None, 0)
+
+
+def test_when_the_wait_ran_out_githubs_own_rule_decides(checkpoints: Checkpoints, required: int) -> None:
+    """Nothing fails in the hub's assessment and no approval came: the one write is GitHub's to refuse."""
+    release = Release(checkpoints)
+    release.ordered(required, sealed=False)
+    writer = Writer(answer="refused")
+    assert release.run(Engine(), writer)[0] == "queued"
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS)
+    facts(checkpoints)
+    assert release.run(Engine(), writer) == ("refused", policy.APPROVALS_MISSING, 0)
+    [(blockers,)] = release.desk.rows("SELECT blockers FROM hub.merge_request")
+    assert blockers == [policy.APPROVALS_MISSING, "github_refused"]
+
+
+def test_an_approval_at_the_very_end_is_still_counted(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    engine, writer = Engine(refuse=MISSING), Writer()
+    assert release.run(engine, writer) == ("queued", policy.REVIEW_PENDING, 0)
+    release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS - 2)
+    release.desk.execute("UPDATE hub.device_request SET expires_at = %s", release.hub.clock() + timedelta(minutes=1))
+    assert release.answer(envelope, "given") == (200, {})
+    facts(checkpoints)
+    assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
+    github_facts(checkpoints)
+    assert release.run(Engine(), writer, after=STEP) == ("merged", None, 0)
+
+
+def test_a_given_approval_the_facts_never_count_ends_after_the_grace(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    assert release.answer(release.ordered(required), "given") == (200, {})
+    engine, writer = Engine(refuse=MISSING), Writer()
+    assert release.run(engine, writer) == ("queued", policy.REVIEW_PENDING, 0)
+    late = executor.REVIEW_WAIT_SECONDS + executor.REVIEW_GRACE_SECONDS
+    for step, wanted in ((late - 60, "queued"), (61, "refused")):
+        release.hub.clock.advance(step)
+        facts(checkpoints)
+        assert release.run(engine, writer)[0] == wanted
+    assert release.desk.rows("SELECT reason FROM hub.merge_request") == [(policy.APPROVALS_MISSING,)]
+    assert writer.calls == []
+
+
+def test_an_old_outcome_does_not_make_the_request_due_in_every_pass(checkpoints: Checkpoints, required: int) -> None:
+    """The device failed, somebody else approved, and the workgroup asks for one approval more: only new facts are
+    assessed again, never the same ones pass after pass."""
+    release = Release(checkpoints)
+    assert release.answer(release.ordered(required), "review_no_access") == (200, {})
+    github_facts(checkpoints)
+    engine, writer = Engine(refuse=MISSING), Writer()
+    assert release.run(engine, writer, after=60) == ("queued", policy.REVIEW_PENDING, 0)
+    for _ in range(3):
+        assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
+    assert len(engine.assessed) == 1
+    github_facts(checkpoints, approvals=2)
+    assert release.run(Engine(), writer, after=STEP) == ("merged", None, 0)
+
+
+def _again(release: Release, outcome: str | None, required: int) -> Any:
+    """A release whose review ended with `outcome` (None: no device answered) and whose merge request was refused."""
+    envelope = release.ordered(required)
+    if outcome is None:
+        release.hub.clock.advance(executor.REVIEW_WAIT_SECONDS)
+        facts(release.checkpoints)
+    else:
+        assert release.answer(envelope, outcome) == (200, {})
+    state, reason, _attempts = release.run(Engine(refuse=MISSING), Writer())
+    assert (state, reason) == ("refused", outcome or review.UNANSWERED)
+    release.hub.clock.advance(1)
+    return envelope
+
+
+@pytest.mark.parametrize("outcome", [*sorted(review.FAILURES), None])
+def test_after_a_failure_the_same_release_is_approved_again(
+    checkpoints: Checkpoints, required: int, outcome: str | None
+) -> None:
+    """The person fixed the cause: the same text, a key that approved already, a new gesture - one new merge order with
+    its own review, and the stored approvals stay as they are. The old state answered `key_used` or `request_ordered`
+    until the text expired, up to a day, and nothing else was proposed."""
+    release = Release(checkpoints)
+    first = _again(release, outcome, required)
+    stored = release.desk.rows("SELECT id, signature FROM hub.release_approval ORDER BY id")
+    [(credential,)] = release.desk.rows("SELECT credential_id FROM hub.release_approval ORDER BY id LIMIT 1")
+    key = next(item for item in release.keys if item.credential_id == b64url_encode(credential))
+    envelope = release.sealed()
+    status, body = release.approve(envelope, key=key)
+    assert (status, body["state"], body["count"]) == (200, "ordered", required), body
+    assert body["github_approval"] == {"state": "waiting", "reason": None, "at": None}
+    assert body["merge_request"]["state"] == "queued"
+    assert release.desk.rows("SELECT id, signature FROM hub.release_approval ORDER BY id") == stored
+    assert [row[0] for row in release.requests()] == [first["header"]["id"], envelope["header"]["id"]]
+    # the order runs: a further approval is refused as for every ordered request
+    assert release.approve(release.sealed(), key=key)[1]["detail"] == {"reason": "key_used"}
+    assert release.approve(release.sealed())[1]["detail"] == {"reason": "request_ordered"}
+    release.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
+    assert release.answer(envelope, "given") == (200, {})
+    github_facts(checkpoints)
+    writer = Writer()
+    executor.run_pass(release.hub.pool, release.hub.clock, assessor=Engine(), writer=writer)
+    ended = release.desk.rows("SELECT state FROM hub.merge_request ORDER BY created_at")
+    assert ended == [("refused",), ("merged",)]
+    assert [head for _id, head, _method in writer.calls] == [HEAD]
+
+
+def test_an_approval_given_again_without_a_review_shows_none(checkpoints: Checkpoints, required: int) -> None:
+    """No device this time: the page asks for the approval at GitHub instead of showing the failure from before."""
+    release = Release(checkpoints)
+    _again(release, "review_not_connected", required)
+    status, body = release.approve()
+    assert (status, body["state"], body["github_approval"]) == (200, "ordered", None)
+
+
+@pytest.mark.parametrize("reason", ["checks_not_green", "github_refused"])
+def test_another_refusal_leaves_the_request_ordered(checkpoints: Checkpoints, required: int, reason: str) -> None:
+    release = Release(checkpoints)
+    release.ordered(required)
+    release.desk.execute("UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now()", reason)
+    status, body = release.approve(release.sealed())
+    assert (status, body["detail"]) == (409, {"reason": "request_ordered"})
+
+
+def test_a_moved_release_is_not_approved_again(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    _again(release, "review_not_connected", required)
+    facts(checkpoints, main="1" * 40)
+    status, body = release.approve(release.sealed())
+    assert (status, body["detail"]) == (409, {"reason": "stale_base"})
+    assert len(release.requests()) == 1
+
+
 def test_an_approval_given_by_hand_ends_the_wait(checkpoints: Checkpoints, required: int) -> None:
     release = Release(checkpoints)
     release.ordered(required)
     writer = Writer()
     assert release.run(Engine(refuse=MISSING), writer) == ("queued", policy.REVIEW_PENDING, 0)
     release.hub.clock.advance(STEP)
-    _built(release, approvals=1)
+    github_facts(checkpoints)
     assert release.run(Engine(), writer, after=STEP)[0] == "merged"
 
 
