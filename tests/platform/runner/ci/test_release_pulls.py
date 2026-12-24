@@ -120,7 +120,8 @@ def test_the_release_pull_request_is_opened_when_the_head_is_ahead_and_none_is_o
     assert (head.attribution.owner, head.attribution.basis) == (FIXED, RELEASE_BASIS)
     assert head.reviewed  # never held for a Review 1 comment
     assert setup.posts() == 1
-    assert setup.link.calls == []  # no session is looked for
+    # no session is looked for (`pull`), nor anything else asked: only each poll's read of the hub's starts (step 2b)
+    assert [call for call in setup.link.calls if call[0] != "starts"] == []
 
 
 def test_the_next_step_of_the_flow_is_opened_once_its_head_is_ahead(tmp_path: Path) -> None:
