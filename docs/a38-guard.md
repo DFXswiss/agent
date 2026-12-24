@@ -1077,9 +1077,9 @@ An `n_a` run names no model.
 A comment that contains both full runs is neither comment.
 The reason is `review runs must be separate comments`.
 A newer both-runs comment does not displace an older valid first-run comment.
-The first-run comment comes first: the full test suite of the current head, and with it the local CI report, starts only after the oldest valid first-run comment that names exactly that head ([Full suite after Review 1](a38.md#full-suite-after-review-1)).
+The first-run comment comes first: a local CI report counts only when its run started after the oldest valid first-run comment that names exactly that head ([Full suite after Review 1](a38.md#full-suite-after-review-1)).
 The guard refuses a report whose run started before that comment (`local CI run started before the defect-free Review 1 comment of this head`) or that has no such comment (`local CI report needs the defect-free Review 1 comment of this head before its run`).
-The second-run comment comes after the first exists; it may be posted while the full suite runs or after it.
+The second-run comment comes after the first exists; it may be posted before or after the local CI report.
 A new head invalidates the local CI report.
 A review declaration stays valid when its head is the current head, or a commit after the pull request base that the current head still contains, every file changed between that commit and the current head ends with `.md`, and the comment was created after that named commit.
 The base commit itself, an older commit, an unrelated head, a diverged head, and an ancestor with a non-markdown change after it do not stay valid.
