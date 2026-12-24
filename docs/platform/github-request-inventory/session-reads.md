@@ -10,8 +10,10 @@ Status: no route of section 2 is built yet, and nothing is answered from the mir
 ## 1. The rule for every route
 
 - The device decides nothing (E-76): it asks the hub's route and carries out the answer, exactly as `agent_runner.github.hubpull.brief` does today.
-  `kept` true: the operation uses the answer. `kept` false with a `reason`: the operation reads GitHub as it does today.
-- A hub without the route answers `404`: the device reads GitHub as before. Any other refusal or an answer outside the contract fails the operation visibly, as `hubpull` does.
+  With `kept` true the operation uses the answer.
+  With `kept` false and a `reason` the operation reads GitHub as it does today.
+- A hub without the route answers `404`, and the device reads GitHub as before.
+  Any other refusal or an answer outside the contract fails the operation visibly, as `hubpull` does.
 - Every answer carries `as_of` (GitHub's time of the newest fact in it) and, when it is not answered (`kept` false), a `reason`.
 - No route reads GitHub inside its request; every route reads by key or by a partial index, has its row in [hub-call-inventory.md](../hub-call-inventory.md) and its measurement at production-like volume before it is used, and every statement behind it stays within 100 ms (E-87).
 - A route answers only for a session placed on the asking device (`session`), only for a repository whose GitHub owner is mapped to the organization of the session's workgroup (`hub.gh_owner_map`, plan section 4.5) and only from the rows bound to that owner (S3b, plan section 4.1).
@@ -22,14 +24,14 @@ Status: no route of section 2 is built yet, and nothing is answered from the mir
 - Only an operation that writes nothing on GitHub uses a route; a writing operation keeps every read of its pre-check and its execution at GitHub.
 - No text is served: a title, a body, a message or a patch is a digest here (`text_digest`, the SHA-256 the projector keeps, `agent_hub.ghmirror.facts.digest`), until the owner decides O-7.
   An operation that must return a text keeps its read of today for it (`reason` `text`); the one exception is the title of a pull request of a core repository, which `hub.core_pull.title` keeps today and the brief read already serves.
-- Each slice of section 4 has a switch of its own; a route whose switch is off answers `kept` false with `reason` `off`.
+- Each read route of section 2 has a switch of its own, named in its section, so each replacement is switched on and off alone.
+  A route whose switch is off is not built into the hub (`feature=`, `agent_hub.http.routing.served_routes`), so it answers `404 not_found` like any unknown path, and the device reads GitHub as before; no answer of the route names a switch.
 
 The common query of every read route: `session` (the device's session whose operation reads, required) and `operation` (the operation's ID, for the own-write rule of section 3).
 The common answer: `{kept, reason?, as_of?, ...}`, where `reason` is one of the closed list below and the rest is the route's object.
 
 | `reason` | Meaning | Ends when |
 |---|---|---|
-| `off` | the switch of this route's slice is off, or the slice is not built | a person switches it on |
 | `session` | the session is not placed on the asking device | never for this call |
 | `owner_unbound` | the repository's owner is not mapped to the session's organization, or no row of that owner holds it | a mapping is confirmed (S3b) |
 | `account` | the operation reads under a person's account (O-6) | the owner decides O-6 |
@@ -49,6 +51,7 @@ The operations each route serves are those of [runner-operations.md](runner-oper
 ### 2.1 A pull request: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`
 
 Serves `github.get_pull_request` (R-026, R-027), `github.list_reviews` (R-106) and the head of `github.get_job_logs` (R-119).
+Switch: `github_mirror_read_pull`.
 It replaces `GET /v1/device/core-pulls/{owner}/{name}/{number}` (#1948) for every repository once it serves; that route stays while a runner that asks it is admitted.
 Stay reads at GitHub, as reads of writing operations: the pre-checks of `github.update_pull_request` (R-037, R-062), `github.merge` (R-039, R-106), `github.comment` (R-040, R-043, R-050), the label `ci` (R-054), `github.merge_base` (R-099) and `github.rerun` (R-123).
 
@@ -73,6 +76,7 @@ The merge state word is the hub's own, as `hubpull.merge_state` derives it today
 ### 2.2 The comments of an issue or a pull request: `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments`
 
 Serves the comments of `github.get_pull_request` (R-029) and `github.get_issue` (R-070) for their facts; their texts stay a read of GitHub until O-7 (`reason` `text`).
+Switch: `github_mirror_read_comments`.
 Stay reads at GitHub: the guard's reads (R-041, R-048, R-055), which belong to writing operations and need the texts.
 Query `page` (100 per page).
 
@@ -91,24 +95,28 @@ This page adds no evaluation of A38 comments.
 ### 2.3 A list of pull requests: `GET /v1/device/github-mirror/{owner}/{name}/pulls`
 
 Serves `github.list_pull_requests` (R-074).
+Switch: `github_mirror_read_pulls`.
 Stay reads at GitHub: the open pull requests of a head in `github.create_pull_request` (R-033) and `github.workflow_dispatch` (R-125).
 Query `state`, `base`, `head`, `sort`, `direction`, `page`, `per_page` as GitHub takes them; each item the fields of section 2.1 without `mergeable` and `ci`; answered only while `gh_pull` is complete for the repository (`incomplete`, from S3c).
 
 ### 2.4 An issue and a list of issues: `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}` and `.../issues`
 
 Serve `github.get_issue` (R-069) and `github.list_issues` (R-068).
+Switches: `github_mirror_read_issue` for the issue (R-069) and `github_mirror_read_issues` for the list (R-068).
 Stays a read at GitHub: the pre-check of `github.update_issue` (R-072).
 Fields from `gh_issue` (from S3b-2): `id`, `number`, `state`, `state_reason`, `is_pull`, `labels`, `author`, `comments`, `created_at`, `closed_at`, `text_digest`, `as_of`; the list only while complete (from S3c).
 
 ### 2.5 The reviews of a pull request: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews`
 
 Serves `github.list_reviews` (R-107).
+Switch: `github_mirror_read_reviews`.
 Stays a read at GitHub: the merge criterion `github_approvals` of `github.merge` (R-107).
 Fields from `gh_review` (from S3b-2): `id`, `author`, `state`, `commit_id`, `submitted_at`, `text_digest`.
 
 ### 2.6 A commit: `GET /v1/device/github-mirror/{owner}/{name}/commits/{ref}`
 
 Serves the resolved commits of `github.checkout` and `github.bundle` (R-079, R-081).
+Switch: `github_mirror_read_commit`.
 Fields from `gh_ref` (`sha`, `deleted`), `gh_commit` (`sha`, `tree_sha`, `parents`, `verification`) and `gh_installation_repo` (from S5), the repository from `gh_repo` (S3a).
 Stay reads at GitHub: the tips of `github.create_branch`, `github.commit`, `github.push`, `github.merge_base` and `github.workflow_dispatch` (R-075, R-083, R-089, R-100, R-126) and the repository's facts of writing operations (R-014, R-058, R-059, R-077).
 Stay direct reads (O-8): a tag without a held delivery (R-079, R-081), a ref of a fork whose owner has no hook, and what the identity itself may do (R-008, R-010, R-011).
@@ -116,6 +124,7 @@ Stay direct reads (O-8): a tag without a held delivery (R-079, R-081), a ref of 
 ### 2.7 Runs: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs/{id}` and `.../actions/runs?head_sha=`
 
 Serves the runs of `github.get_job_logs` (R-118, R-120); the logs themselves stay a transfer.
+Switches: `github_mirror_read_run` for one run (R-118) and `github_mirror_read_runs` for the runs of a head (R-120).
 Fields from `gh_workflow_run`, `gh_check_run` and `gh_status` (S4).
 The jobs of a run (R-121) stay a read at GitHub, since S4 builds no table of jobs.
 R-118 and R-120 are served only once the plan settles what gates the use of S4's answers (plan section 8, S4); until then they stay reads at GitHub.
@@ -135,12 +144,13 @@ The rule for every route of section 2:
 
 ## 4. The slices and what each waits for
 
-| Slice | Builds | Waits for |
-|---|---|---|
-| S9a | this page | nothing |
-| S9b | the routes of sections 2.1 to 2.3 with the own-write rule, behind the switch `github_mirror_sessions` | S3c (complete tables, the import) and S6 (`mergeable`) |
-| S9c | the routes of sections 2.4 and 2.5, behind a switch of its own | S3b-2 (issues and reviews bound to their owner) and S3c |
-| S9d | the route of section 2.6, behind a switch of its own | S5 |
-| S9e | the route of section 2.7, behind a switch of its own | what gates the use of S4's answers (plan section 8, S4) |
+| Slice | Builds | Switches, one per route | Waits for |
+|---|---|---|---|
+| S9a | this page | none | nothing |
+| S9b | the routes of sections 2.1 to 2.3 with the own-write rule | `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls` | S3c (complete tables, the import) and S6 (`mergeable`) |
+| S9c | the routes of sections 2.4 and 2.5 | `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews` | S3b-2 (issues and reviews bound to their owner) and S3c |
+| S9d | the route of section 2.6 | `github_mirror_read_commit` | S5 |
+| S9e | the routes of section 2.7 | `github_mirror_read_run`, `github_mirror_read_runs` | what gates the use of S4's answers (plan section 8, S4) |
 
-Each slice changes the device once, to ask its route instead of GitHub, as `hubpull.brief` does, and none raises the hub's minimum runner version (ADR-1932): a runner that still reads GitHub stays correct.
+A slice bundles its routes for building only; each route keeps its own switch, and no switch serves two routes.
+Each slice changes the device once, to ask its routes instead of GitHub, as `hubpull.brief` does, and none raises the hub's minimum runner version (ADR-1932): a runner that still reads GitHub stays correct.
