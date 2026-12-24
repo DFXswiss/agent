@@ -44,7 +44,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - The owner of a `claude_subscription` record is a user (`owner_kind = user`, as today) or an organization (`owner_kind = org`, `owner_id` the organization).
 - The check `credential_org_check` of `hub.credential` admits `claude_subscription` next to `github` for an organization's record.
   *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"): the migration `20261221215857_org_program_subscription` widens it further to at most one primary `openai_subscription` record of the organization; the rule "never primary" below holds for its `claude_subscription` records.*
-  *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; the routes by ID create one only while the switch `org_program_subscriptions` is on.*
+  *Amended 2026-12-24 by ADR-1882 (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): the migration `20261224093007_org_program_subscriptions` admits further `openai_subscription` records of the organization, never primary like its `claude_subscription` records; the routes by ID create one only while the switch `org_program_subscriptions` is on. By the owner decision of 2026-12-24 each agent program has a limit of its own, 200 further records per organization; neither takes places of the other's.*
   *Amended 2026-12-23 (owner decision on the KAS login, below): the migration `20261224120548_org_kas` admits one primary `kas` record of the organization as well.*
 - An organization's subscription is never primary and has the same body, the same API objects and the same mirrors (`hub.subscription_use`, `hub.subscription_quota`, the usage and history rows keyed by the record ID) as a user's further subscription.
 - The record keeps its ID when it moves to the organization, so every reading, limit, usage row and history entry of it stays attached.
@@ -294,7 +294,7 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 
 ### 7. Performance
 
-- Every new route reads or writes one job, one item or one record by key with an index, within 100 ms (ADR-1191); the list of a job is bounded by the at most 200 records an owner holds (`MAX_SUBSCRIPTIONS`).
+- Every new route reads or writes one job, one item or one record by key with an index, within 100 ms (ADR-1191); the list of a job is bounded by the at most 200 further records of one agent program an owner holds (`MAX_SUBSCRIPTIONS`, counted per program since the owner decision of 2026-12-24, ADR-1882).
   A new job reads its up to 200 records and the rollback's condition in two statements, not one per record.
 - `tests/platform/hub/subscriptions/test_org_owned_timing.py` measures every new route and the routes before this ADR whose statements it extends (`GET /v1/subscriptions/{id}` and its limits, `PUT` and `DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`, `POST /v1/device-requests`, the attention summary) at that bound.
 - The bulk work is client-side, one request per item, with its status through the Agent API.

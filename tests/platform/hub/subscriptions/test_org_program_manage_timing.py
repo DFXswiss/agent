@@ -22,8 +22,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.credentials.records import MAX_GITHUB_RECORDS, MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
 from agent_hub.models import limits
 from tests.platform.hub import statement_budget
@@ -42,8 +42,8 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
 )
 from tests.platform.hub.subscriptions.test_org_program_manage import (
     _ask,
-    _list,
     _full,
+    _list,
     _login,
     _mine,
     _moved,

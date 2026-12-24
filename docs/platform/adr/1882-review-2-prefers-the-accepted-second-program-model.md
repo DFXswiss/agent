@@ -403,7 +403,7 @@ It must work in production as it is now, without the relay.
    A reservation nobody can finish never blocks the login: a new start releases a pending item that is older than an hour (`orgowned.RESERVATION_S`), whose job's starter is no active admin of its organization any more, or whose job moves the login to another organization (`failed` with the reason `released`).
    The record is one row whose owner changes only in the item's write, and that write holds the person's lock (`orgowned._lock_owners`), which every start, item and renewal of the login takes as well, so no release makes a second copy.
    An identical repeat of a start, also one at the same time, is answered with the stored job; another body under the same ID is `409 id_conflict`.
-   Such an item takes no place of the bound of `MAX_SUBSCRIPTIONS` further subscriptions, which counts pending items of further subscriptions only.
+   Such an item takes no place of the bound of `MAX_SUBSCRIPTIONS` further subscriptions, which counts pending items of further subscriptions only, those of one agent program (`further_kind`, since the owner decision of 2026-12-24 below).
    A start reserves every record it moves, the primary and the further ones (`orgowned.start_transfer`), and the database holds at most one pending item per record (`subscription_transfer_item_one_pending`), so the bound never counts one login twice.
    The bound reads them by their own partial index (`orgowned._PENDING_FURTHER`, the mark `further` set on insert).
    A deleted record ends its pending items (`failed`, reason `deleted`, the trigger `credential_ends_transfer_items`), so every row the count reads is outstanding.
@@ -449,7 +449,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    - `credential_org_check`: an organization's `openai_subscription` record may be primary or not.
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
-3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program, so the bound of a start counts both; an item of a primary record stays unmarked.
+3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program; an item of a primary record stays unmarked.
+   The migration `20261224162500_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
    Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
 4. The migration creates no further record.
    The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
@@ -494,7 +495,9 @@ These points bind the changes that build the rest; "Not built" below names what 
    The existing record stays primary, which only means that the older endpoints address it (ADR-090); no reader takes the mark for a preference, and an organization may hold further records without a primary one.
    A record may name `name`, `note` and `email` as the first program's does; the fields are optional, so every stored body stays valid.
    The ownership is the release: `access.released_owners` releases every record of the organization by the one rule for both programs, so no record is sealed again and none needs a `use`.
-   An organization holds at most `records.MAX_SUBSCRIPTIONS` further records of both programs together, so the bounds of a rotation and of the addresses stay as they are.
+   Each agent program has a limit of its own: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) further records of the first program and as many of the second.
+   This is a decision of the owner of 2026-12-24 and no choice of the session: the owner wants the subscriptions of one program never to take places of the other's.
+   It replaces the one limit over both programs that this point named before; the bounds of a rotation, of the addresses and of a transfer follow it ("Built: a limit per program").
 2. **The choice.**
    The hub judges each record of the organization by its own limits, its own reading and its own need of a login, with a fixed number of statements however many records there are (ADR-1191).
    Usable ones are ranked by the rule of the first program; one without a reading comes last.
@@ -541,7 +544,31 @@ These points bind the changes that build the rest; "Not built" below names what 
 5. **The devices.**
    A holder of the organization's key lists the records with `kind`, reads each by its ID, and renews a further one by the rules of the first program (`renewal.may_renew`); the primary one keeps its own route and rule (`renewal.measures_owner`).
 6. **The bound.**
-   `MAX_SUBSCRIPTIONS` counts the first program's records and the further ones of the second together (`records.held_subscriptions`), for a client, a login and a transfer.
+   `MAX_SUBSCRIPTIONS` holds for each program by itself (`records.held_subscriptions`), for a client, a login and a transfer; see the next section.
+
+### Built: a limit per program
+
+The owner decision of 2026-12-24 in point 1 of "Design", built before the switch `org_program_subscriptions` goes on in `stg` or `prd`.
+
+1. **The count.**
+   `records.held_subscriptions` counts the records of one kind: every one of the first program, the further ones of the second; the primary record of the second program takes no place.
+   A person's limit is unchanged: a person holds further records of the first program only.
+2. **The refusal.**
+   One record beyond a limit is `size_exceeded` whose `detail.reason` names the program, `first_program_full` or `second_program_full` (`records.program_full`), since the other program may have places left.
+   It answers an admin's client, a `program.login` for a new record before anybody signs in, a login that ends after the limit was reached, and a transfer.
+3. **The transfer.**
+   A start counts what the new owner holds of the program it moves and the pending items of that program (`orgowned._PENDING_FURTHER`); an item is judged again at its write.
+   The migration `20261224162500_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
+   The previous hub code runs on this schema unchanged.
+4. **What relied on one limit over both programs.**
+   - A rotation of the organization's key carries every record: 400 further subscriptions, 20 company GitHub records, the primary record of the second program and the KAS login, 422 in all (`RotateBody`, `maxItems` of its contract; 222 before).
+   - `addresses` of `GET /v1/orgs/{org}/subscriptions?records=sealed` names the subscriptions of both programs, 401 (201 before).
+   - `subscriptions`, `records` and a device's list name one program each, and one transfer moves one program, so their bounds stay.
+   - The body of a rotation stays within `EVENT_BATCH_BYTES` (4 MiB), about 10 KB per record at 422 records.
+   - The runner's cache holds 200 entries per owner and kind already; the agent tool and the web client count and show the limit per program with their own changes.
+5. **The time.**
+   A rotation checks the signature of every record in the request (ADR-1191: every request within 100 ms).
+   It decodes each record once (`records.verified_record`) and not up to three times; the figures with both programs full are in [M73](../hub-call-inventory/M73.md).
 
 ### Decisions of the orchestrator
 
