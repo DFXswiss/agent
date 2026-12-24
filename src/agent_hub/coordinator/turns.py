@@ -9,8 +9,9 @@ of the device for such a task (`of`):
 
 - `answer_turn_end` false: the turn-end guard answers no turn end of the task - since ADR-1316 P9b the hub's own
   decision (`agent_hub.movedtarget.store.UNANSWERED_MODES`, final `unanswered`), before it the runner's
-  `agent_runner.github.moved_target`; a session that stops early is continued by the hub's next job (a review of its
-  head finds the unfinished work, the job `fix_review` follows);
+  `agent_runner.github.moved_target`; a session that stops early after a job of the hub is continued by its next job (a
+  review of its head finds the unfinished work, the job `fix_review` follows), and one that stops early before the
+  first job since a person's instruction is continued by the early-stop check (`agent_hub.earlystop.store.handed_job`);
 - `quiet_operations`: the end of these operations wakes no session of the task (`agent_runner.pings.wake`), and their
   pending answer names no wake (`agent_runner.pings.note`): they give the session nothing to do;
 - `wake_on_stopped_child` false: the end of a child the session stopped itself wakes no session of the task.
@@ -18,11 +19,11 @@ of the device for such a task (`of`):
 The end of a child the session waits for (its reviewer) and of every other operation wakes the session as before. Every
 other mode gets null: the device does as before.
 
-Amended by the ADR-1417 addendum "The hand-back": while a task in the mode keeps a hand-back and the machine drives no
-open pull request of it (`store.normal_turns`), no job of the hub continues the task, so it gets null as well - the turn
-rules of a task without the mode; while the machine also drives one, its next job continues the task and the rules
-above stay. The same holds while every open pull request the machine drives has a head that adds nothing to its base
-(addendum of 2026-12-24, "A draft without a change stands still for nobody"): the machine gives it no job.
+Amended by the ADR-1417 addenda "The hand-back", "A draft without a change stands still for nobody" and "An early stop
+no job continues": while the machine drives no open pull request with a change for a task in the mode
+(`store.normal_turns`) - it has none yet, handed them back, has only closed ones, or its draft adds nothing to its
+base -, no job of the hub continues the task, so it gets null as well - the turn rules of a task without the mode;
+while the machine drives one, its next job continues the task and the rules above stay.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ TURNS: Mapping[str, Any] = MappingProxyType(
 
 def of(mode: str, *, normal: bool = False) -> dict[str, Any] | None:
     """The turn rules the device carries out for a task with `mode` on (module docstring); None: none. `normal`: the
-    machine has no open pull request of the task in the mode to give a job for (`store.normal_turns`), so it gets the
+    machine has no open pull request of the task in the mode to give a job of (`store.normal_turns`), so it gets the
     turn rules of a task without the mode."""
     if mode != MODE or normal:
         return None

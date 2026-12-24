@@ -43,10 +43,11 @@ another one only once facts read after it show that no review came of it. The hu
 person's: the executor compares the lists with the account of the person's record. The merge tree is not judged
 here: it follows from the head and the base, and the merge checks it again (`gate.check_merge`).
 
-**Again after a failure.** A merge request that was refused for want of the review (`RENEWABLE`) does not use the
-release request up: while the text is valid and nothing moved, the person fixes the cause and approves the same text
-again with a new gesture (`approvals.approve`). That approval orders a new merge request, and `keep` puts its review in
-the place of the last one; the row history keeps the earlier one.
+**Again after a failure.** A merge request that was refused for want of the review, or because the head did not pass the
+merge assessment (`RENEWABLE`), does not use the release request up: while the text is valid and nothing moved, the
+person fixes the cause and approves the same text again with a new gesture (`approvals.approve`), which passes only what
+the page offers at that moment (`overview.admit`). That approval orders a new merge request, and `keep` puts its review
+in the place of the last one; the row history keeps the earlier one.
 """
 
 from __future__ import annotations
@@ -92,7 +93,12 @@ FAILURES = frozenset(
 OUTCOMES = FAILURES | {GIVEN}
 UNANSWERED = "review_unanswered"
 """The request ended or expired without an outcome (module docstring); never stored."""
-RENEWABLE = FAILURES | {UNANSWERED, APPROVALS_MISSING}
+UNASSESSED = frozenset({"assessment_failed", "checks_not_green"})
+"""The head did not pass the assessment (`merging.executor._failed`): a check that is red, missing or runs, an exception
+that no longer holds (`release.exception`) or GitHub's own word on the merge (`release.merge_word`), each named among
+the blockers of the request. Each can turn on the same head, so the same text can be approved again; where it needs
+another head, the text is void."""
+RENEWABLE = FAILURES | UNASSESSED | {UNANSWERED, APPROVALS_MISSING}
 """The reasons of a refused merge request after which the same release text may be approved again (module docstring)."""
 RENEWS = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state = 'refused' AND reason = ANY(%s)"
 OF_MERGE = (
@@ -181,7 +187,7 @@ def release(
 
 def keep(connection: Connection, row: tuple[Any, ...], request: store.RequestRow, now: datetime) -> None:
     """The review of the ordered release request `row` (`approvals._COLUMNS`), in the place of the one of a merge
-    request that was refused for want of its review (module docstring); `written_at` stays, so the last write is
+    request that was refused (`RENEWABLE`, module docstring); `written_at` stays, so the last write is
     confirmed before another one, and the writes are counted anew."""
     connection.execute(
         "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id, device_id,"
@@ -244,7 +250,7 @@ def reread(connection: Connection, org: UUID, number: int, now: datetime) -> Non
 
 
 def renews(connection: Connection, merge_request: UUID) -> bool:
-    """Whether the merge request ended refused for want of the review, so the release may be approved again (module
+    """Whether the merge request ended refused for a reason of `RENEWABLE`, so the release may be approved again (module
     docstring)."""
     return connection.execute(RENEWS, (merge_request, sorted(RENEWABLE))).fetchone() is not None
 
