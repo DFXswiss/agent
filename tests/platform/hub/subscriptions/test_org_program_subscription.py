@@ -1503,12 +1503,13 @@ def _holds_audit_lock(studio: Studio, backend: int) -> bool:
     return found is not None and int(found[0]) > 0
 
 
-def _waits_without_audit(studio: Studio, connection: Any, backends: list[int]) -> None:
-    """The backend in `backends` waits for a request row (`_lock_wait`) without the audit lock, and this transaction,
-    which holds that row, takes the audit lock without waiting - the order of a login's write, request row then audit
-    lock (`authorizes_write` with `lock`); a backend that held the audit lock while it waited would deadlock here."""
+def _waits_without_audit(studio: Studio, connection: Any, backends: list[int], *, on_row: bool = True) -> None:
+    """The backend in `backends` waits (`_lock_wait`) - for a request row, or with `on_row` False for the request ID
+    this transaction inserted - without the audit lock, and this transaction takes the audit lock without waiting - the
+    order of a login's write, request row then audit lock (`authorizes_write` with `lock`); a backend that held the
+    audit lock while it waited would deadlock here."""
     held = _lock_wait(studio, backends)
-    assert held & REQUEST_ROW, held
+    assert held & REQUEST_ROW or not on_row, held
     assert not _holds_audit_lock(studio, backends[0])
     assert connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone() == (True,)
 
@@ -1550,15 +1551,24 @@ def test_a_login_write_waits_for_a_final_response_on_the_request_before_the_audi
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
 
 
-def test_the_expiry_job_never_holds_the_audit_lock_while_it_waits_for_a_login_request(
-    desk: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+STATES = "SELECT id::text, state FROM hub.device_request WHERE id = ANY(%s::uuid[])"
+"""The states of the requests by ID (compared as a mapping: the test clock gives equal `created_at`)."""
+FOLLOW_UP = (
+    "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id,"
+    " slot) SELECT %s, user_id, device_id, kind, state,"
+    " jsonb_set(envelope::jsonb, '{header,follows}', to_jsonb(id::text))::text, created_at - interval '1 hour',"
+    " expires_at, org_id, slot FROM hub.device_request WHERE id = %s"
+)
+"""A follow-up (ID the first parameter) of the root that is the second one, expiring with it and created an hour before
+it as with a skewed clock, so that `created_at` sorts it before its root."""
+
+
+def test_the_expiry_job_never_waits_for_a_request_a_login_write_holds(desk: Any) -> None:
     """Review of the follow-up of #2325, D1: the job `requests.expire` closes the due chains with their audit rows and
-    fails the requests whose device no longer serves them, which locks every active request. In one transaction it
-    held the audit lock from the first closed chain on and then waited for the row a login's write holds, which waits
-    for the audit lock - a deadlock. Now the expiry and the failing run in transactions of their own, each locking its
-    rows before its first audit row: the failing waits for the login's request without the audit lock, and the pass
-    ends once the write's transaction committed - the due request expired, the login's request still pending."""
+    then fails the requests whose device no longer serves them, which locked every active request: it held the audit
+    lock and waited for the row a login's write holds, which waits for the audit lock - a deadlock. The failing now
+    skips a request another transaction holds (`SKIP LOCKED`, the next pass judges it): the pass ends while the login's
+    request is held - the due request expired, the login's request still pending."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1566,17 +1576,80 @@ def test_the_expiry_job_never_holds_the_audit_lock_while_it_waits_for_a_login_re
     program_device(desk, scene.device)
     request_id = _login(studio, second)
     due = _due_copy(studio, request_id)
-    backends = _backends(monkeypatch, request_jobs, "fail_ineligible")
     closed: list[int] = []
     job = threading.Thread(target=lambda: closed.append(request_jobs.expire(desk.hub.app.state.hub)))
     with studio.hub.pool.connection() as connection, connection.transaction():
         assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as the login's write holds it
         job.start()
-        _waits_without_audit(studio, connection, backends)
+        job.join(10)
+        assert closed == [1]
+    assert dict(studio.rows(STATES, [due, request_id])) == {due: "expired", request_id: "pending"}
+
+
+def test_the_expiry_locks_a_chain_root_first_and_closes_a_follow_up_committed_while_it_waited(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2401, findings 1 and 2: a device's response locks a chain's root and then its follow-up
+    (`_locked_after_root`); a follow-up's `created_at` and its sender-chosen ID may sort it before its root. The expiry
+    locks the root first (`end_chain`) and holds nothing of the chain while it waits for it - the follow-up stays free -
+    and reads the rest of the chain by a statement of its own after the wait, so a follow-up committed meanwhile is
+    closed in the same pass: the whole chain expired, three requests, nothing left pending."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    studio.execute("UPDATE hub.device_request SET expires_at = %s WHERE id = %s", studio.hub.clock(), request_id)
+    first, later = uuid7(), uuid7()
+    studio.execute(FOLLOW_UP, first, request_id)
+    backends = _backends(monkeypatch, request_store, "end_chain")
+    closed: list[int] = []
+    job = threading.Thread(target=lambda: closed.append(request_jobs.expire(desk.hub.app.state.hub)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as `_addressed` holds it
+        job.start()
+        held = _lock_wait(studio, backends)
+        assert held & REQUEST_ROW, held
+        free = "SELECT id FROM hub.device_request WHERE id = %s FOR UPDATE NOWAIT"
+        assert connection.execute(free, (UUID(first),)).fetchone() is not None
+        connection.execute(FOLLOW_UP, (later, request_id))
     job.join(10)
-    assert closed == [1]
-    states = "SELECT id::text, state FROM hub.device_request WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
-    assert studio.rows(states, [due, request_id]) == [(due, "expired"), (request_id, "pending")]
+    assert closed == [3]
+    states = dict(studio.rows(STATES, [request_id, first, later]))
+    assert states == {request_id: "expired", first: "expired", later: "expired"}
+
+
+def test_a_request_of_an_id_another_transaction_inserts_waits_without_the_audit_lock(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2401, finding 3: a new request expires its sender's due chains and replaces the open root of its
+    slot before it inserts its ID; another user's request of the same ID inserted it first and has not committed. The
+    new request queues the audit rows of what it ends (`Deferred`) and waits for that ID without the audit lock, which
+    the other transaction then takes; once it committed, the new request is `409 id_conflict` and its transaction rolls
+    back - the due and the replaced request still pending."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    due = _due_copy(studio, request_id)
+    envelope = studio.desk.request(second, scene.device, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+    taken = str(envelope["header"]["id"])
+    backends = _backends(monkeypatch, request_store, "create_request")
+    answers: list[Any] = []
+    body = {"envelope": envelope, "org_id": studio.org}
+    sender = threading.Thread(target=lambda: answers.append(second.browser.post("/v1/device-requests", json=body)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(DUE_COPY, (taken, request_id))  # the other request of that ID, inserted, not committed
+        sender.start()
+        _waits_without_audit(studio, connection, backends, on_row=False)
+    sender.join(10)
+    [answer] = answers
+    assert (answer.status_code, answer.json()) == (409, {"error": "id_conflict"})
+    assert len(backends) == 1
+    assert dict(studio.rows(STATES, [due, request_id])) == {due: "pending", request_id: "pending"}
 
 
 def test_a_new_login_of_the_admin_never_holds_the_audit_lock_while_it_waits_for_the_one_it_replaces(
@@ -1585,9 +1658,9 @@ def test_a_new_login_of_the_admin_never_holds_the_audit_lock_while_it_waits_for_
     """Review of the follow-up of #2325, D2: a new request of the admin expires the admin's due chains and replaces the
     open root of its slot. Before, the expiry's audit rows came first and the replaced root was locked after them,
     while the organization's login write holds that root (under the organization's lock) and waits for the audit lock -
-    a deadlock. Now every row it ends is locked in one statement before its first audit row (`_end_before_insert`):
-    it waits for the replaced root without the audit lock and, once the write's transaction committed, stores the new
-    login - the due request expired, the replaced one failed."""
+    a deadlock. Now it queues the audit rows of what it ends and writes them after its insert (`Deferred`): it waits
+    for the replaced root without the audit lock and, once the write's transaction committed, stores the new login -
+    the due request expired, the replaced one failed."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1605,8 +1678,8 @@ def test_a_new_login_of_the_admin_never_holds_the_audit_lock_while_it_waits_for_
     sender.join(10)
     [new] = created
     assert len(backends) == 1
-    states = "SELECT id::text, state FROM hub.device_request WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
-    assert studio.rows(states, [due, request_id, new]) == [(due, "expired"), (request_id, "failed"), (new, "pending")]
+    states = dict(studio.rows(STATES, [due, request_id, new]))
+    assert states == {due: "expired", request_id: "failed", new: "pending"}
 
 
 def test_another_violation_of_an_items_update_is_not_answered_in_use(desk: Any) -> None:
