@@ -22,9 +22,10 @@ repair, the first time for nothing.
 The hub's pool is the served hub's (`served_pool`: `open_served_pool` where the code has it, else `open_pool` with the
 general lane as `agent_hub.app` opened it before), so the browser's calls borrow from the general lane as in
 production. After the two routes, `POST /v1/tasks` is measured again `RESTARTS` times, each the first call after a
-restart (`_restart`, after `test_access_candidates_timing._restart`): the process's kept results named there emptied and
-every connection of the general lane - the only lane the measured route borrows from - replaced by a new one, opened by
-the pool as the served hub opens its connections; the device lane keeps its connection."""
+restart (`_restart`, after `test_access_candidates_timing._restart`): the process's caches and kept results that
+`_restart` names emptied (not the further kept results `test_access_candidates_timing.KEPT` names) and every
+connection of the general lane - the only lane the measured route borrows from - replaced by a new one, opened by the
+pool as the served hub opens its connections; the device lane keeps its connection."""
 
 from __future__ import annotations
 
