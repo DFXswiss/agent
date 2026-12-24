@@ -22,10 +22,11 @@ import pytest
 from agent_hub import features
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, start, store
+from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
 from tests.platform.hub.records.test_decide import FLOW, decide, kept_facts
-from tests.platform.hub.records.test_store import HEAD, NUMBER, OTHER, Finding, Scene, make_scene, review
+from tests.platform.hub.records.test_store import HEAD, NUMBER, OTHER, Scene, make_scene, review
 
 AGENT, APP = "dfxswiss/agent", "dfxswiss/app"
 WALLET, FRONT = "dfxswiss/wallet-api", "dfxswiss/front-api"
@@ -411,6 +412,7 @@ def test_a_missing_start_is_an_error_only_where_a_start_belongs(
     assert (first.kind, first.detail["reason"], first.head_sha) == ("ask", start.NOT_STARTED, HEAD)
     assert first.key != again.key
     assert start.overdue(owner, replace(pull, light_seen=True), chain, None, late) is None
+    changes: dict[str, Any]
     for changes in ({"conflict": True}, {"state": "closed"}, {"head_ref": "staging"}, {"base": "feature/y"}):
         view: Any = replace(pull.view, **changes)
         assert start.overdue(owner, replace(pull, view=view), chain, None, late) is None, changes

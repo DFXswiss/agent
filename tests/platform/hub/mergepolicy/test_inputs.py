@@ -126,8 +126,9 @@ def test_config_subset_keeps_the_conditional_workflows_where_the_file_names_one(
     conditional = [{"workflow": ".github/workflows/web.yml", "base_branches": ["develop"], "labels_any": ["web"]}]
     named = {"lifecycle": {**CONFIG["lifecycle"], "conditional_workflows": conditional}}  # type: ignore[dict-item]
     assert inputs.config_subset(named)["lifecycle"]["conditional_workflows"] == conditional
+    absent: dict[str, Any]
     for absent in ({}, {"conditional_workflows": []}):
-        lifecycle = {**CONFIG["lifecycle"], **absent}  # type: ignore[dict-item]
+        lifecycle: dict[str, Any] = {**CONFIG["lifecycle"], **absent}  # type: ignore[dict-item]
         assert "conditional_workflows" not in inputs.config_subset({"lifecycle": lifecycle})["lifecycle"]
 
 
