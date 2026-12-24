@@ -3172,8 +3172,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check, admit, local-state
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175)
-  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
+  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key (local state `Inbox.missing`, `generation`, `asked`).
   - Package: -
 - ID: MI-20
   - Risk: medium
@@ -5712,7 +5712,7 @@ covers that.
 - Module: `src/agent_runner/inbox/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/inbox/connect.py`
-  - Items: none - connect hook only; lets the inbox ask for the wraps again
+  - Items: none - connect hook only
 - Module: `src/agent_runner/inbox/dispatch.py`
   - Items: none - consumer registry only
 - Module: `src/agent_runner/inbox/hints.py`
@@ -6236,7 +6236,7 @@ covers that.
 - Module: `src/agent_runner/reconcile/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/reconcile/connect.py`
-  - Items: none - connect hook wiring
+  - Items: none - connect hook wiring; lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/engine.py`
   - Items: SE-63
 - Module: `src/agent_runner/reconcile/hints.py`

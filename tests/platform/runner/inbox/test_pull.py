@@ -13,6 +13,7 @@ from agent_runner.inbox import connect, hints, pull, tasks
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent
 from agent_runner.inbox.pull import PERIOD_S, Inbox, inbox_for, parse_page
 from agent_runner.orgs.book import book_for
+from agent_runner.reconcile import connect as reconcile_connect
 from agent_runner.reconcile import hints as reconcile_hints
 from agent_runner.reconcile import wire
 from agent_runner.reconcile import wraps as reconcile_wraps
@@ -795,6 +796,55 @@ def test_a_refresh_that_raised_in_a_begin_keeps_no_slot(rig: Rig, monkeypatch: p
     asyncio.run(body())
 
 
+def test_a_refresh_that_raised_after_one_that_returned_keeps_no_slot(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2462 at 5f98960: an earlier pull's refresh returned (`asked` is set), a later pull's refresh raises
+    in a scope's begin; a slot met after it in that pull is not kept with the state of the earlier refresh (`asked` is
+    cleared when a refresh starts), and the next pull asks again."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        wg = spec.default_wg
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+        spec.log.add("rotate", "alice", scope="org", scope_id=spec.org, epoch=2)
+        settings = seal(spec, "alice", "settings.workgroup", label="s2", epoch=2, body={"repositories": []})
+        world.add_event(wg, 1, settings)
+        world.heads = True  # the workgroup is begun at its present position: the begin itself meets the held event
+        async with rig.env(world) as env:
+            recorder = Recorder(frozenset({"settings.workgroup", "org.profile"}))
+            inbox = await ready(env, recorder)
+            original = reconcile_wraps.sync_wraps
+
+            async def unsure(run: Any, **kwargs: Any) -> int:
+                stored = await original(run, **kwargs)
+                run.wraps_unsure.add(("wg", wg, 2))
+                return stored
+
+            async def down(_run: Any, **_kwargs: Any) -> int:
+                raise wire.ResponseInvalid("wraps")
+
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", unsure)
+            await inbox.pull_all()
+            assert inbox.asked is not None  # the refresh returned
+            assert inbox.missing == {}  # its only slot was left for later
+            profile = seal(spec, "alice", "org.profile", scope="org", label="o2", epoch=2, body={"name": "n"})
+            world.add_event(spec.org, 1, profile)
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", down)
+            await inbox.pull_all()
+            assert f"runner.inbox begin_failed scope={wg}" in env.log()
+            assert inbox.asked is None
+            assert inbox.missing == {}, "a slot was kept with the state of an earlier refresh"
+            monkeypatch.setattr(reconcile_wraps, "sync_wraps", original)
+            world.wraps.append(wrap_for("alice", "org", spec.org, 2))
+            before = asked(env)
+            await inbox.pull_all()
+            assert asked(env) - before == 1  # asked again, no hint needed
+            assert "org.profile" in [e.kind for e in recorder.seen]
+
+    asyncio.run(body())
+
+
 def test_a_slot_whose_wrap_the_refresh_left_for_later_is_not_kept(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #2462: a refresh that returns but left the slot's wrap unjudged because the logs could not be
     refreshed (`Run.wraps_unsure`, set by `sync_wraps`, see `test_wraps_ahead.py`) keeps that slot open: the next pull
@@ -982,9 +1032,9 @@ def test_a_reconcile_hint_reopens_a_kept_slot(rig: Rig) -> None:
 
 
 def test_a_reconnect_reopens_a_kept_slot(rig: Rig) -> None:
-    """Review 2 of #2462 at 061fa45: a `wraps` hint the hub sent while the device was not connected is lost; the pull
-    after the (re)connect asks for the wraps of a kept slot again, also when the connect's reconcile run fails before
-    its step `wraps`."""
+    """Review 2 of #2462 at 061fa45 and 5f98960: a `wraps` hint the hub sent while the device was not connected is lost;
+    the first connect hook reopens the kept slots, so the next pull asks for the wraps again, also when the connect's
+    reconcile run fails before its step `wraps` and the connection ends before its own pull."""
 
     async def body() -> None:
         world, spec = held_world()
@@ -997,8 +1047,11 @@ def test_a_reconnect_reopens_a_kept_slot(rig: Rig) -> None:
             assert asked(env) - before == 1
             world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
             state_unavailable(env)
-            await env.context.reconcile_engine.run_once()  # the `reconcile` connect hook
-            await connect.pull_now(env.context)  # the `pull` connect hook
+            assert reconcile_connect.HOOKS[0].phase == "reconcile"
+            await reconcile_connect.HOOKS[0].run(env.context)  # the first connect hook; its run fails at the state
+            assert asked(env) - before == 1
+            # the connection ends here: no outbox push, no `pull` connect hook; a later pull (a hint, `PERIOD_S`)
+            assert await inbox.pull_all() == 1
             assert asked(env) - before == 2
             assert [e.scope_seq for e in recorder.seen] == [1]
 
