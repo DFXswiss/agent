@@ -25,6 +25,7 @@ from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OUTDATED, Candidate, NoPlacement, Placement, choose, judge
 from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
+from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
@@ -276,7 +277,8 @@ def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fle
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
     current = runner_version.MINIMUM
-    assert shown[desk.scene.device.id] == {"state": "ok", "running": current, "expected": current}
+    # the scene's device runs the runner of this release (`CURRENT_RUNNER_VERSION`, at least the gate work's minimum)
+    assert shown[desk.scene.device.id] == {"state": "ok", "running": CURRENT_RUNNER_VERSION, "expected": current}
     assert shown[desk.scene.other_device.id] == {
         "state": "below_minimum_version",
         "running": None,
@@ -292,7 +294,8 @@ def test_the_device_list_shows_below_minimum_version_with_both_versions(world: W
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
     current = runner_version.MINIMUM
-    assert shown[desk.scene.device.id] == {"state": "ok", "running": current, "expected": current}
+    # the scene's device runs the runner of this release (`CURRENT_RUNNER_VERSION`, at least the gate work's minimum)
+    assert shown[desk.scene.device.id] == {"state": "ok", "running": CURRENT_RUNNER_VERSION, "expected": current}
     assert shown[desk.scene.other_device.id] == {
         "state": "below_minimum_version",
         "running": None,

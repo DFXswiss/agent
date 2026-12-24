@@ -377,6 +377,7 @@
 - names: `agent_guest.delivery:deliverable`, `agent_guest.delivery:WITHDRAWN_SECONDS`, `agent_guest.delivery:INTERRUPT_SETTLE_SECONDS`, `agent_guest.delivery:Delivery._drop`, `agent_guest.delivery:Delivery._again`
 - kind: retry-policy, threshold, policy-check, fallback
 - decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+  A held continuation of an early stop is refused instead, so the hub's next listing hands it over anew (#2335).
   The waits, the retry count and the refusal after them are GU-34.
 - inputs: the session state, the screen of the pane, the journal; the 1.5 s settle time is tuned to the runner's pause-then-suspend (`agent_runner.billing.pause`, `agent_runner.model.fallback`).
 - hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).
@@ -490,6 +491,7 @@
 - names: `agent_guest.sandbox.unit:RESOURCES`, `agent_guest.sandbox.unit:SWAP_MAX`, `agent_guest.sandbox.unit:RUNTIME_MAX`, `agent_guest.sandbox.unit:FIXED_MODEL_ENV`, `agent_guest.sessions:STOP_TIMEOUT`
 - kind: fallback, threshold
 - decides: memory 4G, CPU 200 %, 256 tasks and runtime 8 h / 30 min as defaults (the request's `limits` override them in `_command`); and, never sent, the swap bound of 512M, three retries of the agent program against the gateway and the stop timeout of 10 s.
+  `FIXED_MODEL_ENV` holds no model ID: the models of the agent's own Opus and Sonnet choice come from the hub (`decisions.default_models`, passed by the runner in the start's model environment, `DEFAULT_MODEL_KEYS`; decisions/CLI-355.md decision 9), and the guest sets none when none came.
 - inputs: `limits` of the session start; the constants.
 - hub knows today: the inputs it sends through the runner (memory, CPU, tasks, runtime); not the swap, retry and stop values.
 - two devices differ: sessions get another swap bound or retry count by golden; the defaults matter only for the self-test.

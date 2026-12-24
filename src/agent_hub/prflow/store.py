@@ -37,7 +37,9 @@
   so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
   head (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
-  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
+  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new. A start of the light checks marked while the
+  review records decide (`plan.hub_starts`) is always `LIVE`: the hub carries it out itself (`prflow.dispatch`).
+  While they decide, `read_done` counts only the marked dispatches, and only the unmarked ones while they do not.
 
 Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
 a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
@@ -57,7 +59,7 @@ from psycopg import Connection
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import Done, Intent
+from .plan import RECORDS, Done, Intent, hub_starts
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -215,9 +217,11 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
-def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None) -> Done:
+def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None, *, records: bool = False) -> Done:
     """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
-    has not run counts as not carried out."""
+    has not run counts as not carried out. `records` (switch `records_decide`): the dispatches and the recovery count
+    only with the mark `plan.RECORDS`, off only without it, so the start before the switch and after it never stand for
+    each other (`plan.hub_starts`)."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -235,7 +239,13 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
     cycle = str(view.cycle)
-    ci = [row for row in own if row[1] in ("ci_dispatch", "ci_recover") and str(row[3].get("cycle", "0")) == cycle]
+    ci = [
+        row
+        for row in own
+        if row[1] in ("ci_dispatch", "ci_recover")
+        and str(row[3].get("cycle", "0")) == cycle
+        and (row[3].get(RECORDS) == "true") == records
+    ]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
     reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
@@ -254,13 +264,16 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         transition_shown=last is not None and _shown(connection, pull, last),
         status=None if status is None else str(status),
         status_writes=len(statuses),
+        records=records,
     )
 
 
 def record_new(
     connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
 ) -> list[Intent]:
-    """The intents in `mode`, each once per key (module docstring); those that were new, in their order."""
+    """The intents in `mode`, each once per key (module docstring); those that were new, in their order. A start of the
+    light checks the hub carries out itself while the records decide (`plan.hub_starts`) is recorded `LIVE` whatever
+    `mode` is, so `prflow.dispatch` carries it out; every other intent keeps `mode`."""
     added: list[Intent] = []
     for intent in intents:
         cursor = connection.execute(
@@ -273,7 +286,7 @@ def record_new(
                 intent.head_sha,
                 intent.kind,
                 intent.key,
-                mode,
+                LIVE if hub_starts(intent) else mode,
                 json.dumps(dict(intent.detail), sort_keys=True),
                 now,
             ),

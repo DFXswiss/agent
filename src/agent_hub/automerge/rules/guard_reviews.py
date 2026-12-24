@@ -11,7 +11,8 @@ selection (`guard_copy`), kept by `tests/platform/hub/automerge/rules/test_guard
   over another change (`stale`), and a head whose history does not read fails closed (`review ancestry unavailable`).
   The one other carry is the visual baseline carry of ADR-1525 (`visual_copy.cover`, run by `drive`): only approved
   screenshot baseline PNGs changed and a visual review of exactly the head approved each; its heads count for both
-  runs of the merge (`judged`, `review2_of` with `carried`), a Markdown carry still for neither.
+  runs of the merge (`judged`, `review2_of` with `carried`), a Markdown carry still for neither. While the switch
+  `records_decide` is on the hub's visual review records decide instead of the comments (`visual_carried`).
 - **Markdown only** (`markdown_only`): `readme_only.pull_markdown_and_guard_docs`'s first answer on the pull request's
   file list; an `n_a` second run of a Markdown-only change counts only then.
 - **The facts** (`guard_reviews`): `guard_sync`'s part after the pull request was read, with the guard's selection
@@ -264,6 +265,27 @@ async def covering_review_heads(  # noqa: PLR0912 - the guard's code
     return covered, frozenset(unavailable), frozenset(stale)
 
 
+async def visual_carried(
+    get: Get, repo: str, head: str, records: Sequence[visual_copy.Recorded], *, base_sha: str
+) -> tuple[str, ...]:
+    """The reviewed heads whose reviews the visual baseline carry keeps for `head` by the hub's visual review records
+    (switch `records_decide`, docs/platform/pull-request-records.md, the kind `visual_review`): each reviewed head a
+    record of `head` names, `head` a descendant of it and it a descendant of the pull request's base, and
+    `visual_copy.cover_recorded` `COVERED` on the compare's files. A head whose reads fail is left out (fail closed)."""
+    carried: list[str] = []
+    for reviewed in dict.fromkeys(record.base for record in records if record.head == head):
+        to_head, files = await history_relation(get, repo, reviewed, head)
+        if to_head != "descendant":
+            continue
+        to_base, _base_files = await history_relation(get, repo, base_sha, reviewed)
+        if to_base != "descendant":
+            continue
+        steps = visual_copy.cover_recorded(repo, reviewed, head, files, records, verdicts=VERDICTS)
+        if await drive(get, steps) == visual_copy.COVERED:
+            carried.append(reviewed)
+    return tuple(carried)
+
+
 # -- the facts of auto-merge -----------------------------------------------------------------------------------------
 
 
@@ -316,10 +338,13 @@ def review2_of(
     head: str,
     model: str | None = None,
     carried: frozenset[str] = frozenset(),
+    *,
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run (`automerge.review2_of`): the review rule of every
-    merge, in the words of the facts - every word but `clean` and `defects` is `missing`."""
-    found = merge_review.review2_of(status, comment, model, head=head, carried=carried)
+    merge, in the words of the facts - every word but `clean` and `defects` is `missing`; `fallback` as
+    `merge_review.review2_of` takes it."""
+    found = merge_review.review2_of(status, comment, model, head=head, carried=carried, fallback=fallback)
     return found if found in ("clean", "defects") else "missing"
 
 
@@ -364,10 +389,14 @@ async def guard_reviews(
     files: Sequence[Mapping[str, Any]] | None,
     guard_user_id: int,
     model: str | None,
+    fallback: str | None = None,
+    classes: bool = False,
 ) -> GuardReviews:
     """The review facts of `head` (`automerge.guard_sync` after the pull request was read; module docstring): the
-    comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`. A failure of the
-    copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
+    comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`; `fallback` the
+    model a Review 2 may name instead of `model` for a pull request whose task fell back (ADR-1882 amendment of
+    2026-12-23); `classes` the switch `finding_classes` (ADR-2294: a v2 block counts `merge_blockers` in place of
+    `blocks_merge`). A failure of the copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
     try:
         rules_bound = await review_rules_bound(get, repo, snap.base_sha)
         committed_at = await head_committed_at(get, repo, head)
@@ -396,6 +425,7 @@ async def guard_reviews(
             "covered_at": covered,
             "ancestry_unavailable": unread,
             "stale_heads": stale,
+            "classes": classes,
         }
         first, _reasons = select_review_comment(comments, **args)
         status, second = _second_run_selection(comments, **args)
@@ -404,7 +434,7 @@ async def guard_reviews(
             _record_review_comment(record, "first", first)
         return GuardReviews(
             judged(first, head, carried),
-            review2_of(status, second, head, model, carried),
+            review2_of(status, second, head, model, carried, fallback=fallback),
             people_of(snap.author_id, (first, second)),
             record.get("first_head", ""),
             record.get("first_created_at", ""),

@@ -80,6 +80,9 @@ Decision for [E-65](../KONZEPT.md#e-65).
    A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
    and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
    the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+   *Amended 2026-12-23 ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 5, amendment of that
+   day): such a subagent keeps the model the hub decided for its request (`child_model`), which may stand in place of
+   its own `model_id` (the base's model of Review 2, ADR-1882); its own counts only when the hub names none.*
    (Amended by
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
    the access by these rules and names it in the access order of the session's entry; a child gets its order with

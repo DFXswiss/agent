@@ -3,7 +3,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { type Action, ActionGroup, opensUp } from '../../../src/ui/calm/ActionGroup';
+import { type Action, ActionGroup, opensStart, opensUp } from '../../../src/ui/calm/ActionGroup';
 import { RowMenu } from '../../../src/ui/calm/RowMenu';
 import { mount } from './harness';
 
@@ -270,6 +270,44 @@ describe('ActionGroup', () => {
     }
     fireEvent.click(screen.getByTestId('calm.actions.more'));
     expect(screen.getByRole('menu')).not.toHaveAttribute('data-up');
+  });
+
+  it('opens from the start of its group where from its end the menu would leave the viewport on the left', () => {
+    const box = (left: number, width: number) => ({ left, right: left + width, width }) as DOMRect;
+    // a phone (412 px): the group at the page's left edge is narrower than the menu, which would start at -30
+    expect(opensStart(box(-30, 220), box(20, 170), 412)).toBe(true);
+    // from the group's start it would leave the viewport on the right: it stays at the end
+    expect(opensStart(box(-30, 220), box(200, 170), 412)).toBe(false);
+    // a menu inside the viewport keeps its place at the end of the group
+    expect(opensStart(box(0, 220), box(20, 240), 412)).toBe(false);
+    expect(opensStart(box(1000, 220), box(1050, 170), 1280)).toBe(false);
+  });
+
+  it('marks the opened menu at the start of its group by the viewport, only where it is asked to', () => {
+    const { action } = actions();
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const menu = this.getAttribute('role') === 'menu';
+      return (menu ? { left: -30, right: 190, width: 220 } : { left: 20, right: 190, width: 170 }) as DOMRect;
+    };
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 412 });
+    try {
+      const view = mount(<ActionGroup flipStart more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).toHaveAttribute('data-flips-start', 'true');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-start', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      // without the opt-in the menu stays at the end of its group as it always did
+      view.update(<ActionGroup more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).not.toHaveAttribute('data-flips-start');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).not.toHaveAttribute('data-start');
+      expect(screen.getByRole('menu').className).not.toContain('data-[start=true]');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
   });
 
   it('keeps an existing row menu in a capped scroll frame opening downward; an opted-in one flips only with room', () => {

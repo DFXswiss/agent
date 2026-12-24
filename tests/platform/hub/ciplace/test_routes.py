@@ -644,7 +644,10 @@ def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
     assert decided(scene) == 0  # a gone request is never placed afterwards
     assert orders(scene, scene.room) == []
     client = scene.fleet.client(scene.short)
-    refused = client.post(BASE + "/cancel", json={"id": answer["id"], "reason": "withdrawn"})
+    # a deliberately invalid request: the client's check against the contract is off for it (`hub/conftest.py`)
+    refused = client.post(
+        BASE + "/cancel", json={"id": answer["id"], "reason": "withdrawn"}, extensions={"contract": False}
+    )
     assert refused.status_code == 400, refused.text
 
 

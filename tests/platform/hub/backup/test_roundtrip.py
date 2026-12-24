@@ -30,9 +30,18 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, st
 from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {"github_delivery_relay": [("(1,0,)",)]}
+SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
+    "github_delivery_relay": [("(1,0,)",)],
+    "gh_position": [
+        ("(compare_pull,0,,,,f,,,,,,t,0)",),
+        ("(compare_review,0,,,,f,,,,,,t,0)",),
+        ("(projector,0,,,,f,,,,,,t,0)",),
+    ],
+}
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
-- the relay's position at 0, before any delivery (ADR-1937)."""
+- the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
+at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
+`checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
@@ -193,6 +202,58 @@ def test_a_queued_launcher_start_comes_back_without_its_boot_data(
     assert restored_order[0] == LAUNCHER_ORDER
     assert restored_order[4] == "queued"
     assert restored_order[7] is None
+
+
+FREEZE_REVISIONS = (
+    "SELECT z.revision, d.freeze_revision FROM hub.merge_freeze z"
+    " JOIN hub.core_pull_decision d ON d.org_id = z.org_id WHERE z.org_id = %s"
+)
+"""The revision of the organization's freeze and the one its stored decision was computed on (ADR-2363 point 5)."""
+
+
+def test_a_restore_keeps_the_freeze_revision_and_a_later_change_moves_it(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """Migration `20261223225500_merge_freeze_revision_restore`: the restore writes the freeze with its exported
+    revision, so the restored decision names the same revision as its freeze; after the restore, a change of the freeze
+    moves the revision forward again."""
+    with migrated_db.admin() as connection:
+        source = connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall()
+    assert source == [(1, 1)]
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with target.admin() as connection:
+        assert connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall() == source
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", (estate.org,))
+        moved = connection.execute(FREEZE_REVISIONS, (estate.org,)).fetchall()
+    assert moved == [(2, 1)]
+
+
+REPO_REVISIONS = (
+    "SELECT r.decision_revision, d.repo_revision FROM hub.core_repo r"
+    " JOIN hub.core_pull_decision d ON d.repo_id = r.id WHERE r.org_id = %s"
+)
+"""The revision of the repository's row the stored decision reads and the one the decision was computed on (#2383)."""
+
+
+def test_a_restore_keeps_the_repository_revision_and_a_later_change_moves_it(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """Migration `20261223230115_core_repo_decision_revision`: the restore writes the repository with its exported
+    revision, and the restored decision names the revision it was computed on; after the restore, a read error of the
+    repository moves the revision forward again."""
+    with migrated_db.admin() as connection:
+        source = connection.execute(REPO_REVISIONS, (estate.org,)).fetchall()
+    [(revision, computed_on)] = source
+    assert computed_on == 1
+    assert revision >= computed_on
+    restored(target, [estate.export(), estate.export(estate.other_org)])
+    with target.admin() as connection:
+        assert connection.execute(REPO_REVISIONS, (estate.org,)).fetchall() == source
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE org_id = %s", (estate.org,))
+        moved = connection.execute(REPO_REVISIONS, (estate.org,)).fetchall()
+    assert moved == [(revision + 1, 1)]
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:

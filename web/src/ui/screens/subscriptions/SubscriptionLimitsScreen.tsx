@@ -297,6 +297,7 @@ function Limits({ id }: { readonly id: string }) {
       rowAttributes={limitAttributes}
       text={text}
       searchLabel={t('sublimits.search')}
+      localSearch
       filters={filters}
       matches={matchesLimit}
       ready={state.limits !== null}

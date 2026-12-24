@@ -94,9 +94,25 @@ export function approvalText(approve: boolean, comment: string): string {
   return text === '' ? head : `${head}\n\n${text}`;
 }
 
-/** The agent's question: `verified` with the text, `unverifiable` with the code, or `missing` (not read yet). */
+/** Why only a person can answer a question or give an approval (ADR-2194): the closed list the agent names in the
+ *  operation's `reason`; the web shows only these, an older operation without one as before. */
+export const QUESTION_REASONS = ['sign_in', 'missing_access', 'reserved_approval', 'order_conflict'] as const;
+export type QuestionReason = (typeof QUESTION_REASONS)[number];
+
+/** The reason of the operation's sealed parameters, null without one of the list (an older operation names none). */
+export function questionReason(value: unknown): QuestionReason | null {
+  return QUESTION_REASONS.find((reason) => reason === value) ?? null;
+}
+
+/** The catalog key of a question reason's label (`attention.question.reason.<reason>`, de and en). */
+export function questionReasonKey(reason: QuestionReason): string {
+  return `attention.question.reason.${reason}`;
+}
+
+/** The agent's question: `verified` with the text and its reason (null without one), `unverifiable` with the code, or
+ *  `missing` (not read yet). */
 export type Question =
-  | { readonly status: 'verified'; readonly text: string }
+  | { readonly status: 'verified'; readonly text: string; readonly reason: QuestionReason | null }
   | { readonly status: 'unverifiable'; readonly code: string }
   | { readonly status: 'missing' };
 
@@ -117,10 +133,11 @@ export function selectQuestion(wg: string, row: Pick<AttentionRow, 'task_id' | '
     // by the operation view), and it must be an asking operation of this record's task.
     if (view.params.status === 'verified' && view.row !== null) {
       const text = view.params.value.params.question;
+      const reason = questionReason(view.params.value.params.reason);
       const asked = view.params.value.type === type && view.row.type === type && view.row.task_id === row.task_id;
       question =
         asked && typeof text === 'string' && text !== ''
-          ? { status: 'verified', text }
+          ? { status: 'verified', text, reason }
           : { status: 'unverifiable', code: 'params_invalid' };
     }
     last = { view, question };

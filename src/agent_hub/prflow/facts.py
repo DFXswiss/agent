@@ -10,6 +10,9 @@ base the view names (`base_ref`); otherwise the answer is None and the job plans
 The mapping:
 
 - `review1`, `review2`: the facts' `clean` and `defects` as they are; anything else (`missing`, unknown) is `missing`.
+  While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
+  request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
+  "The record decides"); the rest of the facts stays as built.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -40,10 +43,11 @@ reads only what auto-merge reads, so the orchestration never acts on facts the h
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from agent_hub.automerge import conditions, hubfacts
+from agent_hub.automerge import conditions, hubfacts, review_columns
 
 from .plan import Assessment, LightState, ReviewState
 from .store import Pull
@@ -55,6 +59,28 @@ _FACTS = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+"""The statement while the switch `records_decide` is off: the one from before the switch."""
+_FACTS_RECORDED = (
+    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
+    + review_columns.COLUMNS
+    + ", (r.unlisted_at IS NULL AND r.coordinated)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = %s AND p.number = %s"
+)
+"""`_FACTS` with the review columns (`review_columns.COLUMNS`) and the scope of the switch, read only while the switch
+`records_decide` is on."""
+_IN_SCOPE = 13 + review_columns.COUNT
+"""The column of `_FACTS_RECORDED` that says whether the repository is listed and coordinated (the scope of
+`records_decide`)."""
+
+
+def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
+    """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (from `row[13]` on,
+    `_FACTS_RECORDED`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the
+    build read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
+    return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
 
 
 def _review(value: object) -> ReviewState:
@@ -108,19 +134,39 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
     )
 
 
+@dataclass(frozen=True)
 class FactsAssessor:
-    """The assessor of the hub's own facts of the head (module docstring)."""
+    """The assessor of the hub's own facts of the head (module docstring). With the switch `records_decide` its reviews
+    are those of the pull request's review columns (`from_records`), for a pull request of a listed coordinated
+    repository only (the switch's scope, `_IN_SCOPE`). `records` None (the default) follows the switch of this process
+    (`review_columns.records`, bound at the hub's start), so every caller - the flow's passes, its live re-check, Ready
+    and auto-merge's Ready - decides as the switch says; True or False names it for the caller that reads its own
+    switches."""
+
+    records: bool | None = None
+
+    def recording(self) -> bool:
+        """Whether this assessor takes the reviews from the review columns: `records`, or the switch of this process
+        while it is None (class docstring)."""
+        return review_columns.records() if self.records is None else self.records
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
         request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt, as the
         guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same statement),
         the instant every statement of the decision runs at."""
-        row = connection.execute(_FACTS, (pull.repo_id, pull.view.number)).fetchone()
+        records = self.recording()
+        statement = _FACTS_RECORDED if records else _FACTS
+        row = connection.execute(statement, (pull.repo_id, pull.view.number)).fetchone()
         if row is None:
             return None
         now = cast(datetime, row[11])
-        if not hubfacts.fresh(row[:10], now) or row[12] != pull.view.base:
+        # with the records, facts of a build without the switch that may carry what a comment decided wait
+        recorded = records and row[_IN_SCOPE] is True
+        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != pull.view.base:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
-        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now, kept.facts)
+        facts = hubfacts.facts_of(kept, conditions.Conditions())
+        if recorded:
+            facts = from_records(facts, row)
+        return assessment_of(facts, now, kept.facts)

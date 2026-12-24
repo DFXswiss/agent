@@ -4,6 +4,7 @@ teardown of a silent VM does not wait for calls that time out."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -11,12 +12,15 @@ from typing import Any
 import pytest
 
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import manager
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.workvm import manager, service, tasks
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, WorkVms
+from agent_runner.workvm.manager import UNRESPONSIVE_SECONDS, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
-from .kit import World, session
+from .kit import TASK_B, World, session
+
+SECOND_SESSION = "0193000a-0000-7000-8000-0000000000b2"
 
 
 @pytest.fixture
@@ -169,3 +173,552 @@ def test_the_volume_is_a_device_metric(world: World) -> None:
 class _Snapshot:
     def __init__(self, slots: manager.SlotState) -> None:
         self.workvm_slots = slots
+
+
+# --- the guest's own link to the hub (ML-06, first part) ---------------------------------------------------------
+
+
+GRANT = b'{"hub":"https://agent.example.org","code":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
+OWN_ASK = 600
+"""The `own_ask_max_s` the hub names in these tests' answers (the hub's `store.OWN_ASK_MAX_S`); the runner has no such
+figure of its own."""
+
+
+def _asks(world: World, vm_id: str) -> list[str]:
+    return [command for found, command in world.shell_calls if found == vm_id and command in ("list", "guestlink.link")]
+
+
+def _linking(vms: WorkVms, states: dict[str, GuestState], grants: list[str] | None = None) -> None:
+    """The hub's device state names `guest_links`; the hub answers `states` and a code for every link asked for."""
+
+    async def guest_states() -> dict[str, GuestState]:
+        return states
+
+    async def guest_link(vm: WorkVm) -> bytes | None:
+        if grants is None:
+            return None
+        grants.append(vm.id)
+        return GRANT
+
+    vms.deps.guest_links = lambda: True
+    vms.deps.guest_states, vms.deps.guest_link = guest_states, guest_link
+
+
+def test_the_first_ask_hands_the_hubs_code_to_the_vm_once(world: World) -> None:
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, {}, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(3):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id]
+    assert _asks(world, vm_id) == ["guestlink.link", "list", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert f"runner.workvm guest_link workvm_id={vm_id}" in world.logs
+
+
+def test_a_live_vm_is_asked_itself_every_ten_minutes_and_a_failed_ask_counts_as_before(world: World) -> None:
+    """Decision 6 of Review 1: the hub's `live` spares the asks between two own asks the hub's `own_ask_max_s` apart; a
+    failed own ask counts as before: no alarm at the first one (the alarm after two minutes of failed asks is
+    `test_a_live_vm_that_failed_its_own_ask_is_asked_at_every_pass_until_the_alarm`)."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> tuple[str, list[int], list[int]]:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        counts, alarms = [], []
+        for second in range(0, 2 * OWN_ASK + 1, 30):
+            if second == OWN_ASK + 30:
+                world.helper_fail["list"] = ShellResult(124, b"", False)  # it hangs, its guest still reports
+            await vms.health_pass()
+            counts.append(len(_asks(world, vm.id)))
+            alarms.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return vm.id, counts, alarms
+
+    vm_id, counts, alarms = world.run(body)
+    passes = OWN_ASK // 30
+    assert counts[0] == 1  # no own answer yet: asked
+    assert counts[passes - 1] == 1  # live and asked less than ten minutes ago: not asked
+    assert counts[passes] == 2  # ten minutes after its last answer: asked again
+    assert counts[2 * passes] == 3  # ten minutes later again: asked, and it does not answer
+    assert alarms[2 * passes] == 0
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={vm_id}") for line in world.logs) == 0
+
+
+def test_a_live_vm_that_failed_its_own_ask_is_asked_at_every_pass_until_the_alarm(world: World) -> None:
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> tuple[str, list[int]]:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        found = []
+        for _ in range(5):  # 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return vm.id, found
+
+    vm_id, found = world.run(body)
+    assert found == [0, 0, 0, 0, 1]
+    assert _asks(world, vm_id) == ["list"] * 5
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={vm_id}") for line in world.logs) == 1
+
+
+def test_a_restarted_runner_asks_no_new_link_for_a_vm_that_holds_one(world: World) -> None:
+    """Decision 4 of Review 1: the runner's memory of its links is gone after a restart, the VM's guest keeps its link
+    and reports; the hub names that enrolled link, so no new code is asked for, and the VM is asked itself once before
+    the hub's `live` spares its asks again."""
+    states: dict[str, GuestState] = {}
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, states, asked)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.health_pass()  # the first ask hands the code
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=OWN_ASK)
+        vms.linked.clear()  # a restart of the runner: what it held in memory is gone
+        vms.asked.clear()
+        world.shell_calls.clear()
+        for _ in range(3):
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id]  # the one link of the VM's start, none after the restart
+    assert _asks(world, vm_id) == ["list"]  # asked itself once, then answered through the hub
+
+
+@pytest.mark.parametrize("own_ask", [120, 300], ids=["two-minutes", "five-minutes"])
+def test_a_live_vm_is_asked_itself_as_often_as_the_hub_names(world: World, own_ask: int) -> None:
+    """Review 2 of #2235, C2 (E-76): the device takes exactly the `own_ask_max_s` of the hub's answer of the pass; two
+    different figures give two different cadences of the VM's own asks over the same ten minutes."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=own_ask)
+        for _ in range(20):  # 0, 30, ..., 570 seconds
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    # asked at 0 s (no own answer yet) and again each time `own_ask` seconds have passed since its last own answer
+    assert _asks(world, vm_id) == ["list"] * (20 // (own_ask // 30))
+
+
+@pytest.mark.parametrize("fault", ["missing", "unreadable"])
+def test_without_the_hubs_bound_a_live_vm_is_asked_at_every_pass_and_the_device_says_so(
+    world: World, fault: str
+) -> None:
+    """Review 2 of #2235, C2, and at fb6ceffa (ADR-820 §4 and §5): an answer that names no `own_ask_max_s` it can apply
+    (none, or a value outside the contract, `service.own_ask_fault`) spares no VM: a `live` VM is asked itself at every
+    pass, as before the feature, and the device reports the missing decision once, not at every pass."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> str:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        states[vm.id] = GuestState(state="live", enrolled=True, own_ask_fault=fault)  # no figure of the hub
+        for _ in range(5):
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert _asks(world, vm_id) == ["list"] * 5
+    reported = f"runner.workvm own_ask_max_s state={fault} cause=decision_missing"
+    assert world.logs.count(reported) == 1
+
+
+def test_the_hubs_bound_is_reported_once_per_change(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa: the device logs each change of how the hub names `own_ask_max_s` once - named,
+    then missing, then named again - and a read without links changes nothing."""
+    states: dict[str, GuestState] = {}
+
+    async def body(vms: WorkVms) -> None:
+        _linking(vms, states)
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.health_pass()  # no links in the hub's answer: nothing to report
+        for fault in (None, None, "missing", "missing", None):
+            figure = OWN_ASK if fault is None else None
+            states[vm.id] = GuestState(state="live", enrolled=True, own_ask_max_s=figure, own_ask_fault=fault)
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+
+    world.run(body)
+    found = [line for line in world.logs if line.startswith("runner.workvm own_ask_max_s")]
+    assert found == [
+        "runner.workvm own_ask_max_s state=named",
+        "runner.workvm own_ask_max_s state=missing cause=decision_missing",
+        "runner.workvm own_ask_max_s state=named",
+    ]
+
+
+def test_without_the_hubs_state_every_vm_is_asked_as_before_and_no_link_is_asked_for(world: World) -> None:
+    async def body(vms: WorkVms) -> str:
+        async def unread() -> dict[str, GuestState]:
+            raise RuntimeError("hub unreachable")
+
+        _linking(vms, {}, [])
+        vms.deps.guest_states = unread
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert _asks(world, vm_id) == ["list", "list"]
+    assert world.guest_codes == []  # a pass whose read failed asks for no link
+    assert sum("runner.workvm guest_states_unread" in line for line in world.logs) == 2
+
+
+def test_a_refused_link_is_asked_for_again_in_the_next_pass(world: World) -> None:
+    """Fix 1 of Review 1, fourth pass: a `429` while the hub makes another link of the device (or any other refusal
+    or failure) leaves the VM unlinked, and the next pass asks again - once per pass - and then hands the code."""
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), HubTransportError("hub_unreachable"), GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(4):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id] * 3  # once per pass until the hub gave the link, then never again
+    assert _asks(world, vm_id) == ["list", "list", "guestlink.link", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 2
+
+
+def test_the_links_of_one_pass_are_asked_for_one_after_the_other(world: World) -> None:
+    """Fix 1 of Review 1, fourth pass: the hub makes a device's links in turn, so the runner never asks for two at
+    once - two new VMs of one pass each get their link in the same pass."""
+    in_flight: list[int] = [0]
+    widest: list[int] = [0]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            in_flight[0] += 1
+            widest[0] = max(widest[0], in_flight[0])
+            await asyncio.sleep(0.01)  # really yields, so a concurrent ask would overlap
+            asked.append(vm.id)
+            in_flight[0] -= 1
+            return GRANT
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return first.id, second.id
+
+    first, second = world.run(body)
+    assert widest == [1]
+    assert sorted(asked) == sorted([first, second])
+    assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])
+
+
+def test_the_link_phase_ends_well_within_the_pass_interval() -> None:
+    """Fix 1 of Review 1, fifth pass: one fixed deadline of the link phase, well below the pass interval, so a pass
+    whose phase runs to its end still asks every VM within `HEALTH_TIMEOUT` of its own and stays within its 30 s."""
+    assert manager.LINK_PHASE_SECONDS + manager.HEALTH_TIMEOUT < tasks.HEALTH_INTERVAL
+
+
+def test_a_hanging_hub_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1 of Review 1, fifth pass: the hub never answers the ask for a link. A VM that needs no link is asked at
+    once, beside the link phase; the VM whose link hangs is asked the ordinary way when the phase reaches its deadline,
+    the hanging ask is cancelled, and when that VM stops answering its alarm fires after two minutes as before."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    states: dict[str, GuestState] = {}
+    events: list[tuple[str, str]] = []
+
+    def ask(world: World) -> None:
+        vm_id, command = world.shell_calls[-1]
+        if command == "list":
+            events.append(("ask", vm_id))
+
+    async def body(vms: WorkVms) -> tuple[str, str, float, list[int]]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            events.append(("link", vm.id))
+            try:
+                await asyncio.sleep(3600)  # the hub never answers
+            except asyncio.CancelledError:
+                events.append(("cancelled", vm.id))
+                raise
+            return GRANT
+
+        _linking(vms, states)
+        vms.deps.guest_link = guest_link
+        hanging = await vms.obtain(session(), scope="task", cpus=4)
+        other = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        states[other.id] = GuestState(state="pending", enrolled=True)  # it holds its link: no ask for one
+        world.shell_calls.clear()
+        world.on_shell = ask
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await vms.health_pass()
+        took = loop.time() - started
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        found = []
+        for _ in range(5):  # silent for 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return hanging.id, other.id, took, found
+
+    hanging, other, took, found = world.run(body)
+    first = events[: events.index(("ask", hanging)) + 1]
+    assert first.index(("ask", other)) < first.index(("cancelled", hanging))  # asked without waiting for the hub
+    assert first[-2:] == [("cancelled", hanging), ("ask", hanging)]  # asked the ordinary way at the phase's end
+    assert took < 5  # the phase's deadline, not the hub, ended the pass
+    assert found == [0, 0, 0, 0, 2]
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={hanging}") for line in world.logs) == 1
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 6  # once per pass
+    assert world.guest_codes == []
+
+
+def test_a_state_read_that_never_returns_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 3 of Review 2, second pass: the hub never answers the read of its state. The read runs inside the link
+    phase, so every VM is asked the ordinary way within the pass's usual time - also a live VM asked lately, which a
+    state read in time would spare - no link is asked for, and a VM that stops answering raises its alarm as before."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    reads: list[str] = []
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, float, list[int]]:
+        async def hanging() -> dict[str, GuestState]:
+            reads.append("read")
+            await asyncio.sleep(3600)  # the hub never answers
+            return {}
+
+        _linking(vms, {}, asked)
+        vms.deps.guest_states = hanging
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        vms.linked.add(second.id)  # it holds a link and answered an own ask lately: only a state read could spare it
+        vms.asked[second.id] = world.now
+        world.shell_calls.clear()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await vms.health_pass()
+        took = loop.time() - started
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        found = []
+        for _ in range(5):  # silent for 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return first.id, second.id, took, found
+
+    first, second, took, found = world.run(body)
+    assert took < 5  # the phase's deadline, not the hub, ended the pass
+    assert _asks(world, first) == ["list"] * 6
+    assert _asks(world, second) == ["list"] * 6
+    assert asked == []  # no link in a pass without the hub's state
+    assert len(reads) == 6
+    assert found == [0, 0, 0, 0, 2]
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={first}") for line in world.logs) == 1
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 6
+
+
+def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_pass(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1 of Review 1, fifth pass: the hub answers after the phase's deadline in one pass: the VM is asked the
+    ordinary way in that pass, and the next pass asks for its link again and hands the code."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    delays = [3600.0, 0.0]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            await asyncio.sleep(delays.pop(0))
+            return GRANT
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(3):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id, vm_id]  # the late one, then the one that came in time; none once linked
+    assert _asks(world, vm_id) == ["list", "guestlink.link", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 1
+
+
+def test_the_link_phase_stops_at_the_first_refusal(world: World) -> None:
+    """Fix 1 of Review 1, fifth pass: a refusal (here the `429` of a link the hub is still making) ends the link phase
+    of the pass; the other new VM waits for the next pass, and both are asked the ordinary way meanwhile."""
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, list[int]]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        world.shell_calls.clear()
+        counts = []
+        for _ in range(2):
+            await vms.health_pass()
+            counts.append(len(asked))
+        return first.id, second.id, counts
+
+    first, second, counts = world.run(body)
+    assert counts == [1, 3]  # the first pass stopped at its refusal, the next one made both links
+    assert sorted(asked[1:]) == sorted([first, second])
+    assert _asks(world, first) == ["list", "guestlink.link"]
+    assert _asks(world, second) == ["list", "guestlink.link"]
+    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 1
+
+
+def test_a_refused_link_with_the_hubs_delay_holds_every_new_link_until_the_delay_has_passed(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa (E-76): the hub refuses a link at the device's bound of links with a `429` and its
+    `Retry-After` (`HubRefusal.retry_after`, read by `manager.hub_delay` as for the end of a link). The runner asks
+    for no new link before that delay has passed - the VM is asked the ordinary way meanwhile - and then asks again."""
+    answers: list[bytes | Exception] = [HubRefusal(429, "rate_limited", retry_after=120), GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(5):  # 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            world.now += timedelta(seconds=30)
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id] * 2  # refused at 0 s, asked again only at 120 s
+    assert _asks(world, vm_id) == ["list", "list", "list", "list", "guestlink.link"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert world.logs.count(f"runner.workvm guest_link_deferred workvm_id={vm_id} retry_after_s=120") == 1
+    assert not any("runner.workvm guest_link_unread" in line for line in world.logs)
+
+
+def test_a_guest_links_that_is_no_boolean_calls_no_route_and_is_reported_once_per_change(world: World) -> None:
+    """Review 2 of #2235 at fb6ceffa (ADR-820 §4 and §5, as `warm_pool`): a `guest_links` of the device state that is
+    no boolean calls no route, as when it is off, and the device says so once (`decision_missing`); each later change
+    of the switch is logged once as well."""
+    called: list[str] = []
+    switch = ["unreadable"]
+
+    async def body(vms: WorkVms) -> None:
+        _linking(vms, {})
+
+        async def guest_states() -> dict[str, GuestState]:
+            called.append("states")
+            return {}
+
+        vms.deps.guest_states = guest_states
+        vms.deps.guest_links = lambda: switch[0] == "on"
+        vms.deps.guest_links_unreadable = lambda: switch[0] == "unreadable"
+        await vms.obtain(session(), scope="task", cpus=4)
+        for state in ("unreadable", "unreadable", "on", "on", "off"):
+            switch[0] = state
+            await vms.health_pass()
+            called.append(f"pass {state}")
+
+    world.run(body)
+    assert called == ["pass unreadable", "pass unreadable", "states", "pass on", "states", "pass on", "pass off"]
+    assert [line for line in world.logs if line.startswith("runner.workvm guest_links ")] == [
+        "runner.workvm guest_links state=unreadable cause=decision_missing",
+        "runner.workvm guest_links state=on",
+        "runner.workvm guest_links state=off",
+    ]
+
+
+def test_no_route_is_called_unless_the_device_state_names_the_links(world: World) -> None:
+    """Decision 2 of Review 1: the default, an absent or false `guest_links` (the switch off, an organization's own
+    device, an older hub): the runner calls neither route, and the ask of HOT-45 is unchanged."""
+    called: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_states() -> dict[str, GuestState]:
+            called.append("states")
+            return {}
+
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            called.append("link")
+            return GRANT
+
+        vms.deps.guest_states, vms.deps.guest_link = guest_states, guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        await vms.health_pass()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert called == []
+    assert _asks(world, vm_id) == ["list", "list"]
+    assert not any("guest_link" in line for line in world.logs)
+
+
+@pytest.mark.parametrize(
+    ("desired", "named"),
+    [
+        (None, False),
+        ({}, False),
+        ({"guest_links": False}, False),
+        ({"guest_links": "true"}, False),
+        ({"guest_links": True}, True),
+    ],
+    ids=["no-state", "older-hub", "off", "no-boolean", "on"],
+)
+def test_only_a_true_guest_links_of_the_device_state_names_the_links(desired: Any, named: bool) -> None:
+    assert service.guest_links_named(desired) is named

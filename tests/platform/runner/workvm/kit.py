@@ -14,19 +14,21 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, BinaryIO
 
 from agent_runner import sealfile
 from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.metrics import workvm as workvm_metrics
+from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, records, sync
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import Deps, Settings, WorkVms
+from agent_runner.workvm.manager import Deps, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -121,6 +123,29 @@ def session(
         created_at=START,
         ready_at=START,
         ended_at=None,
+    )
+
+
+async def guest(vms: WorkVms) -> None:
+    """The session's VM and its golden, so a call of a tool finds a running guest."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
+            " VALUES ('g-test', 'golden-test', '2.1.330', '0.25.0', 'sha256:x', 'ready')"
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, 'wp-t-vm', 'g-test', 'running', 'x', 2, 4096)",
+            (VM_ID,),
+        )
+
+
+def request(vms: WorkVms, params: dict[str, Any]) -> PrecheckRequest:
+    """The pre-check request of a `test.run` of the task with `params`."""
+    op: Any = SimpleNamespace(id="0193000a-0000-7000-8000-0000000000f1", task_id=TASK, type="test.run")
+    settings: Any = None  # the pre-check reads no workgroup setting
+    return PrecheckRequest(
+        context=SimpleNamespace(pool=vms.deps.db), operation=op, session=session(), settings=settings, params=params
     )
 
 
@@ -319,7 +344,7 @@ class FakeHelper:
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
 
-    async def __call__(  # noqa: PLR0911, PLR0912 - one branch per helper command
+    async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
         vm: WorkVm,
         argv: Sequence[str],
@@ -336,6 +361,11 @@ class FakeHelper:
         if tuple(argv) == workvm_metrics.PROBE_ARGV:  # the CPU probe (CPU-HEALTH) with the file systems (DISK-SERIES)
             proc = self.world.proc_answer
             return ShellResult(proc.returncode, self.world.disk_text + proc.stdout, proc.truncated)
+        if list(argv) == jobs.link_argv():  # the guest's one sign-in, then the helper's list (ML-06)
+            self.world.shell_calls.append((vm.id, "guestlink.link"))
+            assert isinstance(stdin, bytes)
+            self.world.guest_codes.append((vm.id, stdin))
+            return self.world.helper_fail.get("guestlink.link", ShellResult(0, b"[]\n", False))
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -565,6 +595,8 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    guest_codes: list[tuple[str, bytes]] = field(default_factory=list)
+    """The stdin of every `workvm-guestlink link` (ML-06): VM and the hub's code with its address."""
     volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
     """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
@@ -839,7 +871,21 @@ class World:
             ]
             return diskfit.figures(world.disk_free_gib * gib, None, disks)
 
+        # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
+        # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
+        async def guest_link(_vm: WorkVm) -> bytes | None:
+            return None
+
+        async def guest_end(_vm: WorkVm) -> None:
+            return None
+
+        async def guest_states() -> dict[str, GuestState]:
+            return {}
+
         return Deps(
+            guest_link=guest_link,
+            guest_end=guest_end,
+            guest_states=guest_states,
             disk_measured=disk_measured,
             start_request=None,
             emit=emit,

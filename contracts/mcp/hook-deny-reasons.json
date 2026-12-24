@@ -15,6 +15,12 @@
       "when": "tool not in Read, Glob, Grep, Edit, Write and not a platform tool; {name} = tool name"
     },
     {
+      "id": "question_needs_reason",
+      "rule": 2,
+      "text": "AskUserQuestion was not passed to a person: a person is asked only for what a person alone can do, named in reason: sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of the core the person decided). Decide everything else yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional', record the decision with its reason (in the pull request text, or in your answer when there is no pull request) and go on. When one of the four applies, ask with request_operation type human.question and its reason, for example params {question: '...', reason: 'sign_in'}.",
+      "when": "AskUserQuestion of a main session whose start held the hub's question rule (sessions-create question_rule, the switch work_through, ADR-2194): it carries no reason, so it is refused and nobody is asked"
+    },
+    {
       "id": "tool_forbidden_unnamed",
       "rule": 2,
       "text": "This tool is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools (mcp__platform__request_operation).",

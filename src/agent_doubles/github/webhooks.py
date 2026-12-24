@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import uuid
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -59,8 +60,20 @@ def deliver(event: str, payload: Mapping[str, Any], secret: bytes, delivery_id: 
     return Delivery(event, found, body, headers)
 
 
-def repository(repo: Repo) -> dict[str, Any]:
-    """The `repository` (and `organization`, `sender`) part of every payload of `repo`."""
+def user_id(login: str) -> int:
+    """The account ID the double gives a login that has no seeded user: stable per login, as GitHub's IDs are."""
+    return 1_000_000 + zlib.crc32(login.lower().encode("utf-8")) % 1_000_000_000
+
+
+def account(login: str) -> dict[str, Any]:
+    """An account as payloads name it (`user`, `sender`, `merged_by`): its login, ID and type."""
+    return {"login": login, "id": user_id(login), "type": "Bot" if login.endswith("[bot]") else "User"}
+
+
+def repository(repo: Repo, *, sender: str = "octocat") -> dict[str, Any]:
+    """The `repository` (and `organization`, `sender`) part of every payload of `repo`: GitHub's repository object with
+    the fields the hub's mirror reads (ADR-2032 S3a: `fork`, `archived`, `default_branch`, `updated_at`, the time of
+    the repository's settings)."""
     part: dict[str, Any] = {
         "repository": {
             "id": repo.id,
@@ -68,8 +81,13 @@ def repository(repo: Repo) -> dict[str, Any]:
             "full_name": f"{repo.owner}/{repo.name}",
             "private": repo.private,
             "owner": {"login": repo.owner, "id": repo.owner_id, "type": repo.owner_type},
+            "fork": repo.parent is not None,
+            "archived": False,
+            "default_branch": repo.default_branch,
+            "created_at": iso(repo.created),
+            "updated_at": iso(repo.created),
         },
-        "sender": {"login": "octocat", "id": 1, "type": "User"},
+        "sender": {"login": "octocat", "id": 1, "type": "User"} if sender == "octocat" else account(sender),
     }
     if repo.owner_type == "Organization":
         part["organization"] = {"login": repo.owner, "id": repo.owner_id}
@@ -178,43 +196,84 @@ def status(repo: Repo, found: CommitStatus, at: int) -> dict[str, Any]:
     }
 
 
+def label_object(repo: Repo, name: str) -> dict[str, Any]:
+    """A label as payloads name it: the repository's label of that name, else one with an ID stable per name."""
+    found = repo.labels.get(name)
+    if found is not None:
+        return {"id": found.id, "name": found.name, "color": found.color, "default": False}
+    label_id = 2_000_000 + zlib.crc32(name.encode("utf-8")) % 1_000_000_000
+    return {"id": label_id, "name": name, "color": "ededed", "default": False}
+
+
 def pull_object(repo: Repo, pull: Pull, at: int, merged_by: str | None = None) -> dict[str, Any]:
-    """The `pull_request` object of a payload (GitHub's state is `open` or `closed`, with `merged` beside it)."""
+    """The `pull_request` object of a payload (GitHub's state is `open` or `closed`, with `merged` beside it); the
+    fields of GitHub's documented shape the platform reads (webhook-facts.md table A)."""
     head = repo.refs.get(f"refs/heads/{pull.head}", "0" * 40)
     merged = pull.state == "merged" or pull.merged_at is not None
+    source = pull.source or repo
     return {
         "id": pull.id,
         "node_id": f"PR_{pull.id}",
         "number": pull.number,
         "title": pull.title,
-        "user": {"login": pull.user, "type": "User"},
+        "body": pull.body,
+        "user": account(pull.user),
         "draft": pull.draft,
-        "labels": [{"name": name} for name in pull.labels],
+        "labels": [label_object(repo, name) for name in pull.labels],
         "state": "open" if pull.state == "open" else "closed",
         "merged": merged,
-        "merged_by": {"login": merged_by} if merged and merged_by else None,
+        "merged_by": account(merged_by) if merged and merged_by else None,
+        "merge_commit_sha": pull.merged_sha if merged else None,
+        "auto_merge": None,
         "created_at": iso(pull.created),
         "updated_at": iso(at),
         "closed_at": iso(pull.closed) if pull.closed is not None else None,
         "merged_at": iso(pull.merged_at) if pull.merged_at is not None else None,
-        "head": {"ref": pull.head, "sha": head},
-        "base": {"ref": pull.base, "sha": repo.refs.get(f"refs/heads/{pull.base}", "0" * 40)},
+        "head": {"ref": pull.head, "sha": head, "repo": {"id": source.id, "fork": source is not repo}},
+        "base": {"ref": pull.base, "sha": repo.refs.get(f"refs/heads/{pull.base}", "0" * 40), "repo": {"id": repo.id}},
     }
 
 
 def pull_request(
-    repo: Repo, pull: Pull, action: str, at: int, merged_by: str | None = None, *, label: str | None = None
+    repo: Repo,
+    pull: Pull,
+    action: str,
+    at: int,
+    merged_by: str | None = None,
+    *,
+    sender: str = "octocat",
+    label: str | dict[str, Any] | None = None,
+    **extra: Any,
 ) -> dict[str, Any]:
-    """`pull_request` (`opened`, `synchronize`, `closed`, ...); `labeled` and `unlabeled` name their `label`."""
+    """`pull_request` (`opened`, `synchronize`, `closed`, ...); `sender` the account that acted, `label` the label of
+    `labeled` and `unlabeled` (a name or the whole label object) and `extra` the action's other fields (`before` and
+    `after` of `synchronize`, `changes` of `edited`)."""
     payload: dict[str, Any] = {
         "action": action,
         "number": pull.number,
         "pull_request": pull_object(repo, pull, at, merged_by),
-        **repository(repo),
+        **extra,
+        **repository(repo, sender=sender),
     }
     if label is not None:
-        payload["label"] = {"name": label}
+        payload["label"] = {"name": label} if isinstance(label, str) else label
     return payload
+
+
+def label(repo: Repo, found: str, action: str, *, color: str = "ededed", previous: str | None = None) -> dict[str, Any]:
+    """`label` (`created`, `edited`, `deleted`) of the repository's label `found`; `previous` its former name of an
+    `edited`."""
+    item = {**label_object(repo, found), "color": color}
+    payload: dict[str, Any] = {"action": action, "label": item, **repository(repo)}
+    if previous is not None:
+        payload["changes"] = {"name": {"from": previous}}
+    return payload
+
+
+def through_app(payload: Mapping[str, Any], installation: int) -> dict[str, Any]:
+    """`payload` as the webhook of a GitHub App delivers it: with the `installation` it was sent for (an organization's
+    or a repository's webhook names none)."""
+    return {**payload, "installation": {"id": installation, "node_id": f"MDIzOkludGVncmF0aW9u{installation}"}}
 
 
 def pull_request_review(repo: Repo, pull: Pull, action: str, at: int, state: str = "approved") -> dict[str, Any]:
@@ -238,18 +297,32 @@ def pull_request_review_comment(repo: Repo, pull: Pull, action: str, at: int) ->
 
 
 def issue_comment(
-    repo: Repo, number: int, action: str, at: int, *, pull: bool = True, comment_id: int = 1
+    repo: Repo,
+    number: int,
+    action: str,
+    at: int,
+    *,
+    pull: bool = True,
+    comment: int = 1,
+    comment_id: int | None = None,
+    body: str | None = None,
+    user: str = "octocat",
+    created: int | None = None,
 ) -> dict[str, Any]:
-    """`issue_comment` (`created`, `edited`, `deleted`) on an issue, or on a pull request's issue (`pull`)."""
+    """`issue_comment` (`created`, `edited`, `deleted`) on an issue, or on a pull request's issue (`pull`): the comment
+    `comment` (or `comment_id`, the same) of `user`, written at `created` (else `at`) and last changed at `at`, with its
+    text `body`."""
     issue: dict[str, Any] = {"number": number, "state": "open"}
     if pull:
         issue["pull_request"] = {"url": f"https://api.github.com/repos/{repo.owner}/{repo.name}/pulls/{number}"}
-    return {
-        "action": action,
-        "issue": issue,
-        "comment": {"id": comment_id, "updated_at": iso(at), "user": {"login": "octocat"}},
-        **repository(repo),
+    item: dict[str, Any] = {
+        "id": comment if comment_id is None else comment_id,
+        "body": body,
+        "created_at": iso(at if created is None else created),
+        "updated_at": iso(at),
+        "user": account(user) if user != "octocat" else {"login": "octocat", "id": 1, "type": "User"},
     }
+    return {"action": action, "issue": issue, "comment": item, **repository(repo)}
 
 
 def issues(repo: Repo, number: int, action: str, at: int) -> dict[str, Any]:

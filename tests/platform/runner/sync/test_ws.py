@@ -204,8 +204,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
-                "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,ready.hub,central.requests,central.measurement,"
-                "central.revocation"
+                "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,ready.hub,"
+                "review.ended,central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -876,6 +876,32 @@ def test_login_program_is_announced_only_while_the_programs_login_command_resolv
         *ws_module.RELAY_FEATURES,
         *ws_module.CENTRAL_FEATURES,
     )
+
+
+def test_the_central_executor_announces_login_program_once_the_release_installed_its_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#787: the release installs the central executor's pinned Linux build as `host/codex-<sha12>/codex`, linked as
+    `host/bin/codex` (`scripts/release/runner_update.py` `install_program`). Without it the Linux host announces no
+    `login.program` and the hub sends an organization's `program.login` to no device; with it the host announces the
+    feature beside `host.central_executor`."""
+    host_tools = tmp_path / "host"
+    link = installed(monkeypatch, host_tools / "bin" / "codex")
+    host = SimpleNamespace(env={"PATH": str(tmp_path / "bin")})  # the daemon's PATH holds no codex: never looked up
+    context = SimpleNamespace(config=SimpleNamespace(**vars(PROGRAM_LOGINS), container_host=True), host=host)
+    assert ws_module.program_login_ready(context) is False  # no pinned build installed yet
+    announced = ws_module.features(context)
+    assert ws_module.CENTRAL_HOST in announced
+    assert ws_module.PROGRAM_LOGIN not in announced
+    build = host_tools / "codex-94eb707605ec" / "codex"
+    build.parent.mkdir(parents=True)
+    executable(build)
+    link.parent.mkdir()
+    link.symlink_to(build)
+    assert ws_module.program_login_ready(context) is True
+    announced = ws_module.features(context)
+    assert ws_module.PROGRAM_LOGIN in announced
+    assert ws_module.CENTRAL_HOST in announced
 
 
 def test_login_program_needs_the_login_areas_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

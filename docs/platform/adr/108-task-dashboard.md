@@ -10,6 +10,7 @@ Amended by [ADR-796](796-calm-pages.md) (calm pages, rule E-70): section 3 – `
 "My tasks" is the first filter there (`?mine=1`), and the counters per status that count under it are the ones beside it, never a second row ([06-web.md](../spec/06-web.md) section 5.1a).
 Extended by [ADR-906](906-work-management.md) (planned): the board of this ADR stays its own view beside the new status board and its mode of the view switch gets a label of its own, the Home link "Dashboard of all tasks" takes the overview's name, and the overview gains a query beside its filters, saved filters and bulk edit;
 the package that changes a statement of this ADR names it in its own pull request.
+Amended 2026-12-23 (#2196, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md), inventory [V67](../hub-call-inventory/V67.md)): section 1b - the hub keeps the counts of the counters as tasks change, and a counter request without a person, topic or query filter reads them instead of every task of its workgroups; the first of three parts.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41) (delivered with it, no rule of its own), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
@@ -60,6 +61,67 @@ through an agent account of the caller; contracts/changes/MY-TASKS.md) is a hub 
 count exactly the listed set, and their facets hold under it.
 One `GROUP BY status, urgency` over the indexed columns of ADR-107; the
 answer carries codes and numbers only.
+
+### 1b. Kept counts (amendment of 2026-12-23)
+
+**Why:** The counters read every task of the counted workgroups with its attention record on each request: a hash join and a grouping that grow with the workgroup (inventory [V67](../hub-call-inventory/V67.md)).
+At 100,000 tasks single requests passed 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)), however fast the median was.
+The hub therefore keeps the counts as tasks change, outside the request path, and a request reads them.
+
+**What is kept:** Per workgroup, the number of tasks per key `(state, status, urgency, category, reason)`: the task's state, status and urgency, and the category and reason of its attention record (empty for a task without one yet) - `hub.task_count`.
+Beside it, per workgroup, the closed tasks (`done/closed`) per key and per quarter hour of UTC in which their record entered `done/closed` (`since`) - `hub.task_count_closed`.
+Every figure of the answer is a sum over these rows, with the facets of section 1 applied in the same way as before (`agent_hub.tasks.read.count_tasks` aggregates the kept rows with the loop it aggregated the grouped rows with):
+`by_status`, `by_urgency`, `by_overview`, `by_situation`, `by_work_state` and `total` from `hub.task_count`, `done_today` from the quarter hours of `hub.task_count_closed` at or after the start of the reader's day.
+The start of a day in every time zone of today lies on a quarter hour of UTC; a request whose day starts elsewhere is answered by the present read (below).
+The filters `state`, `status`, `urgency`, `overview`, `situation` and `work_state` and the parameter `tz` are parts of the key or of the quarter hours, so a request with them is answered from the kept counts too.
+
+**What is not kept, and what it does instead:** A request with `assignee`, `topic`, `mine=1`, `query` or `group` is answered by the present read of section 1 (the statement of [V67](../hub-call-inventory/V67.md)), unchanged.
+That read stays a violation at 100,000 tasks and is not hidden: the inventory names its cells.
+The second part keeps the counts per person and per topic as further keys (`assignee`, `topic`, `mine`) and answers `people=1` from them; decided on 2026-12-23 as a pull request of its own after this one.
+The third part decides the trees of the query language ([ADR-906](906-work-management.md) section 6, also the ranges over number, creation and last activity of WM-25a): a tree cannot be kept, so its count becomes an indexed bounded read whose answer says truthfully when it stopped at its bound, in a new field of the contract.
+Decided on 2026-12-23 as proposed, to be designed in a pull request of its own later: the web client then says in words that a count stopped at its bound and never shows the partial number as the whole.
+Until the second part, `people=1` keeps its own statement (`agent_hub.tasks.people`), beside the kept counts.
+
+**How the counts are kept:** Not in the writing transaction: every writer of an attention record takes the global audit lock before the record (`agent_hub.attention.store`), while a writer of a task locks the task row first and the audit lock later (`agent_hub.sessions.taskstate`).
+A counter row written by both halves of a task's key would either count a key from two snapshots that never existed together, or need a lock that both halves take and so a new cycle with the audit lock.
+And one counter row per workgroup and key, written by every writer, is a hot row: concurrent writers of one workgroup would queue on it.
+Instead:
+
+1. **Mark:** A writer only stamps its own row: the triggers `task_zcount_mark` on `hub.task` (an insert, or an update that changes `state`, `status` or `urgency`) and `task_attention_count_mark` on `hub.task_attention` (an insert, or an update that changes `category`, `reason` or `since`) set the column `count_xid` of the written row to the writing transaction.
+   The mark is `pg_current_xact_id()`, set before the row is written.
+   They compare the old and the new row, not the columns an update names, and the task's trigger is named to run after every other BEFORE trigger, which may change the status (`task_status`, `task_workflow_status`).
+   No other row is read or locked, so the lock order of every writer stays as it is, also of the previous hub code during a rollout, of migrations, of the job `workitems.follow`, of the automation rules, of imports and of every writer this ADR does not know of: the mark is the database's, not the writer's.
+   The only other writer, a delete of an attention record (only migrations delete one, rule E-66), marks the task row in `task_attention_count_unmark`.
+   A restore (`agent_hub.restoring`) writes the rows as exported, marks included; a mark of the source database may lie above every transaction of the restored one, so a mark counts only below the reading snapshot's `xmax`, and the backfill counts every restored workgroup anyway.
+2. **Fold:** The job `tasks.counts` (`agent_hub.tasks.kept`), one pass at a time under its advisory lock, is the only writer of the kept counts, so no counter row is hot.
+   A round of the job starts with the snapshot's oldest running transaction (`pg_snapshot_xmin`, the round's `xmin`): every transaction below it has ended.
+   In steps of at most `FOLD_BATCH` tasks in the order of their IDs, it reads the tasks whose row or record carries a mark at or above the watermark, derives each one's key as it is now, compares it with the key it last counted for the task (`hub.task_count_key`) and adds the difference to the counts; at the end of the round the watermark becomes the round's `xmin`.
+   A task changed by a transaction the round's snapshot did not see carries a mark at or above that `xmin`, so the next round takes it; a task taken twice changes nothing the second time.
+3. **Read:** A request reads the kept counts of its workgroups, and the tasks marked at or above the watermark (at most `READ_PENDING_MAX`; within a second of their write, the job's interval, there are few), with the key each has now and the key last counted for it, and corrects the counts by their difference.
+   So the answer is the count of the request's own snapshot, exactly as the present read counts it, not the count of the job's last round.
+   With more marked tasks than `READ_PENDING_MAX` (the job stalls, or a transaction holds the oldest snapshot back) the request takes the present read and the log says so (`tasks.counts_pending`).
+
+**Backfill and repair:** Each workgroup has its row in `hub.task_count_wg`: `building` or `ready`, its `generation`, the cursor of its backfill and the times of its last check.
+The migration enters every existing workgroup as `building`; the job enters a new workgroup itself.
+A step of the backfill counts at most `BUILD_BATCH` tasks of one building workgroup after the cursor; the last step also takes, at the same snapshot, the tasks of the workgroup marked since the backfill began (its `since_xmin`), and sets the workgroup `ready`.
+Until then every request of the workgroup takes the present read, so no request ever reads a half-built count.
+A step that fails is rolled back whole; the job counts the failed steps in a row and the error's class in its row, waits longer after each (`BACKOFF_SECONDS`, up to a minute) and says so in its status, and the next step that does not fail sets the count to zero - a crash in the middle of a backfill resumes at the cursor.
+The job's own row (`hub.task_count_job`) is entered at its first pass, with the watermark at that snapshot: before it no workgroup is `ready`.
+**Drift detection:** Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one snapshot (`REPEATABLE READ`), with what a request reads at that snapshot.
+A difference is logged (`tasks.counts_drift`, the workgroup and how many keys differ), counted in the workgroup's row, and starts a new backfill under the next `generation`: the counts are set to zero and counted again, and requests take the present read until it is ready.
+No row is ever deleted (rule E-66): a count that falls to zero stays a row with zero.
+The state of the job and of each workgroup of the organization the reader reads is `GET /v1/orgs/{org}/tasks/counts/status` (03-api.md section 4.6).
+
+**Rollout:** The migration `20261223094944_task_counts_kept` adds the columns, the triggers and the tables in one transaction and enters the workgroups; `20261223094946_task_counts_kept_index` builds the indexes of the marks concurrently (`-- transaction: none`).
+The previous hub code writes during the rollout: its writes are marked by the triggers like every other write, and it keeps answering the counters with the present read.
+The new code answers from the kept counts only for workgroups that are `ready`, so the order of migration, start and backfill never changes an answer.
+A rollback to the previous code leaves the tables unread and the marks unused; the triggers cost a comparison per write.
+Transaction numbers compare only within one database cluster, so the job keeps the cluster's system identifier beside the watermark (`pg_control_system()`, Review 2 of #2196).
+Kept counts of another cluster - another identifier, or a watermark, a round or a backfill above every transaction of this one - are never read: a request takes the present read, and the job starts every workgroup again under its next generation (`tasks.counts_foreign`).
+A data-only copy of the tables into another cluster (the volume cache) and a `pg_upgrade` bring another identifier; a point-in-time recovery and a promoted replica keep the cluster and its numbers, with kept counts of the data they recovered; the hub's export carries no kept count.
+
+**Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` or `BUILD_BATCH` tasks; the job runs every second.
+The figures are in the inventory ([V67](../hub-call-inventory/V67.md) and the entries of #2196).
 
 ### 1a. The start page's situations as a filter
 The first design used the three coarse groups **In progress**, **Waiting for a question** and **No agent**.

@@ -108,10 +108,10 @@ describe('why a session runs on its subscription', () => {
 
   it('says that a session keeps its subscription when the hub does not call it the freest', async () => {
     const found = await line(decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false }));
-    // a record the list of "My subscriptions" does not hold is named as a shared one, by its ID
+    // a subscription the list of "My subscriptions" does not hold says so, with its ID - never a name
     await waitFor(() =>
       expect(found).toHaveTextContent(
-        `Runs on Shared subscription (ID: ${SUB}) – 12% free. It keeps the subscription it runs on while that stays`,
+        `Runs on Subscription ${SUB} is no longer in your list – it was removed or is no longer shared with you. – 12% free. It keeps the subscription it runs on while that stays`,
       ),
     );
     expect(found).toHaveAttribute('data-most-free', 'false');
@@ -256,13 +256,28 @@ describe('the line of every branch, as the tool says it too', () => {
 type NameCase = [string, Record<string, unknown>, string, boolean];
 
 const NAME_CASES: NameCase[] = [
-  ['with the address of its account', { email: SUBSCRIPTION.email, name: 'Team' }, 'Team (claude@example.com)', false],
-  // no address: the name alone, no placeholder
-  ['by its name alone when it names no address', { email: null, name: 'Team' }, 'Team', false],
-  // named by its address: the address once, without brackets
+  [
+    'by its address, its name beside it',
+    { email: SUBSCRIPTION.email, name: 'Team' },
+    'claude@example.com (Team)',
+    false,
+  ],
+  // no address: exactly that with its ID and the repair, its name beside it
+  [
+    'by the fact that it names no address',
+    { email: null, name: 'Team' },
+    `No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`,
+    false,
+  ],
+  // the address once, without brackets
   ['by its address when it has no name', { email: SUBSCRIPTION.email }, 'claude@example.com', false],
-  // one that does not verify is never named by what it claims: no address to show
-  ['without an address when it does not verify', { name: 'Team' }, 'Subscription (not verifiable)', true],
+  // one that does not verify is never named by what it claims: its address cannot be read
+  [
+    'by the fact that its address cannot be read when it does not verify',
+    { name: 'Team' },
+    `Address cannot be read: the subscription does not verify (subscription ${SUB}) – log it in again.`,
+    true,
+  ],
 ];
 
 describe('a record of the reader', () => {

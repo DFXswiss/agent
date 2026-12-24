@@ -3,9 +3,11 @@ tests/platform/test_ci_start_rule.py.
 
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so every job of a light
 workflow and every heavy suite reports a dispatched run as a commit status: the step `start` posts `pending`, the step
-`final` the job's result, and the step `cancel` of a job before a suite's aggregator posts `error` when the run is
-cancelled. Each step is pinned whole here; only its context, its `RESULT`, the input `head` of a light workflow and a
-`working-directory` (in a job whose default directory does not exist before the checkout) differ.
+`final` the job's result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is
+cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
+aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
+context, its `RESULT`, the input `head` of a light workflow, a `working-directory` (in a job whose default directory
+does not exist before the checkout) and the condition of the step `not_run` (`not_run_condition`) differ.
 """
 
 from __future__ import annotations
@@ -75,6 +77,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "shard": ("test (workflow_dispatch)", ("start", "cancel")),
         "timing": ("test (workflow_dispatch)", ("start", "cancel")),
         "pytest": ("test (workflow_dispatch)", ("final",)),
+        "cancelled": ("test (workflow_dispatch)", ("not_run",)),
     },
     "platform-runner.yml": {
         "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
@@ -82,6 +85,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
+        "cancelled": ("platform-runner (workflow_dispatch)", ("not_run",)),
     },
     "platform-guest-linux.yml": {
         "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
@@ -95,18 +99,85 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
         "vitest": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "shard": ("platform-web-e2e (workflow_dispatch)", ("start", "cancel")),
         "merge": ("platform-web-e2e (workflow_dispatch)", ("final",)),
+        "cancelled": ("platform-web-e2e (workflow_dispatch)", ("not_run",)),
     },
 }
 """Each heavy suite's jobs with their context and status steps: a suite with an aggregator (`pytest`, `combine`,
 `merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, posted
 `pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
-cancelled. `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start` step is a job's
-first step and a `cancel` or `final` step its last."""
+cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
+started (`CANCELLED_JOB`). `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start`
+step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
 }
 """Jobs of a heavy suite that call a suite: they grant `PERMISSIONS`, since a called workflow gets no more."""
+
+
+AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform-web-e2e.yml": "merge"}
+"""The aggregator of each heavy suite that has one: it runs only when the run was not cancelled (`!cancelled()`)."""
+
+CANCELLED_JOB = "cancelled"
+"""The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
+before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
+more to post its `cancel` step, so the `pending` its first jobs posted would stay on the head until a new run. This job
+needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
+next to a passed suite. Its one step (kind `not_run`) is the `cancel` step with another condition: the aggregator
+ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
+`!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
+same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
+`cancelled()`, since that function reads the job's own status;
+the aggregator's result is set before this job starts. It covers a suite's own run and the run the release suites
+call alike."""
+
+
+def not_run_condition(name: str) -> str:
+    """The condition of the step of kind `not_run` in the suite file `name`: its aggregator ended without running to its
+    result, `skipped` or `cancelled`."""
+    result = f"needs.{AGGREGATORS[name]}.result"
+    return f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}"
+
+
+def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) -> dict[str, Any]:
+    """The exact status step of `kind` of the job `job_name` of the heavy suite file `name`: kind `not_run` is the
+    `cancel` step on the condition `not_run_condition`."""
+    context = HEAVY_STEPS[name][job_name][0]
+    if kind != "not_run":
+        return status_step(kind, context, workdir=workdir)
+    step = status_step("cancel", context, workdir=workdir)
+    return {**step, "if": not_run_condition(name)}
+
+
+def cancelled_job(name: str) -> dict[str, Any]:
+    """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
+    return {
+        "name": "cancelled run",
+        "needs": [AGGREGATORS[name]],
+        "if": f"${{{{ always() && {DISPATCH} }}}}",
+        "runs-on": "ubuntu-latest",
+        "permissions": dict(PERMISSIONS),
+        "timeout-minutes": 2,
+        "steps": [heavy_step(name, CANCELLED_JOB, "not_run")],
+    }
+
+
+RELEASE_SOURCE = ("platform-release-source.yml", "source")
+"""The release source check, dispatched by the release automation on the head branch of the release pull request it
+opened (ADR-943, addendum): its last step posts the result of a dispatched run as a status."""
+
+RELEASE_SOURCE_CONTEXT = "release source branch"
+"""Its context is, on purpose, the required check `release source branch` itself: GitHub does not evaluate the check run
+of a dispatched run for a required check, but it does evaluate this status. It is no context of `all_contexts`, which
+must stay apart from every required check."""
+
+RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
+"""The job permissions of the release source check: it reads the pull request's facts and posts its status."""
+
+
+def release_source_final() -> dict[str, Any]:
+    """The last step of the release source check: the result of a dispatched run as the status of the required check."""
+    return status_step("final", RELEASE_SOURCE_CONTEXT)
 
 
 def status_step(kind: str, context: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:

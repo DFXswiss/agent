@@ -24,6 +24,7 @@ from agent_runner.sessions.service import SessionService, build_env, service_for
 from agent_runner.sessions.stop import stop_session
 from agent_runner.vm import records as vm_records
 
+from .. import decided
 from ..reconcile.rig import Rig, standard_world
 from .kit import (
     EXCLUDING,
@@ -648,6 +649,9 @@ def test_reconcile_step_takes_the_desired_sessions_of_the_hub(rig: Rig) -> None:
         env.hub.active_state = lambda: {
             **base(),
             **deciding({"contexts": whole}),
+            # the hub's decisions the test device holds: without them the step `decisions` (order 35) installs none
+            # and the step `sessions` halts at its first read of one (`decision_missing`)
+            "decisions": decided.wired(),
             "sessions": [wire(desired())],
             "platform_budget": budget,
         }

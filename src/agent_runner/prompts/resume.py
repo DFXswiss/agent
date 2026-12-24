@@ -28,10 +28,11 @@
    came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
    resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
-   does not list its recorded model; a child that asked for a model at its start keeps it as a required model
-   (`Desired.model_required`); the transcript it keeps never moves to an access outside Anthropic once its task has
-   read production logs (ADR-775 section 3): the hub orders none, and the runner's check refuses an order of DFX
-   access for such a task (`model.ordered`, `logs_read`);
+   does not list its recorded model; a child that asked for a model at its start keeps the model its start took - the
+   one the hub decided for it, also in place of the requested one (`child_model`) - as a required model
+   (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
+   families once its task has read production logs (ADR-775 section 3 as amended on 2026-12-23): the hub orders none,
+   and the runner's check refuses an order of DFX access for such a task (`model.ordered`, `logs_read`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
@@ -45,7 +46,8 @@ reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the
 session `resuming` and the resume is tried again, at most `MAX_ATTEMPTS` times - so is a claim of an access outside
-Anthropic the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session fails
+the permitted provider families the hub did not answer (`claim_unanswered`, ADR-775 section 3; used up, the session
+fails
 `model_access_unavailable`); any other failure fails the session
 with the start's reason (`events.fail`) and stops its guest session. A session that was stopped while its resume
 began (`resuming` could not be set) is left alone (`ended`).
@@ -86,7 +88,15 @@ from agent_runner.sessions.desired import Desired, desired_sessions, program_fie
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, refusal_reason
+from agent_runner.sessions.start import (
+    OrderPending,
+    Starter,
+    StartFailed,
+    boot_key,
+    known_model,
+    model_body,
+    refusal_reason,
+)
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -110,7 +120,8 @@ prompt), kept as its `resume_reason`: like `TERMINAL_WAKE`, the journal makes it
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) or
-`claim_unanswered` (the hub did not answer the claim of an access outside Anthropic, ADR-775 section 3) before the
+`claim_unanswered` (the hub did not answer the claim of an access outside the permitted provider
+families, ADR-775 section 3) before the
 session fails - with `guest_unreachable`, or `model_access_unavailable` for the claim."""
 RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
 """Failures of a resume that a later attempt may not meet (`MAX_ATTEMPTS`)."""
@@ -122,6 +133,10 @@ RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
 )
+
+
+class Withdrawn(Exception):
+    """A withdrawal ended the session while its resume created the guest session (`Resumer._withdrawn`)."""
 
 
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
@@ -170,7 +185,9 @@ def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:
 
 
 def requested(desired: Desired, model: str) -> Desired:
-    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    """The child of a `subagent.request` that named a `model_id` with `model`, the model the hub decided for it, as a
+    required model (HOT-31): the request's own, or the base's model of Review 2 the hub put in its place (ADR-1882
+    amendment of 2026-12-23; `child_model`, `subagents.remote.decided_model`). The binding the hub lists
     is dropped, also one to that very model: a child with a model of its own never takes its parent's binding (ADR-791
     section 2; the hub decides its access for that model and binds it to that model's family with its first order,
     `agent_hub.models.access.BOUND_FAMILY`, ADR-818 section 11). Its own binding stored on this device
@@ -179,10 +196,14 @@ def requested(desired: Desired, model: str) -> Desired:
 
 
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:
-    """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-    model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
-    child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled start is set up again
-    (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's model as a required
+    """A child that asked for a model at its start keeps the model its start took as a required model - at its
+    resume, when a stalled start is set up again (`startguard.reconcile`) and when its gateway takes a new order
+    (`model.gateways`). That is the model the hub decided for it, kept with its first instruction
+    (`instructions.requested_model`): the request's own, or the one the hub put in its place (the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23), never the request's when the hub decided another; for a child started
+    before the start kept it, its request's `model_id` (an older hub's entry named the task's model, its parent's or the
+    owner's default, never the child's own; HOT-31, ADR-641 section 2). One that asked for none keeps what `desired_of`
+    found: the task's model as a required
     model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
     7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
     `requested` drops it for a child with a model of its own)."""
@@ -316,7 +337,16 @@ class Resumer:
         try:
             if isinstance(placed, Exception):
                 raise placed
-            await self._resume(session, desired, placed, amend, made)
+            # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
+            # delivery, a retry the session waits for in `resuming` and a cancellation leave none
+            with access.attempt(env.context, sid):
+                await self._resume(session, desired, placed, amend, made)
+        except Withdrawn:
+            # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
+            # cause is never overwritten
+            env.line(f"resume_withdrawn session_id={sid}")
+            self.attempts.pop(sid, None)
+            return ENDED
         except (StartFailed, OrderPending) as exc:
             return await self._not_resumed(session, exc)
         except PoolTimeout:
@@ -390,13 +420,17 @@ class Resumer:
             await self.starter._check_guest(guest, desired)
             # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
             choice, credential = await self.starter._model(desired, wait=False)
+            # the model as the guest of the VM it resumes on may run it (the hub's rule, CLI-355 decision 9)
+            choice = await known_model(env, desired, choice, row.id)
             request: dict[str, Any] = {
                 "session_id": session.id,
                 "task_id": session.task_id,
                 "parent_session_id": session.parent_id,
                 "depth": session.depth,
                 "harness": {"context_markdown": await self.starter._context(desired)},
-                "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
+                # the first program's default models the hub decided, for the guest of the VM it resumes on
+                # (decisions/CLI-355.md decision 9)
+                "model": await model_body(env, desired, choice, row.id),
                 # on the VM it resumes on: the hosted orchestrator's main session keeps no lifetime across a pause,
                 # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
                 "limits": await lifetime.limits(env, session.id, session.depth, row.id),
@@ -421,11 +455,55 @@ class Resumer:
                 )
             made.append(row.id)
             reported = await self._create(guest, session, request)
-            fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
-            async with env.transaction() as conn:
-                await records.update(conn, session.id, **fields)
-            await self.starter._provision(guest, session.id, credential, reported)
+            # the check and the delivery under the session's lock (`Provisions.lock`, the lock of `gateways._withdraw`):
+            # a withdrawal that ended the session while `_create` ran (its login deleted, `gateways.on_purge`) is seen
+            # here, and none can end it between the check and the delivery
+            async with access.provisions(env.context).lock(session.id):
+                if not await self._withdrawn(session.id) and not await self._record_present(session.id, desired):
+                    await self._record_gone(session.id)
+                if await self._withdrawn(session.id):
+                    # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    access.provisions(env.context).proposed.pop(session.id, None)
+                    with contextlib.suppress(Exception):
+                        await stop_guest(env, session.id, row.id)
+                    raise Withdrawn
+                fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
+                async with env.transaction() as conn:
+                    await records.update(conn, session.id, **fields)
+                await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
+
+    async def _record_present(self, session_id: str, desired: Desired) -> bool:
+        """The record the resume's provisioning was opened from is still the one this device caches
+        (`access.record_present`, read under the session's lock): a purge of it between its opening and here may have
+        found the session without that stamp and left it alone (`model.gateways.on_purge`), so the resume checks it
+        itself before it delivers anything. The stamp is the one the resume proposed (`access.Provisions.proposed`),
+        not yet installed."""
+        stamp = access.provisions(self.env.context).proposed.get(session_id)
+        return await access.record_present(self.env, stamp, getattr(desired, "agent_program", None))
+
+    async def _record_gone(self, session_id: str) -> None:
+        """End a resume whose record was deleted meanwhile (`_record_present`) as the purge's withdrawal ends a session
+        that may hold nothing yet: `failed` with `model_access_unavailable`, its stamp dropped and the session marked
+        withdrawn (`access.Provisions.withdrawn`), so `_withdrawn` stops the new guest session and nothing is
+        delivered. The caller holds the session's lock."""
+        env = self.env
+        found = access.provisions(env.context)
+        found.stamps.pop(session_id, None)
+        found.proposed.pop(session_id, None)
+        found.withdrawn.add(session_id)
+        async with env.transaction() as conn:
+            await fail(conn, env.outbox, session_id, access.UNAVAILABLE, at=env.at())
+        env.line(f"resume_record_gone session_id={session_id}")
+
+    async def _withdrawn(self, session_id: str) -> bool:
+        """A withdrawal ended the session while its resume created the guest session (`gateways._withdraw`: the
+        session's mark in `Provisions.withdrawn`, or its state no longer `resuming`)."""
+        if session_id in access.provisions(self.env.context).withdrawn:
+            return True
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session_id)
+        return current is None or current.state != "resuming"
 
     @staticmethod
     async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:

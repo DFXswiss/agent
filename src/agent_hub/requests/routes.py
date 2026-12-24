@@ -15,8 +15,8 @@ purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`
 purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself); for
 a subscription purpose (`purposes.ORG_KEY_PURPOSES`, `program_login` of the second program's login included) with
 `org` of an active admin of it the rows of that organization are the devices that hold its credential key
-(`eligibility.org_key_holders`, ADR-1892) - for `program_login` only the central executors among them (KONZEPT E-95,
-`store.ORG_CENTRAL_KINDS`) -, the devices `POST /v1/device-requests` admits there. A
+(`eligibility.org_key_holders`, ADR-1892; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23),
+the devices `POST /v1/device-requests` admits there. A
 malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
 `pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
 task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
@@ -95,16 +95,12 @@ def my_devices(
     online_seconds: int,
     *,
     org_holders: UUID | None = None,
-    central_only: frozenset[UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The body items of `GET /v1/me/devices`; with `org_holders` the rows of that organization are the devices that
-    hold its credential key (`org_key_holders`, ADR-1892) in place of the devices of the user's own `CK`, and with
-    `central_only` only those of them that are valid central executors (`store.ORG_CENTRAL_KINDS`, KONZEPT E-95)."""
+    hold its credential key (`org_key_holders`, ADR-1892) in place of the devices of the user's own `CK`."""
     items = eligible_devices(connection, user)
     if org_holders is not None:
         holders = org_key_holders(connection, org_holders)
-        if central_only is not None:
-            holders = [item for item in holders if item.device_id in central_only]
         items = [item for item in items if item.org_id != org_holders] + holders
     ids = sorted({str(item.device_id) for item in items})
     # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
@@ -178,10 +174,9 @@ async def get_my_devices(
         # ADR-1892: an active admin's login of the organization's subscription goes to a device of its key
         admin = org_purpose and org_id is not None and rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         holders = UUID(org_id) if admin and org_id else None
-        # E-95: the login of the organization's subscription of the second program goes to a central executor only
-        program = holders is not None and purpose == purposes.PROGRAM_LOGIN
-        executors = frozenset(central.executors(connection, root)) if program else None
-        items = my_devices(connection, user, now, window, org_holders=holders, central_only=executors)
+        # the login of the organization's subscription of the second program goes to the devices of its key, as that of
+        # its first-program subscriptions (ADR-1882 amendment of 2026-12-23)
+        items = my_devices(connection, user, now, window, org_holders=holders)
         if purpose is None:
             return {"devices": items}
         first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))

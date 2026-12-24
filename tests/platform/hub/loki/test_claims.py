@@ -69,7 +69,7 @@ def test_a_granted_claim_holds_the_log_queries_of_the_task_until_a_later_report_
     assert at is not None
     assert position == 2
     operation = logs.accepted(session)
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
     assert store.requests == []
     # reports the device wrote before its claim arrive late: the hub still shows the old access, the claim holds
     report(logs, other, 1, remote, "idle")
@@ -138,7 +138,7 @@ def test_a_report_of_the_same_state_does_not_answer_a_claim(logs: Logs, store: L
     assert logs.answer(logs.accepted(session), session)["code"] == "rights_denied"
     report(logs, other, 2, remote, "idle", model_access="platform")
     assert claimed(logs, remote)[1] is None
-    assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_PERMITTED)
 
 
 def test_a_claim_answered_by_a_report_outside_counts_by_that_report(logs: Logs, store: LogStore) -> None:
@@ -149,7 +149,7 @@ def test_a_claim_answered_by_a_report_outside_counts_by_that_report(logs: Logs, 
     assert claim(logs, remote, other).json() == {"granted": True}
     report(logs, other, 1, remote, "idle", model_access="platform")
     assert claimed(logs, remote)[1] is None
-    assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_PERMITTED)
     logs.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", remote)
     assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"  # an ended session does not count
 
@@ -237,5 +237,5 @@ def test_a_claim_and_an_admission_take_the_two_locks_in_one_order(
     response = claim(logs, remote, other, position=1)
     assert (response.status_code, response.json()) == (200, {"granted": True})
     operation = logs.accepted(session)
-    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_PERMITTED)
     assert store.requests == []

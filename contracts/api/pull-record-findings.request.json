@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull-record-findings.request.json",
+  "title": "GET /v1/orgs/{org}/records/{record}/findings request",
+  "description": "query parameters of GET /v1/orgs/{org}/records/{record}/findings (03-api.md section 4.20), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: none",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

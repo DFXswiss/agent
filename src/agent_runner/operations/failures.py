@@ -56,6 +56,7 @@ OPERATION_ERROR_CODES = frozenset(
         "merge_release_base",
         "runner_outdated",
         "params_lost",
+        "question_needs_reason",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -86,6 +87,16 @@ HUB_REASONS = {
     " longer serves the session, so it lost the parameters. Nothing was done; ask again.",
 }
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
+
+
+REVIEW_ENDED = (
+    "The hub refused this review comment: the review of this pull request is a record, so give it with review.verdict"
+    " and its record (run, passes, findings) and post no review comment on GitHub; nothing was done."
+)
+"""The reason of the hub's `params_invalid` for a review comment that check H3b ended while the switch `records_decide`
+is on (`agent_hub.operations.reviews.ended`, docs/platform/pull-request-records.md, "When the comments end"), named only
+when the hub's answer says so (`register.Decision.review_ended`, contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the
+code and the facts alone do not tell it from a merge signal of the wrong shape or a registration without facts."""
 
 
 OUTDATED_CODE = "runner_outdated"

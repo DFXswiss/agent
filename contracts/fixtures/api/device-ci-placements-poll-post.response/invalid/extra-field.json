@@ -1,0 +1,12 @@
+{
+  "placements": [
+    {
+      "id": "01a2a210-0000-7000-8000-000000000001",
+      "state": "ended",
+      "reason": null,
+      "target_id": "01a2a210-0000-7000-8000-000000000002",
+      "result_sealed": "c2VhbGVk"
+    }
+  ],
+  "extra": true
+}

@@ -280,6 +280,13 @@ _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_GUEST_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
+"""The name of a guest contract change (`agent_guest.contract_version.NAME_RE`, the hub imports nothing of the guest):
+`requires_guest_change` of a model entry."""
+GUEST_CHANGES_MAX = 64
+"""The most models of a catalog that may name `requires_guest_change`: the map the hub sends
+(`decisions.model_guest_changes`) holds at most as many entries as its contract (`maxProperties`) and the runner
+(`agent_runner.decisions.MODEL_CHANGES_MAX`) take."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -288,6 +295,12 @@ ACCESS_KINDS = ("platform", "api_key", "subscription")
 MAX_LIST = 64
 MAX_TOKENS = 100_000_000
 PRICE_KEYS = frozenset({"input", "output", "cache_read", "cache_write"})
+FIRST_PROGRAM_DEFAULT_KEYS = frozenset({"opus", "sonnet"})
+"""The keys of `first_program_defaults` of the catalog (decisions/CLI-355.md decision 9)."""
+FIRST_PROGRAM_ACCESS = ("api_key", "subscription")
+"""The access kinds on which the first agent program runs without a chosen model and takes its own defaults."""
+_ABSENT = object()
+"""An optional key of the catalog that is not there (a null value is no absence)."""
 
 
 class ConfigError(Exception):
@@ -319,6 +332,8 @@ class ModelCatalog:
     platform_default: str
     allowed: Mapping[str, tuple[str, ...]]
     document: Mapping[str, Any] = field(repr=False)
+    guest_change_of: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """`requires_guest_change` by model (`guest_changes`), taken from `document` once by `parse_model_catalog`."""
 
     def models(self) -> Mapping[str, Mapping[str, Any]]:
         """Every model of the catalog in catalog order with its entry (context window, output limit, prices and,
@@ -328,6 +343,21 @@ class ModelCatalog:
     def withheld(self) -> Mapping[str, Mapping[str, str]]:
         """The models the provider does not offer at all (`withheld` of the catalog; empty without it)."""
         return cast(Mapping[str, Mapping[str, str]], self.document.get("withheld", {}))
+
+    def first_program_defaults(self) -> Mapping[str, str] | None:
+        """The models the first agent program takes for its own Opus and Sonnet choice in a session on `subscription`
+        or `api_key` access (`first_program_defaults` of the catalog, `{opus, sonnet}`; decisions/CLI-355.md decision
+        9); None when the catalog names none. The hub sends them to every device (`decisions.default_models`,
+        `agent_hub.models.decisions`)."""
+        return cast(Mapping[str, str] | None, self.document.get("first_program_defaults"))
+
+    def guest_changes(self) -> Mapping[str, str]:
+        """Each model of the catalog that names `requires_guest_change`, with that guest contract change: the change a
+        VM's golden must hold for the first agent program to know the model (decisions/CLI-355.md decision 9, amendment
+        of 2026-12-23). The hub sends it to every device (`decisions.model_guest_changes`,
+        `agent_hub.models.decisions`); empty when no model names one. Computed once when the catalog is read
+        (`parse_model_catalog`), so a device state repeats no work for it (ADR-1191)."""
+        return self.guest_change_of
 
     def offered(self, model_id: str) -> bool:
         """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
@@ -430,7 +460,7 @@ class HubConfig:
     health_subscription_org: str | None = None
     """`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG`: the ID (lower-case UUID) of the one organization whose subscriptions the job
     `health.subscription_state` counts for `GET /v1/health/subscriptions` (`agent_hub.health.subscriptions`): only the
-    subscriptions released for it, never another organization's or a member's private one. None = the job reads
+    subscriptions the organization owns itself, never a member's or another organization's. None = the job reads
     nothing and the route answers `404 not_found`. Set only together with `health_subscription_token_sha256`."""
     health_subscription_token_sha256: bytes | None = field(default=None, repr=False)
     """`AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: the SHA-256 of the dedicated read-only token the route
@@ -727,6 +757,41 @@ def _withheld(value: object) -> None:
             raise CatalogInvalid(f"withheld.reason must be one of {', '.join(WITHHELD_REASONS)}")
 
 
+def _first_program_defaults(value: object, allowed: Mapping[str, tuple[str, ...]]) -> None:
+    """`first_program_defaults` of the catalog (decisions/CLI-355.md decision 9): `{opus, sonnet}`, each a model the
+    catalog allows for `api_key` and for `subscription`, the two access kinds on which the hub sends them; absent
+    (`_ABSENT`) is valid, null is not."""
+    if value is _ABSENT:
+        return
+    found = _object(value, "first_program_defaults", FIRST_PROGRAM_DEFAULT_KEYS)
+    for key in sorted(FIRST_PROGRAM_DEFAULT_KEYS):
+        model = _model_id(found[key], f"first_program_defaults.{key}")
+        if not all(model in allowed[kind] for kind in FIRST_PROGRAM_ACCESS):
+            raise CatalogInvalid(f"first_program_defaults.{key} must be allowed for api_key and subscription")
+
+
+def _guest_change(entry: Mapping[str, Any]) -> None:
+    """`requires_guest_change` of one model entry (decisions/CLI-355.md decision 9, amendment of 2026-12-23): absent, or
+    the name of a guest contract change."""
+    change = entry.get("requires_guest_change", _ABSENT)
+    if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
+        raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
+
+
+def _guest_changes(models: Mapping[str, Any]) -> dict[str, str]:
+    """The model ID -> guest change map of the checked `models` (`ModelCatalog.guest_changes`), at most
+    `GUEST_CHANGES_MAX` entries; a key that is no model ID is never named by an access, so it needs no guest change
+    either."""
+    changes = {
+        model: spec["requires_guest_change"]
+        for model, spec in models.items()
+        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
+    }
+    if len(changes) > GUEST_CHANGES_MAX:
+        raise CatalogInvalid(f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change")
+    return changes
+
+
 def _model_id(value: object, where: str) -> str:
     if not isinstance(value, str) or _MODEL_ID_RE.fullmatch(value) is None:
         raise CatalogInvalid(f"{where} must be a model ID")
@@ -755,7 +820,12 @@ def _price(value: object, where: str) -> None:
 def parse_model_catalog(document: object) -> ModelCatalog:
     """Validate a decoded catalog against `contracts/model-catalog.json` and the catalog rules (every default and
     allowed model is listed under `models`; the platform default is allowed for platform access)."""
-    top = _object(document, "the catalog", frozenset({"version", "access", "models"}), frozenset({"withheld"}))
+    top = _object(
+        document,
+        "the catalog",
+        frozenset({"version", "access", "models"}),
+        frozenset({"withheld", "first_program_defaults"}),
+    )
     if type(top["version"]) is not int or top["version"] != 1:
         raise CatalogInvalid("version must be the integer 1")
     access = _object(top["access"], "access", frozenset(ACCESS_KINDS))
@@ -779,12 +849,13 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             spec,
             "a model entry",
             frozenset({"context_window", "max_output", "price_per_mtok"}),
-            frozenset({"label", "retires"}),
+            frozenset({"label", "retires", "requires_guest_change"}),
         )
         if "label" in entry:
             _label(entry["label"], "label")
         if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
             raise CatalogInvalid("retires must be a day YYYY-MM-DD")
+        _guest_change(entry)
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -799,10 +870,12 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         _withheld(top["withheld"])
         if set(top["withheld"]) & listed:
             raise CatalogInvalid("a withheld model must not be a default or an allowed model")
+    _first_program_defaults(top.get("first_program_defaults", _ABSENT), allowed)
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),
         document=MappingProxyType(top),
+        guest_change_of=MappingProxyType(_guest_changes(models)),
     )
 
 

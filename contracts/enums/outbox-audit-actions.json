@@ -40,6 +40,7 @@
     "vault.web_request",
     "session.context_fact",
     "session.target_moved",
+    "session.stopped_early",
     "vault.ssh",
     "vault.telegram",
     "mail.write"

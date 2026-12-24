@@ -381,6 +381,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked`, `gone`, `refused`, the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer`, `unrecorded`, and without a request `not_sent` and `error`; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
+  kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
+  - Type: counter
+  - Labels: `hook`, `outcome`
+- Metric: `agent_hub_github_redelivery_seconds_sum` / `_count` (counters) / `_max` (gauge): the seconds from the hub's listing of a missing delivery it asked for to its stored redelivery, summed, counted and the longest - the measurement of the plan's section 8, S1 (ADR-2032 S1c); kept in the hub process since its start, from 0 on for a compared hook
+  - Labels: `hook`
 - Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
   `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
   `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
@@ -395,6 +401,32 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   counted from the memory of the hub process, no statement; hub textfile, `agent_hub.health.restarts`, §3.1; Grafana rule `agent-hub-restarts-unclean`)
   - Type: gauge / gauge / counter
   - Labels: `window` (`1h`, `24h`) / `window` (`24h`) / `event` (`max`, `oom`, `oom_kill`)
+- Metric: `agent_hub_github_mirror_position` / `agent_hub_github_mirror_behind` / `agent_hub_github_mirror_lag_seconds` (the mirror of ADR-2032 S3a: the `seq` of the last stored delivery the projector applied, the stored deliveries it has not applied yet, and the age of the oldest of them, 0 without one - the projector's lag;
+  hub textfile, `agent_hub.ghmirror.figures`, only while the switch `github_mirror` is on)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`;
+  a failed or unreadable delivery whose object cannot be read is counted here only, its reason of kind `delivery` being a recorded event) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table, each tie of an object once while its reason is open)
+  - Type: counter
+  - Labels: `outcome`, `name` / `table`
+- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of the mirror's objects in `hub.gh_sync_reason`, by the kind of object and the cause - `tie`, `field_missing`, `failed`, `future`; reasons of kind `delivery` are recorded closed and are no part of it)
+  / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
+  - Type: gauge
+  - Labels: `kind`, `cause` / `subject`, `cause`
+  - Since ADR-2032 S3b the open reasons also take the cause `moved`: another owner's hook named the repository with a newer fact, or more owners hold the repository ID than one step decides.
+- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
+  - Type: counter
+  - Labels: `subject`, `cause`
+- Metric: `agent_hub_github_mirror_rebuild` (the state of a rebuild of the mirror by its projector, `agent_hub.ghmirror.rebuild`: 1 for the state, 0 for the three others; `agent_hub.ghmirror.figures.REBUILD_STATES`)
+  - Type: gauge
+  - Labels: `state` (`none`, `requested`, `clearing`, `replaying`)
+  - Reading during a rebuild: the position goes back to 0 when the clearing ends, so `agent_hub_github_mirror_behind` jumps to every stored delivery and falls again as the replay walks; the comparison pauses, so `agent_hub_github_mirror_differences` keeps its values from before the rebuild until the replay ended.
+    `agent_hub_github_mirror_lag_seconds` (and the route's `lag_seconds`) jumps at the same moment to the age of the oldest stored delivery and falls as the replay walks, back to the age of the newest delivery not projected yet - 0 without one - when the replay ended.
+    No alert rule reads the mirror's gauges (amended on 2026-12-23, #2110); a rule on its lag or its `behind` that comes later is held while `agent_hub_github_mirror_rebuild` names a state other than `none`, with its promtool case.
+  - Source of the counters and gauges of the mirror (amended on 2026-12-23, #2110): the running totals of `hub.gh_total` (`agent_hub.ghmirror.totals`), moved in the same statement as the rows of `hub.gh_count`, `hub.gh_compare` and `hub.gh_sync_reason` they total, so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows and count none of those rows.
+    An outcome of `agent_hub_github_mirror_deliveries_total` names at most `totals.NAMES_MAX` events or actions; every further one is counted under the name `other`.
+    `agent-hub ghmirror totals` checks the totals against their rows (runbook `hub-operation.md`).
+    Since ADR-2032 S4 the ties also name S4's three tables and the open reasons its three kinds (`check_run`, `status`, `workflow_run`).
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -893,6 +925,13 @@ The rules:
   - For: 5m
 - Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
   - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-refused` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h])) > 0` - GitHub refused a redelivery of the hub; a refused gap is asked again only after its wait and at most 5 times, the other four hold the webhook's asks (runbook `hub-operation.md` section 2.5)
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, nothing was sent, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
+  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it

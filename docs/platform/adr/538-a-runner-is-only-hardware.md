@@ -269,6 +269,9 @@ sentence names devices of an organization itself, that sentence holds.
     Built as an opt-in setting by pull request #1860: `LOGIN_SANDBOX=container`, the only setting that admits the runner on a Linux aarch64 host (`agent_runner.login.container`, central-executor.md §2).
     The container's network boundary as built: the browser reaches only HTTPS to a fixed list of the provider's sign-in hosts (`login.container.SIGNIN_HOSTS`), through a proxy of the executor that refuses every other name before it is resolved and every address that is not a public internet address.
     The login's mailbox is not on the list: the executor reads it over IMAP, never in the browser.
+    Amended 2026-12-24: the list also holds the hosts the sign-in pages embed (`login.container.EMBEDDED_HOSTS` and `EMBEDDED_HOST_RE`: the pages' scripts at `assets-proxy.anthropic.com` and `s-cdn.anthropic.com`, and the hCaptcha that attests the request for the sign-in mail).
+    They were read from the provider's sign-in page in the image's browser; refused, the page had no scripts and could request no sign-in mail.
+    They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
     Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
 
@@ -635,7 +638,7 @@ changes.
     - The runner also **checks** this content today, and the same step of P7 moves each check into the session's
       guest, which reads the parameters and the workspace anyway; from then they are made only there: the size of the VM from the `agent-resources` declaration of the script in the workspace
       ([ADR-390](390-work-vm-size-from-the-script.md), `workvm/resources.py`), the two refusals for a public repository
-      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), `workvm/public_ci.py`: a `test.run`
+      ([ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), a `test.run`
       that concerns only public repositories, `repo_not_allowed`, and a `workvm_exec` of `agent a38 run` for one,
       `params_invalid`), the join of duplicate `test.run` requests by `kind`, `command`, `cwd`, `size`,
       `timeout_seconds` and the workspace digest (`workvm/testrun.py`; the guest hands a digest over these fields),
@@ -643,6 +646,7 @@ changes.
       makes them against the same contracts) and the
       hold of `agent a38 run` and `agent a38 job` before the Review 1 comment
       ([ADR-655](655-full-suite-after-review-1.md), `workvm/full_suite.py`).
+      The two refusals for a public repository were withdrawn on 2026-12-23 (addendum of ADR-552).
       The guest hands the runner the outcome as
       metadata next to the sealed parameters - the declared size with its reason, or the refusal code - and the runner
       acts on that; it no longer reads the script or the command.

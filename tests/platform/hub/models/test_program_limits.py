@@ -205,10 +205,12 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert renewed == {codex: 1, claude: 0, other: 0}
 
 
-def test_a_pinned_session_is_held_on_its_providers_refusal_unless_its_task_read_production_logs(keys: Keys) -> None:
+def test_a_pinned_session_is_held_on_its_providers_refusal_also_after_a_production_log_read(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`_holds` for a session pinned to the second program's subscription while its provider refuses the record: its
-    order is kept - except for a task that has read production logs, whose rule leaves the pinned step out, fail
-    closed (ADR-775 section 3)."""
+    order is kept - also for a task that has read production logs (ADR-775 section 3 as amended on 2026-12-23: the
+    family `openai` is a permitted provider family). A family outside the list is left out, fail closed."""
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _first, second = _keys(keys)
     _record(keys, "subscription")
@@ -227,6 +229,8 @@ def test_a_pinned_session_is_held_on_its_providers_refusal_unless_its_task_read_
             return access._holds(current, none, reader)
 
         assert holds(facts) is True
+        assert holds(dataclasses.replace(facts, logs=True)) is True
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         assert holds(dataclasses.replace(facts, logs=True)) is False
 
 

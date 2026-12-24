@@ -603,9 +603,10 @@ def test_exactly_one_origin_per_row(checkpoints: Checkpoints) -> None:
 
 def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints: Checkpoints) -> None:
     """The first page of a workgroup's open list carries `counts` over every open link, not only the page's (the
-    owner's order of 2026-12-14: no "of the loaded ones"); every row of a list carries `stale`, older than 24 hours by
-    the hub's clock, and a figure agrees with the rows it counts. A later page, a task's list and the list of every
-    link carry no `counts`."""
+    owner's order of 2026-12-14: no "of the loaded ones"; each link here is its own pull request - one linked under
+    several key epochs counts its counted link only, `test_pr_link_same.py`); every row of a list carries `stale`,
+    older than 24 hours by the hub's clock, and a figure agrees with the rows it counts. A later page, a task's list
+    and the list of every link carry no `counts`."""
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     task, _ = checkpoints.outbox.session()
     # a workgroup without an open link counts zeros

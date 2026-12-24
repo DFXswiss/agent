@@ -1,0 +1,102 @@
+{
+  "subscriptions": [],
+  "shared": [
+    {
+      "id": "01930071-0000-7000-8000-000000000071",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "via": {
+        "pool": false,
+        "orgs": [
+          "0193000c-0000-7000-8000-00000000000c"
+        ]
+      },
+      "reading": null,
+      "state": null,
+      "fable_state": null,
+      "mine": {
+        "five_hour": {
+          "since": "2026-12-03T04:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        },
+        "week": {
+          "since": "2026-11-26T09:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        }
+      },
+      "tasks": [],
+      "address": {
+        "sealed": {
+          "org_id": "01930000-0000-7000-8000-0000000000a1",
+          "epoch": 2,
+          "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw"
+        },
+        "missing": null
+      }
+    },
+    {
+      "id": "01930070-0000-7000-8000-000000000070",
+      "owner_id": null,
+      "via": {
+        "pool": true,
+        "orgs": []
+      },
+      "reading": null,
+      "state": null,
+      "fable_state": null,
+      "mine": {
+        "five_hour": {
+          "since": "2026-12-03T04:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        },
+        "week": {
+          "since": "2026-11-26T09:30:00.000Z",
+          "until": "2026-12-03T09:30:00.000Z",
+          "measured": null,
+          "requests": 0,
+          "tokens": 0,
+          "sessions": 0,
+          "token_share": 0,
+          "estimated_percent": null
+        }
+      },
+      "tasks": [],
+      "address": {
+        "sealed": null,
+        "missing": "owner_login"
+      }
+    }
+  ],
+  "own_addresses": [
+    {
+      "id": "01930000-0000-7000-8000-0000000000b1",
+      "kind": "claude_subscription",
+      "version": 1,
+      "sealed": [
+        {
+          "org_id": "01930000-0000-7000-8000-0000000000a1",
+          "epoch": 2,
+          "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw"
+        }
+      ],
+      "due": []
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 7850,
+      "remaining": 3355,
+      "reset": 1797000436,
+      "sessions": 29,
+      "floors": {
+        "read": 1878,
+        "fair": 3316,
+        "background": 3628
+      },
+      "following": {
+        "read": 2578,
+        "fair": 5453,
+        "background": 4878
+      },
+      "low": false
+    }
+  ],
+  "apps": [],
+  "owners": [],
+  "valid_for": 60,
+  "next": 10,
+  "breakdown": true
+}

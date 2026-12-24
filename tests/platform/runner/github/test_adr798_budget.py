@@ -37,8 +37,9 @@ def caller(kind: str, session: str | None = None) -> Any:
 
 
 def budget(remaining: int, *, reset: float = 1000.0, spent: dict[str, int] | None = None) -> quota.Budget:
-    found = quota.Budget(limit=LIMIT, remaining=remaining, reset=reset, window=reset)
-    found.spent.update(spent or {})
+    found = quota.Budget(limit=LIMIT, remaining=remaining, reset=reset)
+    if spent:
+        found.spent[reset] = dict(spent)  # the reads of each session in that window
     return found
 
 
@@ -155,7 +156,7 @@ def test_below_half_and_behind_its_window_a_session_gets_no_more_than_its_even_p
     assert budget(2499, reset=early, spent=spent).hold("write", "busy", now) is None
     assert budget(2499, reset=1000.0, spent=spent).hold("read", "busy", now) is None  # 25 % of the window left
     nameless = quota.Budget(limit=LIMIT, remaining=2499)
-    nameless.spent.update(spent)
+    nameless.spent[None] = spent
     assert nameless.hold("read", "busy", now) == quota.DEFAULT_WAIT_S  # no reset named: the whole window is left
     assert quota.Budget().fair() == 0.0
 
@@ -190,11 +191,18 @@ def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
     """Review 2 of ADR-798: after `repo_read_only` a person grants the right; the next pre-check must see it."""
     path = f"/repos/{REPO}"
     assert quota.keeps(f"{path}/pulls/1", b"not even JSON")
-    assert quota.keeps(path, b'{"permissions": {"push": true}}')
-    assert not quota.keeps(path, b'{"permissions": {"push": false}}')
-    assert not quota.keeps(path, b'{"permissions": "push"}')
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": true}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": "push"}')
     assert not quota.keeps(path, b"[]")
     assert not quota.keeps(path, b"not JSON")
+    # an empty repository (`size` no int above 0) is never fresh, for an App neither
+    for size in (b"0", b"-1", b'"1"', b"true", b"1.5", b"null"):
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}')
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}', app=True)
+    assert not quota.keeps(path, b'{"permissions": {"push": true}}', app=True)
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}', app=True)
+    assert not quota.keeps(path, b"[]", app=True)
 
     async def body() -> None:
         sent: list[str] = []
@@ -213,18 +221,34 @@ def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
 
 
 def test_a_new_window_starts_with_nothing_spent() -> None:
-    found = quota.Budget()
-    found.opened(1000.0)
+    found = quota.Budget(reset=1000.0, seen=100.0)
     found.spend("github.get_checks", "s")
     found.spend("github.commit", "s")
     found.spend("keeper", "s")  # background work done for the session is not its own
     found.spend("outcomes", "s")
     found.spend("other", None)
-    assert found.spent == {"s": 2}
-    found.opened(1000.0)
-    assert found.spent == {"s": 2}
-    found.opened(4600.0)
-    assert (found.window, found.spent) == (4600.0, {})
+    assert found.spent == {1000.0: {"s": 2}}
+    found.reset, found.seen = 4600.0, 1000.0  # GitHub's word of the next window, as its reset passed
+    found.spend("github.get_checks", "t")
+    assert found.spent == {4600.0: {"t": 1}}  # the ended window is dropped
+
+
+def test_reads_counted_without_a_reset_end_once_a_window_is_named() -> None:
+    """Review 2 of #2416 at ee6cea21, finding 2: what sessions read while GitHub named no reset outlived the windows
+    named after it and held a session again once a word without a reset came back. Red on that state: the busy
+    session was held at 2 499 of 5 000 for its 2 400 reads of before."""
+    now = 100.0
+    found = quota.Budget(limit=LIMIT, remaining=2600)  # GitHub named no reset
+    for _ in range(2400):
+        found.spend("github.get_checks", "busy")
+    for _ in range(10):
+        found.spend("github.get_checks", "quiet")
+    assert found.spent == {None: {"busy": 2400, "quiet": 10}}
+    found.reset, found.seen = 1000.0, now  # a word of a named window, as the client notes it
+    found.spend("github.comment", "busy", "write")  # one counted write in it, no read
+    assert found.spent == {}
+    found.remaining, found.reset = 2499, None  # a word without a reset again
+    assert found.hold("read", "busy", now) is None
 
 
 def test_a_held_background_read_fails_rate_limited_and_is_noted(github: GitHub) -> None:
@@ -264,7 +288,8 @@ def test_the_reserve_holds_while_writes_and_reads_go(github: GitHub) -> None:
                 assert answer.status == 201
         finally:
             quota.CALLER.reset(token)
-        assert gate.budget("core").spent == {"s": 1}  # the read: the comment is a write, outside the fair share
+        found = gate.budget("core")
+        assert found.spent == {found.reset: {"s": 1}}  # the read: the comment is a write, outside the fair share
 
     run(body)
 
@@ -305,7 +330,7 @@ def fresh_settings(github: GitHub, *, fresh: bool = True) -> GitHubSettings:
     )
 
 
-def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(github: GitHub) -> None:
+def test_a_fresh_repository_is_not_asked_again_until_its_window_ends(github: GitHub) -> None:
     async def body() -> None:
         settings = fresh_settings(github)
         for _ in range(3):
@@ -317,10 +342,187 @@ def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(
             await client.request("GET", f"/repos/{REPO}")
             await client.request("GET", f"/repos/{REPO}")  # the `304` made it fresh again
             await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"title": "Feature"})
-            await client.request("GET", f"/repos/{REPO}")  # the write ended the fresh answer
-        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1", f"GET /repos/{REPO}"]
+            await client.request("GET", f"/repos/{REPO}")  # a write of content leaves it fresh
+        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1"]
         outcomes = {key[2]: value for key, value in settings.meter.calls.items() if key[1] == "GET /repos/{r}"}
-        assert outcomes == {"counted": 1, "fresh": 3, "not_modified": 2}
+        assert outcomes == {"counted": 1, "fresh": 4, "not_modified": 1}
+
+    run(body)
+
+
+def counting_settings(sent: list[str], *, push: bool = True, size: object = 1) -> GitHubSettings:
+    """A daemon's settings against a GitHub whose repository answer changes with every request (`ETag`, as after
+    every push), grants `push` and has the `size` as named (0: an empty repository); every request sent is in `sent`."""
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(f"{request.method} {request.url.path}")
+        if request.method != "GET":
+            return httpx.Response(201, json={})
+        answer = {"full_name": REPO, "default_branch": "main", "size": size, "permissions": {"push": push}}
+        return httpx.Response(200, json=answer, headers={"etag": f'"{len(sent)}"'})
+
+    return writing_settings(handle)
+
+
+CONTENT: tuple[tuple[str, str, dict[str, object]], ...] = (
+    ("POST", f"/repos/{REPO}/git/blobs", {}),
+    ("POST", f"/repos/{REPO}/git/trees", {}),
+    ("POST", f"/repos/{REPO}/git/commits", {}),
+    ("PATCH", f"/repos/{REPO}/git/refs/heads/feature", {}),
+    ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "feature", "base": "main", "draft": True}),
+    ("PATCH", f"/repos/{REPO}/pulls/1", {"title": "t"}),
+    ("POST", f"/repos/{REPO}/issues/1/comments", {"body": "Fine."}),
+    ("POST", f"/repos/{REPO}/merge-upstream", {"branch": "main"}),
+    ("POST", f"/repos/{REPO}/statuses/{SHA}", {"state": "success"}),
+    ("POST", f"/repos/{REPO}/check-runs", {}),
+    ("POST", f"/repos/{REPO}/actions/workflows/ci.yml/dispatches", {"ref": "feature"}),
+    ("POST", f"/repos/{REPO}/actions/runs/1/rerun", {}),
+)
+"""The writes of content a task sends (`quota.CONTENT_WRITES`): none changes a field of the repository's answer."""
+
+
+def test_a_push_and_a_write_of_content_leave_the_repository_answer_fresh() -> None:
+    """Measured on 2026-12-23: 1 672 counted `GET /repos/{r}` in three hours, each after a push or a write of the
+    daemon ended the fresh answer. Its readers take only what neither changes (`quota` module docstring, "Fresh
+    answers"): the answer stays fresh within its window, no request is sent. Red on the old state: every push and every
+    write asked GitHub again."""
+
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        repo = quota.repo_of(f"/repos/{REPO}")
+        assert repo is not None
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            settings.cache.touch(repo)  # a push to any branch (`events.apply`)
+            for method, path, written in CONTENT:
+                await client.request(method, path, body=written)
+            assert (await client.request("GET", f"/repos/{REPO}")).data["default_branch"] == "main"
+        assert sent == [f"GET /repos/{REPO}", *(f"{method} {path}" for method, path, _written in CONTENT)]
+        assert settings.meter.calls[("other", "GET /repos/{r}", "fresh")] == 1
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        ("PATCH", f"/repos/{REPO}"),  # settings, name, visibility, default branch
+        ("DELETE", f"/repos/{REPO}"),
+        ("POST", f"/repos/{REPO}/forks"),  # a fork the task creates
+        ("POST", f"/repos/{REPO}/transfer"),
+        ("PUT", f"/repos/{REPO}/collaborators/someone"),
+        ("POST", f"/repos/{REPO}/branches/main/rename"),  # the default branch's name
+        ("PUT", f"/repos/{REPO}/topics"),
+    ],
+)
+def test_a_write_that_may_change_the_repository_answer_still_ends_it(write: tuple[str, str]) -> None:
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            await client.request(*write, body={})
+            await client.request("GET", f"/repos/{REPO}")
+        assert sent == [f"GET /repos/{REPO}", f"{write[0]} {write[1]}", f"GET /repos/{REPO}"]
+
+    run(body)
+
+
+def test_an_event_about_the_settings_ends_the_repository_answer_and_the_checks_end_as_before() -> None:
+    """An event about the repository's settings (`events.SETTINGS_EVENTS`) ends its answer; the answers about the
+    checks of a commit end exactly as before - with a push and with every write of this daemon to the repository."""
+
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        repo = quota.repo_of(f"/repos/{REPO}")
+        assert repo is not None
+        checks = f"/repos/{REPO}/commits/{SHA}/check-runs"
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            settings.cache.touch(repo, quota.REPO_SCOPE)
+            await client.request("GET", f"/repos/{REPO}")
+            await client.request("GET", checks)
+            await client.request("GET", checks)  # fresh
+            settings.cache.touch(repo)  # a push ends the checks' answers, as before
+            await client.request("GET", checks)
+            await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={})  # so does a write of content
+            await client.request("GET", checks)
+        assert [line for line in sent if line.startswith("GET")] == [
+            f"GET /repos/{REPO}",
+            f"GET /repos/{REPO}",
+            f"GET {checks}",
+            f"GET {checks}",
+            f"GET {checks}",
+        ]
+
+    run(body)
+
+
+def test_a_personal_tokens_answer_without_push_is_never_fresh_and_with_it_outlives_a_push() -> None:
+    """A personal token (or an account's token: the cache key is the token's digest, `quota.keeps` without `app`)
+    keeps the repository answer fresh only while it grants `push` - a right granted after `repo_read_only` is seen at
+    once -, and then a push leaves it fresh like any other answer; an App's installation answer is kept regardless."""
+
+    async def body() -> None:
+        for push, asked in ((False, 3), (True, 1)):
+            sent: list[str] = []
+            settings = counting_settings(sent, push=push)
+            repo = quota.repo_of(f"/repos/{REPO}")
+            assert repo is not None
+            async with settings.client(TOKEN, "a") as client:
+                await client.request("GET", f"/repos/{REPO}")
+                await client.request("GET", f"/repos/{REPO}")
+                settings.cache.touch(repo)  # a push
+                await client.request("GET", f"/repos/{REPO}")
+            assert len(sent) == asked
+
+    run(body)
+
+
+def test_which_writes_are_writes_of_content() -> None:
+    for _method, path, _written in CONTENT:
+        assert quota.content_write(path)
+    assert quota.content_write(f"/repos/{REPO}/contents/README.md?ref=main")
+    assert not quota.content_write(f"/repos/{REPO}")
+    assert not quota.content_write(f"/repos/{REPO}/forks")
+    assert not quota.content_write(f"/repos/{REPO}/collaborators/someone")
+    assert not quota.content_write("/graphql")
+    assert not quota.content_write("/user/repos")
+    cache = quota.ResponseCache()
+    cache.written("/repos/o/r", "/repos/o/r/pulls/1")
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (1, 0)
+    cache.written("/repos/o/r", "/repos/o/r/forks")
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (2, 1)
+    cache.written("/repos/o/r")  # a write without its path: ends both
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (3, 2)
+
+
+@pytest.mark.parametrize("company_app", [None, "octo-agent"])
+def test_the_answer_of_an_empty_repository_is_asked_again_after_a_push_and_a_branch(company_app: str | None) -> None:
+    """Review 1: in an empty repository GitHub makes the first branch pushed its default branch - by the task's own
+    `POST .../git/refs` or by a person's push -, and the pre-check of `github.push` under the merge rules refuses a
+    push onto `default_branch` (`merge.guarded_push`). A kept answer with the old name would let such a push pass, so
+    the answer of an empty repository (`size` 0) is never fresh, for an App neither; with `size` 1 it stays fresh."""
+
+    async def body() -> None:
+        for size, asked in ((0, 4), (1, 1)):
+            sent: list[str] = []
+            settings = counting_settings(sent, size=size)
+            repo = quota.repo_of(f"/repos/{REPO}")
+            assert repo is not None
+            async with settings.client(TOKEN, "a") as client:
+                client.company_app = company_app
+                await client.request("GET", f"/repos/{REPO}")
+                settings.cache.touch(repo)  # a person's first push
+                await client.request("GET", f"/repos/{REPO}")
+                ref = {"ref": "refs/heads/main", "sha": SHA}
+                await client.request("POST", f"/repos/{REPO}/git/refs", body=ref)  # the task's own first branch
+                await client.request("GET", f"/repos/{REPO}")
+                await client.request("GET", f"/repos/{REPO}")
+            assert [line for line in sent if line.startswith("GET")] == [f"GET /repos/{REPO}"] * asked
+            assert f"POST /repos/{REPO}/git/refs" in sent
 
     run(body)
 
@@ -462,6 +664,44 @@ def test_a_read_after_a_write_never_joins_one_from_before_it() -> None:
         assert after.data == {"n": 3}
         assert sent == [f"GET /repos/{REPO}/pulls/1", f"PATCH /repos/{REPO}/pulls/1", f"GET /repos/{REPO}/pulls/1"]
         await client.aclose()
+
+    run(body)
+
+
+def test_a_repository_read_after_a_write_of_content_never_joins_one_from_before_it() -> None:
+    """Second review of #2272 (L2): session X's read of an empty repository is on its way, X creates the first branch (a
+    write of content, which leaves the repository's fresh answer alone), and session Y's read of the same repository
+    with the same key starts: Y asks GitHub itself and sees the new default branch, never X's answer from before."""
+
+    async def body() -> None:
+        release = asyncio.Event()
+        sent: list[str] = []
+
+        async def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(f"{request.method} {request.url.path}")
+            number = len(sent)
+            if request.method != "GET":
+                return httpx.Response(201, json={"ref": "refs/heads/feature"})
+            if number == 1:
+                await release.wait()
+                answer = {"full_name": REPO, "default_branch": None, "size": 0, "permissions": {"push": True}}
+            else:
+                answer = {"full_name": REPO, "default_branch": "feature", "size": 1, "permissions": {"push": True}}
+            return httpx.Response(200, json=answer, headers={"etag": f'"{number}"'})
+
+        settings = writing_settings(handle)
+        x, y = settings.client(TOKEN, "a"), settings.client(TOKEN, "a")
+        before = asyncio.create_task(x.request("GET", f"/repos/{REPO}"))
+        await asyncio.sleep(0.01)
+        await x.request("POST", f"/repos/{REPO}/git/refs", body={"ref": "refs/heads/feature", "sha": SHA})
+        after = asyncio.create_task(y.request("GET", f"/repos/{REPO}"))
+        await asyncio.sleep(0.01)
+        release.set()
+        assert (await before).data["default_branch"] is None
+        assert (await after).data["default_branch"] == "feature"
+        assert sent == [f"GET /repos/{REPO}", f"POST /repos/{REPO}/git/refs", f"GET /repos/{REPO}"]
+        await x.aclose()
+        await y.aclose()
 
     run(body)
 

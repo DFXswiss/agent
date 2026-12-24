@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import sessions, usage
 from agent_hub.subscriptions.outbox import SLOT, slot_of
@@ -46,6 +46,15 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
         assert _push(meter, session, primary, at=earlier) == ("ok", None)
     assert _push(meter, session, shared) == ("ok", None)
     assert _push(meter, session, None) == ("ok", None)  # a request no subscription served
+    # the reader's client stored the shared record's address sealed for the session's organization (ADR-1892 section
+    # 6c); the writer's own primary record has none stored yet
+    epochs = "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s"
+    [(epoch,)] = meter.rows(epochs, meter.desk.org)
+    [(version, sig)] = meter.rows("SELECT version, sig FROM hub.credential WHERE id = %s", shared)
+    stored = {"org_id": str(meter.desk.org), "epoch": epoch, "sealed": "A" * 496}
+    body = {"version": version, "sig": b64u_encode(bytes(sig)), "addresses": [stored]}
+    written = reader.browser.put(f"/v1/subscriptions/{shared}/addresses", json=body)
+    assert (written.status_code, written.json()) == (200, {"written": 1, "unchanged": 0})
     answer = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
     now = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
     assert answer["access"] == "subscription"
@@ -61,6 +70,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **COUNTS,
             "tokens": TOKENS,
             "token_share": 0.25,
+            "address": {"sealed": stored, "missing": None},
         },
         {
             "subscription_id": primary,
@@ -72,6 +82,8 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **{name: value * 2 for name, value in COUNTS.items()},
             "tokens": TOKENS * 2,
             "token_share": 0.5,
+            # an active member's own record without a stored address: the owner's client stores it
+            "address": {"sealed": None, "missing": "owner"},
         },
     ]
     assert answer["unattributed_tokens"] == TOKENS

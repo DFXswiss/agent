@@ -20,11 +20,11 @@ The rules live in `agent_hub.credentials.records`. A device read clears the devi
 kind, also when the answer is `404` (the record was deleted; a kind of the second program while the switch
 `multi_agent` is off, below; also for an organization whose credential key the device holds: of an organization these
 endpoints address only its primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`,
-ADR-1882 as amended on 2026-12-21), read and written only by a valid central executor that holds the organization's
-credential key (KONZEPT E-95), and never a company record, ADR-078, so an older runner that follows the notice of a
-company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
-`credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
-and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
+ADR-1882 as amended on 2026-12-21 and 2026-12-23), read and written by every device that holds the organization's
+credential key, as its first-program subscriptions, and never a company record, ADR-078, so an older runner that
+follows the notice of a company record gets `404` and the notice is cleared). After a committed change the eligible
+devices get the hint `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps`
+frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
 exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
@@ -59,6 +59,10 @@ account (`accounts.same`, read before the write; a measured naming alone never i
 used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
 subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
 amendment 2026-12-17).
+The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
+addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
+`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
+names no account, always; a repeat of the stored bytes keeps them.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -98,7 +102,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
-from agent_hub.central import store as central
 from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -109,11 +112,11 @@ from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write
+from agent_hub.requests.store import authorizes_write, bind_record
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import accounts, addresses
 from agent_hub.telegram import store as telegram
 
 router = HubRouter()
@@ -278,6 +281,12 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
+        if change.stored and found_kind in addresses.KINDS and not same:
+            # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
+            # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
+            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
+            # so every new version of it ends them
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
@@ -304,6 +313,10 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
+        if found_kind in addresses.KINDS and change.record is not None:
+            # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
+            # holds its row, so a publication that held the record first is seen and ended
+            addresses.clear_for_login(connection, change.record, now)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
@@ -371,12 +384,10 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
         notices.clear(connection, device, owner_id, kind, now)
-        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended), read only by a valid
-        # central executor (KONZEPT E-95, ADR-1892 section 6 as amended: its relay opens it); a company record of an
-        # organization is no primary record, so it stays `404` here as before
+        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23), read by
+        # every device that holds the organization's credential key (`holds`), as its first-program subscriptions; a
+        # company record of an organization is no primary record, so it stays `404` here as before
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        if owner_kind == records.ORG and not central.is_executor(connection, device, context.config.platform_root_key):
-            return None
         return records.get_record(connection, owner_id, kind, owner_kind) if served else None
 
     record = await _in_transaction(context, work)
@@ -409,30 +420,35 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def writer(connection: Any, owner_kind: str) -> bool:
+    def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
-        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended) - a valid central executor that holds the organization's
-        credential key (`writes_for`, ADR-1892; KONZEPT E-95: its login and renewal are a central executor's only)."""
+        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
+        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions; with `share` off the
+        organization's row is read without a lock."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
         root = context.config.platform_root_key
-        return (
-            records.primary_kind(owner_kind, kind)
-            and central.is_executor(connection, device, root)
-            and writes_for(connection, device, owner_id, root)
-        )
+        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root, share=share)
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
+        # a device that may not write for the owner takes no lock of it: the writer is checked first without any lock
+        # (two writers of one organization never both hold its row shared and then both ask for it exclusively), then
+        # the owner's lock is taken (the write takes it next as well, `records.put_record`) and the same writer check
+        # and the request with its admin right checked under it - a change of the owner's key holders, of a requesting
+        # admin's right (the organization's log holds the same row) or of the renewal's election that committed while
+        # this write waited is seen by them
+        if not writer(connection, owner_kind, share=False):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner_id, owner_kind)
+        if not writer(connection, owner_kind, share=True) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # the time of the write is read once the owner's principal is held, as in `put_credential`
-        records.lock_owner(connection, owner_id, owner_kind)  # the write takes it next as well (`records.put_record`)
         written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
@@ -458,6 +474,19 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
+        # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
+        # names another one - the former owner's slot read empty after the record moved - is refused, and the
+        # transaction with its write rolls back; the binding takes no lock of the request's row, so this write waits
+        # for nothing a request's transition holds (`hub.request_binding`)
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(body.record["header"]["id"])
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        if body.request_id is not None and kind in addresses.KINDS and change.stored:
+            # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
+            # an idempotent repeat of the login stores no version and keeps an address written since
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
             model_retry.after_credential(connection, owner_id, kind, written, effects)

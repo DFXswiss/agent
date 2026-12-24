@@ -87,8 +87,13 @@ class Parent:
 
 
 def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
-    """The child session created for an operation, None for an operation without one."""
-    row = connection.execute("SELECT id FROM hub.session WHERE origin_operation_id = %s", (operation_id,)).fetchone()
+    """The child session created for an operation, None for an operation without one: the first child, the session the
+    parent holds - every next attempt of a refused child (`agent_hub.sessions.child_retry.start`) carries the same
+    `origin_operation_id` with its `retry_of`, so it is never the answer (ADR-1191, #2220). One probe of the partial
+    index `session_origin_first`, which holds the first children alone."""
+    row = connection.execute(
+        "SELECT id FROM hub.session WHERE origin_operation_id = %s AND retry_of IS NULL", (operation_id,)
+    ).fetchone()
     return None if row is None else UUID(str(row[0]))
 
 

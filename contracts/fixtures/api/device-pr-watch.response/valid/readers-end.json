@@ -1,0 +1,64 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCw",
+      "task_id": "0193002d-0000-7000-8000-000000000020",
+      "origin": "user:0193002d-0000-7000-8000-000000000030",
+      "session_id": "0193002d-0000-7000-8000-000000000030",
+      "session_state": "idle",
+      "state": "clean",
+      "told_key": null,
+      "checked_at": "2026-12-04T10:00:00.000Z",
+      "core": true,
+      "tell": false,
+      "pull": {
+        "repo": "example-org/example-repo",
+        "number": 17,
+        "state": "merged",
+        "head": "feature",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "develop",
+        "base_sha": null,
+        "text_due": false,
+        "text_mark": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "ended_at": "2026-12-04T10:05:00.000Z",
+        "served_until": "2026-12-04T10:07:00.000Z"
+      }
+    },
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI",
+      "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCw",
+      "task_id": "0193002d-0000-7000-8000-000000000020",
+      "origin": "user:0193002d-0000-7000-8000-000000000030",
+      "session_id": "0193002d-0000-7000-8000-000000000030",
+      "session_state": "idle",
+      "state": "clean",
+      "told_key": null,
+      "checked_at": "2026-12-04T10:00:00.000Z",
+      "core": true,
+      "tell": false,
+      "pull": {
+        "repo": "example-org/example-repo",
+        "number": 18,
+        "state": "clean",
+        "head": "other",
+        "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "base": "develop",
+        "base_sha": null,
+        "text_due": false,
+        "text_mark": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "ended_at": null,
+        "served_until": "2026-12-04T10:07:00.000Z"
+      }
+    }
+  ],
+  "notices": [],
+  "core_repos": [
+    "example-org/example-repo"
+  ]
+}

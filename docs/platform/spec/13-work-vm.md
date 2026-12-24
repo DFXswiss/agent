@@ -37,6 +37,7 @@ A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3);
 an SSH key of the vault never enters it, a job gets only an agent connection to the device that holds it (ADR-904 stage S1d, ADR-101 section S1d).
+A further exception is the VM's own key of its guest link (ML-06): the VM creates it, the session (root in the VM) can read and copy it, and it speaks only for that VM's own health reports (section 7, KONZEPT A25 point 2).
 This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`).
 Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
@@ -1170,6 +1171,42 @@ machine-id at first boot (cloud-init new instance-id).
   answers_again workvm_id= silent_s=`).
   The teardown of such a VM does not ask it for its open runs (they are recorded
   `lost`), so a release no longer waits for calls that time out.
+- The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the device calls the hub's guest link routes only while the hub's device state names `guest_links`.
+  Absent (the switch off, an organization's own device, an older hub), nothing below happens and every VM is asked as above.
+  A `guest_links` that is no boolean is treated like an absent one, and the device logs it once as `runner.workvm guest_links state=unreadable cause=decision_missing` (ADR-820 §4 and §5, as `warm_pool`).
+  The first ask of a running work VM then asks the hub for the link of its guest (`POST /v1/device/guest-links`), unless the hub names an enrolled link of the VM - it holds one, also after a restart of the runner.
+  Every pass has one link phase beside its asks, which ends after 5 s at most (`LINK_PHASE_SECONDS`).
+  The link phase first reads the hub's state of the device's links once (`GET /v1/device/guest-links`).
+  Then it asks for the links of the pass one after the other, as the hub makes a device's links in turn.
+  The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made).
+  What the link phase did not reach is asked for in the next pass, once per pass.
+  A refusal that names a `Retry-After` (the `429` at the device's bound of 128 links) holds every new link of the device until that wait has passed; the VMs are asked as above meanwhile.
+  A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
+  A read whose answer holds an entry outside its contract counts as failed, so no VM is left out of it silently.
+  A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
+  Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
+  So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
+  With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
+  The whole sign-in (the key, the signature, every request and every wait) runs in a child process of its own process group, which the program waits for at most 8 s of elapsed time (`ENROLL_DEADLINE_S`).
+  A child that has not answered by then is ended whatever it is blocked in: its group gets `SIGTERM`, after 1 s `SIGKILL`, and the child is reaped.
+  The message the sign-in signs holds the single-use code and goes to `openssl` in an anonymous memory file (`memfd_create`, `/dev/fd/<n>`), so no file with a name holds the code, also when the child is ended while it signs.
+  After every sign-in the program also removes any temporary file of the sign-in's prefix that an earlier version left in its state.
+  Only the program itself writes the link, atomically, and only when the child handed it back in time, so the job helper is called after at most about 11 s (with the unit's start of at most 2 s) and keeps the rest of the device's 20 s.
+  A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
+  Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.
+  The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
+  A report whose answer names no valid `report_s` keeps the hub's figure the guest holds and logs `report_s_unreadable cause=decision_missing`.
+  The answer of that read names `own_ask_max_s`, the hub's bound in seconds (`store.OWN_ASK_MAX_S`, 600; 1 to 3600 in the contract) on how long after the VM last answered an ask of the device itself the device may take `live` as its answer (rule E-76: the hub names it, the device applies it).
+  A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until `own_ask_max_s` of that same answer after the VM last answered an ask of the device itself.
+  Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
+  An answer without `own_ask_max_s` or with a value outside the contract spares no VM, and every VM is asked as above.
+  The device logs each change of that once, as `runner.workvm own_ask_max_s state=missing` or `state=unreadable`, each with `cause=decision_missing`, and `state=named` once the hub names a valid figure again.
+  So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay of 2 minutes.
+  Every other VM is asked as above, so the alarm stays as it is.
+  Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
+  The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key.
+  The device sends that end in a task of its own beside the deletion, so a deletion never waits for the hub, and only while its device state names `guest_links` when the task sends it.
+  A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,
@@ -1213,6 +1250,9 @@ exception are the vault items the owner released for that task, which a job or t
 decision 3, §3), placed for that job only, and an SSH key the owner released is reachable only as an agent connection
 of the job that names it, never as a key (`ssh_keys`, ADR-904 stage S1d); what the session puts there itself is its own
 business (addendum 1).
+A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, the platform never sends it out of the VM, and the session (root in the VM) can read and copy it.
+The key speaks only for that VM's own health reports to the hub, opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
+A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay (section 7).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).
@@ -1290,8 +1330,8 @@ business (addendum 1).
 Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
 code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
 the VM (ADR-080 addendum of 2026-12-12).
-The work VM stays unrestricted (E-08), except for tests: an agent's test of a private repository runs in a test run,
-never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
+The work VM stays unrestricted (E-08), except for tests: an agent's test of a repository, private or public, runs in a
+test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
@@ -1321,23 +1361,19 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable).
   Once the command started the
   operation succeeds with the run's state.
-- Public repositories (E-54, ADR-552): a run whose command or `cwd` names `repos/<owner>/<name>` or
-  `bundles/<owner>/<name>` of a repository the task fetched as public (`github.checkout` / `github.bundle` pre-check
-  data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
-  by its pre-check before any VM: its tests run on GitHub Actions.
-  `workvm_exec` of `agent a38 run` for such a
-  repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
+- Public repositories (E-54, ADR-552 addendum of 2026-12-23): a run of a public repository is taken like one of a private
+  repository; the required checks of its pull requests stay on GitHub Actions.
 - Full suite before Review 1 (E-59, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
-  `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
+  `agent a38 job` (every form `a38_command` recognises) is refused `params_invalid` by its pre-check before any VM while
   no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
   without a known head as well.
   `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
   Every other command is a targeted run and stays allowed.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
-  P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
+  P7): the session's guest makes the pre-check above (full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`.
-  Until then they are the runner's.
+  Until then it is the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
@@ -1417,9 +1453,7 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   `test_rule.hidden`, outside single quotes, escapes, comments and here-documents.
   A quoted argument of another command is no command, and nothing inside single quotes or after a backslash counts.
   Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
-- A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
-  `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
-  This is the device's existing decision WV-38 (runner-logic-inventory.md), which moves with that item.
+- A command of a public repository is refused like one of a private repository (ADR-552 addendum of 2026-12-23).
 - Fidelity: `test.run` exports the session workspace as it is, uncommitted edits included, and names its digest (the
   duplicate key, §12.1); a file changed only inside the work VM is not in it until `workvm_sync` `from_vm` brought it
   back.

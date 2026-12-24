@@ -164,14 +164,17 @@ describe('Manage subscriptions: the landing page', () => {
     const { SubscriptionLoginsSection } = await import('../../src/ui/settings/sections/subscription-logins');
     mount(t, [{ path: '/s', element: <SubscriptionLoginsSection /> }], '/s', 'de');
     const own = await screen.findByTestId(`subcard.${id(0)}`);
-    expect(own).toHaveTextContent('Eigene Sessions');
+    // the card's title is the subscription's address, the use of the own sessions its second line (ADR-1892 §6b)
+    expect(within(own).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
+    expect(within(own).getByTestId('subcard.detail')).toHaveTextContent(/^eigene Sessions$/);
     expect(within(own).getByTestId('subcard.use-kind')).toHaveTextContent('eigene Sessions');
     // the design's card: no sentence under the heading
     expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent('auf deinem Rechner läuft nichts');
     expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent(/Sitzung|Ihre|Sie /);
     const team = screen.getByTestId(`subcard.${id(1)}`);
     expect(within(team).getByTestId('subcard.use-kind')).toHaveTextContent('für Sessions freigegeben');
-    expect(within(team).getByRole('button', { name: 'Aktionen für Team' })).toBeInTheDocument();
+    // the actions are named by the card's title, the address
+    expect(within(team).getByRole('button', { name: 'Aktionen für team@example.com' })).toBeInTheDocument();
     expect(figure('all')).toHaveTextContent('Abos2');
     expect(figure('login_needed')).toHaveTextContent('Anmeldung nötig0');
   });
@@ -195,7 +198,8 @@ describe('Manage subscriptions: the full list', () => {
     // search: name, address, note and mailbox
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'review' } });
-    expect(address(router)).toBe('/subscriptions/manage/all#q=review');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(address(router)).toBe('/subscriptions/manage/all');
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
     fireEvent.change(search, { target: { value: 'box@' } });
     expect(cards('submanage.all.rows')).toEqual([id(0)]);

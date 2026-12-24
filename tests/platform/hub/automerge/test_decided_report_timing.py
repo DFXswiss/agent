@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import review_columns
 from agent_hub.merging import policy
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge import reasons_timing as rt
@@ -57,7 +58,8 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
     numbers = [candidates[index] for index in positions]
     tags = [TAG if index == 0 else rt.tag_of(index) for index in positions]
     values = {"org": org, "numbers": numbers, "repo": rt.REPO}
-    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY}
+    # kept as a build of the hub keeps them, with the mark of the switch `records_decide` while it is on
+    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY} | review_columns.mark()
     owner.execute(PASSING, {**values, "facts": Jsonb(kept), "at": hub.clock()})
     item = merge_item(None)
     body = {"items": [item] + [{**item, "tag": rt.tag_of(index)} for index in range(1, rt.CANDIDATES)]}
@@ -70,8 +72,12 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
         owner.execute(FORGET, (wg, tags))
         answer = rt.ok(device.post(TARGET, json=body, extensions=NOT_CONTRACT))
         ordered = [answer["items"][index]["auto_merge"] for index in positions]
-        # every finished link decided anew: an attempt ordered, its state row and its audit row written
-        assert all(found["attempt"] is not None for found in ordered), ordered
+        # every finished link decided anew, its state row and its audit row written: with the hand-over off the ordered
+        # attempt goes to no one (WP-29a, `store._not_handed`), so each link waits `executor_unavailable` without one
+        assert all(
+            (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None)
+            for found in ordered
+        ), ordered
 
     durations = rt.measure(timer, decided)
     print("ms max/p99/median", ROUTE, [round(value, 1) for value in figures(durations)])

@@ -14,12 +14,13 @@ their own in the window (neither background work nor writes count, `quota.Budget
 not take (never sent, refused) gives its counts back (`give_back`), so the next one carries them; one that went out
 without an answer that verifies may have been counted and gives nothing back (`Unconfirmed`).
 
-**The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions and
-the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` seconds. The scheduler goes by it
-(`quota.Budget.current`, `quota.Budget.floors`). A hub that does not answer, refuses (`403`: an organization's own
-device; the view is the platform's) or answers something else changes nothing: once the last view has run out the
-daemon goes by GitHub's word to it alone, and no request ever waits for the hub. After a `403` the hub is not asked
-again for `events.REFUSED_S` (`Reporter.refused_until`, the back-off of the event feed's `403`).
+**The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions, the
+floors of its lanes and, from a hub that names it, the floor of the fair share (`fair`) - kept on the budget
+(`quota.Shared`) for `valid_for` seconds. The scheduler goes by it (`quota.Budget.basis`). A
+hub that does not answer, refuses (`403`: an organization's own device; the view is the platform's) or answers
+something else changes nothing: once the last view has run out the daemon goes by GitHub's word to it alone, and no
+request ever waits for the hub. After a `403` the hub is not asked again for `events.REFUSED_S`
+(`Reporter.refused_until`, the back-off of the event feed's `403`).
 
 **The breakdown** (ADR-1914): once the hub's answer names `breakdown: true`, each budget item also carries the
 requests of that identity and resource since the last report by type of work (`quota.CALLER`: an operation type,
@@ -182,6 +183,17 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
+def held_lines(context: Any, gates: Mapping[str, Any]) -> None:
+    """The line `runner.github_budgets floor_held` of each floor that held a request of a budget since the last report,
+    at most one per budget, floor and minute (`quota.Budget.held_facts`): which floor held it (`read`, `fair`,
+    `background`), the remaining, the floor, the limit, the end of the daemon's own window and the view's."""
+    for key, gate in sorted(gates.items()):
+        identity = identity_of(key)
+        for resource, budget in sorted(gate.budgets.items()):
+            for facts in budget.held_facts():
+                _line(context, f"runner.github_budgets floor_held identity={identity} resource={resource} {facts}")
+
+
 def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[dict[str, Any]], list[Taken]]:
     """The budget items of a report from rate gates by key (`client.RateGate`) and what it took of each budget (module
     docstring), at most `MAX_BUDGETS`; with `breakdown` (the hub's last answer took it) each item also carries the
@@ -198,7 +210,8 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
                 continue
             counted, held, longest = budget.drained()
             identity = identity_of(key)
-            sessions = sorted(session for session in budget.spent if _SESSION_RE.fullmatch(session))
+            own = budget.spent.get(budget.reset, {})  # the sessions of the window of the reported word
+            sessions = sorted(session for session in own if _SESSION_RE.fullmatch(session))
             item: dict[str, Any] = {
                 "identity": identity,
                 "resource": resource,
@@ -250,12 +263,18 @@ def _number(value: object) -> int | None:
 
 
 def _floors(value: object) -> dict[str, int] | None:
+    """The floors of the lanes (`read`, `background`, both required) and the floor of the fair share (`fair`, kept
+    only when the hub named it as a number: an older hub names none, and the scheduler then holds as before)."""
     if not isinstance(value, Mapping):
         return None
     found = {lane: _number(value.get(lane)) for lane in ("read", "background")}
-    return (
-        None if any(number is None for number in found.values()) else {k: v for k, v in found.items() if v is not None}
-    )
+    if any(number is None for number in found.values()):
+        return None
+    kept = {k: v for k, v in found.items() if v is not None}
+    fair = _number(value.get("fair"))
+    if fair is not None:
+        kept["fair"] = fair
+    return kept
 
 
 def take(taken: list[Taken], answer: Mapping[str, Any], now: float) -> list[tuple[Taken, quota.Shared]]:
@@ -453,6 +472,7 @@ async def report(context: Any) -> float:
     reporter = reporter_for(context)
     await read_apps(context, settings.wall())
     items, taken = collect(settings.gates, breakdown=reporter.breakdown)
+    held_lines(context, settings.gates)
     apps = [{"slug": slug, "events": events} for slug, events in sorted(reporter.events.items())]
     if not items and not apps:
         return PERIOD_S

@@ -28,6 +28,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.handling import settings as handling_settings
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models import access as access_module
 from agent_hub.models import limits
@@ -52,10 +53,14 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+ROLE_MODEL = handling_settings.DEFAULTS["session_model"]
+"""The organization's role model of a task handled by one session while it has no setting of its own (DFX's
+`session_model`, ADR-1012 section 4)."""
 CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
@@ -150,7 +155,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
     # a default without a model leaves the task the organization's role model of its handling, which the combination
     # allows (ADR-1012 section 4 with the owner's decisions of 2026-12-13: DFX's single-session model)
-    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
     assert response.status_code == 200, response.text
@@ -236,9 +241,9 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (released for it, or the operator's)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: ["a release"])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: [])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
 
     class Granted:
         @staticmethod
@@ -335,6 +340,72 @@ def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys)
     assert desk.task(task)["combination"]["model_id"] == SUBSCRIPTION_MODEL
     assert model(None).status_code == 200
     assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+
+
+# --- a model the catalog no longer offers (docs/platform/runbooks/model-removal.md) ---
+
+REMOVED = "claude-retired-0-0"
+"""A model a stored value may still name after the catalog dropped it (the removal of #2154)."""
+SUBSCRIPTION = {name: value for name, value in ALLOWED[0].as_json(None).items() if name != "model_id"}
+
+
+def test_a_pinned_task_refuses_a_model_the_catalog_no_longer_offers_before_its_pin(keys: Keys) -> None:
+    """The general check of a task's model (`agent_hub.models.allowed.check_task`) runs before the pin's
+    (`pinning.check_model`): a model no catalog offers is `400 params_invalid`, not `409 combination_fixed`, which is
+    for a known model outside the combination (`test_the_combination_never_changes_and_the_model_stays_inside_it`)."""
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    _obeying(keys, TASK_MODEL)
+    assert not keys.hub.config.model_catalog.offered(REMOVED)
+    task, _session = desk.started()
+    assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+    refused = writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": REMOVED})
+    assert (refused.status_code, refused.json()["error"]) == (400, "params_invalid")
+    assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+
+
+def test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin_resets_it(keys: Keys) -> None:
+    """A workgroup default is checked when it is set, never again: once the catalog no longer offers its model, every
+    new task that inherits it is `400 request_invalid` at `/model_id` (`pinning.for_new_task`), a request that names
+    its own model is not, and an admin's new default without a model lets the next task be created."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys)
+    assert _put(keys, {**SUBSCRIPTION, "model_id": SUBSCRIPTION_MODEL}).status_code == 200
+    # what a catalog without the stored model leaves behind: the row names a model no catalog offers
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = %s WHERE wg_id = %s", REMOVED, scene.wg)
+    assert not keys.hub.config.model_catalog.offered(REMOVED)
+    assert _workgroup(keys)["agent_default"]["model_id"] == REMOVED
+    fresh = new_id()
+    refused = desk.create(scene.writer, fresh)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert keys.rows("SELECT count(*) FROM hub.task WHERE id = %s", fresh) == [(0,)]
+    # a request that names its own model replaces the default's model and passes
+    named = new_id()
+    response = scene.writer.browser.post(
+        "/v1/tasks",
+        json={
+            "task_id": named,
+            "wg_id": desk.wg,
+            "events": desk.task_events(scene.writer, named),
+            "model_id": SUBSCRIPTION_MODEL,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["combination"] == ALLOWED[0].as_json(SUBSCRIPTION_MODEL)
+    # the reset: the admin sets the default again without a model
+    reset = _put(keys, {**SUBSCRIPTION, "model_id": None})
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["agent_default"]["model_id"] is None
+    created = desk.create(scene.writer)
+    assert created.status_code == 200, created.text
+    # a task that starts now takes the role model of its handling, stored as the hub's preference (ADR-1012 section 4)
+    task = created.json()["task"]["task_id"]
+    [(handling,)] = keys.rows("SELECT handling FROM hub.task WHERE id = %s", task)
+    with keys.hub.pool.connection() as connection:
+        role = handling_settings.role_model(connection, UUID(desk.org), handling)
+    assert role is not None
+    assert created.json()["task"]["combination"] == ALLOWED[0].as_json(role)
+    assert keys.rows("SELECT model_id, model_by_role FROM hub.task WHERE id = %s", task) == [(role, True)]
 
 
 # --- the access of every session of a pinned task ---
@@ -508,6 +579,30 @@ def test_a_relayed_api_key_gets_the_relay_order_and_binds_its_family(
     assert entry["agent_program"] == "antigravity-cli"
 
 
+def test_a_served_relayed_pin_gets_no_access_once_the_task_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23: the relayed family is outside the permitted provider families
+    (`combinations.LOG_PROVIDERS`). With a usable record and a relay that serves it, the session gets the relay order;
+    once its task read production logs the hub's own decision gives it no access with `model_quota_exhausted` -
+    whatever record and relay - before any record is asked, and never leaves that to a runner's check."""
+    desk = _desk(keys)
+    _pooled(keys)
+    assert _put(keys, GOOGLE_KEY).status_code == 200
+    asked = _relay_ready(keys, monkeypatch, "agent.antigravity-cli", relay.RUNNER_FEATURE)
+    _platform(monkeypatch)
+    _task, session = desk.started()
+    assert _order(keys, session)[:3] == ("api_key", "own", None)
+    _read(keys, session, "ok")
+    asked.clear()
+    decided = _decide(keys, session, keys.hub.clock(), trigger=access_module.TIMER)
+    assert decided == Order(reason=access_module.QUOTA)
+    kind, _source, _key, cause = _order(keys, session)
+    assert kind is None
+    assert cause.get("reason") == access_module.QUOTA
+    assert asked == []  # failed closed before any record was asked
+
+
 @pytest.mark.parametrize(
     "features",
     [("agent.antigravity-cli",), ("agent.antigravity-cli", "model.relay")],
@@ -617,13 +712,14 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
 
 
 @pytest.mark.parametrize("body", [CODEX_KEY, CODEX_LOGIN], ids=["api_key", "subscription"])
-def test_the_second_programs_family_is_left_out_once_the_task_read_production_logs(
+def test_the_second_programs_family_keeps_its_access_once_the_task_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
 ) -> None:
-    """Production logs stay with Anthropic (ADR-775 section 3, the rule of `walk` for the first program's steps): once
-    the task has read production logs the second program's family is outside, its own step is left out before any
-    record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable record
-    too, never a fallback."""
+    """ADR-775 section 3 as amended on 2026-12-23 (the two programs are treated alike):
+    once the task has read production logs the second program's family keeps its access - the same order as before the
+    read. A pinned family outside the permitted provider families (here: the list without `openai`) is left out before
+    any record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable
+    record too, never a fallback."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, body).status_code == 200
@@ -636,12 +732,22 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
         assert facts is not None
         assert not facts.logs
 
+        read = dataclasses.replace(facts, logs=True)
+        reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        kept = access_module._program_order(connection, read, reader)
+        assert kept is not None
+        assert (kept.kind, kept.source) == (body["access_kind"], "own")
+        assert not access_module._logs_bar(read)
+
         def never(*_args: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
+        # a family outside the closed list fails closed exactly as before the amendment
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         monkeypatch.setattr(access_module, "program_step", never)
-        read = dataclasses.replace(facts, logs=True)
+        monkeypatch.setattr(access_module, "org_program_step", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        assert access_module._logs_bar(read)
         assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
         # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
         assert reader.program == {}
@@ -1050,7 +1156,7 @@ def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> N
     assert opened.status_code == 200, opened.text
     # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
     # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     for named in (CODEX_KEY, GOOGLE_KEY):
         refused = window(**named)
         assert refused.status_code == 409, refused.text

@@ -69,9 +69,12 @@ SPEC_GUEST = {
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
-        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
+        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule and
+        # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json; question_attempt and accepted_turns:
+        # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools moved_target_rule",
+        " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule question_attempt"
+        " accepted_turns",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -81,8 +84,9 @@ SPEC_GUEST = {
         " wire",
         "grant boot_key",
     ),
-    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first", "state"),
+    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
+    # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
@@ -141,8 +145,10 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    # ADR-344 (personal_rules), ADR-433 (skills)
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
+    # ADR-344 (personal_rules), ADR-433 (skills), pull-request-records.md (rule_switches, guest change RECORDS-RULES)
+    ("guest/sessions-create.request.json", "/properties/harness"): (
+        "context_markdown personal_rules skills rule_switches"
+    ),
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4);
@@ -238,8 +244,11 @@ SPEC_JOURNAL = {
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
-    # moved_target: contracts/changes/ADR-1316-P9b.md
-    "session.state": "harness_version stop_error details moved_target",
+    # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
+    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
+    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
+    "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
+    " attempt",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -792,8 +801,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo head base",
         604800,
     ),
-    # a38_review and a38: contracts/changes/FIX-02.md
-    "github.comment": ("repo number body a38_review github_identity", "comment_id url a38", "repo number body", 86400),
+    # a38_review and a38: contracts/changes/FIX-02.md; release_record and local_ci_record: pull-request-records.md
+    # (contracts/changes/PULL-RECORDS-RELEASE.md, PULL-RECORDS-LOCAL-CI.md)
+    "github.comment": (
+        "repo number body a38_review github_identity release_record",
+        "comment_id url a38 local_ci_record release_record",
+        "repo number body",
+        86400,
+    ),
     "github.list_issues": (
         "repo state labels sort direction per_page page github_identity",
         "issues next_page truncated note",
@@ -809,16 +824,17 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "github.create_issue": ("repo title body labels github_identity", "number url id", "repo title body", 86400),
+    # notice and notice_record: pull-request-records.md (contracts/changes/PULL-RECORDS-CLOSING-NOTICE.md)
     "github.update_issue": (
-        "repo number state state_reason title body labels github_identity",
-        "number url state state_reason title labels",
+        "repo number state state_reason title body labels github_identity notice",
+        "number url state state_reason title labels notice_record",
         "",
         None,
     ),
-    # HOT-30: no state, merge or review field
+    # HOT-30: no state, merge or review field; notice and notice_record as for github.update_issue
     "github.update_pull_request": (
-        "repo number title body draft labels github_identity",
-        "number url title state draft labels",
+        "repo number title body draft labels github_identity notice",
+        "number url title state draft labels notice_record",
         "",
         None,
     ),
@@ -863,10 +879,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "browser.close": ("", "closed browser_id actions reason", "", None),
     # KOR-39 (ADR-076 section 3)
-    "human.question": ("question", "", "", None),
-    "human.approval": ("question", "", "", None),
+    # ADR-2194: `reason`, what only a person can do (contracts/changes/QUESTION-RULE.md)
+    "human.question": ("question reason", "", "", None),
+    "human.approval": ("question reason", "", "", None),
     # ADR-351: another person, through a task the hub captures for that person
-    "person.request": ("person title text urgency", "task_id", "", None),
+    "person.request": ("person title text urgency reason", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
@@ -883,9 +900,10 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # visual: pull-request-records.md, "The visual review as a record" (contracts/changes/PULL-RECORDS-VISUAL.md)
     "review.verdict": (
-        "repo number head_sha outcome summary evidence",
-        "verdict_id repo number head_sha outcome profile",
+        "repo number head_sha outcome summary evidence record visual",
+        "verdict_id repo number head_sha outcome profile review_record",
         "repo number head_sha session",
         2592000,
     ),
@@ -1021,6 +1039,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "milestone.show": ("milestone_id", "milestone prs items hidden", "", None),
     "milestone.link_pr": ("milestone_id repo number", "milestone_id link_id created state", "", None),
     "milestone.link_task": ("milestone_id", "milestone_id link_id created state", "", None),
+    # pull-request-records.md, "The to-do list of a task": the hub does the work when it accepts the registration
+    "task.todo_list": ("after", "todos next_after open_todos", "", None),
+    "task.todo_add": ("text", "todo open_todos", "", None),
+    "task.todo_done": ("todo_id repo number head_sha", "todo open_todos", "", None),
+    "task.todo_drop": ("todo_id", "todo open_todos", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

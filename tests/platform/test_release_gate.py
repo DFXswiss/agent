@@ -705,17 +705,23 @@ def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(t
 
 
 def _e2e_jobs(workflow: dict[str, Any]) -> list[str]:
-    """The job names of a run of platform-web-e2e.yml as GitHub gives them: each matrix entry of `shard` expanded."""
+    """The job names of a run of platform-web-e2e.yml as GitHub gives them: each matrix entry of `shard` expanded. The
+    job `cancelled` only posts the suite's status after a cancelled run (ADR-2111, amendment of 2026-12-23) and tests
+    nothing: it is no required job, though it must succeed like every job of the run."""
     names = []
-    for job in workflow["jobs"].values():
+    for job_id, job in workflow["jobs"].items():
+        if job_id == dispatch_status.CANCELLED_JOB:
+            continue
         shards = (job.get("strategy") or {}).get("matrix", {}).get("shard")
         names += [job["name"].replace("${{ matrix.shard }}", shard) for shard in shards] if shards else [job["name"]]
     return names
 
 
 def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
-    """REQUIRED_JOBS of the gate names exactly the jobs of platform-web-e2e.yml: the Vitest job, every shard of its
-    matrix and the job `merge` (and the fake runs of these tests have the same jobs)."""
+    """REQUIRED_JOBS of the gate names exactly the test jobs of platform-web-e2e.yml: the Vitest job, every shard of its
+    matrix and the job `merge` (and the fake runs of these tests have the same jobs). The job `cancelled` is left out:
+    it only posts the suite's status (ADR-2111, amendment of 2026-12-23), but it must succeed like every job of the
+    run."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web-e2e.yml").read_text(encoding="utf-8"))
     script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
     required = re.search(r'REQUIRED_JOBS = \{\s*"platform-web-e2e": \(([^)]*)\)', script)
@@ -2182,7 +2188,9 @@ STATUS_JOBS = (
 )
 """The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
-gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch."""
+gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch; the release
+source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a dispatched
+run."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2195,6 +2203,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
             scope = job.get("permissions")
             assert scope != "write-all", (name, job_name)
             if isinstance(scope, dict) and scope.get("statuses") == "write":
+                if (name, job_name) == dispatch_status.RELEASE_SOURCE:
+                    # the release source check also reads the pull request's facts (its last step posts the status)
+                    assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
+                    continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 assert scope == dispatch_status.PERMISSIONS, (name, job_name)
 

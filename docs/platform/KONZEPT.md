@@ -545,6 +545,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
   Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
+  This also holds for public repositories and for lint and formatting checks (addendum of [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem
@@ -972,6 +973,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   soll alles zentral“ (zum Dashboard der Abos, [E-30](#e-30))
 - **Bezug:** ergänzt [E-30](#e-30), [E-07](#e-07) und [§4 Punkt 2](#k-4-b2); Zugänge einer Person werden nur nach
   ihrem ausdrücklichen Schalten genutzt.
+  **Amended by [ADR-1907](adr/1907-an-admins-private-organization-uses-the-organizations-accesses.md)** (behind the switch `admin_private_accesses`): while the switch is on, a member's release of a subscription to an organization also serves the private organization of every active admin of that organization, without the member naming it.
+  The release still names only the organization; a member who does not want this withdraws the release for it.
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
@@ -1685,13 +1688,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-54"></a>
 
-### E-54 – Tests öffentlicher Repositories laufen auf GitHub Actions, nie auf Arbeits-VMs
+### E-54 – The required checks of public repositories run on GitHub Actions, a session's own tests in test VMs
 
 - **Datum:** 2026-12-03
-- **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
-  von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
-  Ergebnis als Nachweis.
-  Für private Repositories bleibt es bei den Arbeits-VMs.
+- **Amended:** 2026-12-23
+- **Regel:** The required checks of a pull request in a public repository run on GitHub's runners (GitHub Actions); the
+  session waits for them and takes their result as evidence.
+  A session's own tests, lint and formatting checks run in a fresh test VM of `test.run`, never in the work VM, for public and private repositories alike.
+  `test.run` takes public repositories.
   Selbst gehostete Runner bleiben aus.
   Gilt für alle Organisationen.
 - **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
@@ -1701,8 +1705,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“
   (Vorgabe des Auftraggebers,
   in den Worten der Person, die sie weitergab)
-- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
-  Arbeits-VM gilt nur noch für private Repositories.
+- **Bezug:** adds to [Idee 27](#k-idee-27) (a throwaway VM per test run) and [E-36](#e-36).
+  [E-90](#e-90) says where a session's own tests run.
   Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
@@ -3782,6 +3786,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
      einzelne Session `claude-opus-5-5`.
      Ein Team kann sie ändern.
+     Changed by [E-99](#e-99): in DFX's setting the executor and the single session use `claude-opus-5-6`; the
+     orchestrator keeps `claude-fable-5-2`, and a team's own setting stays as it is.
+     The release that brings E-99 ships with the former values (`claude-opus-5-5`, [E-99](#e-99) point 4).
+     Since the rollout was carried out on 2026-12-24 (#2367) they use `claude-opus-5-6`.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -3828,6 +3836,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+  Amended on 2026-12-23 ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), decision O-2): the hub keeps the facts of every repository whose deliveries it stores in the clear, not only those of the core repositories, and every member of the platform organization the GitHub owner is mapped to reads them.
+  Texts stay outside the mirror until decision O-7, and every capability stays behind its switch.
 
 <a id="e-84"></a>
 
@@ -4127,8 +4137,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-18
 - **Regel:** Die Arbeit eines Agenten läuft in vier getrennten Umgebungen.
   1. **Steuerung:** die Session des Agenten (KI und Steuerung), ohne eigene Ausführung.
-  2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
-  3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
+  2. **Development:** the Ubuntu work VM of `workvm_exec` for editing, building and trying out; a new work VM without a stated size has 1 core ([E-84](#e-84) point 2).
+  3. **Tests:** every test, lint and formatting check an agent starts for a public or private repository runs in a fresh, short-lived test VM of `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), never in the work VM; the platform refuses a recognisable test command in `workvm_exec` and names `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
   Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
   Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
@@ -4137,7 +4147,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
   Ergänzt [E-84](#e-84) Punkt 2.
-  Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
+  Point 3 also holds for public repositories and for lint and formatting checks; the required checks of a public repository still run on GitHub Actions ([E-54](#e-54), [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
 
 <a id="e-91"></a>
@@ -4378,6 +4388,96 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
 - **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
+<a id="e-98"></a>
+
+### E-98 – Sessions arbeiten ihren Task durch: konsistent zum Bestehenden und professionell entscheiden, erst am Ende stillstehen
+
+- **Datum:** 2026-12-23
+- **Regel:**
+  1. **Grundsatz.**
+     Ist eine Session nicht sicher, welche Methode richtig ist, prüft sie, wie die bestehenden Lösungen im Repository und auf der Plattform aussehen, und entscheidet nach dem Grundsatz „konsistent zum Bestehenden und professionell“.
+     Sie hält den Entscheid mit seinem Grund fest (im Text des Pull Requests, ohne Pull Request in ihrer Antwort) und arbeitet weiter; ein solcher Entscheid wird nie zur Frage an eine Person.
+  2. **Alles erledigen, was sie kann.**
+     Ein Punkt, den nur eine Person klären kann, hält den Rest nicht auf: Die Session erledigt zuerst alle Arbeit, die nicht davon abhängt.
+  3. **Erst am Ende stillstehen.**
+     Eine Session kommt erst zum Stillstand, wenn alles erledigt ist, was sie erledigen konnte; ihre letzte Antwort nennt dann jeden offenen Punkt in einer genauen Zeile: was, warum nur eine Person es tun kann, Link oder Befehl.
+  4. **Subagenten berichten.**
+     Ein Subagent fragt nicht, er berichtet seinem Hauptagenten; der Hauptagent entscheidet nach demselben Grundsatz.
+  5. **Geschlossene Liste.**
+     Eine Person wird nur aus einem von vier Gründen gebraucht:
+     - `sign_in`: eine Anmeldung, ein Captcha oder ein zweiter Faktor;
+     - `missing_access`: ein fehlendes Recht, eine fehlende Verbindung oder ein fehlendes Geheimnis;
+     - `reserved_approval`: eine Freigabe, die die Regeln einer Person vorbehalten, etwa die Produktion;
+     - `order_conflict`: ein Widerspruch zu einer ausdrücklichen Anweisung der Person oder eine Änderung ihres entschiedenen Kerns.
+- **Wortlaut:** „das harness soll so gebaut sein dass die agents ihren task durcharbeiten, wenn sie nicht sicher sind was die richtige methode ist dann sollen sie evaluieren wie die bestehenden Lösungen aussehen und sie sollen immer nach dem Grundsatz "Konsistent zum bestehenden und profesionell" entscheiden.
+  Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so erledigen konnten zum stillstand kommen.“
+  (Anweisung des Auftraggebers vom 2026-12-23.)
+- **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
+  Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
+- **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+
+<a id="e-99"></a>
+
+### E-99 – The default model of a session without a chosen model is the 5.6 Opus model, never on a device whose program does not know it
+
+- **Datum:** 2026-12-23
+- **Rule:**
+  1. **The default.**
+     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model the first agent program takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
+     The value is the hub's ([E-76](#e-76)).
+  2. **An explicit choice stays.**
+     A model a person, a task or an organization chose explicitly stays as it is, and so does every model a task or session has stored.
+     The defaults of Sonnet, Haiku and Fable stay as they are.
+  3. **Never on a device whose program does not know it.**
+     The catalog names per model the guest change a VM's golden must hold for its program to know the model; the hub sends that rule to every device, and the runner passes such a model to no guest without the change: a required model fails the start visibly, and so does a role model, which the hub binds with the session's first order; only an unbound preference is left out.
+     Such a failure is the golden's, never the checkpoint's: a checkpoint the session restored is not refused for it, so the platform's next attempt continues the conversation.
+  4. **The rollout** ([decisions/CLI-355.md](decisions/CLI-355.md) decision 9, rollout amendment of 2026-12-23).
+     The release that brings this rule ships with the former values, the default of point 1 stays `claude-opus-5-5` in it, and a later change sets `claude-opus-5-6`, once every runner device is updated and no VM of an older golden lives.
+     Carried out on 2026-12-24 (#2367): the default of point 1 is `claude-opus-5-6`.
+- **Relation:** Changes [E-82](#e-82) point 3 (DFX's setting of the executor and the single session) and decision 9 of [decisions/CLI-355.md](decisions/CLI-355.md) (its amendment).
+  Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+- **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
+  Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
+
+<a id="regel-pull-request-records"></a>
+
+### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
+
+- **Entschieden am:** 2026-12-23
+- **Regel:** Alles, was die Plattform zu einem Pull Request weiss, seine Reviews eingeschlossen, liegt nur in der Agent-Datenbank und wird nur auf der Seite des Pull Requests gezeigt; nichts davon wird mehr auf GitHub geschrieben.
+  Der Text eines Pull Requests trägt als erste Zeile die Adresse seiner Seite.
+  Ob es Review 1 am neusten Commit gibt, beantwortet die Datenbank.
+  Jeder Task hat eine Liste von To-dos; ein Review liest sie und ergänzt sie.
+  Ein Review trennt, was den Pull Request selbst zu einem Rückschritt für das Repository macht (Merge-Blocker), von dem, was nur heisst, dass der Task noch nicht fertig ist (To-do des Tasks).
+  Nur ein Merge-Blocker hält den Merge auf; ein To-do bleibt im Task offen, und der Pull Request wird gemergt.
+  Ein fehlender Test ist ein To-do.
+  Der Hub schreibt keinen Status auf GitHub: Schreibrecht auf die Repositories haben nur Admins, alle Mitarbeiter arbeiten und mergen über die Plattform.
+  Offene To-dos halten keinen Release auf: Ein Release ist der Entscheid eines Admins in eigener Verantwortung, und die Regeln der Plattform binden ihn dabei nicht.
+  Die Einträge zu einem Pull Request sehen nur Mitglieder, auch bei öffentlichen Repositories.
+  Jeder Aufruf der Agent-API bleibt dabei innerhalb von 100 ms.
+  Die Plattform schaltet hart um: Es gibt keine Zeit, in der Einträge und Kommentare nebeneinander laufen und verglichen werden.
+  Vor der Umschaltung gelten die Kommentare wie heute; ab ihr gelten nur die Einträge, in allen koordinierten Repositories zugleich.
+  Ab dann schreibt die Plattform auf einem koordinierten Pull Request keinen Kommentar mehr für einen Review, einen Bericht, einen visuellen Review, einen Abschluss oder einen Hinweis.
+  Alle Teile werden vorher gebaut, und alle Schalter der koordinierten Repositories werden in einem einzigen Pull Request zusammen eingeschaltet, auf Anordnung des Auftraggebers; der Weg zurück schaltet dieselben Zeilen aus.
+- **Wortlaut:** „neu sollen alle informationen zu diesem pr und seinen reviews und co nur noch auf agent in der zentralen datenbank liegen […], nicht mehr in das github gepusht werden.
+  es genügt wenn wir diese informationen für uns haben […]“.
+  „ein veröffentlichter pr soll im pr beschrieb immer einen Link zu seinem agent Page haben.
+  direkt ganz oben“.
+  „ist dieser gefundene mangel ein echter blocker um diesen pr zu blockieren oder ist es nur ein blocker um den task noch nicht als erledigt zu betrachten? […] dann ist es besser den pr schon einmal zu mergen und die offenen punkte als Mangel bzw als offenes To-Do im entsprechenden Task zu erfassen“.
+  Am selben Tag entschieden, in seinen Worten: „neu geben wir nur noch admins schreibrechte, alle mitarbeiter können neu nur noch via agent arbeiten, und mergen“; „ja, fehlender test ist nur ein to-do“; „nein, offene to-dos halten den release nicht auf, releases sind admin entscheidungen und admins sind nicht gebunden an die agent regeln“; „ja, reviews sind nur noch für mitglieder sichtbar“.
+  Ebenfalls am 2026-12-23 zur Art der Umstellung: „ich will keine ergleichsphase, ich will hart umschalten“.
+  Am selben Tag, in einer schriftlichen Anweisung in englischer Sprache: „no volume measurement is needed“; die Regel, dass jeder Aufruf innerhalb von 100 ms antwortet, bleibt und wird durch die normalen Zeittests des Repositories gezeigt, einmal vor der Umschaltung.
+- **Bezug:** Führt [E-93](#e-93) weiter: Auch die Einträge der Reviews entstehen in der Agent-Datenbank, statt aus Kommentaren gelesen zu werden.
+  Ändert die Merge-Bedingung von [ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), die Ready-Bedingung von [ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md) und die Qualitätsregeln für Pull Requests in `docs/a38.md` (vollständige Tests, in sich geschlossener Pull Request).
+  Ändert [E-80](#e-80) Punkt 1 (Review-Datensätze und die anderen Datensätze wie der lokale CI-Bericht entstehen ab der einen Umschaltung nicht mehr als Kommentar; die Zeile mit der Adresse steht vor der Zusammenfassung des Pull-Request-Texts).
+  Ändert [E-80](#e-80) Punkt 3 (die zwei Review-Datensätze und der lokale CI-Bericht sind Einträge der Agent-Datenbank statt Kommentare im A38-Format) und die Regel für Pull-Request-Texte ([ADR-702](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` „Pull request text“).
+  Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
+  Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
+  Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
+  Hält [E-66](#e-66) und [E-67](#e-67).
+- **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
+  Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4578,6 +4678,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
    Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
    kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
    „offen“, solange nicht gebaut).
+   Ausnahme: Die Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) trägt auf Entscheid des Auftraggebers vom 2026-12-23 keine Nummer, sondern einen Anker mit Namen; sie nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
+   Die vergebenen Kennungen bleiben.
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
    einer bloßen Abschnittsnummer.
@@ -4629,6 +4731,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - Die Zitate des Entscheids vom 2026-12-16 in der Umsetzung von [E-62](#e-62) sind schriftliche Anweisungen mit ihren Tippfehlern; der Name des Hub-Hosts ist durch „[…]“ ersetzt, gemeint ist der Hub-Host.
 - Die Zitate von [E-96](#e-96) sind schriftliche Anweisungen mit ihren Tippfehlern; im zweiten ist der Name eines Runner-Geräts durch „[a production runner device]“ ersetzt, gemeint ist das Runner-Gerät der Produktion, das am 2026-12-22 hing.
   „Lim VM“ und „LIM VM“ stehen für Lima-VM, „agent core“ und „die Zentrale“ für den Hub.
+- Die Zitate der Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) sind Auszüge aus schriftlichen Anweisungen, mit ihren Tippfehlern; jede Auslassung ist mit „[…]“ gekennzeichnet und verbirgt keinen Namen.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
@@ -4724,7 +4827,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
-    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit); kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
+    Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
   - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
@@ -4739,6 +4843,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
     Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
+    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das Abo des zweiten Agent-Programms einer Organisation.
+    Es teilt diese Lücke mit ihren Abos des ersten Programms (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
   - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
@@ -5057,3 +5163,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt
+- Regel / Stelle: [Einträge eines Pull Requests](#regel-pull-request-records) – Reviews, Merge-Bedingung und To-dos
+  - Gebauter Stand heute: Ein Review ist ein Kommentar auf GitHub, den der Hub liest (`agent_hub.pulls.a38_reviews`).
+    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), ebenso der Schritt aus dem Draft einen mängelfreien Review 2 am aktuellen Head ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
+    Ein Task hat keine Liste von To-dos.
+    Die Texte der Pull Requests tragen keine Zeile mit der Adresse ihrer Seite.
+    Der lokale CI-Bericht, der visuelle Review, der Release-Datensatz, der Abschlusskommentar und die Hinweise werden weiter auf GitHub gepostet.
+    Review-Kommentare in öffentlichen Repositories sieht jeder.
+  - Schließt: das Konzept in [pull-request-records.md](pull-request-records.md), Schritt für Schritt hinter seinen Schaltern gebaut und für die koordinierten Repositories in einer einzigen Umschaltung eingeschaltet, zuletzt für alle anderen; bis dahin bleibt der Review eines Pull Requests ausserhalb der Kern-Repositories ein Kommentar auf GitHub (in öffentlichen Repositories für jeden sichtbar)

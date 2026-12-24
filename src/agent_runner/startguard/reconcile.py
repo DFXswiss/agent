@@ -18,7 +18,10 @@ daemon restart starts the count again):
   that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
   creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
   attempt is possible). A start set up again that fails for a reason a new attempt cannot help (`FINAL_REASONS` of
-  `sessions.start`: `skills_unavailable`) ends with that reason instead. A new subagent is set up again the same way
+  `sessions.start`: `skills_unavailable`; and every failure decided at the step `model`, `sessions.failure.model_step`:
+  a required model the new VM's golden does not know, `agent_start_failed` with the detail `model_guest_change`, or a
+  decision of the hub the model needs that it did not name, with the detail `decision_missing`) ends with that reason
+  and its details instead. A new subagent is set up again the same way
   (it has its own empty workspace and may run on another VM than its parent, ADR-364 addendum 1); when that fails too
   it ends `agent_start_failed`, which its parent learns. The ended start's guest session is stopped in the background.
 
@@ -35,6 +38,7 @@ whose start or stop task still runs are left to that task.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -156,10 +160,11 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         await _end(context, env, session.id, REASON, None)
         return
     try:
-        # a child that asked for a model of its own keeps it as at its start (ADR-641 section 2)
+        # a child that asked for a model of its own keeps the model its start took, the hub's decision (ADR-641
+        # section 2, ADR-1882 amendment of 2026-12-23)
         restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
-    except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`)
-        await _end(context, env, session.id, final.reason, None)
+    except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`, `failure.model_step`)
+        await _end(context, env, session.id, final.reason, None, details=final.details)
         return
     if not restarted:
         await _end(context, env, session.id, _reason(current), None)
@@ -171,15 +176,20 @@ def _requested(context: Any, child_id: str) -> bool:
     return child_id in getattr(controller, "specs", {})
 
 
-async def _end(context: Any, env: Any, sid: str, reason: str, waited: int | None) -> None:
-    """End the start `failed` with `reason` unless the journal moved the session on (checked under the row lock), and
-    stop its guest session in the background."""
+async def _end(
+    context: Any, env: Any, sid: str, reason: str, waited: int | None, *, details: Mapping[str, object] | None = None
+) -> None:
+    """End the start `failed` with `reason` and the `details` of its `session.status` event (the failure of a start
+    set up again, `sessions.failure`) unless the journal moved the session on (checked under the row lock), and stop
+    its guest session in the background."""
     async with env.transaction() as conn:
         cur = await conn.execute("SELECT state FROM runner.session WHERE id = %s FOR UPDATE", (sid,))
         row = await cur.fetchone()
         moved = None
         if row is not None and row[0] == "agent_starting":
-            moved = await fail(conn, env.outbox, sid, reason, at=env.at(), report_restore=reports_restore(env))
+            moved = await fail(
+                conn, env.outbox, sid, reason, at=env.at(), details=details, report_restore=reports_restore(env)
+            )
     if moved is not None:
         after = "" if waited is None else f" waited_s={waited}"
         env.line(f"agent_start_timeout session_id={sid}{after} reason={reason}")

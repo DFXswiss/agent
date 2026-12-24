@@ -41,7 +41,10 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   `red_checks` (`conditions`); kept facts without one fail closed on it. The hub orders the merge with the method
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
-  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
+  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account. While the review
+  records decide for the pull request (switch `records_decide`, in its scope) no start is ordered and nothing of the
+  head is spent: the gate reads the Review 1 comment and would start nothing, and the hub's flow starts the light
+  checks on the Review 1 record (`agent_hub.prflow`).
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
@@ -194,7 +197,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads
+from agent_hub.automerge import hubfacts, orders, reads, review_columns
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -663,8 +666,9 @@ setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `L
 (a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
 a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
 nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-`agent_hub.contexts.store.open_counts` counts the open links of a workgroup by it in one aggregate (ADR-1191 section
-6), so the figure never reads `view` of every open link; a test compares it with `view` link by link."""
+`agent_hub.contexts.store.open_counts` counts the counted open links of a workgroup (one per pull request,
+`agent_hub.contexts.same.counted_link`) by it in one aggregate (ADR-1191 section 6), so the figure never reads `view` of
+every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
@@ -873,9 +877,14 @@ def _facts(
     facts: Facts | None,
     now: datetime,
     unread: tuple[str, dict[str, Any]] | None = None,
+    *,
+    records: bool = False,
 ) -> None:
     """The decision of a candidate without an open attempt on the facts of the report (module docstring); `unread` is
-    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch)."""
+    the reason and detail of a report without facts (`reads.reason_of` of the report's prefetch). With `records` (the
+    switch `records_decide`, a pull request in its scope) no start of the CI gate is ordered: the gate reads the
+    Review 1 comment and starts nothing then; the hub's flow starts the light checks on the Review 1 record
+    (`agent_hub.prflow.plan.record_dispatch`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
         reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
@@ -893,7 +902,7 @@ def _facts(
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         why = class_reason(facts, asked=link.by_class) if missing == NOT_ELIGIBLE else None  # ADR-1276
-        if dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
+        if not records and dispatch_wanted(facts, missing) and state.dispatched != facts.head_key:
             # a head with a clean Review 1 and no run of a required light workflow: its CI gate is started once per
             # head (module docstring, "Finished"); a red check never starts it
             state = replace(state, dispatched=facts.head_key)
@@ -1170,7 +1179,7 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
-    kept = hubfacts.kept_many(connection, wanted, now)
+    kept = hubfacts.kept_many(connection, wanted, now, records=review_columns.records())
     locked = _locked_many(connection, wanted)
     return Prefetched(
         kept,
@@ -1667,12 +1676,14 @@ def _decided(
         # the link waits for the hand-over on the same build of its facts and the same obstacle holds: the same wait
         # again, without deciding its facts at every report (ADR-1191, the report route)
         return None
-    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
-    facts = None if found is None else hubfacts.facts_of(found, link.conditions)
+    # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276); with the switch
+    # `records_decide` the reviews are those of the review columns (`review_columns`), in scope only: `found.in_scope`
+    records = found is not None and found.in_scope and review_columns.records()
+    facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
     if facts is None:
         unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
-    _facts(decision, link, facts, now, unread)
+    _facts(decision, link, facts, now, unread, records=records)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on
         # facts, so `found` is there
@@ -1705,7 +1716,10 @@ def decide(
         # an attempt the hub's executor carries out: its outcome is the executor's, never a device's; it is stopped
         # when its ground went (`_stopped`)
         found = prefetched.kept.get(key)
-        gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
+        records = found is not None and found.in_scope and review_columns.records()
+        gone = _gone(
+            link, before, None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
+        )
         # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
         # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
         # the merge writer cannot write for the link's organization any more (`_writable`): the executor never claims

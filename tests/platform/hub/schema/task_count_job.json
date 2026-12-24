@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["watermark", "bigint"],
+    ["round_xmin", "bigint"],
+    ["round_cursor", "uuid"],
+    ["rounds", "bigint"],
+    ["step_at", "timestamp with time zone"],
+    ["attempts", "integer"],
+    ["failed_at", "timestamp with time zone"],
+    ["error", "text"],
+    ["cluster", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the one row of the job tasks.counts: its watermark, the round that runs and its failures; derived from hub.task and hub.task_attention, written only by the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
+    ]
+  }
+}

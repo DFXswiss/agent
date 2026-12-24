@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner still refuses test.run and the A38 run of a public repository and lets its tests run in the work VM"}

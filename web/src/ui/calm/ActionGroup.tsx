@@ -36,6 +36,9 @@ export interface ActionGroupProps {
   /** Opt-in: the menu opens above its button where below it would be covered and above it has room (`opensUp`).
    *  Without it the menu always opens below, as it did before (WM-19a opts in for its rows only). */
   readonly flipUp?: boolean;
+  /** Opt-in: the menu opens from the start of its group where from its end it would leave the viewport on the left
+   *  and from the start it fits (`opensStart`): a group at the left edge of a phone's page head (WM-15a's rule). */
+  readonly flipStart?: boolean;
 }
 
 /** An entry of the menu (the design's menu, 06-web.md section 12.3a): 44 px high, radius 8, a quiet tint on hover. */
@@ -58,11 +61,12 @@ const KEYS: Readonly<Record<string, (index: number, count: number) => number>> =
 };
 
 /** The menu below its button (the design's menu: radius 12, a 1 px line and no shadow, an inset of 8 px around its
- *  entries), and what an opted-in menu (`flipUp`) adds to open above it. */
+ *  entries), and what an opted-in menu adds to open above it (`flipUp`) or from its group's start (`flipStart`). */
 const MENU =
   'absolute right-0 top-full z-20 mt-2 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg ' +
   'border border-gray-200 bg-white p-2';
 const MENU_UP = 'data-[up=true]:bottom-full data-[up=true]:top-auto data-[up=true]:mb-2 data-[up=true]:mt-0';
+const MENU_START = 'data-[start=true]:left-0 data-[start=true]:right-auto';
 
 const NONE: readonly Action[] = [];
 const USABLE = 'button:not([disabled])';
@@ -91,6 +95,12 @@ export function opensUp(
   return menu.bottom > floor && button.top - MENU_GAP - menu.height >= ceiling;
 }
 
+/** Whether a menu at the end of its group would start left of the viewport while from the group's start it ends inside
+ *  it: then it opens from the start, so none of its entries is cut off at the left edge. */
+export function opensStart(menu: DOMRect, group: DOMRect, viewport: number): boolean {
+  return menu.left < 0 && group.left + menu.width <= viewport;
+}
+
 /** The box of the nearest ancestor of `element` that clips its overflow vertically (a capped, scrolling table), null
  *  when only the viewport clips it. */
 export function clippingFrame(element: Element): DOMRect | null {
@@ -103,6 +113,7 @@ export function clippingFrame(element: Element): DOMRect | null {
 export function ActionGroup(props: ActionGroupProps) {
   const { primary, more = NONE, destructive = NONE, testId = 'calm.actions', look = 'bordered' } = props;
   const flipUp = props.flipUp === true;
+  const flipStart = props.flipStart === true;
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -112,6 +123,14 @@ export function ActionGroup(props: ActionGroupProps) {
   // only where opted in (`flipUp`), before the opened menu is painted: above its button where below it would be
   // covered and above it has room (`opensUp`), marked on the menu itself (`data-up`, which its classes read), so no
   // second render is needed
+  useLayoutEffect(() => {
+    // likewise only where opted in (`flipStart`): from the group's start where from its end it would leave the viewport
+    if (!open || !flipStart) return;
+    const box = menu.current!;
+    box.dataset.start = String(
+      opensStart(box.getBoundingClientRect(), root.current!.getBoundingClientRect(), window.innerWidth),
+    );
+  }, [open, flipStart]);
   useLayoutEffect(() => {
     if (!open || !flipUp) return;
     const bar = document.querySelector('[data-testid="shell.bottom"]');
@@ -176,6 +195,7 @@ export function ActionGroup(props: ActionGroupProps) {
       }}
       data-testid={testId}
       {...(flipUp && { 'data-flips-up': 'true' })}
+      {...(flipStart && { 'data-flips-start': 'true' })}
     >
       {primary !== undefined && (
         <button
@@ -233,7 +253,7 @@ export function ActionGroup(props: ActionGroupProps) {
           role="menu"
           aria-label={props.label ?? t('calm.actions.more')}
           // the design's menu: radius 12, a 1 px line and no shadow, an inset of 8 px around its entries
-          className={flipUp ? `${MENU} ${MENU_UP}` : MENU}
+          className={[MENU, ...(flipUp ? [MENU_UP] : []), ...(flipStart ? [MENU_START] : [])].join(' ')}
           onKeyDown={onKey}
           // a browser that does not focus a clicked button must not take the click for the focus leaving the menu
           onMouseDown={(event) => event.preventDefault()}

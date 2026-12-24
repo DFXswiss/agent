@@ -134,6 +134,7 @@
   "prf_length",
   "prf_missing",
   "prompt_refused",
+  "question_needs_reason",
   "quota_exceeded",
   "rate_limited",
   "recovering",

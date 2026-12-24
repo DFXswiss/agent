@@ -57,8 +57,11 @@ exactly that child.
   step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
   its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
   (`agent_hub.sessions.device_state`), as the hub binds a local child to its parent's (ADR-818 section 11); one whose
-  request named a model starts with that model as a required model and without the listed binding, also one to that
-  model, as a local child with a model of its own (`prompts.resume.requested`).
+  request named a model starts with the model the hub decided for it as a required model and without the listed
+  binding, also one to that model, as a local child with a model of its own (`prompts.resume.requested`): towards a
+  hub that decides the model access (`orders.obeys`) the required model its entry lists - the hub's
+  `session.requested_model`, which names the request's model or the one the hub put in its place (the base's model of
+  Review 2, ADR-1882 amendment of 2026-12-23) -, else the request's own (`decided_model`).
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
@@ -253,6 +256,20 @@ def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and isinstance(item.get("retry_of"), str)
     }
+
+
+def decided_model(desired: Mapping[str, Any] | None, item: Desired, model: object) -> str | None:
+    """The model a child placed here starts on when its request named `model` (its `model_id`), None for a request
+    that named none. Towards a hub that decides the model access (`orders.obeys`) the entry lists that child with the
+    model the hub decided its access for as a required model (`session.requested_model`: the request's, or the one the
+    hub put in its place, the base's model of Review 2, ADR-1882 amendment of 2026-12-23), and its order serves that
+    model: the entry's model counts. The request's own counts only towards an older hub, or an entry that names no
+    required model."""
+    if not isinstance(model, str) or not model:
+        return None
+    if orders.obeys(desired) and item.model_required and item.model_id_pref:
+        return item.model_id_pref
+    return model
 
 
 def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
@@ -966,8 +983,7 @@ class Remote:
             return
         self._forget(item.session_id)
         desired = item  # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
-        model = found.get("model_id")
-        requested = model if isinstance(model, str) and model else None
+        requested = decided_model(self.env.desired, item, found.get("model_id"))
         if requested is not None:
             desired = requested_model(item, requested)
         self.c.specs[item.session_id] = ChildSpec(

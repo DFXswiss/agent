@@ -109,9 +109,14 @@ order of 2026-12-14): `assignee_id`, the responsible person a member set for the
 person of its task, which the client takes from the task as for a task - its `assignee_id`, else who opened it), and
 `stale`, whether the link is older than `STALE_AFTER` (24 hours; an open pull request should not be): the hub decides
 the age, so a filter, a sort and a counter of the client never draw a line of their own (rule E-58). The first page of
-a workgroup's open list (`state=open`, no task, no cursor) carries `counts` over every open link of the workgroup, not
-only the page's: `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of ADR-608), `waiting`
-(auto-merge waiting, ADR-695) and `stale` - so the counters of the page never say "of the links loaded so far".
+a workgroup's open list (`state=open`, no task, no cursor) carries `counts` over every open pull request of the
+workgroup (its counted link, below), not only the page's: `open`, `conflict` (kept watch state `conflict`), `untold`
+(past the bound of ADR-608), `waiting` (auto-merge waiting, ADR-695) and `stale` - so the counters of the page never
+say "of the links loaded so far".
+A pull request linked under several key epochs of the workgroup is one row of the workgroup's open list and counts once
+in each figure, by the rule of `agent_hub.contexts.same` (contracts/changes/PR-LINK-SAME.md): the link the conflict
+watch watches now, else the newest that has not ended, with the age of its oldest link that has not ended; `aliases` of
+a device's link name its other tags.
 `set_assignee` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`, `task:write` in the workgroup, the right a
 task's person is changed with) stores the person, an active user member of the organization as for a task
 (`agent_hub.tasks.fields.check_assignee`, else `400 request_invalid` at `/assignee_id`), or null; a change is audited
@@ -131,6 +136,7 @@ view show the new counts and drop or show the badge at once.
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -143,7 +149,7 @@ import psycopg
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
 from agent_hub.automerge import store as automerge
-from agent_hub.contexts import watch
+from agent_hub.contexts import same, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -713,16 +719,54 @@ def link_pr(
     sealed: str | None,
     now: datetime,
     effects: Effects | None = None,
+    aliases: Sequence[tuple[int, str]] = (),
 ) -> bool:
     """Store the tag of a pull request the session created (module docstring); True for a replay. A subagent's pull
     request is the task's as well: the runner registers each one with the session that opened it. A new link refreshes
-    the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller after the commit)."""
+    the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller after the commit).
+    `aliases`, the tags of the same pull request under the workgroup's other epochs the device holds, mark its links
+    with the oldest one (`same.record`, contracts/changes/PR-LINK-SAME.md), for a new link and a replay alike."""
     session = own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
     ).fetchone()
     if known is None:
         raise _invalid("/epoch")
+    places = [(epoch, tag), *aliases]
+    # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
+    # the link writers, `watch._reread`); after it only rows this request holds are marked: its own link (`same.join`:
+    # the row the insert, or `_link_pr`'s lock before its audit, holds) and the links `same.marked` or `same.group`
+    # locked (`same.settle`); the `pr.same` rows are appended last, one per link whose mark the request changed in the
+    # end (`same.net`)
+    # without `aliases` the link's own group is locked too (`same.group`): replacing a person's link gives it the time
+    # of now, so the oldest of the held links is chosen again afterwards (`same.settle`, the invariant of `same`)
+    found = (
+        same.marked(connection, session.wg_id, places)
+        if aliases
+        else same.group(connection, session.wg_id, (epoch, tag))
+    )
+    replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
+    same.join(connection, session.wg_id, (epoch, tag), found)
+    same.settle(connection, session.wg_id, found.held | {(epoch, tag)})
+    changes = same.net(connection, session.wg_id, found, found.held | {(epoch, tag)})
+    if changes:
+        actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
+        same.audit(connection, session.wg_id, actor, changes, now=now)
+    return replayed
+
+
+def _link_pr(
+    connection: Connection,
+    session: SessionRow,
+    device: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    sealed: str | None,
+    now: datetime,
+    effects: Effects | None,
+) -> bool:
+    """`link_pr` of a checked session and epoch, without the aliases."""
     if new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects):
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
@@ -907,7 +951,8 @@ def list_links(
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
     `untold` whether the link is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`).
-    `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
+    `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`; of a
+    workgroup without `task_id` the counted link of each pull request only, `same.counted_link`), so a client
     that lists the open pull requests reads one page instead of every link the workgroup ever had. A task's list also
     holds the links of closed tasks that the task is the watching task of (ADR-608, "Adopted links": the conflict, its
     `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
@@ -928,6 +973,18 @@ def list_links(
     bound = None if older is None else now - timedelta(hours=cast(int, age.hours(older)))
     where = "wg_id = %s"
     params: list[object] = [wg_id]
+    source, inner = "hub.pr_link", []
+    if open_only and task_id is None:
+        # a pull request linked under several key epochs is one row of the workgroup's open list: the link that stands
+        # for it (`same.counted_link`), with the age of its oldest link that has not ended (`same.opened`) as the row's
+        # `created_at`, by which the rows are ordered, paged and counted stale (contracts/changes/PR-LINK-SAME.md);
+        # a task's list keeps each of the task's links
+        source = (
+            "(SELECT wg_id, epoch, tag, sealed, task_id, session_id, linked_by,"
+            f" {same.opened('pr_link')} AS created_at, outcome, outcome_at, assignee_id FROM hub.pr_link"
+            f" WHERE pr_link.wg_id = %s{OPEN_FILTER}{same.counted_link()}) pr_link"
+        )
+        inner = [wg_id]
     if task_id is not None:
         # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
         where += (
@@ -935,7 +992,7 @@ def list_links(
             f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
         )
         params = [*params, task_id, wg_id, task_id, task_id]
-    if open_only:
+    if open_only and task_id is not None:
         where += OPEN_FILTER
     if obligation_only:
         where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
@@ -946,28 +1003,28 @@ def list_links(
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
-    # the first page of a workgroup's open list also counts every open link (`counts`, PR-AGE-RESPONSIBLE, and
-    # `stale_people`, PR-STALE-BY-PERSON): one statement reads every open link, so the page's rows, the figures and the
-    # persons come from one snapshot and agree in one answer even while links change; the page is its first rows, and
-    # only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only what the figures read. `open`, `stale`
-    # and `stale_people` are counted from these rows; the facts of the other figures come from aggregates
-    # (`open_counts`), never from reading every open link's facts (ADR-1191 section 6).
+    # the first page of a workgroup's open list also counts every open pull request (`counts`, PR-AGE-RESPONSIBLE, and
+    # `stale_people`, PR-STALE-BY-PERSON): one statement reads its counted link (`same.counted_link`, PR-LINK-SAME), so
+    # the page's rows, the figures and the persons come from one snapshot and agree in one answer even while links
+    # change; the page is its first rows, and only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only
+    # what the figures read. `open`, `stale` and `stale_people` are counted from these rows; the facts of the other
+    # figures come from aggregates (`open_counts`), never from reading every counted link's facts (ADR-1191 section 6).
     counting = open_only and task_id is None and cursor is None
     if counting:
         every = connection.execute(
-            f"SELECT {_COUNTED_COLUMNS}, assignee_id, {column} FROM hub.pr_link WHERE {where}{_LINK_ORDER}",
-            (limit, *params),
+            f"SELECT {_COUNTED_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER}",
+            (limit, *inner, *params),
         ).fetchall()
         rows = every[: limit + 1]
     else:
         rows = every = connection.execute(
-            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
-            (*params, limit + 1),
+            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER} LIMIT %s",
+            (*inner, *params, limit + 1),
         ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]
-    # the watch, untold and auto-merge facts are read for the page's keys only; the figures of every open link come
-    # from aggregates by the same rules (`open_counts`, ADR-1191 section 6)
+    # the watch, untold and auto-merge facts are read for the page's keys only; the figures of every counted open link
+    # come from aggregates by the same rules (`open_counts`, ADR-1191 section 6)
     found = watch.watches(connection, wg_id, keys, now=now)
     untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
@@ -1008,7 +1065,8 @@ def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
 
 def stale_people(every: list[Any], *, now: datetime) -> list[dict[str, Any]]:
     """`stale_people` of a workgroup's open list (contracts/changes/PR-STALE-BY-PERSON.md): per responsible person
-    (index 10 of the rows, `responsible_sql`) the number of open links older than `STALE_AFTER`, the most first, then by
+    (index 10 of the rows, `responsible_sql`) the number of counted open links (one per pull request,
+    `same.counted_link`) older than `STALE_AFTER`, the most first, then by
     the person's ID. Counted from the very rows and the very line of `open_counts`, so the numbers add up to `stale`
     of `counts` exactly; the person of every link is a user ID, never null, so there is no row without a person."""
     found: dict[str, int] = {}
@@ -1020,7 +1078,8 @@ def stale_people(every: list[Any], *, now: datetime) -> list[dict[str, Any]]:
 
 def open_people(every: list[Any]) -> list[dict[str, Any]]:
     """`open_people` of a workgroup's open list (contracts/changes/PULLS-ONE-PAGE.md): per responsible person (index 10
-    of the rows, `responsible_sql`) the number of its open links, the most first, then by the person's ID - counted from
+    of the rows, `responsible_sql`) the number of its counted open links (one per pull request, `same.counted_link`),
+    the most first, then by the person's ID - counted from
     the very rows of `counts`, so the numbers add up to `open` of `counts` exactly."""
     found: dict[str, int] = {}
     for row in every:
@@ -1032,22 +1091,29 @@ def _by_count(item: tuple[str, int]) -> tuple[int, str]:
     return -item[1], item[0]
 
 
-_OPEN_COUNTS_OF = (
-    f"SELECT count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE {automerge.WAITING_SQL})"
-    " FROM (SELECT wg_id, epoch, tag, task_id FROM hub.pr_link"
-    f" WHERE pr_link.wg_id = %s{OPEN_FILTER}{{person}} OFFSET 0) pr_link"
-    " LEFT JOIN LATERAL (SELECT k.state FROM hub.pr_link_watch k"
-    " WHERE k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag LIMIT 1) k ON true"
-    f"{automerge.WAITING_JOINS}"
-).format(link="pr_link", person="{person}")
-"""`_OPEN_COUNTS` with the slot `{person}` for the condition of one responsible person (`person_filter`)."""
-_OPEN_COUNTS = _OPEN_COUNTS_OF.format(person="")
-"""`conflict` and `waiting` of `counts` in one aggregate over the open links (`OPEN_FILTER`, the partial index
-`pr_link_open`): the kept watch state of an open link (no outcome) is its watch row's (`watch.watches`); `waiting` is
-the rule of `automerge.view` in SQL (`automerge.WAITING_SQL`). The open links are found first (`OFFSET 0` keeps the
-planner from moving the filter after the joins), then each fact of an open link is one lookup of its table's primary
-key, whatever the planner expects (`automerge.WAITING_JOINS`): no fact is read for a link without an outcome that the
-watch read `merged` or `closed`, and no table is read by the workgroup alone once per link (ADR-1191)."""
+@functools.cache
+def _open_counts_of() -> str:
+    """`_open_counts` with the slot `{person}` for the condition of one responsible person (`person_filter`). Built at
+    the first call, never at import, as `same.counted_link` is (Review 1 at `7af7f370`)."""
+    return (
+        f"SELECT count(*) FILTER (WHERE k.state = 'conflict'), count(*) FILTER (WHERE {automerge.WAITING_SQL})"
+        " FROM (SELECT wg_id, epoch, tag, task_id FROM hub.pr_link"
+        f" WHERE pr_link.wg_id = %s{OPEN_FILTER}{same.counted_link()}{{person}} OFFSET 0) pr_link"
+        " LEFT JOIN LATERAL (SELECT k.state FROM hub.pr_link_watch k"
+        " WHERE k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag LIMIT 1) k ON true"
+        f"{automerge.WAITING_JOINS}"
+    ).format(link="pr_link", person="{person}")
+
+
+def _open_counts() -> str:
+    """`conflict` and `waiting` of `counts` in one aggregate over the counted open links (`OPEN_FILTER`, the partial
+    index `pr_link_open`, and `same.counted_link`, one link per pull request): the kept watch state of an open link (no
+    outcome) is its watch row's (`watch.watches`); `waiting` is the rule of `automerge.view` in SQL
+    (`automerge.WAITING_SQL`). The open links are found first (`OFFSET 0` keeps the planner from moving the filter after
+    the joins), then each fact of an open link is one lookup of its table's primary key, whatever the planner expects
+    (`automerge.WAITING_JOINS`): no fact is read for a link without an outcome that the watch read `merged` or
+    `closed`, and no table is read by the workgroup alone once per link (ADR-1191)."""
+    return _open_counts_of().format(person="")
 
 
 def open_counts(
@@ -1059,25 +1125,26 @@ def open_counts(
     person: UUID | None = None,
     opened_before: datetime | None = None,
 ) -> dict[str, int]:
-    """`counts` of a workgroup's open list (module docstring) over every link the hub keeps as open, by the rules of
-    the rows: `open` and `stale` (`STALE_AFTER`, as `_stale`) from the rows of every open link (`every`, index 6 the
-    creation time) - the very rows and line of `stale_people`, so its numbers add up to `stale` exactly -, `conflict`
-    (`watch`) and `waiting` (`automerge.WAITING_SQL`, the rule of `automerge.view`) from one aggregate and `untold`
-    from `watch.untold_count`. No figure reads every open link's facts one by one (ADR-1191 section 6: before, the
-    first page read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400). With `person` every
-    figure counts only that responsible person's links (`person_filter`; `every` is filtered by the caller). With
-    `opened_before` (the age filter) every figure counts only the links whose pull request was opened before it
-    (`age_filter`; `every` is filtered by the caller as well): there the aggregates take exactly the keys of `every`
-    (`KEYS`), which the caller's statement found by the same conditions, instead of evaluating the person and the age
-    of every open link again (ADR-1191: each condition is a lookup per link)."""
+    """`counts` of a workgroup's open list (module docstring) over every open pull request, its counted link only
+    (`same.counted_link`, contracts/changes/PR-LINK-SAME.md), by the rules of the rows: `open` and `stale`
+    (`STALE_AFTER`, as `_stale`) from the rows of every counted open link (`every`, index 6 the creation time) - the
+    very rows and line of `stale_people`, so its numbers add up to `stale` exactly -, `conflict` (`watch`) and `waiting`
+    (`automerge.WAITING_SQL`, the rule of `automerge.view`) from one aggregate and `untold` from `untold_count_of`
+    (the aggregate `watch._UNTOLD_COUNT` with `same.counted_link`). No figure reads every open link's facts one by one
+    (ADR-1191 section 6: before, the first page read the watch, untold and auto-merge facts of every open link,
+    230-710 ms at 400). With `person` every figure counts only that responsible person's links (`person_filter`;
+    `every` is filtered by the caller). With `opened_before` (the age filter) every figure counts only the links whose
+    pull request was opened before it (`age_filter`; `every` is filtered by the caller as well): there the aggregates
+    take exactly the keys of `every` (`KEYS`), which the caller's statement found by the same conditions, instead of
+    evaluating the person and the age of every open link again (ADR-1191: each condition is a lookup per link)."""
     keys = None if opened_before is None else ([row[0] for row in every], [row[1] for row in every])
     if keys is not None:
-        statement = _OPEN_COUNTS_OF.format(person=KEYS.format(link="pr_link"))
+        statement = _open_counts_of().format(person=KEYS.format(link="pr_link"))
         found = cast(tuple[int, int], connection.execute(statement, (wg_id, *keys)).fetchone())
     elif person is None:
-        found = cast(tuple[int, int], connection.execute(_OPEN_COUNTS, (wg_id,)).fetchone())
+        found = cast(tuple[int, int], connection.execute(_open_counts(), (wg_id,)).fetchone())
     else:
-        statement = _OPEN_COUNTS_OF.format(person=person_filter())
+        statement = _open_counts_of().format(person=person_filter())
         found = cast(tuple[int, int], connection.execute(statement, (wg_id, person)).fetchone())
     return {
         "open": len(every),
@@ -1096,7 +1163,8 @@ def untold_count_of(
     person: UUID | None,
     keys: tuple[list[int], list[str]] | None = None,
 ) -> int:
-    """`untold` of `counts`: without `person` and `keys` exactly `watch.untold_count`; with `person` (the query `person`
+    """`untold` of `counts`: without `person` and `keys` the aggregate `watch._UNTOLD_COUNT` over the counted link of
+    each pull request (`same.counted`, contracts/changes/PR-LINK-SAME.md); with `person` (the query `person`
     of the feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged, `watch._UNTOLD_COUNT`) with
     one more condition, the responsible person of the link `l` by the rule of `responsible_sql` over its task `t`, which
     the statement joins already - so the figure counts exactly the person's links of the whole one; with `keys` (the
@@ -1109,12 +1177,16 @@ def untold_count_of(
         )
         found = connection.execute(statement, {"wg": wg_id, "bound": bound, "epochs": keys[0], "tags": keys[1]})
         return int(cast(tuple[int], found.fetchone())[0])
-    if person is None:
-        return watch.untold_count(connection, wg_id, now=now)
-    from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
+    # the counted link of each pull request only (`same.counted`, contracts/changes/PR-LINK-SAME.md), so a pull request
+    # linked under several key epochs counts once; the keys above come from rows of that condition already
+    statement = f"{watch._UNTOLD_COUNT}{same.counted('l')}"
+    params: dict[str, object] = {"wg": wg_id, "bound": bound}
+    if person is not None:
+        from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
 
-    statement = f"{watch._UNTOLD_COUNT} AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
-    found = connection.execute(statement, {"wg": wg_id, "bound": bound, "person": person})
+        statement += f" AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
+        params["person"] = person
+    found = connection.execute(statement, params)
     return int(cast(tuple[int], found.fetchone())[0])
 
 
@@ -1166,6 +1238,10 @@ def _user_audit(
 
 def _org_of(connection: Connection, wg_id: UUID) -> UUID:
     return cast(tuple[UUID], connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchone())[0]
+
+
+org_of = _org_of
+"""The organization of a workgroup (the route of `same`)."""
 
 
 def link_by_user(
@@ -1251,13 +1327,20 @@ def unlink(
     effects: Effects | None = None,
 ) -> None:
     """Remove a person's link (module docstring)."""
+    # the link and the links marked with it are locked in one statement, in the key order of `same.record`, before the
+    # audit lock (contracts/changes/PR-LINK-SAME.md)
+    marked = same.hold(connection, wg_id, (epoch, tag))
     row = _find(connection, wg_id, epoch, tag, lock=True)
     if row is None:
         raise HubError("not_found")
     if row[5] is None:
         raise HubError("id_conflict")
+    # the links marked with this one take the oldest of them as their counted link
+    moved = same.detach(connection, wg_id, marked)
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
-    _user_audit(connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=UNLINKED, row=row)
+    org = _org_of(connection, wg_id)
+    _user_audit(connection, user, (org, wg_id), now=now, action=UNLINKED, row=row)
+    same.audit(connection, wg_id, same.Actor("user", user, org), moved, now=now)
     mark_frame(connection, effects, row[3])
 
 

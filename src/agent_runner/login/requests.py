@@ -71,9 +71,10 @@ from agent_runner.errors import RunnerError
 from agent_runner.login import automation, container, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
-from agent_runner.login.pages import Page
+from agent_runner.login.pages import CLASSIFY, Page, parse
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession, options
 from agent_runner.login.sandbox import (
+    Picture,
     ProcessSandbox,
     Sandbox,
     SandboxError,
@@ -234,8 +235,8 @@ class HumanCheck:
     sent and the check keeps waiting (`verify_wait` starts again on every look).
 
     The runner log names how the check ended, with the kind of the page seen last and, for a challenge, what made it
-    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`, or
-    `verify_frames_used`."""
+    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`,
+    `verify_frames_used`, or `verify_unknown` (the page stayed unreadable for `page_timeout`: `unknown_page`)."""
 
     def __init__(
         self, flow: Flow, opts: LoginOptions, *, extended: bool, progress: automation.Progress, vnc: bool = False
@@ -248,8 +249,22 @@ class HumanCheck:
         self.frames = 0
         self.shown: str | None = None
 
-    async def show(self, sandbox: Sandbox) -> None:
-        picture = await sandbox.picture()
+    async def look(self, sandbox: Sandbox) -> tuple[Page, Picture | None]:
+        """The page and, from a sandbox that can (`observe`), its picture of the same moment in one call; else the
+        picture is taken apart by `show` (2026-12-22: two calls through the VM's shell per round made the picture
+        slow)."""
+        observe = getattr(sandbox, "observe", None)
+        if observe is None:
+            return await automation.classify(sandbox), None
+        try:
+            text, picture = await observe(CLASSIFY)
+        except SandboxError:
+            return parse(""), None
+        return parse(text), picture
+
+    async def show(self, sandbox: Sandbox, picture: Picture | None = None) -> None:
+        if picture is None:
+            picture = await sandbox.picture()
         if picture is None or picture.digest == self.shown:
             return
         if self.frames >= VERIFY_FRAMES:
@@ -306,26 +321,40 @@ class HumanCheck:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.opts.verify_wait
         await self.show(sandbox)
-        seen = page
+        seen = shown = page
+        unknown_since: float | None = None
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
-            outcome = "none" if follow is None else await self.click(sandbox, page, follow)
+            # a click is scaled to the page the owner's picture was taken of: the newest check seen
+            outcome = "none" if follow is None else await self.click(sandbox, shown, follow)
             if outcome == "relay":
                 _line(self.flow, f"verify_relayed {_seen(seen)}")
                 raise AutomationFailed("human_check")
             watched = offer is not None and offer.viewers > 0
             if outcome == "clicked" or watched:  # only the owner gives the check its time again
                 deadline = loop.time() + self.opts.verify_wait
-            seen = await automation.classify(sandbox)
-            if seen.kind != "challenge":  # the page left the check: the login goes on with this page
+            seen, picture = await self.look(sandbox)
+            # a page that cannot be read now (it navigates, often right after the owner's answer) is no verdict: the
+            # next round looks again; a page that stays unknown for `page_timeout` ends the login as `unknown_page`,
+            # as `automation.next_page` does (2026-12-22)
+            if seen.kind not in ("challenge", "unknown"):  # the page left the check: the login goes on with it
                 _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
                 return
+            if seen.kind == "unknown":
+                unknown_since = loop.time() if unknown_since is None else unknown_since
+                if loop.time() - unknown_since >= self.opts.page_timeout:
+                    _line(self.flow, f"verify_unknown frames={self.frames}")
+                    raise AutomationFailed("unknown_page")
+            else:
+                unknown_since = None
             if loop.time() >= deadline:
                 _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")
-            if not watched:
-                await self.show(sandbox)
+            if seen.kind == "challenge":
+                shown = seen
+                if not watched:
+                    await self.show(sandbox, picture)
 
 
 def _seen(page: Page) -> str:

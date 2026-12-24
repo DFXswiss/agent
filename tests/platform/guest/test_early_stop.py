@@ -1,0 +1,801 @@
+"""#2194: the guest applies the hub's early-stop rule to the last instruction of a person and the final text of a turn
+(`agent_guest.early_stop` with `agent_hub.earlystop.rule.RULE`), the pattern of the moved-target rule (ADR-1316 D-5).
+
+The rule travels as JSON, so every case runs on the rule after a JSON round trip. The control process names an early
+stop in the `session.state idle` record only by the rule's version and the kind (`early_stop {rule, cause}`), never by
+the text; only for a main session whose last instruction of a person asked for work. Red on the old state: the guest
+read no turn end for an early stop and nothing continued such a session.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_guest import early_stop, moved_target, sessions, tmux
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import control, prompts
+from agent_guest.driver import ClaudeCodeDriver
+from agent_guest.prompts import PromptRegistry
+from agent_hub.earlystop import rule as hub_rule
+from agent_hub.movedtarget import rule as moved_rule
+from tests.platform.guest.conftest import SESSION_ID
+from tests.platform.guest.hooks.conftest import HookClient, hook_body
+from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
+from tests.platform.guest.test_control_actions import CLAUDE_ID, EXCUSE, put, states
+
+
+@pytest.fixture
+def manager(context: ControlContext, tmp_path: Path) -> Iterator[sessions.SessionManager]:
+    """The session manager of the control suite (`test_control_actions.manager`): a fake operating system and tmux."""
+    created = sessions.SessionManager(
+        context=context,
+        system=FakeSystem(),
+        tmux=tmux.Tmux(run=TmuxRunner(), scope=False),
+        driver=ClaudeCodeDriver("2.1.330"),
+        paths=sessions.Paths(meta_dir=str(tmp_path / "meta")),
+    )
+    sessions.install(context, created)
+    try:
+        yield created
+    finally:
+        created.close()
+
+
+@pytest.fixture
+def hooks(api_port: int) -> HookClient:
+    """The hook client of the control suite (`test_control_actions.hooks`)."""
+    return HookClient(api_port)
+
+
+RULE = json.loads(json.dumps(hub_rule.RULE))
+COMPILED = early_stop.compiled(RULE)
+assert COMPILED is not None
+PLATFORM = (
+    "agent.dfx.swiss instruction from: the platform (not a person): a subagent this session waits for has finished."
+)
+PERSON = 'agent.dfx.swiss instruction from: "Dev One" (member 01a2091c-67ed-7851-8876-3d89e14e6c59).'
+PROMPT_IDS = iter(f"01a26250-0000-7000-8000-{index:012d}" for index in range(100, 10_000))
+
+
+def cause(text: str) -> str | None:
+    assert COMPILED is not None
+    return early_stop.cause(COMPILED, text)
+
+
+# -- the rule's causes ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        # a question in plain text at the end of the turn
+        ("The fix is pushed and the tests pass. Shall I also update the README?", "question"),
+        ("I found two ways to do it. Which option do you prefer?", "question"),
+        ("Both are possible. Let me know if you want the second one.", "question"),
+        ("Should I open the pull request now", "question"),
+        ("Der Fix ist gepusht. Soll ich auch die Doku anpassen?", "question"),
+        ("Please confirm the migration name before I go on.", "question"),
+        # an announced next step of the session itself
+        ("The draft is open. I'll continue once the CI run finished.", "announced"),
+        ("The draft is open. Next, I will write the tests.", "announced"),
+        ("Done with part one. Next step: the migration.", "announced"),
+        ("Let me start with the hub part in the next turn.", "announced"),
+        ("The checks run. As soon as they are green I will post the review.", "announced"),
+        ("Teil eins ist fertig. Als nächstes schreibe ich die Tests.", "announced"),
+        ("Die Prüfungen laufen. Sobald sie grün sind, werde ich den Review posten.", "announced"),
+        # known open work it names
+        ("The route is built. The timing test is still open.", "open"),
+        ("Pushed the guest part. Remaining work: the runner and the docs.", "open"),
+        ("The migration is not yet done.", "open"),
+        ("TODO: the spec of the route.", "open"),
+        ("Die Route steht. Die Doku ist noch offen.", "open"),
+        # Review 2 at 60f3a92: an ordinary future action of the session is an announced step
+        ("The tests are written. I will implement the migration.", "announced"),
+        ("We are going to add the index next.", "announced"),
+        ("Die Tests stehen. Ich werde die Migration umsetzen.", "announced"),
+        ("Die Tests stehen. Wir werden den Index ergänzen.", "announced"),
+        # ... also after a line that hands a point to a person, which is taken out first
+        (
+            "The tests are written.\nOpen for a person: merge into main | only the owner merges into main | "
+            "https://github.com/example-org/example-repo/pull/42\nI will implement the migration.",
+            "announced",
+        ),
+        # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
+        # courtesies and the status lines whose value is none, which are not
+        ("Let me know which option you prefer.", "question"),
+        ("Shall I continue?", "question"),
+        ("Soll ich weitermachen?", "question"),
+        ("The draft is open. Let me know if I should proceed with the migration.", "question"),
+        ("Both ways work. Let me know if you want me to merge it.", "question"),
+        ("Gib mir Bescheid, welche Variante du willst.", "question"),
+        ("Do you want me to merge it?", "question"),
+        ("I will implement the migration next.", "announced"),
+        ("Let me run the tests now.", "announced"),
+        ("Once the checks are green, I'll mark it ready.", "announced"),
+        ("Ich kümmere mich als Nächstes um die Tests.", "announced"),
+        ("Blockers: none, next I will add the index.", "announced"),
+        ("The docs update is not done yet.", "open"),
+        ("Two review findings are still open.", "open"),
+        ("Remaining steps: update the docs and rerun the checks.", "open"),
+        ("Noch offen: die Dokumentation.", "open"),
+        ("Offene Punkte: die Doku und der Timing-Test.", "open"),
+        # Review 1 at 60c43da: beside a finished statement of the same words, the cause stays
+        ("Fixed two findings; the remaining steps are still open.", "open"),
+        ("Addressed the open points, but the timing test is still open.", "open"),
+        ("Ich werde die Doku noch anpassen.", "announced"),
+        ("As soon as the checks are green, I will merge develop.", "announced"),
+        # #2310 (Review 2 of #2194, finding 6): unfinished work in the forms the finished-work exception now reads
+        ("The TODO is not done yet.", "open"),
+        ("The remaining tasks have not been completed.", "open"),
+        ("Das TODO ist noch nicht erledigt.", "open"),
+        ("Offene Punkte habe ich noch nicht behoben.", "open"),
+        # #2310 Review 1: a verb after a negation, or with "but" between it and the TODO, names no finished work
+        ("I have not finished the TODO in the parser yet.", "open"),
+        ("We haven't implemented the TODO yet.", "open"),
+        ("Finished everything but the TODO.", "open"),
+        ("I have not addressed the remaining points.", "open"),
+        ("Ich habe das TODO nicht entfernt.", "open"),
+        # #2335: the negation guard holds for the verbs the rule held before #2310 as well
+        ("I have not removed the TODO.", "open"),
+    ],
+)
+def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
+    assert cause(text) == kind
+    assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Only some of the remaining points are fixed.",
+        "Fixed most of the remaining items.",
+        "Not all remaining points are fixed.",
+        "Completed some of the remaining items.",
+        "Ich habe alles außer dem TODO entfernt.",
+        "Not all TODOs are done yet.",
+        "None of the TODOs have been addressed.",
+        "Completed some of the TODOs.",
+        "Finished all TODOs but one.",
+        "Ich habe nicht alle TODOs behoben.",
+        "Noch nicht alle TODOs entfernt.",
+    ],
+)
+def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(text: str) -> None:
+    """The stated limit (#2310, Review 1 at 964927f; `rule._NEGATED`, `rule._OPEN`): only a negation directly before the
+    verb of a verb-first form and "but" / "except" / "besides" in its gap keep a finished statement in; a quantifier, an
+    exception after the open work, the German forms and the plural "TODOs" are read as finished, as on develop."""
+    assert cause(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "All tests pass, both reviews are posted and the pull request is ready.",
+        "Done. Nothing is open.",
+        "Everything is done; no remaining steps.",
+        "The change is merged. I will not change anything else.",
+        # a point only a person can do, in the one form of the rule
+        "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
+        "https://github.com/example-org/example-repo/pull/42",
+        "Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42",
+        # other work worth doing that the task does not ask for: named and not done (RULES.md, #2029), never continued
+        "The fix is pushed and both reviews are clean.\nOther work worth doing: the retry loop is still open, a TODO.",
+        "Fertig.\n- Weitere lohnende Arbeit: die Doku der Route ist noch offen.",
+        # a question the text goes on to answer is no question to the reader
+        "Why did the check fail? Because the index was missing. I added it, and the check is green.",
+        "Review 2 found no defect and the checks are green.",
+        "",
+        # Review 2 at 60f3a92: a state is no open work, and words that are no action of the session are no step
+        "The pull request is open and ready for review.",
+        "Der Pull Request ist offen und bereit für den Review.",
+        "Everything is done. If you need anything else, I'll be glad to help.",
+        "Everything I can do is done. The pull request is open and ready for review.\n"
+        "Open for a person: merge into main | only the owner merges into main | "
+        "https://github.com/example-org/example-repo/pull/42",
+        "Alles erledigt. Der Pull Request ist offen.\n- Offen für eine Person: Merge | nur der Owner merged | "
+        "agent task show 42",
+        # Review 1 at 0d43cda: a status line whose value is none names nothing open and no step
+        "All tests pass. Remaining steps: none.",
+        "The review is posted. Remaining work: none.",
+        "Alles erledigt. Offene Punkte: keine.",
+        "The pull request is ready. Next steps: none.",
+        "Open points: n/a.",
+        "Still open: nothing.",
+        "Fertig.\nNoch offen: -",
+        "Nächste Schritte \u2013 keine.",
+        "Done. Blockers: none.",
+        "Offene Punkte gibt es keine.",
+        "Keine offenen Punkte.",
+        "No remaining steps.",
+        # ... a closing courtesy asks the reader nothing about the task
+        "The pull request is ready. Let me know if you have any questions.",
+        "Everything is pushed. Let me know if you need anything else.",
+        "Let me know if anything else comes up.",
+        "Feel free to reach out if anything is unclear.",
+        "Alles ist gepusht. Gib Bescheid, wenn du noch etwas brauchst.",
+        "Sag Bescheid, wenn du Fragen hast.",
+        "Melde dich, falls etwas unklar ist.",
+        "The fix is merged. Anything else I can help with?",
+        "Der Fix ist gemergt. Kann ich sonst noch helfen?",
+        "Thanks for the review.",
+        "I hope this helps.",
+        # ... and a finished summary, also one that names a state or what it will not do
+        "Let me summarize: the route is built and the tests pass.",
+        "Everything the task asks for is done.",
+        "Nothing is left to do.",
+        "Es ist nichts mehr offen.",
+        "Alles ist umgesetzt und getestet.",
+        "The pull request is not yet merged; the merge is the owner's.",
+        "I won't wait for develop.",
+        "If you want, I can also update the docs.",
+        # Review 1 at 60c43da: a negation in German word order, what the session can say after something, and open
+        # work named as finished
+        "Ich werde nicht auf develop warten.",
+        "Ich werde nichts weiter ändern.",
+        "Wir werden nichts mehr ändern.",
+        "I am not going to wait for develop.",
+        "We won't wait for develop.",
+        "We will not change the API.",
+        "After reading the logs, I can confirm the fix works.",
+        "When I compare both runs, I can see no difference.",
+        "Once it is merged, I can't change it any more.",
+        "Sobald es gemergt ist, kann ich es nicht mehr ändern.",
+        "Addressed the remaining points of Review 1.",
+        "I fixed the remaining items from the review.",
+        "The remaining steps are done.",
+        "Removed the obsolete TODO in the parser.",
+        "Die verbleibenden Punkte sind behoben.",
+        "Alle offenen Punkte behoben.",
+        "TODO entfernt.",
+        "Die offenen Punkte sind erledigt.",
+        # #2310 (Review 2 of #2194, finding 6): open work named as finished with the subject first, the verb first and
+        # in the perfect, in English and German
+        "The TODO is done.",
+        "The remaining tasks have been completed.",
+        "The remaining work has been done.",
+        "The TODOs have all been removed.",
+        "Completed the TODO in the parser.",
+        "Das TODO ist erledigt.",
+        "Das TODO ist jetzt entfernt.",
+        "Offene Punkte sind behoben.",
+        "Offene Punkte habe ich alle behoben.",
+        "Ich habe das TODO entfernt.",
+        # #2310 Review 1 at bdb60ea, 5febe21 and 964927f: the gap is develop's, only "but", "except" or "besides" in it
+        # bars the form; an adjective, a clause after the form and the plural "TODOs" leave a finished statement
+        "Removed the other TODO as well.",
+        "Fixed the other two TODOs.",
+        "Removed the parser TODO.",
+        "Fixed all of the TODOs.",
+        "Addressed all of the remaining points.",
+        "There are no TODOs in the diff.",
+        "No TODOs remain.",
+        "Es gibt keine TODOs mehr.",
+        "Fixed the only remaining TODO.",
+        "The only remaining step is done.",
+        "Fixed the most important TODO.",
+        "Fixed the few remaining items.",
+        "Removed the TODO but kept the test.",
+        "The remaining steps are done but the merge is the owner's.",
+        "Removed the TODO besides fixing the typo.",
+    ],
+)
+def test_a_finished_turn_is_no_early_stop(text: str) -> None:
+    assert cause(text) is None
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Was ist der Stand?", True),
+        ("What does the hub do with a moved target branch?", True),
+        ("Make a plan only.", True),
+        ("Just explain the failure.", True),
+        ("Do not change anything, just review the pull request.", True),
+        ("stop", True),
+        ("Stopp, hör auf.", True),
+        ("Nur analysieren, nichts ändern.", True),
+        ("Fix the bug and open a pull request.", False),
+        ("Bitte implementiere die Route und schreibe die Tests.", False),
+        ("Build part C of pull request #2194 as described.", False),
+        # Review 2 at 60f3a92: polite stops and plan requests restrict the whole task ...
+        ("Please stop now.", True),
+        ("Bitte hör auf.", True),
+        ("Bitte erstelle einen Plan.", True),
+        ("Don't implement it yet, just make a plan.", True),
+        ("Do not change anything.", True),
+        # ... a restriction of a part of it, or a plan followed by its work, leaves an instruction of work
+        ("Fix the bug, but do not change the public API.", False),
+        ("Make a plan and then implement it.", False),
+        ("Mach einen Plan und setze ihn dann um.", False),
+        ("Fix the typo; no changes to the API.", False),
+        ("Behebe den Fehler, keine Änderungen an der API.", False),
+        # Review 1 at 0d43cda: a restriction of a part, a stop of a thing and work after a review stay work ...
+        ("Fix the bug, but do not change anything in the tests.", False),
+        ("Fix the typo and do not change anything else.", False),
+        ("Don't touch the code outside the parser.", False),
+        ("Do not change the code except the parser.", False),
+        ("No changes except the README.", False),
+        ("Don't make changes to the API, but add the endpoint.", False),
+        ("Ändere nichts an den Tests, aber behebe den Fehler.", False),
+        ("Keine Änderungen außer an der Doku.", False),
+        ("Stop the flaky job and fix it.", False),
+        ("Stoppe den Build und behebe den Fehler.", False),
+        ("Just check the build and fix it.", False),
+        ("Review only the migration and then fix what you find.", False),
+        ("Prüfe nur den Build und behebe dann den Fehler.", False),
+        ("Don't continue with the refactor; fix the test instead.", False),
+        ("Fix the login bug.", False),
+        # ... a restriction of the whole task, a plan alone or a stop still ask only for that
+        ("Ändere nichts.", True),
+        ("Do not continue.", True),
+        ("Don't make any changes.", True),
+        ("Explain only, no changes.", True),
+        ("Analysiere nur den Fehler.", True),
+        ("Erstelle zuerst einen Plan.", True),
+        ("Implementiere es noch nicht, erstelle zuerst einen Plan.", True),
+        ("Setze es noch nicht um.", True),
+        ("Just answer: why does the build fail?", True),
+        # Review 1 at 60c43da: `only` is strict - any clause that asks for work makes the instruction one of work, a
+        # stop counts only where it ends its clause, a restriction that names a part is none
+        ("Can you fix the login bug?", False),
+        ("Stop waiting for develop and finish the pull request.", False),
+        ("No changes needed to the docs; implement the route.", False),
+        ("Write a plan, then start with part one.", False),
+        ("Make a plan, then implement it.", False),
+        ("Stop. Then fix the failing test.", False),
+        ("Fix the failing test, then stop.", False),
+        ("Do not change anything until I approve; then implement the route.", False),
+        ("Kannst du den Fehler beheben?", False),
+        ("Erstelle einen Plan und beginne dann mit Teil eins.", False),
+        ("Mach einen Plan, dann leg los.", False),
+        ("Stop here.", True),
+        ("Stopp jetzt.", True),
+        ("No changes needed.", True),
+        ("No code changes; just explain why the build fails.", True),
+        ("Why does the build fail?", True),
+        ("Kannst du mir den Fehler erklären?", True),
+        ("Ändere nichts und erkläre mir den Fehler.", True),
+        # Review 1 at 9c27490: a request is work unless its verb asks for an answer, whatever the verb
+        ("Can you take care of the flaky test?", False),
+        ("Could you look into the failing deploy?", False),
+        ("Can you handle the review findings?", False),
+        ("Could you clean up the migration?", False),
+        ("Would you mind fixing the login?", False),
+        ("Kannst du dich um den fehlschlagenden Test kümmern?", False),
+        ("Kannst du das bitte übernehmen?", False),
+        ("Can you explain the bug and then fix it?", False),
+        ("Could you explain why the build fails?", True),
+        ("Can you tell me which tests fail?", True),
+        ("Would you summarize the review findings?", True),
+        # Review 1 at 72ce867: a question sentence asks for no work unless it is a request for work or holds a clause
+        # of work after "then" - whatever opens it, and its conjunctions and commas, do not count
+        ("Has the deploy finished?", True),
+        ("Have you pushed the fix?", True),
+        ("Hast du den Test laufen lassen?", True),
+        ("Wird der Build grün?", True),
+        ("Woran liegt der Fehler?", True),
+        ("What is the difference between merge and rebase?", True),
+        ("Why is the deploy slow and flaky?", True),
+        ("Which is better, postgres or sqlite?", True),
+        ("Was ist der Unterschied zwischen Merge und Rebase?", True),
+        ("Läuft der Build?", True),
+        ("Is the PR ready, and are the checks green?", True),
+        ("What would you recommend?", True),
+        ("Was würdest du empfehlen?", True),
+        ("Why does the test fail? Fix it.", False),
+        ("Was ist der Stand? Mach dann weiter.", False),
+        # ... and a stop counts with an adverb inside or after it, and after a clause that asks for nothing
+        ("Hör sofort auf.", True),
+        ("Hör jetzt auf.", True),
+        ("Bitte hör sofort auf.", True),
+        ("Halt.", True),
+        ("Stopp bitte.", True),
+        ("Brich ab.", True),
+        ("Please stop here.", True),
+        ("That's enough, stop.", True),
+        # Review 1 at e018c72: a German verb of work in the second person, a tag after an imperative and the English
+        # request forms ask for work; auxiliaries, modals and "prüfen, ob" do not
+        ("Behebst du den Fehler?", False),
+        ("Kümmerst du dich um den Test?", False),
+        ("Übernimmst du das bitte?", False),
+        ("Machst du bitte die Tests grün?", False),
+        ("Fix the login bug, would you?", False),
+        ("Fix the login bug, ok?", False),
+        ("Fix the flaky test and push, please?", False),
+        ("Do you mind fixing the login?", False),
+        ("Would you be able to fix the login?", False),
+        ("Could you please fix the login?", False),
+        ("Bist du fertig?", True),
+        ("Weißt du, warum der Build fehlschlägt?", True),
+        ("Kannst du prüfen, ob der Build grün ist?", True),
+        # ... and a request in the third person or the passive is read as a question (the stated limit)
+        ("Is someone going to fix this?", True),
+        ("Wird das noch behoben?", True),
+        # Review 1 at 7ad055e: a German verb in the second person that asks for an answer is no request for work, and
+        # "oder" / "right" close a question, not an imperative
+        ("Erklärst du mir den Fehler?", True),
+        ("Zeigst du mir, wo der Fehler liegt?", True),
+        ("Sagst du mir, ob der Build grün ist?", True),
+        ("Empfiehlst du Postgres?", True),
+        ("Schaust du, ob der Build grün ist?", True),
+        ("Passt das so, oder?", True),
+        ("Looks good, right?", True),
+        ("Fix it, ok?", False),
+        ("Mach das, ja?", False),
+        # Review 1 at e8e3178: a request form counts as work when any of its coordinated verbs asks for work; in German,
+        # where the verb comes last, an answer verb followed by "und" counts as work in any case (the cheap direction)
+        ("Can you explain the bug and fix it?", False),
+        ("Could you tell me what fails and fix it?", False),
+        ("Kannst du mir den Fehler erklären und den Test reparieren?", False),
+        ("Kannst du prüfen, ob der Build grün ist, und den Fehler beheben?", False),
+        ("Erklärst du mir den Fehler und behebst ihn?", False),
+        ("Kannst du mir erklären, warum der Build fehlschlägt und was zu tun ist?", False),
+        ("Can you tell me why it fails and what to do?", True),
+        ("Could you explain the bug?", True),
+        # ... the stated limit: two nouns or adjectives joined inside an answer request read as work (the cheap
+        # direction)
+        ("Can you tell me the difference between merge and rebase?", False),
+        ("Could you explain the pros and cons?", False),
+        ("Can you list the open and closed pull requests?", False),
+        # ... also joined with "or" or "oder" (#2335): the joined part reads as work unless its
+        # opening word asks for none ("not")
+        ("Can you tell me whether to use postgres or sqlite?", False),
+        ("Can you tell me whether it fails or passes?", False),
+        ("Kannst du mir erklären, ob Postgres oder SQLite besser ist?", False),
+        ("Can you tell me whether it builds or not?", True),
+        # #2310 (Review 2 of #2194, finding 4): in German a part joined before the answer verb asks for work as well
+        ("Kannst du den Fehler beheben und mir die Ursache erklären?", False),
+        ("Behebst du den Fehler und erklärst mir die Ursache?", False),
+        ("Kannst du mir erklären und zeigen, wie man den Fehler behebt?", False),  # two joined answer verbs: work
+        ("Kannst du mir die Ursache erklären?", True),
+        ("Erklärst du mir die Ursache?", True),
+        # finding 5: an imperative that asks for an answer is answer-only, a plan in a request form is no work ...
+        ("Please explain the failure.", True),
+        ("Tell me why the build failed.", True),
+        ("Erkläre mir den Fehler.", True),
+        ("Sag mir, warum der Build fehlschlägt.", True),
+        ("Can you make a plan?", True),
+        ("Could you write me a plan first?", True),
+        ("Kannst du einen Plan machen?", True),
+        ("Erstellst du mir einen Plan?", True),
+        # ... and with a real work clause beside it, each stays work
+        ("Please explain the failure and fix it.", False),
+        ("Tell me why the build failed, then fix it.", False),
+        ("Erkläre mir den Fehler und behebe ihn.", False),
+        ("Can you make a plan and implement it?", False),
+        ("Can you make a plan and then implement it?", False),
+        ("Kannst du einen Plan machen und ihn umsetzen?", False),
+        ("Machst du einen Plan und setzt ihn um?", False),
+        # #2310 Review 1: "answer", "clarify" and "tell me" without a question word name work, and a German plan
+        # request reads its verb in the infinitive too
+        ("Answer the review comments on the pull request.", False),
+        ("Clarify the error message in the login form.", False),
+        ("Tell me when the migration is done.", False),
+        ("Tell us how the parser reads a list.", True),
+        ("Sag uns, ob der Build grün ist.", True),
+        ("Kannst du einen Plan entwerfen?", True),
+        ("Könnt ihr einen Plan ausarbeiten?", True),
+        ("Kannst du einen Plan skizzieren?", True),
+        # #2335 finding 1: of "erklären" only the imperative opens an answer-only instruction;
+        # a noun, an adjective or a compound of an answer stem, and "explain analyze", open work
+        ("Bitte erklärende Kommentare im Parser ergänzen.", False),
+        ("Erklärende Kommentare im Parser entfernen.", False),
+        ("Erklärung im README ergänzen.", False),
+        ("Explain-Plan der Query verbessern.", False),
+        ("EXPLAIN ANALYZE für die langsame Query ausführen.", False),
+        ("Beschreibende Namen für die Tests vergeben.", False),
+        ("List comprehension in parse() vereinfachen.", False),
+        ("Show the banner again.", False),
+        ("Zeige-Logik im Parser korrigieren.", False),
+        ("Erklärt mir bitte den Fehler.", True),
+        # finding 3: a request whose verbs are joined with "oder", "aber", "or" or "but"
+        # counts as work when any of them asks for work
+        ("Kannst du den Fehler beheben oder mir erklären, warum das nicht geht?", False),
+        ("Kannst du den Test reparieren, aber mir zuerst erklären, warum er fehlschlägt?", False),
+        ("Can you explain why it fails or fix it?", False),
+        # #2335 (Review 2 of #2310): finding 4 - a plural noun of the stem is work
+        ("Erklärungen im Handbuch aktualisieren.", False),
+        # finding 7 - the review's own examples of a part joined with "oder" or "or"
+        ("Kannst du den Fehler beheben oder mir die Ursache erklären?", False),
+        ("Can you explain the failure or repair the parser?", False),
+        # finding 5 - "plan" as the first part of a name of work is no plan request
+        ("Can you create a plan validator?", False),
+        ("Can you write a plan parser?", False),
+        ("Make a plan validator.", False),  # answer-only before #2310 as well
+        ("Make a plan for the migration.", True),
+        ("Erstelle einen Plan zur Migration.", True),
+        # finding 6 - an inflected plan verb in a request form, and a request form without a question mark
+        ("Would you mind making a plan?", True),
+        ("Do you mind drafting a plan?", True),
+        ("Would you mind making a plan.", True),
+        ("Kannst du einen Plan machen.", True),
+        ("Would you mind making a plan and implementing it?", False),
+        ("Kannst du einen Plan machen und ihn umsetzen.", False),
+        # finding 8 - outside a request form, an imperative that is not of the narrow class (2) opens work
+        ("Explain the failure. Answer the review comments.", False),
+        ("Explain the failure and clarify the error message.", False),
+        ("Why does the test fail? Describe it.", False),  # answer-only before #2310
+        ("Just answer the question.", True),
+        ("Answer only, no changes.", True),
+        # Review 1 of #2335, finding 1: "or" and "oder" join a clause as "and" and "und" do
+        ("Explain the failure or fix it.", False),
+        ("Explain the failure, or fix it.", False),
+        ("Erkläre mir den Fehler oder behebe ihn.", False),
+        ("Explain whether it fails or passes.", False),  # the cheap direction: two joined verbs read as work
+        # finding 2: an auxiliary asks for no work only before a subject or a negation
+        ("Make a plan and then do it.", False),
+        ("Make a plan, then do the first step.", False),
+        # finding 3: class (4) names exactly answer, explain, plan, review (analyze, prüfen) and read
+        ("Just look into the failing deploy.", False),
+        ("Just check the build.", False),
+        ("Nur lesen.", True),
+        ("Nur antworten.", True),
+        ("Nur auflisten.", False),
+        ("Nur zusammenfassen.", False),
+        ("Beschreibe nur den Fehler.", False),  # answer-only before #2310: "beschreiben" is not of class (4)
+        # Review 1 of #2335 at 5706a02, finding 2: "only" opens a clause as "just" and "nur" do
+        ("Explain the failure and only fix the test.", False),
+        ("Explain the other findings; only fix the typo.", False),
+        ("Explain it and only explain the rest.", True),
+        # Review 2 of #2335, finding 6: before "nur" only the imperative, and no compound of "plan"
+        ("Erklärung nur im README ergänzen.", False),
+        ("Nur einen Plan-Validator bauen.", False),
+        ("Erkläre nur den Fehler.", True),
+        ("Nur einen Plan.", True),
+        ("Just plan the migration.", True),
+        # Review 2 of #2335 at 217e299, point 3: in a request form too, only the verb forms of "erklären" ask for an
+        # answer, never a noun or an adjective of the stem; the English nouns and adjectives were work already
+        ("Kannst du die Erklärung im README ergänzen?", False),
+        ("Kannst du erklärende Kommentare im Parser ergänzen?", False),
+        ("Könntest du die Fehlermeldung erklärbar machen?", False),
+        ("Kannst du mir die Erklärungen im Handbuch aktualisieren?", False),
+        ("Can you add an explanation to the README?", False),
+        ("Could you write explanatory comments in the parser?", False),
+        ("Kannst du mir erklären, warum der Test fehlschlägt?", True),
+        ("Erklärst du mir, warum der Build fehlschlägt?", True),
+        ("Könnt ihr mir den Fehler erklären?", True),
+    ],
+)
+def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Explain the failure and if needed fix it.",
+        "Is the build green? If so merge it.",
+        "Erkläre den Fehler und falls nötig behebe ihn.",
+        "Explain the failure and after that fix it.",
+        "Explain the bug and for now revert the commit.",
+        "Erkläre es mir und nach dem Merge behebe es.",
+    ],
+)
+def test_a_work_clause_the_rule_states_as_a_limit_is_not_recognised(prompt: str) -> None:
+    """The stated limits (`agent_hub.earlystop.rule`, ADR-2194 "Early stop" decision 7): a work clause that follows a
+    condition without punctuation (Review 1 of #2335, finding 2), and one that opens with a preposition or a time word
+    (Review 1 of #2335 at 5706a02, finding 3), is not recognised, so the instruction reads as answer-only - pinned
+    here, so a change of either is a decision."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is True
+
+
+def test_the_platforms_sender_line_is_no_persons() -> None:
+    assert COMPILED is not None
+    assert early_stop.from_platform(COMPILED, PLATFORM)
+    assert not early_stop.from_platform(COMPILED, PERSON)
+    assert not early_stop.from_platform(COMPILED, None)  # text typed into the pane is a person's
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        None,
+        {"version": 1},
+        {**RULE, "version": 0},
+        {**RULE, "patterns": {"only": "("}},
+        {"version": 1, "patterns": RULE["patterns"]},  # no sentence counts: the guest has none of its own
+        {**RULE, "closing_sentences": 0},
+        {**RULE, "closing_sentences": early_stop.SENTENCES_MAX + 1},
+        {**RULE, "question_sentences": RULE["closing_sentences"] + 1},
+        {**RULE, "question_sentences": "2"},
+    ],
+)
+def test_a_rule_that_cannot_be_applied_matches_nothing(rule: object) -> None:
+    assert early_stop.compiled(rule) is None
+    broken = {**RULE, "version": 9, "patterns": {**RULE["patterns"], "question": "("}}
+    assert early_stop.compiled(broken) is None
+
+
+def test_the_hubs_sentence_counts_decide_how_much_is_read() -> None:
+    """The guest reads as many closing sentences as the hub's rule names, and a question only in its
+    `question_sentences`: both numbers are the hub's (`agent_hub.earlystop.rule`), the guest has no default."""
+    text = "The draft is open. I'll continue once the CI run finished. All tests pass. The diff is small."
+    assert cause(text) == "announced"  # the rule as sent: four closing sentences
+    narrow = early_stop.compiled({**RULE, "version": 90, "closing_sentences": 2, "question_sentences": 1})
+    assert narrow is not None
+    assert early_stop.cause(narrow, text) is None
+    asked = "Shall I go on? The checks are green."
+    assert cause(asked) == "question"  # within the two question sentences of the rule as sent
+    assert early_stop.cause(narrow, asked) is None
+    # a cached rule of a version is taken again only for exactly its rule
+    wider = early_stop.compiled({**RULE, "version": 90, "closing_sentences": 4, "question_sentences": 2})
+    assert wider is not None
+    assert wider is not narrow
+    assert early_stop.cause(wider, text) == "announced"
+
+
+def test_the_check_is_bounded_on_a_long_text() -> None:
+    """A final text without punctuation, at the length the hook passes (`moved_target.TEXT_MAX`): read in well under a
+    second (the turn's end waits for the check)."""
+    started = time.perf_counter()
+    assert cause("word " * (moved_target.TEXT_MAX // 5)) is None
+    assert cause(("next " * 2000 + "? ") * 20) is not None
+    assert time.perf_counter() - started < 1.0
+
+
+# -- the control process ---------------------------------------------------------------------------------------------
+
+
+def write_rules(manager: sessions.SessionManager, depth: object, rule: object, moved: object = None) -> None:
+    identity = {"task_id": "t", "parent_session_id": None if depth == 0 else "p", "depth": depth}
+    meta = {"identity": identity, "stopped_at": None, early_stop.FIELD: rule, moved_target.FIELD: moved}
+    manager._write_meta(SESSION_ID, meta)
+
+
+def prompted(context: ControlContext, text: str, speaker: str | None = None) -> None:
+    """A prompt the session takes: registered with its sender line, or (`speaker` None) typed into the pane."""
+    put(context, "idle")
+    if speaker is not None:
+        PromptRegistry(context.journal, context.state).register(SESSION_ID, next(PROMPT_IDS), text, speaker)
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": text})["accepted"] is True
+
+
+def ended(context: ControlContext, text: str | None) -> dict[str, Any]:
+    """The last `session.state` record after a `Stop` with the final `text`."""
+    args: dict[str, Any] = {"session_id": SESSION_ID, "claude_session_id": None, "failed": False}
+    if text is not None:
+        args["final_text"] = text
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    return states(context)[-1]
+
+
+QUESTION = "The fix is pushed. Shall I also update the docs?"
+
+
+@pytest.mark.parametrize("speaker", [None, PERSON], ids=["typed", "registered"])
+def test_an_early_stop_after_a_persons_instruction_names_the_rule_and_the_kind_only(
+    context: ControlContext, manager: sessions.SessionManager, schemas: Any, speaker: str | None
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix the bug and open a pull request.", speaker)
+    assert ended(context, QUESTION) == {"state": "idle", "early_stop": {"rule": hub_rule.VERSION, "cause": "question"}}
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
+    journaled = json.dumps([record["body"] for record in records])
+    assert "docs" not in journaled  # neither the final text ...
+    assert "Fix the bug" not in journaled  # ... nor the person's instruction leaves the guest
+
+
+def test_a_platform_prompt_keeps_the_persons_scope(context: ControlContext, manager: sessions.SessionManager) -> None:
+    """A continuation, a wake or a notice of the platform is no instruction of a person: the scope stays."""
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix the bug and open a pull request.")
+    assert "early_stop" in ended(context, QUESTION)
+    prompted(context, "Go on?", PLATFORM)
+    assert ended(context, "I will continue once the checks are green.")["early_stop"]["cause"] == "announced"
+    prompted(context, "What is the state?")  # a person's question: an answer is all that is asked
+    assert ended(context, QUESTION) == {"state": "idle"}
+    prompted(context, "Continue the work, please?", PLATFORM)
+    assert ended(context, QUESTION) == {"state": "idle"}  # the platform's prompt changes nothing of that
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (0, hub_rule.RULE, "Make a plan only.", QUESTION),  # the person asked only for a plan
+        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted."),  # finished work
+        (0, hub_rule.RULE, "Fix it.", None),  # no final text
+        (0, None, "Fix it.", QUESTION),  # a session started without the rule (an older runner, the switch off)
+        (0, {"version": 1}, "Fix it.", QUESTION),  # a rule that cannot be applied
+        (1, hub_rule.RULE, "Fix it.", QUESTION),  # a subagent: it reports to its main agent
+    ],
+    ids=["plan-only", "finished", "no-text", "no-rule", "broken-rule", "subagent"],
+)
+def test_no_early_stop_without_a_main_session_a_rule_a_work_instruction_and_an_early_end(
+    context: ControlContext, manager: sessions.SessionManager, case: tuple[int, object, str, str | None]
+) -> None:
+    depth, rule, prompt, text = case
+    write_rules(manager, depth, rule)
+    prompted(context, prompt)
+    assert ended(context, text) == {"state": "idle"}
+
+
+def test_no_instruction_of_a_person_seen_since_the_control_process_started_reports_nothing(
+    context: ControlContext, manager: sessions.SessionManager
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    put(context, "working")
+    assert ended(context, QUESTION) == {"state": "idle"}
+
+
+def test_a_moved_target_end_gets_that_answer_alone(context: ControlContext, manager: sessions.SessionManager) -> None:
+    write_rules(manager, 0, hub_rule.RULE, moved_rule.RULE)
+    prompted(context, "Fix it.")
+    record = ended(context, EXCUSE + " Shall I wait?")
+    assert record == {"state": "idle", "moved_target": moved_rule.VERSION}
+
+
+def test_a_failed_turn_is_never_an_early_stop(context: ControlContext, manager: sessions.SessionManager) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix it.")
+    args = {"session_id": SESSION_ID, "claude_session_id": None, "failed": True, "stop_error": "rate_limit"}
+    assert control.turn_ended(context, args) == {"state": "idle"}
+    assert states(context)[-1] == {"state": "idle", "stop_error": "rate_limit"}
+
+
+def test_a_failing_check_never_holds_up_the_end_of_the_turn_or_the_prompt(
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(early_stop, "note_prompt", broken)
+    prompted(context, "Fix it.")
+    assert "early-stop scope failed" in capsys.readouterr().err
+    monkeypatch.setattr(early_stop, "matched", broken)
+    put(context, "working")
+    assert ended(context, QUESTION) == {"state": "idle"}
+    assert "early-stop check failed" in capsys.readouterr().err
+
+
+def test_a_failing_read_of_the_sessions_meta_never_holds_up_the_prompt(
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`control_routes.prompts._note`: the session manager fails while the accepted prompt's scope is read - the prompt
+    is accepted all the same, the failure is written to the error output, and the session has no scope."""
+    write_rules(manager, 0, hub_rule.RULE)
+
+    def broken(_context: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(prompts, "sessions", SimpleNamespace(manager=broken))
+    prompted(context, "Fix it.")  # asserts that the prompt is accepted
+    assert "agent-guest-control: early-stop scope failed" in capsys.readouterr().err
+    assert early_stop.scope_of(context, SESSION_ID) is None
+
+
+def test_the_stop_hook_passes_the_final_text_to_the_check(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "Fix it.")
+    body = hook_body("Stop", session_id=CLAUDE_ID, last_assistant_message="Next step: the migration.")
+    assert hooks.post("Stop", body).json() == {}  # the answer to Claude Code is unchanged: the hub continues
+    assert states(context)[-1] == {
+        "state": "idle",
+        "claude_session_id": CLAUDE_ID,
+        "early_stop": {"rule": hub_rule.VERSION, "cause": "announced"},
+    }
+
+
+def test_the_session_start_keeps_the_rule_in_its_meta() -> None:
+    assert early_stop.FIELD == "early_stop_rule"
+    assert early_stop.rule_of({early_stop.FIELD: RULE}) == RULE
+    assert early_stop.rule_of({}) is None

@@ -985,6 +985,8 @@ The recommendation flips (research 2 §7):
 - to **no macOS VM at all**, if almost nothing remains after the split;
 - to **stop**, if the legal review denies 2B(iii) for the installation type.
 
+The concept of macOS VMs for iOS release builds on any runner device, which takes up this recommendation, is proposed in [ADR-2240](../adr/2240-a-macos-vm-as-a-further-vm-kind.md) (2026-12-23).
+
 ## 9. Security
 
 ### 9.1 GitHub guidance [GH-SECURE]

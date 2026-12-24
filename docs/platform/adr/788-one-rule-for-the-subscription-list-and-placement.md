@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-08); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
 (2026-12-08, rule E-73): §1, §3, §4 and §5 - the hub places a session on a released subscription and orders the move
 when a release ends; the runner's own check of the sealed use and "never keeps the token" stay
+Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) (2026-12-21): §1 and §3 -
+a session of an admin's private organization is also served for the organizations its owner is an active admin of.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -46,12 +48,17 @@ nothing is widened; where the placement took a subscription the list left out, t
    - the duplicate check (`accounts`) through the same membership condition (`shared.OWNER_IN_ORG`).
      So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
      member of O through O (or through the pool while O is granted) - all of them: the list is not cut (§2 l).
+     (Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md), 2026-12-21: while the
+     switch `admin_private_accesses` is on, a session of a private organization whose only active user member is an
+     active admin of other organizations is served for those as well - `shared.admin_orgs`, read from the membership
+     at every decision; the list needs no change, since that member's list shows their releases already.)
      The runner (`operator.Pool.allowed`) uses a shared
      subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
      [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
      more, for the placement itself - it chooses the released subscription a session runs on and names it in the
-     session's access order; the runner makes this check for the ordered records and, while a gateway holds their
-     token, for the records its live sessions are bound to - for no other listed record.)
+     session's access order; the runner makes this check for the ordered records and, while a gateway may hold their
+     token, for the records its live sessions are bound to or hold as their installed holder - for no other listed
+     record.)
 2. **Every difference found, and its decision.**
 
    - #: a
@@ -109,6 +116,11 @@ nothing is widened; where the placement took a subscription the list left out, t
    in one point: it is applied in addition to the hub's `orgs` (`Pool.lists` and `Pool.seals`), so the hub can only
    narrow a release, never widen it.
    A row without valid `orgs` (a hub before this change) releases nothing.
+   (Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md), 2026-12-21: while the
+   device state names `subscriptions.admin_private` true, the runner and the central relay take, for a session of an
+   admin's private organization, the organizations its owner is an active admin of in their own verified logs
+   (`agent_runner.model.hosted.admin_orgs`) besides the session's own; the row and the sealed use must still name such
+   an organization.)
    (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5 and §9, 2026-12-08: the check is
    made for the ordered records and, while a gateway holds their token, for the records its live sessions are bound
    to - for no other listed record -, and a failed check of an order is reported to the hub, which decides again; the
