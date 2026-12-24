@@ -521,9 +521,14 @@ imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
-`prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
-provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+`prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
+account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with the switch `org_kas` on an organization holds at
+most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
+device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
+same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
+mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; no device
+request uses it), `telegram_bot {token, bot_id,
 bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
 bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
@@ -2447,8 +2452,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
-- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
-  - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
+- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail); or the ID of the release request the platform closed it for, and the release commit each device's runner names (addendum 12)
+  - Purpose: scheduling, the platform overview, the production rollout, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).
   While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key
   - Purpose: the hub runs the query with its own read login at the log store; release, bounds, audit

@@ -12,8 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.notifications import signals
-from agent_hub.workflows import jobs
-from agent_hub.workflows import store as workflow_store
+from agent_hub.workflows import moves
 from agent_hub.workflows.task_fields import FIELDS
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -178,10 +177,10 @@ def test_a_refused_move_tells_nobody(board: Board) -> None:
 
 def test_the_moves_of_a_status_that_goes_tell_no_watcher(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     """A move the hub makes because a status goes (and likewise because a topic gets another workflow) is an
-    administrative repoint of up to `MOVE_MAX` tasks per step, audited per task: neither the request's share nor the
-    job's tells a watcher (ADR-906 section 1)."""
-    monkeypatch.setattr(workflow_store, "MOVE_MAX", 1)
-    monkeypatch.setattr(jobs, "PASS_STEPS", 1)
+    administrative repoint of up to `BATCH` tasks per step of the job, audited per task: it tells no watcher (ADR-906
+    section 1); the request moves none (inventory V-PR2190-b)."""
+    monkeypatch.setattr(moves, "BATCH", 1)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
     scene = board.scene
     writer, reader = scene.writer, scene.reader
     place = _Place(board)
@@ -197,7 +196,7 @@ def test_the_moves_of_a_status_that_goes_tell_no_watcher(board: Board, monkeypat
     flow.statuses[3] = status(place.review, "inProgress")
     assert refusal(flow.put())[:2] == (409, "conflict")
     context = SimpleNamespace(pool=scene.world.hub.pool, clock=scene.world.hub.clock)
-    assert [jobs.moves(context) for _ in range(3)] == [1, 1, 0]
+    assert [moves.run(context) for _ in range(4)] == [1, 1, 1, 0]
     signals.wait()
     assert [stored(place.desk, task)[1] for task in tasks] == [place.waiting] * 3
     assert (board.rows(count, list(KINDS)), told(board, writer), told(board, reader)) == before

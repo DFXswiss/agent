@@ -43,7 +43,7 @@ The hub's automatic paths enter the same queue through `enqueue_automatic` (`act
 
 A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): the one insert of every path
 (`_insert`) refuses it `403 forbidden` with the reason `release_approval_required` for every origin but `release`, and
-`create` refuses it before it looks for a grant; only the second of two release approvals orders it (`insert_release`,
+`create` refuses it before it looks for a grant; only its release approval orders it (`insert_release`,
 `agent_hub.release.approvals`).
 """
 
@@ -354,8 +354,8 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
 
 
 lock_pull = _lock
-"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose second approval inserts
-the merge request of the pull request."""
+"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose completing approval
+inserts the merge request of the pull request."""
 
 
 def insert_release(
@@ -372,7 +372,7 @@ def insert_release(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
-    """The one merge request the second release approval orders (ADR-1821 section 5, origin `release`): the approving
+    """The one merge request the release approval orders (ADR-1821 section 5, origin `release`): the approving
     person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
     pull request, the release's facts and the freeze. A live request of the pull request refuses (`duplicate`)."""
     return _insert(

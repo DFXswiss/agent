@@ -87,6 +87,13 @@ def reports_purpose(desired: Mapping[str, object] | None) -> bool:
     return (desired or {}).get("report_vm_purpose") is True
 
 
+def reports_assignment(desired: Mapping[str, object] | None) -> bool:
+    """The hub takes the assignment of a work VM in its metric samples (`report_vm_assignment` of the device state,
+    contracts/changes/FLEET-ASSIGNMENT.md): only then does a sample name it, so an older hub never gets a field it
+    refuses."""
+    return (desired or {}).get("report_vm_assignment") is True
+
+
 PURPOSES = {"run": "test_run", "ci": "ci"}
 """The purpose a work VM's metric sample names by its scope (ADR-1836 section 4); every other scope is `work`."""
 WORK = "work"

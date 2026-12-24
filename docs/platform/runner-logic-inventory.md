@@ -468,6 +468,7 @@ covers that.
   - Where: `src/agent_runner/contexts/outcomes.py` `WORK` (66), `due` (120), `_read` (142), `_links` (210), `_store_answer` (251), `round` (308); `src/agent_runner/contexts/tasks.py` `loop` (72)
   - Decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
     Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
+    Since 2026-12-24 (#2495) a pull request whose link the hub covers (switch `pr_outcomes_book`) is never read at GitHub; the hub decides its outcome (`covered_outcome`).
   - Package: WP-28
 - ID: CT-38
   - Risk: high
@@ -6736,7 +6737,7 @@ covers that.
 - Module: `src/agent_runner/workvm/resultfiles.py`
   - Items: none - applies the hub's limits and keep time of the result files of test runs (`test_run_files` of the device state, ADR-2488); a value it cannot read refuses the run visibly (`decision_missing test_run_files`)
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
-  - `ENTRY_BYTES`, `LIST_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
+  - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49

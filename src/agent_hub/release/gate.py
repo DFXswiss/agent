@@ -12,7 +12,7 @@
   (ADR-1821 section 5): the merge request is of origin `release` and linked to an ordered release request whose text
   still parses and names exactly its pull request and head; the trust holds and the request's target is still the
   bound one with the configured device key (else `release_untrusted`); the request has not expired
-  (`release_expired`); two stored approvals of two distinct allowlisted fingerprints, each by a still active approval
+  (`release_expired`); stored approvals of `REQUIRED` distinct allowlisted fingerprints, each by a still active approval
   key of its person, verify again over the text (else `release_unapproved`); and the hub's facts still name its head,
   base commit and merge tree (`release_stale`). Without the platform's relying party (`relying`, set by the executor's
   job from the hub's configuration) nothing verifies: `release_unapproved`.
@@ -34,8 +34,9 @@ from agent_hub.release import facts, targets, trust
 from agent_hub.release.text import Release, parse
 
 Connection = psycopg.Connection[Any]
-REQUIRED = 2
-"""Approvals of distinct allowlisted key fingerprints that order the merge (ADR-1821 section 4)."""
+REQUIRED = 1
+"""Approvals of distinct allowlisted key fingerprints that order the merge (ADR-1821 section 4): the one place of the
+number at the hub, for the approval route and for the executor's check."""
 _ORDERED = (
     "SELECT id, text, target, created_at FROM hub.release_request WHERE merge_request_id = %s AND org_id = %s"
     " AND wg_id = %s AND state = 'ordered'"

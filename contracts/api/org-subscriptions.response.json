@@ -15,12 +15,14 @@
     },
     "program_records": {
       "type": "array",
+      "description": "the organization's primary records, at most one per kind, ordered by kind: its subscription of the second agent program (ADR-1882 as amended on 2026-12-21) and its KAS login (kind kas, ADR-418 as amended on 2026-12-23; listed whatever the switch org_kas). A client seals each of them again with every rotation of the organization's key and shows only the kinds it knows. Never to an admin's agent paired to a platform session: the hub leaves the kas item out for it (the owner's order of 2026-12-23).",
       "items": {
         "type": "object",
         "properties": {
           "kind": {
             "type": "string",
             "enum": [
+              "kas",
               "openai_subscription"
             ]
           },
@@ -35,7 +37,7 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 1
+      "maxItems": 2
     },
     "records": {
       "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request - to name the subscriptions that wait for a login and to seal their addresses for the members (addresses) - instead of one request per record",
