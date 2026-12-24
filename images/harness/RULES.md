@@ -994,6 +994,21 @@ head it reviewed (section "Every other action is an operation").
   result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
   has not read yet); section "Where records decide" says what follows.
 <!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories -->
+- A pull request of a repository its organization does not list at all (outside the core repositories) that a session
+  of its task created, pushed to or rebased through the platform: its reviews are records only, and no review comment
+  is asked for, posted or needed for it; this holds before every sentence of these rules that keeps the review
+  comments of pull requests outside the core repositories.
+  Give each review as `review.verdict` with `record` at exactly the head the platform keeps for it; a verdict it
+  answers with `review_record` `not_kept` (no such pull request kept yet) stored no record, so give it again with its
+  record once a session of the task pushed to the pull request.
+  The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
+  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
+  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
+  merge blocker.
+- A repository its organization lists for the overview only keeps its review comments: the platform answers
+  `review_record` `not_core` there, and the review of that pull request stays a comment.
+<!-- switch end -->
 <!-- switch: pull_records -->
 - Members of the organization read the records on the page of the pull request; a visitor without an account reads
   none.

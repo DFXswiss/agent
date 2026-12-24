@@ -785,8 +785,8 @@ Every switch stays off until the one activation turns them on together; no step 
   The row is keyed by organization, repository and number, so a public repository's records stay visible to the members of the organization only.
   The hub tells every device in its answer of the core repositories that it keeps these rows, and a device names the head only then and only for a creation or push it knows the head of; a push without an open pull request names none and fills no row.
   The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
-  This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions.
-  The switch `pull_records_all_repositories` stays off until the second pull request is merged.
+  This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second (#2399) builds the prompts of the sessions; the light checks on the record and Ready from the record wait for the hub's own access to those repositories (section "Light checks, Ready and the prompts outside the core repositories").
+  The switch `pull_records_all_repositories` stays off until #2399 is merged and the owner has decided the hub's access to those repositories or that the step goes without it.
   Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its comment.
   With the switch on a review of such a pull request is stored as a record; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
@@ -795,6 +795,21 @@ Every switch stays off until the one activation turns them on together; no step 
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review` (`pull_records_visual_review` for the kind `visual_review`, section "The visual review as a record"), and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
+
+### Light checks, Ready and the prompts outside the core repositories
+
+The second pull request of the step "All other repositories" (#2399) builds the prompts of the sessions alone.
+Everything below acts only while `pull_records_all_repositories` is on, for a pull request with a row of `hub.pull_record_pull`; with the switch off such a pull request behaves as before.
+
+- The prompts: while the switch is on, the session rules and the coordinator's hand-back of such a pull request ask for the review record of `review.verdict` and for no review comment.
+  The session rules state it by the switch, as they state the records of the core repositories by theirs.
+- Light checks the platform starts from the Review 1 record, and Ready from the records, need the hub's own access to such a repository: the organization's App installed there, and the central synchronizer reading it.
+  Today the hub keeps no facts of such a repository beyond the row, and its App writes to none of them.
+  No device stands in for that access: the start of gate workflows and Ready are coordination and run on the hub ([KONZEPT E-88](KONZEPT.md#e-88)), and no device calls the GitHub API itself, since only the central synchronizer reads GitHub ([KONZEPT E-93](KONZEPT.md#e-93)).
+  Until the owner decides that access, the workflows of such a repository run on their own triggers, and `draft` false of such a pull request stays refused with `not_coordinated`, so a person marks it ready, as before.
+  The comments end only in a repository whose workflows read no review comment, so no check there waits for a comment.
+  A repository whose own workflows still read review comments is listed for the overview only and stays wholly on comments, as above.
+- The switch stays off until #2399 is merged and the owner has decided the hub's access to such repositories or that the step goes without it.
 
 ### The one activation
 

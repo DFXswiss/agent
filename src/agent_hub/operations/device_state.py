@@ -19,6 +19,7 @@ extension point `<area>/device_state.py:SECTION`).
   record alone counts); the runner sends the kind's facts and reads its records only while they are true
   (`agent_runner.operations.record_kinds`), so with a switch off a device sends what it sent before. A runner that gets
   no section (an older hub) does no local pre-check and shows the limits as unknown.
+  `pull_records_all_repositories` is the hub's switch of that name, which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -37,7 +38,14 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK, PULL_RECORDS, RECORDS_DECIDE, TASK_TODOS
+from agent_hub.features import (
+    FINDING_CLASSES,
+    PULL_PAGE_LINK,
+    PULL_RECORDS,
+    PULL_RECORDS_ALL_REPOSITORIES,
+    RECORDS_DECIDE,
+    TASK_TODOS,
+)
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
@@ -100,6 +108,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "local_ci_record": kinds.stored(request.config.features, "local_ci"),
             "local_ci_decides": kinds.decides(request.config.features, "local_ci"),
             "release_record": kinds.stored(request.config.features, "release"),
+            # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
+            "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
         "refused_children": remote.refused(request.connection, request.device_id) if follows else OMIT,
