@@ -106,11 +106,13 @@ def test_a_covered_link_is_kept_past_its_assignment_and_ends_with_the_switch() -
     assert kept.covered == {KEY: covered("clean")}
     watch._keep_covered(kept, [])  # the link left the assignment: kept
     assert kept.covered == {KEY: covered("clean")}
-    watch._keep_covered(kept, [link(None)])  # still assigned, no state of the hub's reader: nothing current
-    assert kept.covered == {KEY: covered("clean", until=None)}
+    # still assigned, no state of the hub's reader: the hub books nothing for it and takes the device's report again,
+    # so the round reads it as before
+    watch._keep_covered(kept, [link(None)])
+    assert kept.covered == {}
     watch._keep_covered(kept, [link(parsed("closed", covered=True, covered_ended_at=ENDED_TEXT))])
-    watch._keep_covered(kept, [link(None)])  # a close is no merge: not current any more
-    assert kept.covered == {KEY: covered("closed", until=None)}
+    watch._keep_covered(kept, [link(None)])  # a close is no merge: read as before too
+    assert kept.covered == {}
     watch._keep_covered(kept, [link(parsed("merged", covered=True, covered_ended_at=ENDED_TEXT))])
     watch._keep_covered(kept, [link(None)])  # a merge stays: it is final
     assert kept.covered == {KEY: covered("merged", ENDED, None)}

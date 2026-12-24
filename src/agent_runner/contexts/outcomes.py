@@ -51,8 +51,10 @@ round reads nothing, logs `pr_outcome_unread` with the reason `hub_not_current` 
 repository or number) and asks again next round; a close stored stays then. The hub books an end only once the watch
 reported it, so the watch keeps the end after the link leaves its assignment. The review facts of a covered merged pull
 request take its head and base from what the hub named (`obligations.read`, `pulled`). A link the hub does not cover
-is read as in step 2. After a start the first round waits for the watch's first assignment, at most one `ROUND_S`
-(`after_first_assignment`), so it reads no link the hub covers before the hub named it.
+is read as in step 2, also one the hub covered whose assignment names no state of it any more (its reader's state is no
+longer served; the hub then takes the device's report again), unless the hub named its merge. After a start the
+first round waits for the watch's first assignment, at most one `ROUND_S` (`after_first_assignment`), so it reads no
+link the hub covers before the hub named it.
 """
 
 from __future__ import annotations

@@ -190,11 +190,12 @@ every watching session in every live state itself, and computes nothing of a con
    (`covered_outcome`). Its state, GitHub's time of its merge or close (`covered_ended_at`), the hub's `served_until`
    and the merged head and base are kept per link (`Memory.covered`, `_keep_covered`), also after the link leaves the
    assignment - the hub books an end only once this watch reported it (`agent_hub.tasks.hub_outcomes.seen_end`), so
-   the end is kept here before the link leaves. A link still assigned without the hub's state keeps a merge (final)
-   and nothing else current; a `pull` without `covered` (the switch off) ends the coverage, and the link is read as
-   before. The outcome round drops the links it no longer works on (`keep_covered_of`). The first assignment since
-   the start is signalled (`Memory.assigned`): the outcome round's first pass waits for it, so a start reads no link
-   the hub covers before the hub named it.
+   the end is kept here before the link leaves. A link still assigned without the hub's state (its reader's state is
+   no longer served, so the hub books nothing for it and takes the device's report again) keeps only a merge (final),
+   and a `pull` without `covered` (the switch off) ends the coverage too: the link is read as before. The outcome
+   round drops the links it no longer works on (`keep_covered_of`). The first assignment since the start is
+   signalled (`Memory.assigned`): the outcome round's first pass waits for it, so a start reads no link the hub
+   covers before the hub named it.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -207,7 +208,7 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1898,16 +1899,16 @@ def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> t
 
 def _keep_covered(kept: Memory, links: list[Link]) -> None:
     """Step 12: what the hub names of every link whose `pull` names `covered`; a link the hub names without it (the
-    switch off) is covered no more; a covered link still assigned without the hub's state keeps a merge (final) and
-    nothing else current. A link that left the assignment keeps its entry (`keep_covered_of` drops it)."""
+    switch off) is covered no more, and so is a link still assigned without the hub's state (its reader's state is no
+    longer served: the hub books nothing for it and takes the device's report again once its pass wrote that the link
+    left coverage), except a merge, which is final. A link that left the assignment keeps its entry (`keep_covered_of`
+    drops it)."""
     for link in links:
         key, hub = link.report_key, link.hub
         if hub is not None and hub.covered:
             kept.covered[key] = Covered(hub.state, hub.covered_ended_at, hub.served_until, hub.head_sha, hub.base)
-        elif hub is not None:
+        elif hub is not None or (key in kept.covered and kept.covered[key].state != MERGED):
             kept.covered.pop(key, None)
-        elif key in kept.covered and kept.covered[key].state != MERGED:
-            kept.covered[key] = replace(kept.covered[key], ended_at=None, served_until=None)
     kept.assigned.set()
 
 

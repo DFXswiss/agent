@@ -428,7 +428,9 @@ PR_OUTCOMES_BOOK = "pr_outcomes_book"
 `agent_hub.tasks.hub_booking`): on, the pass of `contexts.pr_outcomes_compare` runs (also while `pr_outcomes_compare`
 is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
-differing in `hub.pr_link_outcome_report_day`, never written. The pass books an end once the link's watch row shows it.
+differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
+the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
+row shows it.
 On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
 (`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
 booked from the hub's state, no link is named covered and every device report books and every device reads as before;
