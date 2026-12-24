@@ -101,11 +101,15 @@
           ]
         },
         "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 1024
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "found": {
           "type": "object",
@@ -117,9 +121,13 @@
             "values": {
               "type": "object",
               "additionalProperties": {
-                "type": [
-                  "string",
-                  "integer"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
                 ]
               }
             }
