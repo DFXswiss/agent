@@ -85,6 +85,26 @@ def test_another_form_is_the_schema_s(schemas: SchemaSet, value: object) -> None
     assert refused.value.message == "The parameters do not match the operation type."
 
 
+def test_the_contract_names_the_fields_of_params_test_run() -> None:
+    """The closed properties next to the `$ref` name exactly the fields of `params_test_run`, so a field added there
+    is added here too and no request field is refused by the narrowing alone."""
+    ops = REPO_ROOT / "contracts" / "ops"
+    contract = json.loads((ops / "test.run.params.json").read_text(encoding="utf-8"))
+    shared = json.loads((ops / "objects.json").read_text(encoding="utf-8"))["$defs"]["params_test_run"]
+    assert contract["$ref"] == "objects.json#/$defs/params_test_run"
+    assert contract["additionalProperties"] is False
+    assert set(contract["properties"]) == set(shared["properties"])
+    assert {name for name, schema in contract["properties"].items() if schema} == {"timeout_seconds"}
+
+
+def test_every_field_still_passes_and_an_unknown_one_is_refused(schemas: SchemaSet) -> None:
+    params = {**TEST_RUN, "cwd": "/workspace/repo", "timeout_seconds": 5280, "cpus": 1}
+    assert request_operation.local_check(schemas, "test.run", params) is None
+    error = request_operation.local_check(schemas, "test.run", {**params, "zz_unexpected": 1})
+    assert error is not None
+    assert error["code"] == "params_invalid"
+
+
 def test_other_operations_are_not_checked() -> None:
     assert run_timeout.operation_error("host.exec", {"command": "ls", "timeout_seconds": 6000}) is None
     assert run_timeout.operation_error("test.run", TEST_RUN) is None
