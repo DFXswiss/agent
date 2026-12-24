@@ -243,7 +243,7 @@ def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
     )
     if target is None or target.reader is None:
         return shown
-    entries, cut = deploy._entries(account, str(target.shown["id"]))
+    entries, cut, _received = deploy._entries(account, str(target.shown["id"]))
     shown.update(target=target.shown["id"], cut=cut)
     status = _newest_status(target, target.reader, entries)
     if status is not None:
