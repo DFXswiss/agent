@@ -742,8 +742,8 @@ def test_a_join_inside_or_before_a_german_answer_verb_makes_the_request_work(pro
 def test_a_joined_finite_form_of_a_separable_answer_verb_is_no_answer_verb(prompt: str, only: bool) -> None:
     """Review 2 of #2454 at 614709c: a separable answer verb with its particle before it counts only in the infinitive
     (`rule._DE_JOINED`), because its finite forms of that kind ("vorschlägst", "vorschlagt", "zusammenfasst") stand
-    only at the end of a subordinate clause, so such a clause does not make the request answer-only. The infinitive and the
-    split forms of a main clause stay answer-only."""
+    only at the end of a subordinate clause, so such a clause does not make the request answer-only. The infinitive
+    and the split forms of a main clause stay answer-only."""
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is only
 
