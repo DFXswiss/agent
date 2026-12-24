@@ -2852,3 +2852,87 @@ def test_a_withdrawal_of_a_session_whose_row_is_gone_marks_it_and_reaches_no_gue
     gone: Any = SimpleNamespace(id="gone", owner_id=OWNER, model_access="subscription", state="working")
     asyncio.run(gateways.withdraw(service.env, gone, "credential_deleted"))
     assert (done, access.provisions(context).withdrawn) == ([], {"gone"})
+
+
+def failing_once(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """`gateways.<name>` raises a store error on its first call, as a transient failure would, then runs as before."""
+    real, failures = getattr(gateways, name), [RuntimeError("store")]
+
+    async def once(*args: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return await real(*args)
+
+    monkeypatch.setattr(gateways, name, once)
+
+
+@pytest.mark.parametrize("transient", [False, True])
+def test_a_deferred_purge_of_the_record_a_renewal_is_delivering_withdraws_it(
+    monkeypatch: pytest.MonkeyPatch, transient: bool
+) -> None:
+    """Review 2 of #2375 at 89988fd5, finding 1: the gateway holds `record-a`, and a renewal of the session delivers
+    `record-b` of the same owner, family and kind - under the session's lock, its stamp only once the guest took it
+    (`gateways._renew`). The cache purges `record-b` while that guest write is in flight, and the purge is left to a
+    task of its own (`gateways._later`). It binds no record while the session's lock is held, so once the delivery
+    ended the decision withdraws `record-b` - at once, or (`transient`) after the task failed once and the next
+    `refresh_all` retried it (`retry_purges`). A replacement of a record purged with no delivery in flight is kept
+    (`replaced` of `test_a_deferred_purge_that_failed_is_decided_by_the_next_renewal_of_all_sessions`)."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    stamp = access.Stamp(access="subscription", owner_id=OWNER, record="record-a")
+    context, done = _purge_world(monkeypatch, stamp, sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+    if transient:
+        failing_once(monkeypatch, "_current")  # the deferred task's read of the session's row
+    monkeypatch.setattr(gateways, "_line", lambda *_args: None)
+
+    async def scene() -> list[Any]:
+        written = asyncio.Event()
+
+        async def renewal() -> None:
+            async with gateways.session_lock(context, "s1"):
+                await written.wait()  # the guest write of `record-b`
+                access.provisions(context).stamps["s1"] = access.Stamp(
+                    access="subscription", owner_id=OWNER, record="record-b"
+                )
+
+        delivering = asyncio.create_task(renewal())
+        await asyncio.sleep(0)  # the renewal holds the session's lock now
+        gateways._later(context, service.env, session, OWNER, (OPENAI, "subscription"))  # the purge of `record-b`
+        written.set()
+        await delivering
+        await asyncio.gather(*access.provisions(context).later, return_exceptions=True)
+        await asyncio.sleep(0)
+        renewed = renewal_of_all(monkeypatch, service.env, [session], done)
+        await gateways.refresh_all(service.env, set())
+        return renewed
+
+    renewed = asyncio.run(scene())
+    withdrawn = [("s1", "credential_deleted")]
+    assert (done, renewed) == (withdrawn, [("s1", withdrawn)])
+    assert access.provisions(context).purges == {}
+
+
+def test_a_purge_inside_a_reprovisioning_withdraws_once_and_its_mark_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2375 at 89988fd5, finding 2: the fetch of a reprovisioning (`gateways.target`) purges the record
+    the session holds, and the listener withdraws the session under the lock the reprovisioning holds; the
+    reprovisioning then sees the mark and withdraws nothing more, although its target names a withdrawal
+    (`gateways.REFUSED`). A later withdrawal that fails (`gateways.withdraw`) leaves the mark of the one that went
+    through (`gateways._withdraw_marked` takes back only a mark it set)."""
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription", state="working")
+    context, done = _purge_world(monkeypatch, access.Stamp(access="subscription", owner_id=OWNER), sessions=[session])
+    service = gateways.running_service(context)
+    assert service is not None
+
+    async def purging_target(*_args: Any) -> str:
+        await gateways.on_purge(context, OWNER, "openai_subscription")  # the fetch purged the session's record
+        return gateways.REFUSED
+
+    monkeypatch.setattr(gateways, "read_order", lambda *_args: None)
+    monkeypatch.setattr(gateways, "target", purging_target)
+    asyncio.run(gateways.reprovision(service.env, "s1"))
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+    failing_once(monkeypatch, "_withdraw")
+    with pytest.raises(RuntimeError):
+        asyncio.run(gateways.withdraw(service.env, session, "credential_deleted"))
+    assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})

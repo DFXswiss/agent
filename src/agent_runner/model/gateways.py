@@ -746,13 +746,16 @@ async def _withdraw_marked(env: SessionEnv, session: LocalSession, cause: str) -
     """`_withdraw` of a session the caller decided to withdraw under its lock: marked withdrawn (`Provisions.withdrawn`)
     before the withdrawal, so a purge listener inside it does not withdraw the session twice, and the mark is taken
     back when the withdrawal fails, so neither a retry nor the next renewal skips a session whose credential may still
-    be live (Review 2 of #2375, finding 1, and its siblings)."""
+    be live (Review 2 of #2375, finding 1, and its siblings). Only a mark this call set is taken back: a session marked
+    by an earlier withdrawal that went through stays marked (Review 2 of #2375 at 89988fd5, finding 2)."""
     found = provisions(env.context)
+    marked = session.id not in found.withdrawn
     found.withdrawn.add(session.id)
     try:
         await _withdraw(env, session, cause)
     except BaseException:
-        found.withdrawn.discard(session.id)
+        if marked:
+            found.withdrawn.discard(session.id)
         raise
 
 
@@ -1094,10 +1097,13 @@ def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, fou
     the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
     next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9). The purge is
     bound to the record the installed stamp names when the listener leaves it (`Stamp.record`), so another record of
-    the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2)."""
+    the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2). While the
+    session's lock is held - a renewal, reprovisioning or resume of it may be delivering another record, whose stamp
+    follows only its delivery (`_renew`), and the cache names no record it deleted - the purge is bound to no record
+    and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1)."""
     held = provisions(context)
     stamp = held.stamps.get(session.id)
-    record = None if stamp is None else stamp.record
+    record = None if stamp is None or held.lock(session.id).locked() else stamp.record
     loop = asyncio.get_running_loop()
     decided = _purge_one(context, env, session, owner, found, record=record)
     task = loop.create_task(decided, context=contextvars.Context())
@@ -1273,9 +1279,12 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             return
         async with env.transaction() as conn:
             session = await records.get(conn, session_id)
-        if session_id in found.withdrawn or session is None or session.state not in RENEWED:
-            return
-        if session.model_access is None:
+        if (
+            session_id in found.withdrawn
+            or session is None
+            or session.state not in RENEWED
+            or session.model_access is None
+        ):
             return
         # the stamp is dropped, so the credential is delivered again; the holder the session's row keeps stays: a
         # `credential_missing` record proves nothing about what the guest holds now (the guest reports it more than
@@ -1285,6 +1294,8 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         known = found.stamps.pop(session_id, None)
         read = read_order(env, session)
         wanted = await target(env, session, read)
+        if session_id in found.withdrawn:
+            return  # a purge of the record `target` fetched withdrew it meanwhile (`on_purge` under this lock)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
             await _withdraw_marked(env, session, "credential_missing" if wanted is None else str(wanted))
             return
