@@ -35,11 +35,14 @@ measure = load("measure_response_time")
 ROUTES = "src/hub/routes.py"
 STORE = "src/hub/store.py"
 DEEP = "src/hub/deep.py"
+NEAR = "src/hub/near/by.py"
 TREE = {
     ROUTES: '''import asyncio
 
-from hub import store
 from hub.passed_on import helper as named
+
+from . import store
+from .near.by import beside
 
 
 def one() -> None:
@@ -57,8 +60,20 @@ def three() -> None:
 
 def four() -> None:
     unknown.call()
+    beside()
 ''',
     "src/hub/__init__.py": "",
+    "src/hub/near/__init__.py": "",
+    NEAR: """from ..deep import other
+
+
+def beside() -> int:
+    return 5
+
+
+def five() -> int:
+    return other()
+""",
     "src/hub/passed_on.py": "from hub.deep import helper\n",
     STORE: """from hub import deep
 
@@ -76,9 +91,14 @@ def listed(number: int) -> int:
 
 def helper() -> int:
     return 1
+
+
+def other() -> int:
+    return 3
 """,
 }
 SERVED = {f"GET /{name}": touched.Place(ROUTES, name) for name in ("one", "two", "three", "four")}
+SERVED["GET /five"] = touched.Place(NEAR, "five")
 
 
 def files(tmp_path: Path) -> Path:
@@ -95,6 +115,8 @@ def files(tmp_path: Path) -> Path:
         (STORE, "deep.inner(number)", "deep.inner(0)", ["GET /one"]),  # what it calls, one step
         (STORE, "    return number\n", "    return 0\n", ["GET /two"]),  # what it hands to a call
         (DEEP, "return 1", "return 2", ["GET /three"]),  # a name another module passes on
+        (NEAR, "return 5", "return 6", ["GET /four"]),  # a relative import
+        (DEEP, "return 3", "return 4", ["GET /five"]),  # one of the package above
         (DEEP, "return number", "return 0", []),  # two steps away
         (ROUTES, '"""The first."""', '"""Changed."""', []),  # a docstring
         (ROUTES, "    store.read(1)", "    # said\n    store.read(1)", []),  # a comment
@@ -235,11 +257,21 @@ def request(at: str, route: str, ms: str) -> str:
     return f"{at} hub.request method=GET route={route} kind=plain status=200 ms={ms} budget=ok statements=1 db_ms=1.0"
 
 
-@pytest.mark.parametrize("case", [(0, "7.5", ""), (1, "120.0", ", over 100 ms")])
+@pytest.mark.parametrize(
+    "case",
+    [
+        (0, False, "7.5", ""),
+        (1, False, "120.0", ", over 100 ms"),
+        (0, True, "7.5", ""),  # an earlier test failed before it got an answer
+    ],
+)
 def test_the_first_test_that_reaches_the_endpoint_decides_and_only_its_row_changes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: tuple[int, str, str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[int, bool, str, str],
 ) -> None:
-    code, ms, over = case
+    code, red, ms, over = case
     file = tmp_path / "times.csv"
     file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
     ran: list[str] = []
@@ -249,18 +281,44 @@ def test_the_first_test_that_reaches_the_endpoint_decides_and_only_its_row_chang
         if test == "second":
             log.write_text(request(NEW, "/a", ms) + "\n" + request(NEW, "/b", "1.0") + "\n", "utf-8")
             return code
-        return 0
+        return 1 if red and test == "first" else 0
 
     monkeypatch.setattr(measure, "server", no_server)
     monkeypatch.setattr(measure, "run_test", run_test)
     monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first", "second", "third"])
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b"})
-    assert measure.main(["GET /a", "--file", str(file)]) == code
+    assert measure.main(["GET /a", "--file", str(file)]) == (1 if red else code)
     assert ran == ["first", "second"]
     assert file.read_text("utf-8") == f"{HEADER}GET /a,{ms},{NEW}\nGET /b,0,0\n"
-    assert capsys.readouterr().out == (
-        f"GET /a: {ms} ms{over}, measured {NEW} in second\n" + request(NEW, "/a", ms) + "\n"
-    )
+    said = capsys.readouterr()
+    assert said.err.splitlines() == [f"the test failed: {test}" for test in (["first"] * red + ["second"] * code)]
+    assert said.out == (f"GET /a: {ms} ms{over}, measured {NEW} in second\n" + request(NEW, "/a", ms) + "\n")
+
+
+@pytest.mark.parametrize("failing", ["", "start", "stop"])
+def test_the_server_is_stopped_and_its_directory_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    """A start that fails is no measurement and is stopped as well; a stop that fails never takes a measurement back."""
+    calls: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(command[-1])
+        return subprocess.CompletedProcess(command, int(command[-1] == failing), stderr=b"why")
+
+    monkeypatch.setattr(measure, "programs", lambda: tmp_path)
+    monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(measure.tempfile, "tempdir", str(tmp_path))
+    if failing == "start":
+        with pytest.raises(measure.Unmeasured, match="why"), measure.server():
+            pytest.fail("the server did not start")
+    else:
+        with measure.server() as address:
+            assert address.startswith("postgresql://postgres@127.0.0.1:")
+    assert calls == ["--locale=C", "start", "stop"]
+    assert list(tmp_path.iterdir()) == []
+    assert ("the server was not stopped" in capsys.readouterr().err) == (failing == "stop")
 
 
 def test_what_was_not_measured_is_said_and_writes_nothing(

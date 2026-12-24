@@ -282,7 +282,7 @@ def main(argv: list[str]) -> int:
     guarded = (raise_guard(), touched_guard()) if suite == "platform" else ()
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)
-    return subprocess.run(run, cwd=base(suite), check=False).returncode or max(guarded, default=0)
+    return subprocess.run(run, cwd=base(suite), check=False).returncode or next((code for code in guarded if code), 0)
 
 
 def raise_guard() -> int:

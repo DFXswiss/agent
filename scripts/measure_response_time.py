@@ -18,9 +18,9 @@ One run measures one endpoint and depends on no other run:
   that commits the row takes that line: `python3 scripts/response_times.py` reads it from standard input.
 
 A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
-value is entered as well, since the answer was real, and the run ends with 1; no other test is tried in its place, so
-none hides it. Exit code: 0 measured, 1 measured and the test failed, 2 not measured, with the reason; the file is
-unchanged then. `--dry-run` only names the tests.
+value is entered as well, since the answer was real; no other test is tried in its place. Every test that failed on the
+way is named and the run ends with 1, so none hides it. Exit code: 0 measured, 1 measured and a test failed, 2 not
+measured, with the reason; the file is unchanged then. `--dry-run` only names the tests.
 """
 
 from __future__ import annotations
@@ -189,11 +189,14 @@ def server() -> Iterator[str]:
         run(str(binaries / "initdb"), "-D", str(data), "-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C")
         options = f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories={directory}"
         control = str(binaries / "pg_ctl")
-        run(control, "-D", str(data), "-w", "-l", f"{directory}/log", "-o", options, "start")
         try:
+            run(control, "-D", str(data), "-w", "-l", f"{directory}/log", "-o", options, "start")
             yield f"postgresql://postgres@127.0.0.1:{port}/postgres"
         finally:
-            run(control, "-D", str(data), "-w", "-m", "immediate", "stop")
+            try:
+                run(control, "-D", str(data), "-w", "-m", "immediate", "stop")
+            except Unmeasured as error:  # the measurement stands; after a failed start there may be nothing to stop
+                print(f"the server was not stopped: {error}", file=sys.stderr)
 
 
 def run_test(test: str, postgres: str, log: Path) -> int:
@@ -208,12 +211,16 @@ def run_test(test: str, postgres: str, log: Path) -> int:
 
 
 def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
-    """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when that test
-    failed."""
+    """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when one of the
+    tests that ran failed."""
+    failed = 0
     with server() as postgres, tempfile.TemporaryDirectory(prefix="response-time-log-") as directory:
         for number, test in enumerate(tests):
             log = Path(directory, f"{number}.log")
             code = run_test(test, postgres, log)
+            if code:
+                print(f"the test failed: {test}", file=sys.stderr)
+                failed = 1
             lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
             found, _ = times.newest(lines)
             if endpoint not in found:
@@ -224,9 +231,7 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
-            if code:
-                print(f"the test failed: {test}", file=sys.stderr)
-            return 1 if code else 0
+            return failed
     raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it")
 
 

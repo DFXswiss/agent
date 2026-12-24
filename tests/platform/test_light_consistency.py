@@ -1335,6 +1335,7 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     "case",
     [
         ("true", 1, 0, 1),  # a finding of the guard fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
         ("", 1, 0, 1),
         ("true", 2, 0, 2),  # no history in the job is a failure
         ("", 2, 0, 0),  # no history on a laptop or in a work VM: said, and the tests decide
@@ -1367,6 +1368,7 @@ def test_the_platform_run_takes_the_raise_guard(
     "case",
     [
         ("true", 1, 0, 1),  # a touched endpoint that is not measured again fails the run, also when the tests pass
+        ("true", -9, 0, -9),  # so does a guard a signal ended
         ("", 1, 0, 1),
         ("true", 2, 0, 2),  # not judged in the job is a failure
         ("", 2, 0, 0),  # no history elsewhere: said, and the tests decide

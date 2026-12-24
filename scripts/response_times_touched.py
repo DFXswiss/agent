@@ -114,11 +114,21 @@ class Files:
         """What each imported name of the file is: `(module, name in it)`, or `(module, None)` for `import a as b`."""
         found: dict[str, tuple[str, str | None]] = {}
         for node in ast.walk(self.tree(path) or ast.Module([], [])):
-            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                found.update({item.asname or item.name: (node.module, item.name) for item in node.names})
+            if isinstance(node, ast.ImportFrom):
+                module = self.module_of(path, node)
+                found.update({item.asname or item.name: (module, item.name) for item in node.names})
             elif isinstance(node, ast.Import):
                 found.update({item.asname: (item.name, None) for item in node.names if item.asname})
         return found
+
+    @staticmethod
+    def module_of(path: str, node: ast.ImportFrom) -> str:
+        """The full name of the module the file `path` imports from; a relative import (`from . import store`) starts
+        at the package of the file."""
+        if not node.level:
+            return node.module or ""
+        package = path.removeprefix(SOURCE).split("/")[: -node.level]
+        return ".".join([*package, *filter(None, [node.module])])
 
     def file_of(self, module: str) -> str | None:
         base = SOURCE + module.replace(".", "/")
