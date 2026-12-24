@@ -44,12 +44,17 @@ them is `invalid_argument` `kas_org_ambiguous`.
   `subscriptions mailbox --from-kas` holds the record it is refused (`hub_refused` `kas_takeover_running` with
   `until`, nothing deleted). A record that does not open here is removed by the ID and version its header names (its
   reservation cannot be read). `not_found` `org_kas_missing` without a record.
-- While the switch is on and the caller still holds an own `kas` record, these name it and the command that moves it:
-  `credentials list` marks its row `must_move: true` with `next: "agent-platform credentials move-kas"`; the answers of
-  `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry
-  `own_kas: {version, next}` with the same command. For a caller who is no admin of the organization the row's `next`
-  is instead an admin's `set-kas` followed by `credentials delete --kind kas` (`store_next`), since only an admin moves
-  a login. While the switch is off none of them carries either.
+- While the switch is on and the caller still holds an own `kas` record, these name it and the step that ends it:
+  `credentials list` marks its row `must_move: true` with `next`; the answers of `set-kas`, `show-kas` and
+  `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry `own_kas: {version, next}`. One
+  rule gives every such `next` (`own_step`): for an admin of the organization (by `GET /v1/me`) its move,
+  `move-kas --org <org>`; for a caller who is no admin there an admin's `set-kas --org <org>` followed by
+  `credentials delete --kind kas` (`store_next`), since only an admin moves a login; a record a replaced agent wrote
+  names its repair `credentials rotate --force` first (`<repair>; then <step>`). The admin role comes from the profile
+  the command read to resolve the organization (`resolve`); with `--org` it reads none, and `own_kas` reads none either:
+  its hint follows an answer of the organization's route, which the hub gives an active admin only. The repair's check
+  is ancillary: when it fails, no hint is named and the command answers as without it. While the switch is off none
+  of them carries either.
 
 Never in a session (the owner's order of 2026-12-23): no session reads, stores, reveals, moves or removes the
 organization's KAS login. `agent_platform.relay` refuses `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` in a
@@ -175,9 +180,23 @@ def require_on(account: Account) -> None:
 
 def resolve_org(account: Account, given: str | None) -> str:
     """The organization of a command (module docstring)."""
+    return resolve(account, given)[0]
+
+
+def resolve(account: Account, given: str | None) -> tuple[str, dict[str, Any] | None]:
+    """The organization of a command and the answer of `GET /v1/me` read to find it (None with `--org`, which reads
+    none), so the hint of the own record (`own_hint`) reads it no second time."""
     if given is not None:
-        return uuid_argument(given)
-    return team_org(account.me())
+        return uuid_argument(given), None
+    me = account.me()
+    return team_org(me), me
+
+
+def own_step(admin: bool, org: str | None, repair: object = None) -> str:
+    """The step of the caller's own `kas` record (module docstring): its move for an admin of `org`, else an admin's
+    `set-kas` and the delete of the own one; after `repair` when it names one."""
+    own = move_next(org) if admin else store_next(org)
+    return own if not repair else f"{repair}; then {own}"
 
 
 def team_org(me: dict[str, Any]) -> str:
@@ -246,23 +265,34 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
     return version, header, body
 
 
-def own_kas(account: Account, org: str | None) -> dict[str, Any] | None:
-    """The caller's own `kas` record from before, as `{version, next}` naming the move to `org` (`move_next`; None
-    without an own record)."""
+def own_kas(account: Account, org: str, me: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The caller's own `kas` record from before, as `{version, next}` with the step of `own_step` (None without an
+    own record). The admin role is the one of `me`, the profile the command read to resolve the organization; with
+    `--org` the command read none, and none is read for the hint: every answer that carries it follows an answer of the
+    organization's route (`GET` or `PUT /v1/orgs/{org}/kas`), which the hub gives an active admin only. The record's
+    read is the command's own (its failure is the command's answer, so `set-kas` never writes after it); the repair's
+    check is ancillary: when it fails, None, no hint."""
     record, body = read_record(account, KIND)
+    opened = body is not None
     if body is not None:
         body.clear()
     if record is None:
         return None
     header = record.get("header")
     version = header.get("version") if isinstance(header, dict) else None
-    return {"version": version, "next": move_next(org)}
+    try:
+        repair = None if opened else Resigner(account).hint(record).get("next")
+    except PlatformError:
+        return None
+    admin = org in _admin_orgs(me) if me is not None else True
+    return {"version": version, "next": own_step(admin, org, repair)}
 
 
-def own_hint(account: Account, org: str) -> dict[str, Any]:
+def own_hint(account: Account, org: str, me: dict[str, Any] | None = None) -> dict[str, Any]:
     """`{"own_kas": {version, next}}` while the caller holds an own `kas` record, else nothing (module docstring);
-    called only on the organization's path of `org`, so only while the switch is on."""
-    found = own_kas(account, org)
+    called only on the organization's path of `org`, so only while the switch is on, with the profile the command read
+    (`resolve`)."""
+    found = own_kas(account, org, me)
     return {} if found is None else {"own_kas": found}
 
 
@@ -364,14 +394,14 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
     if relay.relay_path() is not None:
         # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
         raise PlatformError("not_in_session")
-    org = resolve_org(account, getattr(args, "org", None))
+    org, me = resolve(account, getattr(args, "org", None))
     with for_org(org):
         body = {"login": args.login.strip(), "password": password.removesuffix("\n")}  # checked by `_check_login`
         login = body["login"]
         try:
             # read before the write: a failure of this read never hides a store the hub committed, and a repeat of the
             # command never replaces a login another admin stored after it
-            hint = own_hint(account, org)
+            hint = own_hint(account, org, me)
             try:
                 try:
                     result = _store(account, org, body)
@@ -401,7 +431,7 @@ def _refusal(error: PlatformError) -> PlatformError:
 def show(account: Account, args: Any) -> dict[str, Any]:
     """`credentials show-kas` (module docstring): never the password."""
     require_on(account)
-    org = resolve_org(account, getattr(args, "org", None))
+    org, me = resolve(account, getattr(args, "org", None))
     with for_org(org):
         found = fetch(account, org)
         if found is None:
@@ -417,7 +447,7 @@ def show(account: Account, args: Any) -> dict[str, Any]:
         }
         if held is not None:  # a running takeover of `subscriptions mailbox --from-kas` (no secret)
             shown[TAKEOVER] = {"by": held["by"], "until": held["until"]}
-        return {"org_id": org, "kas": shown, **own_hint(account, org)}
+        return {"org_id": org, "kas": shown, **own_hint(account, org, me)}
 
 
 def reveal(account: Account, args: Any) -> dict[str, Any]:
@@ -534,14 +564,11 @@ def move(account: Account, args: Any) -> dict[str, Any]:
 
 
 def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
-    """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring), with
-    `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in. A repair the row
-    names already (`next`: `credentials rotate --force` for a record a replaced agent wrote, `resign.Resigner.hint`)
-    stays first, and the move is named as the step after it (`<repair>; then <move>`). A caller who is no admin of
-    that organization (or, without one, of any of its team organizations) cannot move it: its step is `store_next`,
-    an admin storing the organization's login and then the caller deleting the own one, after the repair alike.
-    Both are ancillary reads (`GET /v1/config`, then one `GET /v1/me` for the organization and the admin role): when
-    either fails, the rows stay the ones of before; it never raises."""
+    """`credentials list`: the user's own `kas` record names its step while the switch is on (`own_step`, module
+    docstring), with `--org` of the organization `team_org` takes without one, else `--org <org_id>` to fill in; the
+    admin role is the one of that organization, else of any team organization. The repair the row names already
+    (`next`, `resign.Resigner.hint`) stays first. Both reads are ancillary (`GET /v1/config`, then one `GET /v1/me`):
+    when either fails, the rows stay the ones of before; it never raises."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if not rows:
         return
@@ -556,8 +583,5 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
     except PlatformError:
         org = None
     admin = org in _admin_orgs(me) if org is not None else _team_admin(me)
-    own = move_next(org) if admin else store_next(org)
     for entry in rows:
-        repair = entry.get("next")
-        step = own if not repair else f"{repair}; then {own}"
-        entry.update(must_move=True, next=step)
+        entry.update(must_move=True, next=own_step(admin, org, entry.get("next")))

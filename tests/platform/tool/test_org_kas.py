@@ -1368,6 +1368,71 @@ def test_a_second_read_of_the_wraps_that_fails_keeps_the_answer_of_before(
     assert _reason(lambda: orgsubs.ensure_key(cast(Any, alice), hub.org, reread=True)) == "org_key_missing"
 
 
+def test_every_own_kas_hint_names_a_step_the_caller_can_take(
+    hub: Hub, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`set-kas`, `show-kas` and `--from-kas` name the own record by the rule of `credentials list` (`orgkas.own_step`):
+    an admin its move, by the profile the command read to resolve the organization (one `GET /v1/me`; none with
+    `--org`, where the hub's answer of the organization's route shows the admin); a member who is no admin gets none of
+    these answers (the hub's `404` comes first), and the rule names that member an admin's `set-kas` and the delete; a
+    record a replaced agent wrote names the repair first, and a repair check that fails names no hint."""
+    alice, bob = person(hub, "alice"), person(hub, "bob", role="member")
+    store(alice, PASSWORD)  # the password the mocked KAS API takes
+    _own_record(alice, "KASCANARY-alices-own")
+    _own_record(bob, "KASCANARY-bobs-own")
+    move = f"agent-platform credentials move-kas --org {hub.org}"
+    kas_api.accounts = []
+    profile = alice.me
+    reads: list[str] = []
+
+    def counted() -> Json:
+        reads.append("me")
+        return profile()
+
+    monkeypatch.setattr(alice, "me", counted)
+    dry = {"id": None, "all_missing": True, "dry_run": True, "wait": 0, "device": None}
+    runs: list[Callable[[str | None], Json]] = [
+        lambda given: orgkas.store(cast(Any, alice), _args(login=KAS_LOGIN, org=given), PASSWORD + "\n"),
+        lambda given: orgkas.show(cast(Any, alice), _args(org=given)),
+        lambda given: kas_mailbox.from_kas(cast(Any, alice), SimpleNamespace(**dry, org=given), cast(Any, None)),
+    ]
+    for given in (None, hub.org):
+        for run in runs:
+            reads.clear()
+            assert run(given)["own_kas"] == {"version": 1, "next": move}
+            assert reads == ([] if given else ["me"])  # the profile read to resolve the organization, never again
+    # a member who is no admin: every one of the three is refused before it answers, so no hint reaches that member;
+    # the rule names steps the member can take
+    for run in [
+        lambda: orgkas.store(cast(Any, bob), _args(login=KAS_LOGIN), PASSWORD + "\n"),
+        lambda: orgkas.show(cast(Any, bob), _args()),
+        lambda: kas_mailbox.from_kas(cast(Any, bob), SimpleNamespace(**dry, org=None), cast(Any, None)),
+    ]:
+        assert "own_kas" not in _failure(run)
+    step = (
+        f"agent-platform credentials set-kas --login <login> --org {hub.org} (run by an admin of the organization); "
+        "then agent-platform credentials delete --kind kas"
+    )
+    assert orgkas.own_hint(cast(Any, bob), hub.org, bob.me()) == {"own_kas": {"version": 1, "next": step}}
+    # a record a replaced agent wrote: the repair first, then the move
+    agent, replaced = uuid7(), v.identity("replaced-agent")
+    monkeypatch.setattr(
+        resign.Resigner, "key", lambda _self, author, _ts, _epoch: replaced.sig_public() if author == agent else None
+    )
+    fields = new_header(id=uuid7(), owner=alice.user_id, kind="kas", version=1, epoch=1, author=agent, ts=TS)
+    secret_body = body_json({"login": KAS_LOGIN, "password": "KASCANARY-replaced"})
+    hub.own[alice.user_id] = seal_credential(alice.ck[1], fields, secret_body, replaced.sig)
+    shown = orgkas.show(cast(Any, alice), _args())
+    assert shown["own_kas"] == {"version": 1, "next": f"{resign.REPAIR}; then {move}"}
+
+    def unanswered(_self: Any, _record: object) -> dict[str, str]:
+        raise refused("unavailable")
+
+    monkeypatch.setattr(resign.Resigner, "hint", unanswered)
+    assert "own_kas" not in orgkas.show(cast(Any, alice), _args())  # the show answers, without a hint
+    assert "KASCANARY" not in json.dumps(shown)
+
+
 # --- the switch off and an older hub ---
 
 

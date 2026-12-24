@@ -2668,9 +2668,10 @@ of an organization" above).
 A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
 `next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
 (`org_kas_exists` when the organization holds one already: compare, then delete one of them).
-Only an admin of the organization moves it: for a user who is none, `move-kas` is `kas_not_admin` and the row's `next`
-names an admin's `set-kas` and then `credentials delete --kind kas` (after `credentials rotate --force` when a replaced
-agent of your user wrote it).
+Only an admin of the organization moves it (for a user who is none, `move-kas` is `kas_not_admin`), and every `next` of
+it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
+`set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
+agent of your user wrote it.
 With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
 organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.

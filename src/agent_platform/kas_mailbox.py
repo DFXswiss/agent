@@ -11,15 +11,15 @@ subscription of the user's own is no candidate then (`--id` of one is `invalid_a
 decided that the organization's login serves the organization's subscriptions only, so such a subscription moves to the
 organization first (`subscriptions transfer`). Its own mailbox still counts as in use. The answer (the dry run and a
 run without a failure) names `org_id` and, while the caller still holds an own `kas` record, `own_kas {version, next}`
-with the command that moves it; without the organization's login the command is `invalid_argument` with `reason:
-org_kas_login_missing`. While the switch is off the KAS login is the user's `kas` credential and the candidates are the
-user's own subscriptions, exactly as before; without a login the command is `invalid_argument` with `reason:
-kas_missing`. The changes of existing answers whatever the switch says (`agent_platform.orgsubs`, module docstring:
-an organization's record under an epoch above every one the caller holds is `org_key_missing`, and the `next` of
-`not_in_session`) concern only an organization's records and the refusal in a session; with the switch off this command
-reads the switch after checking its arguments, so a failure of that read is its answer where before the next call to
-the hub failed (point 3 there). Everything else of its path with the switch off is as before, a `store_failed` row of
-the user's own login included (no `error_reason`, which only the organization's path names).
+with the step the caller takes (`orgkas.own_step`); without the organization's login the command is `invalid_argument`
+with `reason: org_kas_login_missing`. While the switch is off the KAS login is the user's `kas` credential and the
+candidates are the user's own subscriptions, exactly as before; without a login the command is `invalid_argument` with
+`reason: kas_missing`. The changes of existing answers whatever the switch says (`agent_platform.orgsubs`, module
+docstring: an organization's record under an epoch above every one the caller holds is `org_key_missing`, and the
+`next` of `not_in_session`) concern only an organization's records and the refusal in a session; with the switch off
+this command reads the switch after checking its arguments, so a failure of that read is its answer where before the
+next call to the hub failed (point 3 there). Everything else of its path with the switch off is as before, a
+`store_failed` row of the user's own login included (no `error_reason`, which only the organization's path names).
 
 1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
    A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
@@ -462,15 +462,16 @@ def _take_over(
     return _check(account, target, entry["id"], seconds, org)
 
 
-def _org(account: Account, args: Any) -> str | None:
-    """The organization whose KAS login and subscriptions the command takes while the switch `org_kas` is on
-    (`orgkas.resolve_org`), None while it is off (the user's own as before; `--org` is then refused)."""
+def _org(account: Account, args: Any) -> tuple[str | None, dict[str, Any] | None]:
+    """The organization whose KAS login and subscriptions the command takes while the switch `org_kas` is on, with the
+    profile read to find it (`orgkas.resolve`), None while it is off (the user's own as before; `--org` is then
+    refused)."""
     given = getattr(args, "org", None)
     if orgkas.org_kas_on(account):
-        return orgkas.resolve_org(account, given)
+        return orgkas.resolve(account, given)
     if given is not None:
         raise PlatformError("hub_refused", reason="org_kas_off")
-    return None
+    return None, None
 
 
 def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -479,17 +480,17 @@ def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if (args.id is None) == (not args.all_missing):
         raise PlatformError("invalid_argument", reason="kas_target")
     subscriptions._wait_option(args)
-    org = _org(account, args)
+    org, me = _org(account, args)
     if org is None:
-        return _with_login(account, args, None)
+        return _with_login(account, args, None, None)
     with for_org(org):
-        return _with_login(account, args, org)
+        return _with_login(account, args, org, me)
 
 
-def _with_login(account: Account, args: Any, org: str | None) -> dict[str, Any]:
+def _with_login(account: Account, args: Any, org: str | None, me: dict[str, Any] | None) -> dict[str, Any]:
     kas = _credential(account, org)
     try:
-        return _run(account, args, kas, org)
+        return _run(account, args, kas, org, me)
     finally:
         kas.password = ""
         kas.token = None
@@ -544,14 +545,14 @@ def _check_failure(error: PlatformError) -> dict[str, Any]:
     return found
 
 
-def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, Any]:
+def _run(account: Account, args: Any, kas: Kas, org: str | None, me: dict[str, Any] | None = None) -> dict[str, Any]:
     """The run (module docstring). On the organization's path a run that is no dry run chooses its device first
     (`no_device` before anything changed), then takes the reservation, and only then reads the subscriptions, the
     mailboxes in use and the mail accounts: the whole plan is made under the reservation, so a run that waited for
     another one sees the mailboxes that one stored (`in_use`). The reservation is released at the end, also after a
     refusal or a failure."""
     if org is None or args.dry_run:
-        return _plan(account, args, kas, org, None)
+        return _plan(account, args, kas, org, None, me=me)
     device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
     reservation = Reservation(account, org)
     try:
@@ -562,14 +563,16 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, An
         kas.password = ""
         kas.token = None
     try:
-        return _plan(account, args, reserved, org, ((device, keys), reservation))
+        return _plan(account, args, reserved, org, ((device, keys), reservation), me=me)
     finally:
         reserved.password = ""
         reserved.token = None
         reservation.release()
 
 
-def _plan(account: Account, args: Any, kas: Kas, org: str | None, held: Held | None) -> dict[str, Any]:
+def _plan(
+    account: Account, args: Any, kas: Kas, org: str | None, held: Held | None, *, me: dict[str, Any] | None = None
+) -> dict[str, Any]:
     every, _candidates, chosen = _selected(account, args, org)
     try:
         accounts = kas.mail_accounts()
@@ -599,7 +602,7 @@ def _plan(account: Account, args: Any, kas: Kas, org: str | None, held: Held | N
     extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
     if org is not None:
         # the organization's path only: the own KAS login from before that is still to be moved (`orgkas.own_hint`)
-        extra.update(org_id=org, **orgkas.own_hint(account, org))
+        extra.update(org_id=org, **orgkas.own_hint(account, org, me))
     if args.dry_run:
         # the dry run changes nothing and takes no reservation
         for _entry, row, _mail in work:
