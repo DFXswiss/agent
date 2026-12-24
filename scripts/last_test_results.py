@@ -6,7 +6,7 @@
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
 - pytest: `--junitxml=<file>`
-- Vitest: `--reporter=junit --outputFile.junit=<file>`
+- Vitest: `--reporter=json --outputFile.json=<file>` (its JUnit report names no start, only when it was written)
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
 - Go: `go test -json ./... > <file>`
 
@@ -120,25 +120,20 @@ def pytest_junit(classname: str, name: str, root: Path) -> tuple[str, str]:
 
 
 def junit(text: str, cores: str, root: Path) -> Cases:
-    """pytest and Vitest: a Vitest test case has its file below `web/` as `classname`."""
-    from_pytest: Cases = {}
-    from_vitest: list[tuple[str, str, Run]] = []
+    cases: Cases = {}
     for suite in ET.fromstring(text).iter("testsuite"):
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
             result = "fail" if bad else "" if case.find("skipped") is not None else "pass"
             run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
             classname, name = case.get("classname", ""), case.get("name", "")
-            if (root / "web" / classname).is_file():
-                from_vitest.append((f"web/{classname} > {name}", "", run))
-            elif classname:
-                key = pytest_junit(classname, name, root)
-                # a failed test with an error in its teardown has two test cases
-                if key not in from_pytest or result == "fail":
-                    from_pytest[key] = run
-            else:
+            if not classname:
                 raise ReportError(f"{name}: not collected, so the report names no test")
-    return from_pytest | numbered(from_vitest)
+            key = pytest_junit(classname, name, root)
+            # a failed test with an error in its teardown has two test cases
+            if key not in cases or result == "fail":
+                cases[key] = run
+    return cases
 
 
 def playwright(report: Mapping[str, Any], cores: str) -> Cases:
@@ -160,6 +155,21 @@ def playwright(report: Mapping[str, Any], cores: str) -> Cases:
 
     # the suite of a file has the file as its title, which the name holds already
     return numbered(entry for file in report["suites"] for entry in walk(file, ()))
+
+
+def vitest(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
+    """The start of a test is the one of its file."""
+    found: list[tuple[str, str, Run]] = []
+    for entry in report["testResults"]:
+        file = f"web/{Path(entry['name']).relative_to(root / 'web').as_posix()}"
+        if entry["status"] == "failed" and not entry["assertionResults"]:
+            raise ReportError(f"{file}: did not run, so the report names no test")
+        start = datetime.fromtimestamp(entry["startTime"] / 1000, UTC).isoformat()
+        for test in entry["assertionResults"]:
+            row = " > ".join((file, *filter(None, test["ancestorTitles"]), test["title"]))
+            result = {"passed": "pass", "failed": "fail"}.get(test["status"], "")
+            found.append((row, "", ran(start, (test.get("duration") or 0) / 1000, cores, result)))
+    return numbered(found)
 
 
 def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
@@ -209,7 +219,8 @@ def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
         first = text.splitlines()[0]
         if '"Action"' in first:
             return go(text.splitlines(), cores, root)
-        return playwright(json.loads(text), cores)
+        report = json.loads(text)
+        return vitest(report, cores, root) if "testResults" in report else playwright(report, cores)
     cases: Cases = {}
     for line in text.splitlines():
         file, colons, rest = line.partition("::")
