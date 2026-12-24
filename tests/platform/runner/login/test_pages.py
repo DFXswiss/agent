@@ -166,6 +166,40 @@ def test_the_email_page_keeps_its_challenge_until_the_owner_solved_it() -> None:
         assert (found.kind, found.marks) == ("email", frozenset({"email", "continue"})), solved
 
 
+HCAPTCHA = "https://newassets.hcaptcha.com/captcha/v1/0000/static/hcaptcha.html"
+ATTESTATION = (
+    '<div aria-hidden="true" data-client-attestation="hcaptcha-invisible" '
+    'data-client-attestation-channel="send_magic_link" style="position:absolute;width:0px" inert>'
+    f'<iframe src="{HCAPTCHA}#frame=checkbox-invisible&amp;theme=light&amp;size=invisible" aria-hidden="true" '
+    'data-hcaptcha-widget-id="0" data-hcaptcha-response="" style="width:0;height:0;border:0"></iframe></div>'
+    '<div style="visibility:hidden;position:absolute;top:-9999px"><div style="position:relative;z-index:1">'
+    f'<iframe src="{HCAPTCHA}#frame=challenge&amp;theme=light&amp;size=invisible" title="hCaptcha challenge" '
+    'style="width:300px;height:150px;border:0"></iframe></div></div>'
+)
+"""The provider's sign-in page as the login container's browser read it on 2026-12-24 (`claude.ai/login`): an hCaptcha
+in its invisible mode for the sign-in mail - its anchor frame of 0 x 0 pixels, its challenge frame hidden far above the
+page -, present on every visit before anyone asked for anything."""
+SHOWN_CHALLENGE = (
+    '<div style="position:relative;z-index:1">'
+    f'<iframe src="{HCAPTCHA}#frame=challenge&amp;theme=light&amp;size=invisible" title="hCaptcha challenge" '
+    'style="width:400px;height:600px;border:0"></iframe></div>'
+)
+"""The same hCaptcha once it needs a person: its challenge frame shown, sized, on the page."""
+
+
+def test_the_invisible_attestation_of_the_sign_in_mail_is_no_check_for_a_person() -> None:
+    """2026-12-24: the e-mail page of the provider holds an invisible hCaptcha for the sign-in mail on every visit; it
+    made that page a `challenge` before the address was sent, so the automation never sent it and every picture showed
+    the same page. It blocks nothing; once it shows its challenge, sized, the page is the owner's again."""
+    found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", ATTESTATION))
+    assert (found.kind, found.marks) == ("email", frozenset({"email", "continue"}))
+    assert classify(fixture("en", ATTESTATION)).kind == "check_email"
+    shown = classify(EMAIL_PAGE.replace("<!--WIDGET-->", ATTESTATION + SHOWN_CHALLENGE))
+    assert (shown.kind, shown.why) == ("challenge", "widget")
+    # only a frame that names its invisible mode: an invisible Turnstile of the e-mail page stays the owner's
+    assert classify(EMAIL_PAGE.replace("<!--WIDGET-->", WIDGETS["invisible frame"])).kind == "challenge"
+
+
 def test_the_view_is_the_area_of_the_picture_without_the_scrollbar() -> None:
     """A click into the owner's picture is scaled to `view`: the visual viewport the picture shows, never the window
     with its scrollbar (a page that scrolls has one)."""
