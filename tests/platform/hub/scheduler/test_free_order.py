@@ -22,7 +22,7 @@ import pytest
 from agent_hub import vm_size
 from agent_hub.capacity import disk
 from agent_hub.operations import placement
-from agent_hub.scheduler import diskroom, load
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.scheduler.core import (
     RUNNING,
     STOPPED,
@@ -330,9 +330,11 @@ PARENT = "0190f000-0000-7000-8000-0000000000a1"
 OTHER = "0190f000-0000-7000-8000-0000000000a2"
 
 
-def test_the_switch_off_reads_the_statements_of_before() -> None:
+def test_the_switch_off_reads_the_statements_of_before(monkeypatch: pytest.MonkeyPatch) -> None:
     """Off, the candidates' statement is the one before ML-22 byte for byte (no `d.free_milli`), on it appends that one
-    column; the reservations' statement is the same either way and builds `Reserved.sessions` only on."""
+    column; the reservations' statement is the same either way and builds `Reserved.sessions` only on. The switch
+    `central_images` is off, which adds a statement of its own (`diskroom.IMAGE_RESERVED_SQL`)."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
     off, on = load.candidates_sql(by_free=False), load.candidates_sql(by_free=True)
     assert "free_milli" not in off
     assert on == off.replace(" FROM hub.wg_device a ", ", d.free_milli FROM hub.wg_device a ", 1)
@@ -353,9 +355,11 @@ def test_the_switch_off_reads_the_statements_of_before() -> None:
     assert replace(counted, sessions=()) == plain
 
 
-def test_a_device_without_a_class_reserves_no_placed_sessions() -> None:
+def test_a_device_without_a_class_reserves_no_placed_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
     """`diskroom.reservations` with `sessions` (the switch on): a device without a class takes no placement, so its
-    `wg:cores:sessions` give no `Reserved.sessions` (`diskroom._sessions`, as `_pending`)."""
+    `wg:cores:sessions` give no `Reserved.sessions` (`diskroom._sessions`, as `_pending`). `central_images` is off: the
+    stand-in answers the one statement of the reservations."""
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
 
     class Connection:
         def execute(self, statement: str, params: object) -> Any:
