@@ -214,6 +214,10 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   ADR-1137 reads only the core repositories.
   Decided: the hub's coordination covers every repository the hub's Apps are installed on.
   The hub stores the repository and the number of every linked pull request in the clear, as ADR-1137 does for the core repositories.
+  Status of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): built only for the end of a linked pull request.
+  The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`) and reads, with its own installation, whether one of a closed task's links ended (`agent_hub.pulls.linked`), so the link leaves the open list.
+  A repository no installation of the hub reaches is not read, and its link stays open.
+  The rest of the coordination of those repositories (merge, text rule, Ready, reviews, the watch's conflict) is not built.
 - **D-3 What of the central executor of ADR-538 moves into the hub.**
   Decided: everything of the central executor that is coordination moves into the hub process: the approval gate, the measuring of quotas and subscriptions, and the audits of webhooks and Apps.
   The custody of credentials for sessions (the model relay, the logins) stays with ADR-538 P4 to P6.
