@@ -140,7 +140,7 @@ Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, whe
 - where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status` (ADR-706 §12); `src/agent_runner/telegram/texts.py` `ALL` (52)
 - names: `agent_runner.telegram.inbound:send_fixed`, `agent_runner.telegram.inbound:_fixed`, `agent_runner.telegram.inbound:_final`, `agent_runner.telegram.inbound:_linked`, `agent_runner.telegram.texts:ALL`
 - kind: choose, retry-policy, policy-check
-- decides: which of the fixed texts (`texts.ALL`: 28 since the amendment of ADR-706 §4 of 2026-12-24, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once,
+- decides: which of the fixed texts (`texts.ALL`, with `/help` and the `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once,
   that a failed fixed text is never sent again except after a rate limit,
   that the end-to-end notice goes once per account, and the wording.
 - inputs: the update's stored state, the Bot API's answer, the notice row, the constants of `texts.py`.

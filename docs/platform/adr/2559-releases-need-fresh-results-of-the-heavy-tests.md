@@ -176,7 +176,7 @@ This decision keeps what was decided for this repository and why:
 What serves the rule here:
 
 - `platform-pr-check` compares the rows with what a pull request touches: `scripts/due_tests.py check` those of the heavy test runs, `scripts/response_times_touched.py` those of the endpoints.
-- `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites at once.
+- `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites in one run, their jobs one after the other.
 - The rows of the three runs that are a job of `platform-web` come from their own commands or from the list of jobs of a run of `heavy-results` ([ADR-2663](2663-one-row-per-heavy-test-run.md) point 7).
 
 Not built yet: the release gate does not judge the response times.

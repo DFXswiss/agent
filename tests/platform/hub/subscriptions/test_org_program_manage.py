@@ -33,7 +33,13 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
-from tests.platform.hub.subscriptions.test_org_program_subscription import OWNER_RELATIONS, _concurrent, _own, _store
+from tests.platform.hub.subscriptions.test_org_program_subscription import (
+    OWNER_RELATIONS,
+    _concurrent,
+    _own,
+    _put_item,
+    _store,
+)
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
 from tests.platform.hub.subscriptions.test_org_program_subscription import _start as _starting
 from tests.platform.hub.usage.support import window
@@ -573,6 +579,71 @@ def test_two_transfer_starts_at_once_never_pass_the_limit(desk: Any, monkeypatch
     pending = "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending'"
     assert studio.rows(pending, studio.org) == [(1,)]
     assert _counts(studio) == (2, 3)
+
+
+@pytest.mark.parametrize("ahead", ["creation", "start"])
+def test_a_creation_and_a_transfer_start_at_once_never_pass_the_limit(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, ahead: str
+) -> None:
+    """The second program is full and one place of the first one is left. A start behind a creation finds none left. A
+    creation behind a start takes the place, since a creation counts the stored records alone; the pending item is then
+    refused at its write, so the organization never holds more than its limit."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    record_id, job = _mine(studio), str(uuid7())
+    _fill(studio, KIND, 3)
+    _fill(studio, first_program.KIND, 2)
+    create = _creating(studio, first_program.KIND)
+    start = _starting(studio, studio.scene.admin, UUID(job), record_id, "domain=example.com")
+    if ahead == "creation":
+        _full_error(_concurrent(studio, create, start, waits_on=OWNER_RELATIONS), "first")
+        assert studio.rows("SELECT count(*) FROM hub.subscription_transfer WHERE id = %s", job) == [(0,)]
+    else:
+        assert isinstance(_concurrent(studio, start, create, waits_on=OWNER_RELATIONS), records.Change)
+        _full(_moved(studio, job, record_id), "first")
+    assert _counts(studio) == (3, 3)
+
+
+@pytest.mark.parametrize("ahead", ["creation", "item"])
+def test_a_creation_and_an_item_write_at_once_never_pass_the_limit(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, ahead: str
+) -> None:
+    """The second program is full and a pending item waits for the last place of the first one: whichever of the item's
+    write and a creation comes second waits for the organization's lock and is refused, and a refused item leaves the
+    record with its owner."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin, record_id = studio.scene.admin, _mine(studio)
+    _fill(studio, KIND, 3)
+    _fill(studio, first_program.KIND, 2)
+    job, started = _start(studio, record_id)
+    assert started.status_code == 200, started.text
+    create = _creating(studio, first_program.KIND)
+    move = _put_item(studio, admin, job, first_program._org_record(studio, record_id, 2, admin), 1)
+    first, second = (create, move) if ahead == "creation" else (move, create)
+    _full_error(_concurrent(studio, first, second, waits_on=OWNER_RELATIONS), "first")
+    assert _counts(studio) == (3, 3)
+    owner = admin.id if ahead == "creation" else studio.org
+    assert studio.rows("SELECT owner_id::text FROM hub.credential WHERE id = %s", record_id) == [(owner,)]
+
+
+def test_two_creations_at_once_beside_a_pending_item_never_pass_the_limit(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending item waits for the last place of the first program: of two creations at once one takes it, the other
+    is refused, and so are a further start and the item itself."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    waiting, other = _mine(studio), _mine(studio)
+    _fill(studio, KIND, 3)
+    _fill(studio, first_program.KIND, 2)
+    job, started = _start(studio, waiting)
+    assert started.status_code == 200, started.text
+    creations = [_creating(studio, first_program.KIND) for _ in range(2)]
+    _full_error(_concurrent(studio, *creations, waits_on=OWNER_RELATIONS), "first")
+    _full(_start(studio, other)[1], "first")
+    _full(_moved(studio, job, waiting), "first")
+    assert _counts(studio) == (3, 3)
 
 
 # --- the list ------------------------------------------------------------------------------------------------------

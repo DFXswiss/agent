@@ -3858,6 +3858,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-overview",
+      "name": "workgroup-release-overview",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-release-overview.request.json",
+      "response": "api/workgroup-release-overview.response.json",
+      "read_resource": "workgroup.release_overview",
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/release-approvals",
       "name": "workgroup-release-approvals",
       "section": "4.5",

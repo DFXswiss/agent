@@ -1189,8 +1189,8 @@ covers that.
   - Verdict: moves
   - Kind: retry-policy, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `_prompt` (401), `_not_ready` (420), `_hand_over` (464), `_refused` (483), `_hold` (497); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245); `src/agent_runner/telegram/store.py` `mark` (285)
-  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
-    since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
+  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s, after 60 times every 30 s with a word to its chat, until it is 23 hours old (`KEPT_MAX_S`, since 2026-12-24), which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
+    since 2026-12-11 also which state of the orchestrator's connection gets a fixed text at once instead of a silent wait (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
   - Package: WP-34
 - ID: TG-11
   - Risk: high
@@ -1846,7 +1846,7 @@ covers that.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
     The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
     With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
-    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so every such end wakes it.
+    The hub sends no turn rules for a coordinator task for which the machine drives no open pull request with a change (ADR-1417, "The hand-back" and "An early stop no job continues"), so every such end wakes it.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium
@@ -1869,7 +1869,7 @@ covers that.
   - Kind: retry-policy, schedule, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `VOICE_HOLD_S` (206), `VOICE_HOLD_MAX_S` (212), `MAX_VOICE_HOLDS` (219), `MAX_UNAVAILABLE_HOLDS` (225), `_VoiceWait` (276), `voice_wait` (340), `_voice_audio` (737), `_audio` (756), `_voice_busy` (784), `_hold_voice` (824), `_unavailable` (893), `_count_pass` (929), `_voice_prompt` (1001);
     `src/agent_runner/telegram/bridge.py` `_settle_updates` (287, 326); `src/agent_runner/telegram/store.py` `count_pass` (331)
-  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it is kept for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07; that five `transcriber_unavailable` answers in a row end it with "not delivered";
+  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it waits without a word for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07, and is then kept as TG-07 says; that five `transcriber_unavailable` answers in a row end it with "not delivered";
     that 81 stored passes end it whatever the memory says, a pass being counted before the download; that a `400`, a `404` or a missing `file_path` is "could not be fetched" or "too large", an unreachable Telegram kept and spaced; and that a fixed text held back for the bot's pause is owed and sent alone at the next pass.
   - Package: WP-34
 - ID: EE-04
@@ -2141,8 +2141,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, threshold
-  - Where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `app_widens`, `app_widens_new_ref`, `execute` (56-111, 256-262)
-  - Decides: whether a ref move by a company App asks for `workflows: write`; no base, an unanswerable compare or 300 listed files count as "yes".
+  - Where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `_beyond_default`, `_workflow_files`, `app_widens`, `app_widens_new_ref`, `execute` (61-179, 355-361)
+  - Decides: whether a ref move by a company App asks for `workflows: write` (a changed workflow, or one that differs from the default branch's); no base, an unanswerable compare or 300 listed files count as "yes".
   - Package: WP-27
 - ID: GB-27
   - Risk: medium
@@ -2424,7 +2424,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, schedule, local-state
   - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
-  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (30 days): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
     It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
   - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
   - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
@@ -3839,7 +3839,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, retry-policy, policy-check
   - Where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status`; `src/agent_runner/telegram/texts.py` `ALL` (52)
-  - Decides: which of the fixed texts (23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit,
+  - Decides: which of the fixed texts (`texts.ALL`, with `/help` and the `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once, that a failed fixed text is never sent again except after a rate limit,
     that the end-to-end notice goes once per account, and the wording.
   - Package: WP-34
 - ID: TG-10

@@ -60,6 +60,10 @@
   the machine orders no job of it (`Facts.unchanged`). Such a pull request is not taken over (`enrol`), and for a task
   in the mode the turn rules, ADR-1517's guard and the supervision are those of a task without the mode
   (`normal_turns`, `left_to_task`; addendum of 2026-12-24).
+- An early stop (ADR-1417 addendum "An early stop no job continues"): a task without an open pull request with a change
+  has the turn rules of a task without the mode (`normal_turns`), and while the early-stop check may still continue the
+  resting session (`agent_hub.earlystop.store.pending`) its turn counts as not ended, so the next job waits for it
+  (`continuing`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -87,6 +91,7 @@ from agent_hub.features import (
     COORDINATOR_REVIEW_CARRY,
     HUB_LEADS_PULLS,
     RECORDS_DECIDE,
+    WORK_THROUGH,
     Switches,
 )
 from agent_hub.modes import store as modes
@@ -193,30 +198,26 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
     )
 
 
-def drives_open(task: str, *, changed: bool = False, alone: bool = True) -> str:
+def drives_open(task: str, *, changed: bool = False) -> str:
     """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
     query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back and drives
     alone (`SOLE`) - the rows `_OPEN` reads; with `changed` only one whose head is not known to add nothing to its base
-    (`UNCHANGED`), without `alone` also one another task drives. Not a format string."""
+    (`UNCHANGED`). Not a format string."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
         f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
-        f"{UNHANDED} AND p.state = 'open'{SOLE if alone else ''}{f' AND NOT {UNCHANGED}' if changed else ''})"
+        f"{UNHANDED} AND p.state = 'open'{SOLE}{f' AND NOT {UNCHANGED}' if changed else ''})"
     )
 
 
-def normal_turns(task: str, state: str) -> str:
-    """The SQL condition that the hub gives the task `task` in the mode (its driver state `state`) the turn rules of a
-    task without the mode (`turns.of`, the addendum "The hand-back"): it keeps a hand-back (a key of `hand_key` in
-    `others`) or has an open pull request the machine drives, for this task or another (`SOLE`), and it drives none with
-    a change for this one (`drives_open`), so no job of the hub continues the task and an early turn end must be
-    answered as for every task. While the machine drives
-    one with a change, its next job continues the task and the mode's rules stay. Not a format string."""
-    return (
-        f"((EXISTS (SELECT 1 FROM jsonb_each(coalesce({state} -> '{OTHERS}', '{{}}'::jsonb)) ho"
-        f" WHERE left(ho.key, {len(HANDED)}) = '{HANDED}') OR {drives_open(task, alone=False)})"
-        f" AND NOT {drives_open(task, changed=True)})"
-    )
+def normal_turns(task: str) -> str:
+    """The SQL condition that the hub gives the task `task` in the mode the turn rules of a task without the mode
+    (`turns.of`, the addenda "The hand-back" and "An early stop no job continues"): the machine drives no open pull
+    request with a change for it (`drives_open`) - the task has no pull request, handed its pull requests back, has
+    only closed ones or ones another task drives (`SOLE`), or its draft has no change yet -, so no job of the hub
+    continues the task and an early turn end must be answered as for every task. While the machine drives one with a
+    change, its next job continues the task and the mode's rules stay. Not a format string."""
+    return f"NOT {drives_open(task, changed=True)}"
 
 
 _PULLS = (
@@ -436,6 +437,19 @@ def operating(connection: Connection, task_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
+def continuing(connection: Connection, newest: Newest, switches: Switches | None, now: datetime) -> bool:
+    """Whether the early-stop check may still continue the task's resting main session `newest`
+    (`agent_hub.earlystop.store.pending`; only while its switch `work_through` is on): the session's own work goes on
+    first, so the machine counts its turn as not ended and orders the head's next job after it. The device is listed a
+    job before a continuation, so without this wait a job ordered in the seconds before the decision would leave the
+    work unfinished."""
+    from agent_hub.earlystop import store as earlystop  # noqa: PLC0415 - the early-stop check reads this module
+
+    if newest is None or newest[1] != "idle" or switches is None or not switches.enabled(WORK_THROUGH):
+        return False
+    return bool(earlystop.pending(connection, [cast(UUID, newest[0])], now))
+
+
 def leads(switches: Switches | None) -> bool:
     """The hub leads every pull request (the switch `hub_leads_pulls`, addendum of 2026-12-24 of ADR-1417)."""
     return switches is not None and switches.enabled(HUB_LEADS_PULLS)
@@ -636,8 +650,8 @@ def _facts_of(
         review1=reviews.get(1),
         review2=reviews.get(2),
         # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
-        # session for (the addendum of 2026-12-21)
-        turn_ended=session in TURN_ENDED or ended,
+        # session for (the addendum of 2026-12-21); one the early-stop check may still continue has not ended it yet
+        turn_ended=(session in TURN_ENDED and not continuing(connection, newest, switches, now)) or ended,
         # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,

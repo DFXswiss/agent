@@ -1,7 +1,7 @@
 # Inventory of the fast consistency tests
 
 A test file is light when it checks repository files - sources, docs, contracts, lists, configs, migrations, packaged or generated files - alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet, and passes in at most 20 s in one process (CONTRIBUTING.md, "Heavy test suites").
-The job `check` of `platform-pr-check` runs every test file on `tests/platform/light-consistency.json` before a merge into develop.
+The parts of `platform-pr-check`, before its required job `check`, run every test file on `tests/platform/light-consistency.json` before a merge into develop.
 A test file that fits this rule and is on neither the list nor this inventory is added to the list and to `LISTED` of `tests/platform/test_light_consistency.py` by the change that finds it.
 
 ## The scan
