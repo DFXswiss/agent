@@ -1,7 +1,8 @@
 // A topic's settings (ADR-906 sections 1, 2 and 10; work package WM-19b): the view `settings` of the topic shell,
-// `/o/:org/topics/:topic/settings`, with three sections - the workflow the topic uses, its key (the prefix and the start
-// of its numbers) and the types it offers, the first ten of them with "Show all" to their full list
-// `/o/:org/topics/:topic/settings/types` (calm pages C3 and C4) -, and that full list. An admin of the organization
+// `/o/:org/topics/:topic/settings`, with four sections - the workflow the topic uses, its key (the prefix and the start
+// of its numbers), the types it offers, the first ten of them with "Show all" to their full list
+// `/o/:org/topics/:topic/settings/types` (calm pages C3 and C4), and its boards (WM-19d, `BoardsSection`, with a read of
+// its own) -, and that full list. An admin of the organization
 // sets the prefix, adds a type, offers or hides one and moves it; a member reads. The change of the workflow and the
 // start of the numbers are shown, not offered: the hub answers both over 100 ms (hub-call inventory `V-PR2182`), so they
 // wait for its repair.
@@ -58,6 +59,7 @@ import { COLOR_TEXT, IconOfCode, TypeIcon } from '../../work/TypeIcon';
 import { topicPath } from '../../work/topicViews';
 import { PRIMARY } from '../task/look';
 import { useTopicView } from '../topics/context';
+import { BoardsSection } from './BoardsSection';
 import { type ConfigPage, readView, useConfigPage } from '../work-config/hooks';
 import {
   INPUT,
@@ -558,6 +560,7 @@ export function TopicSettingsScreen() {
               </button>
             )}
           </section>
+          <BoardsSection org={org} topic={topic} />
           {!page.admin && (
             <p className="text-sm text-theme-text-body" data-testid="topicconfig.readonly">
               {t('topicconfig.readonly')}
