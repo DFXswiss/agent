@@ -19,6 +19,10 @@ The job waits for none of the holds - no statement over 100 ms - and its steps, 
 (`agent_hub.capacity.steps`), do every kind's work within `ROUNDS` rounds while the holder keeps going; no round takes
 longer than the round's retry time (`steps.ROUND_RETRY_SECONDS`) and `ROUND_SLACK_SECONDS`. Before the fix the job's
 lock statement waits for each hold (figures in `docs/platform/hub-call-inventory.md`, F3). Synthetic data.
+
+Each kind runs with the switch `central_images` off and on (the fixture `central_images`, ML-05): on, the live image
+builds count in the occupancy, and the moves of the kinds `MOVES` read their RAM again under the lock
+(`room.with_image_memory`, one statement more), each statement still within 100 ms; off, nothing of it runs.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from tests.platform.hub.capacity.test_rebalance_audit_lock import scene
 from tests.platform.hub.capacity.test_stuck import STUCK, Rule, waits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.github.test_head_read_installation_lock_timing import HOLD_SECONDS, Holder, _while_held
+from tests.platform.hub.images.occupancy_switch import Switched
 
 __all__ = ["scene"]
 
@@ -105,6 +110,9 @@ KINDS: dict[str, Callable[[Rule], Done]] = {
     "balance": _balance,
 }
 """The kinds of work of the job (module docstring): the scene's work and whether a round has done it."""
+MOVES = frozenset({"short", "stuck", "balance"})
+"""The kinds whose work is a move picked under the lock (`room.pick`, `balance.consider`): each reads the RAM of the
+live image builds again there (`room.with_image_memory`), one statement more with the switch `central_images` on."""
 
 
 def _figures(found: timing.Timings, kind: str, rounds: list[float], lines: list[str]) -> tuple[int, float]:
@@ -129,12 +137,13 @@ def _figures(found: timing.Timings, kind: str, rounds: list[float], lines: list[
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_the_job_waits_for_no_audit_lock_and_does_its_work_beside_repeated_holds(
-    scene: Rule, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
+    scene: Rule, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str, central_images: Switched
 ) -> None:
     done = KINDS[kind](scene)
     assert not done()
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
+    central_images.seed(migrated_db)  # ML-05: switched on, the live image builds count and a move reads their RAM
     lines: list[str] = []
     rounds: list[float] = []
     finished = False
@@ -160,3 +169,6 @@ def test_the_job_waits_for_no_audit_lock_and_does_its_work_beside_repeated_holds
     assert slowest <= BOUND * 1000, lines
     assert finished, lines
     assert max(rounds) <= steps.ROUND_RETRY_SECONDS + ROUND_SLACK_SECONDS, lines
+    if kind in MOVES:
+        assert central_images.moves() > 0, lines  # the move read the image RAM again under the lock
+    central_images.check()  # switch on: one `IMAGE_BUILDS` and one `IMAGE_MEMORY_SQL` per call; off: none

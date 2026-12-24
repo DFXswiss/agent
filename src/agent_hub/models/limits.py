@@ -1014,7 +1014,7 @@ _SESSIONS = (
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
 """The live sessions on some accesses (`sessions_on`). The keys name the only sessions whose order can match
-(`ACCESS_KEY`): an order whose own key is one of them (`session_access_key`), and a live session of an owner an own
+(`ACCESS_KEY`): an order whose own key is one of them (`session_access_placed`), and a live session of an owner an own
 key names (`own:<owner>`, `own:<family>:<owner>`) or on a device a key of DFX access names (`dfxkey:<device>`)
 (`session_live`); only their orders are read, by their primary key, and the full condition decides as before, so
 the rows are the same. With the join alone the planner hashed every order ever kept (one row per session, ended ones

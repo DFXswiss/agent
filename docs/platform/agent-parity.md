@@ -198,6 +198,26 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: jobs (CK re-wrap)
   - Command: `credentials rotate`
   - State: done
+- Action: org-kas-store
+  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials set-kas --login --org`
+  - State: done
+- Action: org-kas-show
+  - Screen: settings/credentials, the organization's KAS login: login, version, last change - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials show-kas --org`
+  - State: done
+- Action: org-kas-reveal
+  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited; "Hide password" hides it again, `useReveal`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials reveal-kas --org`
+  - State: done
+- Action: org-kas-move
+  - Screen: settings/credentials, "Move to the organization" of an own KAS login from before
+  - Command: `credentials move-kas --org`
+  - State: done
+- Action: org-kas-delete
+  - Screen: settings/credentials, removing the organization's KAS login - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Command: `credentials delete-kas --org`
+  - State: done
 - Action: model-credential-list
   - Screen: settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027)
   - Command: `credentials provider list`
@@ -475,15 +495,19 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: done
 - Action: release-keys-list
   - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
-  - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
+  - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and whether the one key a release needs is there)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2) and screens/deploy (the same key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
+  - Screen: screens/pulls (the key step in the card "Production release", ADR-1821 section 2), screens/github-pull (the same step and a further key in the release section of the release pull request) and screens/deploy (the two key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
   - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
   - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
+  - State: done
+- Action: release-rollout-show
+  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the device's newest signed status, ADR-1821 section 11)
+  - Command: `release rollout --wg --pull` (the same records from the same signed status, checked as the client checks them)
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
@@ -992,23 +1016,23 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
   - State: done
 - Action: merge-target
-  - Screen: screens/github-pull (the section "Merge through the hub": the pull request as the hub keeps it - base, head, state, draft - which a person confirms, ADR-1660)
+  - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the tree of every condition of its merge, ADR-1660)
   - Command: `merge target --wg`
   - State: done
 - Action: merge-request
-  - Screen: screens/github-pull (ask the hub to merge exactly the confirmed head into the confirmed base, a release base confirmed once more, ADR-1660 section 2)
+  - Screen: screens/github-pull (a person's approval of a release into `main` for exactly the shown head, which has the hub merge it, ADR-1660 section 2; that of DFXswiss/agent is the production release of the page, ADR-1821; every other merge needs no action there)
   - Command: `merge request --wg --base --head --release --key`
   - State: done
 - Action: merge-now
-  - Screen: screens/github-pull (the section "Merge through the hub" asks the same route for the head the hub keeps and shows the request's state and reason; the tool asks and follows in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
+  - Screen: screens/github-pull (the section "Merge by the hub" shows the merge the hub queued, its state and reason, and every open condition; the tool starts the merge of the head the hub keeps, follows it in one step and prints the merge commit or every blocker the hub kept, one line each, ADR-1822)
   - Command: `pr merge --wg --wait`, `pr merge --all --repo --wg --wait`
   - State: done
 - Action: merge-request-view
-  - Screen: screens/github-pull (the request of the pull request: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
+  - Screen: screens/github-pull (the merge of the pull request the hub queued: its state, reason, origin, live progress and decision history from the audit `pr.merge_request`, ADR-1660 sections 2 and 4)
   - Command: `merge list --wg`, `merge show --wg --follow --timeout`
   - State: done
 - Action: merge-cancel
-  - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
+  - Screen: screens/github-pull (stop a queued or running merge: the person who started it or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
   - State: done
 - Action: ci-start
@@ -1020,7 +1044,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `pr ci-starts --wg --before`
   - State: done
 - Action: merge-grants
-  - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
+  - Screen: screens/wg-settings (the section "Merge grants": whose word lets the hub merge which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
   - State: done
 - Action: merge-freeze
@@ -1287,10 +1311,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
     added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
     screens/topic-settings for the workflow a topic uses (WM-19b: shown on the topic's view Settings with its name and the hub's numbers of its statuses and transitions, `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}` and the sealed `workflow.profile`;
-    its change stays the agent tool's `topic workflow` until the hub answers it within 100 ms, hub-call inventory V-PR2182);
-    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e
+    its change is still the agent tool's `topic workflow`, which the hub answers within 100 ms since #2190 (inventory M-PR2190), until a page offers it);
+    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e;
+    the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2190-b, M-PR2190: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
-    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
+    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`, `topic move --org --topic --wait`, `topic move-retry --org --topic --wait`
   - State: done
 - Action: task-status
   - Screen: screens/task (the status button of the task page, WM-08: the moves the hub answers for the task now (`GET /v1/tasks/{task}/transitions`),
@@ -1308,7 +1333,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
     screens/topic-settings for the types a topic offers and its key prefix (WM-19b: on the topic's view Settings the first ten types of its list and its full list, a type offered, hidden, moved or added by an admin through `GET` and `PUT /v1/orgs/{org}/topics/{topic}/types`,
     the prefix set through the sealed `topic.key`, whether the numbers are started from `GET /v1/orgs/{org}/topics/{topic}/work`);
     the start of the keys with the adoption of an existing number list stays the agent tool's `topic keys-start` until the hub answers it within 100 ms (hub-call inventory V-PR2182-b); behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c and §12.1e
-  - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
+  - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer --expected-version`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
   - Screen: screens/task (the task page in two columns, WM-08: a task's type among the types its topic offers (`GET /v1/orgs/{org}/topics/{topic}/types`),
@@ -1325,7 +1350,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
 - Action: boards
-  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Screen: screens/board (the status board of a topic, WM-20: `/o/:org/topics/:topic/board` with `?board=`, `?lane=` and `?qf=`, the full list of a column `/o/:org/topics/:topic/board/columns/:column` and the full list of the lanes `/o/:org/topics/:topic/board/lanes`;
+    the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes (`GET /v1/orgs/{org}/topics/{topic}/boards`, `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`,
+    the sealed names through `GET /v1/scopes/{scope}/events`, an epic of a lane not in the store through `GET /v1/tasks/{task}`), its quick filters applied as the hub part of a query (a key they name resolved through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`),
+    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`; 06-web.md §12.1h)
+    and screens/topic-settings for the configuration of a topic's boards (WM-19d: the section Boards of the topic's view Settings with the computed default board and the live boards,
+    a board added, named, given its mode, swimlane and unit, its columns with their names, WIP limits and status map, and its quick filters, by an admin through `GET /v1/orgs/{org}/topics/{topic}/boards`, `PUT /v1/orgs/{org}/boards/{board}` with the version read and the sealed `board.profile`;
+    the archive and restore of a board and the change of a Scrum board to Kanban stay the agent tool's `board archive`, `board unarchive` and `board save --mode`, hub-call inventory V31, V40; 06-web.md §12.1f);
+    sealed `board.profile`; behind the feature `work_management`; ADR-906 §3
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1338,8 +1370,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
     one of the three ready rules of the catalog saved by an admin, `GET /v1/orgs/{org}/rule-catalog` and `PUT /v1/orgs/{org}/rules/{rule}` with the sealed `rule.profile`;
     its name and description changed, archived, `POST /v1/orgs/{org}/rules/{rule}/archive`;
     the runs of a rule on the tasks of one workgroup the reader reads with their full list, `GET /v1/orgs/{org}/rules/{rule}/runs`; 06-web.md §12.1g);
-    agent only until the editor of WM-15c: a rule's own trigger, condition and actions (`automation save --trigger --field --where --actor --action`); agent only until the version of a rule (#2277): a rule switched off and on (`automation save --disabled`); behind the feature `work_management`; ADR-906 §8, work package WM-14
-  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
+    agent only until the editor of WM-15c: a rule's own trigger, condition and actions (`automation save --trigger --field --where --actor --action`); agent only until the version of a rule (#2277): a rule switched off and on (`automation switch --state --expected-version`, `automation save --disabled`); behind the feature `work_management`; ADR-906 §8, work package WM-14
+  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description --expected-version`, `automation switch --org --rule --state --expected-version`, `automation archive --org --rule`, `automation runs --org --rule`
   - State: done
 - Action: automation-task
   - Screen: – (agent only until WM-15b shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
@@ -1560,6 +1592,18 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: subscriptions-hours
 - Route: `GET /v1/orgs/{org}/subscriptions`
   - Actions: subscriptions-org
+- Route: `GET /v1/orgs/{org}/kas`
+  - Actions: org-kas-show, org-kas-reveal
+- Route: `PUT /v1/orgs/{org}/kas`
+  - Actions: org-kas-store
+- Route: `DELETE /v1/orgs/{org}/kas`
+  - Actions: org-kas-delete
+- Route: `POST /v1/orgs/{org}/kas/reveal`
+  - Actions: org-kas-reveal
+- Route: `POST /v1/orgs/{org}/kas/move`
+  - Actions: org-kas-move
+- Route: `POST /v1/orgs/{org}/credentials/rotate`
+  - Actions: org-kas-store, org-kas-move
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -1619,11 +1663,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/deploy-targets/{id}/retire`
   - Actions: deploy-target-retire
 - Route: `GET /v1/deploy-targets/{id}/entries`
-  - Actions: release-request-show, deploy-request-show
+  - Actions: release-request-show, release-rollout-show, deploy-request-show
 - Route: `POST /v1/deploy-targets/{id}/signatures`
   - Actions: release-approve, deploy-approve
 - Route: `GET /v1/workgroups/{wg}/release-approvals`
-  - Actions: release-request-show
+  - Actions: release-request-show, release-rollout-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
   - Actions: release-approve
 - Route: `DELETE /v1/me/registration`
@@ -1752,6 +1796,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/follow/retry`
   - Actions: task-subtasks-follow
+- Route: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
+  - Actions: workflows
+- Route: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
+  - Actions: workflows
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1760,6 +1808,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `PUT /v1/orgs/{org}/boards/{board}`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/view`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/lanes`
+  - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/sprints/{sprint}`
@@ -1791,6 +1849,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `PUT /v1/orgs/{org}/rules/{rule}`
   - Actions: automation-rules
 - Route: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Actions: automation-rules
+- Route: `POST /v1/orgs/{org}/rules/{rule}/switch`
   - Actions: automation-rules
 - Route: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Actions: automation-rules
@@ -1921,7 +1981,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/recovery/finish`
   - Actions: recover
 - Route: `GET /v1/scopes/{scope}/events`
-  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation
+  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation, boards
 - Route: `GET /v1/scopes/{scope}/removed-events`
   - Actions: task-removed-events
 - Route: `POST /v1/session/end`
@@ -1941,13 +2001,13 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates, boards
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
-  - Actions: work-parts, task-hierarchy, work-navigation
+  - Actions: work-parts, task-hierarchy, work-navigation, boards
 - Route: `GET /v1/tasks/{task}/transitions`
-  - Actions: task-status
+  - Actions: task-status, boards
 - Route: `GET /v1/orgs/{org}/resolutions`
   - Actions: task-status, workflows
 - Route: `PUT /v1/orgs/{org}/resolutions/{resolution}`
@@ -1971,7 +2031,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Actions: workflows, issue-types
 - Route: `POST /v1/tasks/rank`
-  - Actions: task-rank
+  - Actions: task-rank, boards
 - Route: `POST /v1/tasks/{task}/links`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}/links`
@@ -1979,7 +2039,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation, boards
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
@@ -2090,6 +2150,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: merge-freeze
 - Route: `GET /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
+- Route: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions`
+  - Actions: merge-target
 - Route: `GET /v1/workgroups/{wg}/merge-constraints`
   - Actions: wg-settings
 - Route: `PUT /v1/workgroups/{wg}/merge-constraints`
@@ -2164,6 +2226,9 @@ Every request is audited with its agent for its user.
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
+- Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while `org_kas` is on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
+  - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
+  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1)
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys

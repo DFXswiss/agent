@@ -4,12 +4,14 @@
 // not costs), the period switch; the two headline figures, real (charged) and computed (equivalent at market prices)
 // side by side and never added; the people with the highest costs and the most expensive tasks as card tables with
 // sortable heads, the first `OVERVIEW_ROWS` of the hub's lists each, with "Show all {n}" to their full lists; then,
-// closed until asked for (C6), "By cost type" with the hub's shares as meters, by model (the first five, the rest on
-// `/o/:org/costs/models`) and the quantities; the course per bucket is one line chart per type (`CourseCard`, Hour or
-// Day in its tools, the period's "Custom" the last option of the bar). Every figure is the hub's
-// answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
+// closed until asked for (C6), "By cost type" with the hub's shares as meters and the quantities; by model (the first
+// `OVERVIEW_ROWS`, the rest on `/o/:org/costs/models`) is a card of its own; the course per bucket is one line chart per
+// type (`CourseCard`, Hour or Day in its tools, the period's "Custom" the last option of the bar). From `lg` the course
+// and the models, and the people and the tasks, stand side by side (`PAIR`), so the page keeps its height (C2). Every
+// figure is the hub's answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
+import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { Card } from '../../calm/Card';
@@ -35,8 +37,13 @@ import {
 import { ByType, CostBar, costsPath, CourseCard, Headline, MAIN, ModelsCard, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
-/** The rows of each list on the overview (at most 10, ADR-796; five keep the page within its height, C2). */
-export const OVERVIEW_ROWS = 5;
+/** The rows of each list on the overview, the models included (at most 10, ADR-796 C3): three keep the page within its
+ *  height (C2) - with five the volume gate measured 2 882 px on the phone, over its 2 532; every row is on the full
+ *  list one link away ("Show all {n}"). */
+export const OVERVIEW_ROWS = 3;
+/** From `lg` two cards side by side: the course beside the models, the people beside the tasks (ADR-796 C2: stacked one
+ *  below the other in the full width the volume gate measured 2 160 px on the desktop, over its 1 385). */
+const PAIR = 'grid min-w-0 gap-4 md:gap-6 lg:grid-cols-2 lg:items-start';
 
 /** One list of the overview as a card: its title and the hub's count, the card table of its first rows with sortable
  *  heads, and "Show all {n}" to its full list. */
@@ -54,7 +61,11 @@ function CostList<T>(props: {
 }) {
   const { t, locale } = useI18n();
   const shown = props.items.slice(0, OVERVIEW_ROWS);
-  const sorted = useTableSort(props.columns, shown, { locale });
+  // the card stands at half the width from `lg` (`PAIR`): the overview leaves out the `extra` columns (a person's share,
+  // a task's person) at every width, as the table does up to 1 180 px anyway, so the names keep their room; the full
+  // list one link away shows them
+  const columns = useMemo(() => props.columns.filter((column) => column.kind !== 'extra'), [props.columns]);
+  const sorted = useTableSort(columns, shown, { locale });
   return (
     <section className="min-w-0" data-testid={props.testId}>
       <Card title={props.title} count={props.items.length === 0 ? null : props.total}>
@@ -66,7 +77,7 @@ function CostList<T>(props: {
           <>
             <ResponsiveTable
               label={props.label}
-              columns={props.columns}
+              columns={columns}
               rows={sorted.rows}
               getKey={props.getKey}
               limit={OVERVIEW_ROWS}
@@ -151,9 +162,11 @@ export function CostsScreen() {
           )}
           <Headline view={answer} />
           {/* the course per bucket in a card of its own, open as the prototype's chart, Hour or Day in its tools */}
-          <CourseCard view={answer} state={state} />
-          <ModelsCard view={answer} allTo={`${base}/models${state.search}`} />
-          <div className="flex min-w-0 flex-col gap-4 md:gap-6">
+          <div className={PAIR}>
+            <CourseCard view={answer} state={state} />
+            <ModelsCard view={answer} allTo={`${base}/models${state.search}`} shown={OVERVIEW_ROWS} />
+          </div>
+          <div className={PAIR}>
             <CostList
               title={t('costs.people.title')}
               label={t('costs.people.list')}

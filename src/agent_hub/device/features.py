@@ -141,6 +141,10 @@ subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`
 `admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
 it; a device without it gets the orders it got before.
 
+`model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
+their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device; every
+other device gets the organization's primary record, as before.
+
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
 every hint as before.
@@ -254,6 +258,14 @@ of the relay announced it as well (`agent_hub.subscriptions.shared.RELAY_ADMITS`
 organization only while one of its devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an
 older runner or executor would refuse the order, and its refusal would bar the record for every session
 (`runner_refused`, `agent_hub.models.limits`)."""
+PROGRAM_RECORDS = "model.program_records"
+"""The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
+opens each of them (ADR-1882, "One organization holds several subscriptions of the second program"). An older runner
+keeps one per organization, the primary one, so the hub judges and orders a further record only for a session on a
+device that announced this (`agent_hub.models.access.org_program_steps`), counts one for a view or a reviewer only
+while a device of the organization did (`agent_hub.subscriptions.shared.takes_further`), and places a reviewer that
+needs one only there (`agent_hub.operations.placement.device_for`). No runner announces it yet: the runner's part of
+ADR-1882 does."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

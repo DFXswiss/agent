@@ -401,13 +401,13 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
   Not a defect either, the owner's decision of 2026-12-22 ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)), which amends that amendment.
-  Every work VM has exactly 1 core, the test VM of one `test.run` included, no larger work VM is offered anywhere, and while the switch `work_vm_one_core_all` is on the hub refuses a larger work start; this rule does not touch the session VM of a workgroup or the VM of one CI check, which keeps its cores.
+  Every work VM has exactly 1 core, no larger work VM is offered anywhere, and while the switch `work_vm_one_core_all` is on the hub refuses a larger work start; this rule does not touch the session VM of a workgroup, the VM of one CI check or the test VM of one `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), which keep their cores.
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
   given - a VM request that names no cores and no resource declaration gets 1 core, for every guest, named by the hub
   and only applied by the device; an invalid size is still refused at once.
-- A change offers a work VM, the test VM of `test.run` included, more than 1 core in any text, schema, example or error message, rounds a larger request down instead of refusing it, or lets a device decide the cap instead of the hub ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97)).
+- A change offers a work VM (not the test VM of `test.run`, which may have more) more than 1 core in any text, schema, example or error message, rounds a larger request down instead of refusing it, or lets a device decide the cap instead of the hub ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97)).
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
@@ -488,6 +488,7 @@ Each of these is a defect:
 - An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+- A pull request adds a switch that, when on, deactivates a service, a function or a process (an inverted switch such as `disable_x: true` or a feature whose only effect is to stop an existing service, whatever its name), or gives an existing switch such an effect.
 
 ## Every hub call within 100 ms (E-87)
 

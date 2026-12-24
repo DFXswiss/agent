@@ -46,7 +46,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/wg-settings/ProfilesSection.tsx', 'wg-settings.profiles.info', 'profiles.hint'],
   ['src/ui/screens/wg-settings/SupportSection.tsx', 'support.section.info', 'support.section.intro'],
   ['src/ui/screens/wg-settings/AgentDefaultSection.tsx', 'wg-settings.agent-default.info', 'combination.wg.intro'],
-  ['src/ui/merges/MergeRequestSection.tsx', 'merge.confirm.release.info', 'merge.confirm.release.note'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.approve.info', 'merge.approve.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.intro'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.request.info', 'merge.progress.live'],
   ['src/ui/merges/MergeGrantsSection.tsx', 'merge.grants.info', 'merge.grants.intro'],

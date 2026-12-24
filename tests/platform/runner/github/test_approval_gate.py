@@ -1000,11 +1000,13 @@ def test_judge_releases_held_runs_only_where_the_guard_is_removed(monkeypatch: p
         "DFXswiss/wallet-api",
         "DFXswiss/packages",
         "DFXswiss/docs",
+        "DFXswiss/wdk-protocol-fiat-dfx",
+        "DFXswiss/agent-core",
     ],
 )
 def test_the_shipped_policy_judges_the_repositories_without_the_guard_inline(repo: str) -> None:
-    """The six repositories whose guard the owner retired on 2026-12-18 and this one: the gate makes the A38
-    assessment itself and demands no `A38 / report` status any more; another repository keeps the guard."""
+    """The repositories whose guard workflows are retired and this one: the gate makes the A38 assessment itself and
+    demands no `A38 / report` status any more; another repository keeps the guard."""
     assert POLICY.a38_for(repo) == (True, True)
     assert POLICY.a38_for("DFXswiss/other") == (False, False)
     assert POLICY.rule.release_held_runs is True

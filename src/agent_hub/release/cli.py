@@ -1,0 +1,148 @@
+"""Operator CLI of a production rollout: `agent-hub release pause|reopen|runs|devices` (ADR-075 addendum 12).
+
+Run on the hub host with the hub's environment (like `agent-hub ghmirror rebuild`); it talks to the hub database
+directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout`.
+
+- `pause <device> <commit> <request>`: close the device for new sessions for this release request;
+- `reopen <device> <commit> <request>`: open it again, only while it is closed for this request;
+- `runs <device> <commit>`: prove that the device is connected and its runner runs exactly this release;
+- `devices`: one JSON line with every runner device of the platform, whether it is online, its release commit and its
+  pause.
+
+The first three refuse a device that belongs to an organization (exit 1).
+
+`<device>` is the hub's device ID, `<commit>` the release commit (40 lower-case hex), `<request>` the ID of the release
+request (64 lower-case hex, `agent_hub.release.text.request_id`). The first three print one sentence on stdout and may
+be repeated at any time, also in parallel.
+
+Exit codes: 0 done and proven, 1 not (nothing was changed; stdout says why), 2 usage or configuration error, 3 the
+database is not reachable or refused the work (for `pause` and `reopen` the outcome is then unknown: repeat the call),
+70 any other error, a defect of the command (its class on stderr; the outcome is unknown as well). Without the last one
+Python would end such a call with 1, which says that the hub found the device not ready.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg_pool import PoolTimeout
+
+from agent_hub.clock import system_clock
+from agent_hub.config import ConfigError, load_config
+from agent_hub.crypto.ids import is_uuid7
+from agent_hub.db.pool import open_pool, transaction
+from agent_hub.release import rollout
+from agent_hub.release.text import SHA
+
+EXIT_NOT_DONE = 1
+EXIT_USAGE = 2
+EXIT_UNAVAILABLE = 3
+EXIT_DEFECT = 70
+"""An unexpected error (`EX_SOFTWARE` of sysexits.h), never one of the answers above."""
+CONNECT_TIMEOUT_SECONDS = 30.0
+CLOCK: list[Callable[[], datetime]] = [system_clock]
+"""The clock of the commands (tests replace it)."""
+REQUEST = re.compile(r"[0-9a-f]{64}")
+
+Work = Callable[[psycopg.Connection[Any], argparse.Namespace, datetime, int], "rollout.Outcome | list[dict[str, Any]]"]
+
+
+def device_argument(text: str) -> UUID:
+    """A device ID in the text form of the logs."""
+    if not is_uuid7(text):
+        raise argparse.ArgumentTypeError("expected a UUIDv7 in lower-case text form")
+    return UUID(text)
+
+
+def commit_argument(text: str) -> str:
+    """A full commit SHA."""
+    if SHA.fullmatch(text) is None:
+        raise argparse.ArgumentTypeError("expected 40 lower-case hex characters")
+    return text
+
+
+def request_argument(text: str) -> str:
+    """The ID of a release request."""
+    if REQUEST.fullmatch(text) is None:
+        raise argparse.ArgumentTypeError("expected 64 lower-case hex characters")
+    return text
+
+
+def _pause(connection: Any, args: argparse.Namespace, now: datetime, _online: int) -> rollout.Outcome:
+    return rollout.pause(connection, args.device, args.commit, args.request, now)
+
+
+def _reopen(connection: Any, args: argparse.Namespace, now: datetime, _online: int) -> rollout.Outcome:
+    return rollout.reopen(connection, args.device, args.commit, args.request, now)
+
+
+def _runs(connection: Any, args: argparse.Namespace, now: datetime, online: int) -> rollout.Outcome:
+    return rollout.runs(connection, args.device, args.commit, now, online)
+
+
+def _devices(connection: Any, _args: argparse.Namespace, now: datetime, online: int) -> list[dict[str, Any]]:
+    return rollout.devices(connection, now, online)
+
+
+def command(args: argparse.Namespace) -> int:
+    """Run one command in one transaction (module docstring)."""
+    try:
+        config = load_config(os.environ)
+    except ConfigError as error:
+        print(f"agent-hub: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    work: Work = args.work
+    try:
+        pool = open_pool(
+            config.database, min_size=1, max_size=1, timeout=CONNECT_TIMEOUT_SECONDS, name="agent-hub-release"
+        )
+        try:
+            with transaction(pool) as connection:
+                found = work(connection, args, CLOCK[0](), config.device_online_seconds)
+        finally:
+            pool.close()
+    except PoolTimeout:
+        print("agent-hub: the hub database is not reachable", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+    except psycopg.Error as error:
+        print(f"agent-hub: the hub database refused the work ({type(error).__name__})", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+    except Exception as error:  # a defect must not look like exit 1 (module docstring); its text may name a secret
+        print(f"agent-hub: unexpected error ({type(error).__name__})", file=sys.stderr)
+        return EXIT_DEFECT
+    if isinstance(found, rollout.Outcome):
+        print(found.text)
+        return 0 if found.done else EXIT_NOT_DONE
+    print(json.dumps({"devices": found}, separators=(",", ":")))
+    return 0
+
+
+def register(subparsers: argparse._SubParsersAction[Any]) -> None:
+    """Add `release pause`, `release reopen`, `release runs` and `release devices`."""
+    parser = subparsers.add_parser("release", help="the runner devices in a production rollout")
+    commands = parser.add_subparsers(dest="release_command", metavar="command", required=True)
+
+    def add(name: str, help_text: str, work: Work, *arguments: str) -> None:
+        sub = commands.add_parser(name, help=help_text)
+        types: dict[str, Callable[[str], Any]] = {
+            "device": device_argument,
+            "commit": commit_argument,
+            "request": request_argument,
+        }
+        for argument in arguments:
+            sub.add_argument(argument, type=types[argument])
+        sub.set_defaults(handler=command, work=work)
+
+    add("pause", "close a device for new sessions for a release request", _pause, "device", "commit", "request")
+    add("reopen", "open a device closed for this release request", _reopen, "device", "commit", "request")
+    add("runs", "prove that a connected device runs a release commit", _runs, "device", "commit")
+    add("devices", "print every runner device of the platform with its release commit and pause", _devices)

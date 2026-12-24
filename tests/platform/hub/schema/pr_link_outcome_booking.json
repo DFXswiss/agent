@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["outcome", "text"],
+    ["outcome_at", "timestamp with time zone"],
+    ["booked_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the outcome the hub booked on a covered link from its own state, GitHub's time of it and when it booked it (ADR-1316 P8, F-PR2242, 20261223171153_pr_outcome_booking)"
+    ],
+    "primary_key": [
+      "one row per link, removed with it (cascade; the history trigger keeps it, F-PR2242)"
+    ],
+    "writer": [
+      "written by each booking of the link; never deleted by the hub (E-66, F-PR2242)"
+    ]
+  }
+}

@@ -377,7 +377,7 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     fallback = {"reason": "quota", "model": FABLE, "preferred": ASTRA, "at": at.isoformat()}
     assert found == ({str(other): fallback}, {str(task): {ASTRA: FABLE}})
     [(statement, params)] = rows.asked
-    assert statement.startswith("SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, (co0.id IS NULL")
+    assert statement.startswith("SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, (co0.found IS NULL")
     assert "%(org_kind_0)s" in statement
     assert "%(owner_kinds_0)s" in statement
     assert params == {"tasks": sorted([str(task), str(other)]), **kinds}
