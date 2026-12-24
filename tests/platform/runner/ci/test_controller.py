@@ -171,8 +171,6 @@ class FakeLink:
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
             return self.review(body["sha"])
-        if op == "starts" and self.action is not None:
-            return {"starts": [], "action": self.action}
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -184,7 +182,8 @@ class FakeLink:
             self.audits.append(body)
         if op == "report" and TIME.fullmatch(str(body.get("queued_at"))) is None:
             raise LinkRefused("request_invalid")  # as the runner's area refuses it (`area.TIME`)
-        return {}
+        # `starts` relays `action` only where a test names it; otherwise an answer without it, as an older runner's
+        return {"starts": [], "action": self.action} if op == "starts" and self.action is not None else {}
 
     def ops(self, name: str) -> list[dict[str, Any]]:
         return [body for op, body in self.calls if op == name]
