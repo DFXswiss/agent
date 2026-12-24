@@ -12,6 +12,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform
   The web and E2E static checks, the web consistency and UI tests and the release build checks of the web client leave the push runs: a feature pull request keeps them in the job `check`, and the release head gets them in `platform-web` of the manual release suites, whose jobs `web`, `vitest` and `e2e static` the release gate requires before `main`.
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
+  Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -71,6 +72,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    Without the release build checks and setup-node the slowest of these runs would have taken about 205 s, a margin of about 35 s on `staging`.
    The release build checks guard no step before the deploy of an environment: every release build (`npm run build -- --release`, `web/scripts/build.mjs`) runs `build-check.mjs` itself and refuses a build that fails it, so a push to `develop`, `staging` or `main` never deploys such a build; the push run only reported it earlier.
 6. The limits stay: `static` 3 minutes on `develop`, `staging` and `main`, 2 on a feature dispatch and in the merge queue, 9 for a manual `extended` dispatch; the budget sums stay 600, 600, 600, 480 and 540 seconds for a feature pull request, `develop`, `staging`, `main` and the merge queue.
+   Changed by the amendment of 2026-12-24 on the job limits (below): the sums stay, the limits of the push runs do not.
 
 ## Consequences
 
@@ -125,6 +127,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
 5. The limits and the budget sums stay as decision 6 names them.
+   The next amendment changes the limits of the push runs and keeps the sums.
 6. The cause of the red hook is repaired where it lies, in the setup of the UI tests, and no hook or test limit changes.
    `web/src/ui/router.tsx` imports every `routes.tsx`, and each registers its lazy screens, 125 in all.
    `web/tests/ui/setup.ts` loaded every registered screen before the tests of every UI test file, so a file that imports the router loaded the whole client in its own worker before its first test, also when it renders no route.
@@ -164,6 +167,39 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
 - A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
 - A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.
+  The next amendment takes the minute from `static`, so the budget holds.
+
+## Amendment of 2026-12-24: the push run of `check` gets one minute of `static`
+
+### Context
+
+- The push run of `check` was still cancelled at its limit without a red test after the launcher check had left it: run 51558794158 on `staging` (head `33adae05`) ended at 4 minutes with the platform consistency tests at 88 %.
+- Counted from that in proportion, with about 35 s of setup, that job needed about 270 s.
+- The complete push runs without the launcher check took 225 s on `develop` (run 51555578349) and 231 s on `staging` (run 51555144266).
+- `static` runs the same work on every event since decision 1.
+  Its feature runs have a limit of 2 minutes: the last run of each of eight feature pull requests of 2026-12-24 (#2472, #2507, #2509, #2520, #2521, #2523, #2525 and #2529) passed within it.
+- Its push runs held a third minute, which dates from the time when they also ran the web part.
+- The three short jobs of a push took at most 12 s (opening release pull requests), 25 s (release source) and 17 s (release gate on a pull request event) in the samples of `tests/platform/ci_workflows.py`; a limit is a whole minute, so none of them has a minute to give.
+
+### Decision
+
+1. `static` has 2 minutes on every event, 9 for a manual `extended` dispatch as before.
+2. The push run of `check` has 5 minutes on `staging` and 6 on `develop` and `main`.
+3. Every budget sum stays: 600, 600, 600, 480 and 540 seconds for a feature pull request, `develop`, `staging`, `main` and the merge queue.
+4. No check, job, trigger or required result changes, and the limits of a feature run, the merge queue and an `extended` dispatch stay.
+
+### Consequences
+
+- The slow run counted above fits the 5 minutes of `staging` with about 30 s to spare, and the 6 minutes of `develop` and `main` with about 90 s.
+- A manual dispatch of `static` on a long-lived branch without `extended` has 2 minutes instead of 3.
+- The feature run of `check` is not helped: its sum is 1, 7 and 2 minutes, and no job of it has a minute to give.
+  Run 51560514332 was cancelled at 7 minutes on a slow runner after every part had passed (platform tests 344 s, web part 356 s, release build part 24 s).
+  Only less work in that job helps there.
+
+### Alternatives
+
+- One job for the release source and the release gate on `staging`: it would free a minute, but the rulesets of `staging` and `main` require both results by name.
+- No release gate run on the update of the release pull request: the new head would have no `release gate` status until the next event or the schedule.
 
 ## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
 
