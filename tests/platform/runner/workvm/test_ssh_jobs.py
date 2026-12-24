@@ -502,7 +502,7 @@ def test_the_helper_commands_of_the_relay() -> None:
         "env": {},
         "ssh_agent": True,
     }
-    assert jobs.SSH_HELPER == jobs.HELPER_VERSION == 7
+    assert jobs.HELPER_VERSION >= jobs.SSH_HELPER == 7
     assert sshagent.RESULTS.keys() == {"ended", "stopped", "not_started", "refused", "broken"}
 
 

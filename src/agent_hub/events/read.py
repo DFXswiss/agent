@@ -10,7 +10,7 @@ in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `tas
   and `sig`) - but always the first matching event -, so an answer stays well below the 8 MiB the signed clients
   accept however large the events are (HOT-29: a page of 1000 events of up to 256 KiB each would not); `next_after` is
   the `scope_seq` of the last returned event when further matching events exist, else None; `head` is the scope's
-  current `scope_seq` (0 while it has no event);
+  current `scope_seq` (0 while it has no event, and 0 for a caller that asks for no head, `with_head`);
 - newest first (`before`, KOR-44; instead of `after`): the `limit` matching events below `before` in descending
   `scope_seq`, and `next_before` the smallest returned `scope_seq` when older matching events exist, else None (a
   long record such as a browser's is read page by page from its end);
@@ -126,10 +126,12 @@ def read_events(
     max_bytes: int | None = None,
     min_epoch: int = 1,
     any_epoch_kinds: Collection[str] = (),
+    with_head: bool = True,
 ) -> EventPage:
     """The events of the scope after `after`, or newest first below `before`, at most `max_bytes` (default
     `PAGE_BYTES`) of them beyond the first, sealed with an epoch of at least `min_epoch` or of `any_epoch_kinds`
-    (module docstring)."""
+    (module docstring). Without `with_head` the scope's head is not read and `head` is 0: for a caller that answers
+    no `head` (the device pull, `agent_hub.device.pull`), which so saves a statement per scope."""
     max_bytes = PAGE_BYTES if max_bytes is None else max_bytes
     rows = _rows(
         connection,
@@ -155,9 +157,10 @@ def read_events(
     page = [stored_json(row) for row in taken]
     more = len(rows) > len(taken)
     last = page[-1]["scope_seq"] if more else None
+    present = head(connection, scope_id) if with_head else 0
     if before is not None:
-        return EventPage(page, None, head(connection, scope_id), next_before=last, backwards=True, size=used)
-    return EventPage(page, last, head(connection, scope_id), size=used)
+        return EventPage(page, None, present, next_before=last, backwards=True, size=used)
+    return EventPage(page, last, present, size=used)
 
 
 def first_seq(connection: Connection, scope_id: UUID, *, after: int, min_epoch: int) -> int | None:

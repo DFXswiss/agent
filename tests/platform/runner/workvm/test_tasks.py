@@ -22,6 +22,7 @@ ROUND = [
     "slot_pass",
     "sweep",
     "pool_pass",
+    "run_files_pass",
 ]
 """The passes of one round of the task `workvm`, in their order."""
 
@@ -91,6 +92,10 @@ class FakeRuns:
 
     async def reconcile(self) -> int:
         self.workvms.calls.append("runs")
+        return 0
+
+    async def files_pass(self) -> int:
+        self.workvms.calls.append("run_files_pass")
         return 0
 
 
@@ -299,6 +304,7 @@ def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: 
         "slot_pass",
         "sweep",
         "pool_pass",
+        "run_files_pass",
     ]
 
 

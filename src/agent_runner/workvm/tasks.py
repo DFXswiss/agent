@@ -5,7 +5,8 @@ pool entry was assigned) the boundary guard (every live VM and pool entry goes w
 idle pass of the platform browser sessions (`browser_idle`) and of the work VMs (an idle VM is stopped and gives its
 slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
 ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
-of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
+of failed deletions and orphan instances, the warm pool refill, and the removal of the result files of test runs whose
+time passed (ADR-2488). A volume of the slot homes that does not hang at
 its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
 first takes a fresh look at the volume (`volume_pass`, before the retried reconciliations too: mounted back when it was
 unmounted, the alarm while it stays away); every deletion a pass decides because something is absent waits for a fresh
@@ -89,6 +90,7 @@ async def run_workvm(context: Any) -> None:
         await _round(workvms, "slot_pass", workvms.slot_pass())
         await _round(workvms, "sweep", workvms.sweep())
         await _round(workvms, "pool_pass", workvms.pool_pass())
+        await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
