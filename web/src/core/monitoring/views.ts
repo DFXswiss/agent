@@ -150,6 +150,13 @@ export const VIEW_PATTERNS = {
     '/o/:org/settings/issue-types/all',
     '/o/:org/settings/resolutions',
     '/o/:org/settings/resolutions/all',
+    // the automation rules (WM-15a): the organization's page and its full list, the page of a rule and the full list of
+    // its runs, and the full list of a topic's rules
+    '/o/:org/settings/automation',
+    '/o/:org/settings/automation/all',
+    '/o/:org/settings/automation/rules/:rule',
+    '/o/:org/settings/automation/rules/:rule/runs',
+    '/o/:org/topics/:topic/automation/all',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)

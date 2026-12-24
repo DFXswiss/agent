@@ -17,9 +17,11 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
    the next prompt of a working main session over at once (2026-12-02, ``agent_guest.waiting`` tells the agent):
    after an ``interrupt`` ended that turn the prompt waits ``INTERRUPT_SETTLE_SECONDS`` once more, and when the
    session was suspended meanwhile (a credit or model pause interrupts and suspends it) and is still suspended at
-   the end of the wait, the unused registration is withdrawn without a refusal (``_drop``): the runner hands it over
-   again with the resume. Such a prompt waits for a resume that is starting (``sandbox_ready``, ``agent_starting``)
-   without limit, as for ``working``: the resumed agent gets it once it is ready.
+   the end of the wait, the unused registration is withdrawn (``_drop``): a prompt without a turn without a refusal,
+   and the runner hands it over again with the resume; a continuation (a row that holds a turn) is refused
+   ``delivery_failed``, settled ``held`` by the runner and handed over anew by the hub's next listing. Such a prompt
+   waits for a resume that is starting (``sandbox_ready``, ``agent_starting``) without limit, as for ``working``: the
+   resumed agent gets it once it is ready.
 2. Empty the input: capture the pane and send ``C-e C-u`` (three times per round; each removes one visual line of the
    input) until the input box reads empty, at most ``CLEAR_ROUNDS`` rounds (text that two rounds do not change is no
    input, for example a hint, and is left to the check of step 3). Claude Code puts an interrupted prompt and
@@ -46,7 +48,10 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
 
 A hook refusal (``prompt_refused unregistered`` of the session journaled after the ``Enter``) while the prompt's own
 registration is unused is not final: the submitted text was not the registered one (text the TUI put back was mixed
-in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused.
+in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused. A registration
+that holds a turn which is no longer the session's count (the hub's continuation of an early stop after a newer turn,
+``prompts.withdraw_stale``, #2335) is withdrawn under the pane lock before anything is written, and the delivery ends;
+so does one the acceptance of that newer turn withdrew already (Review 2 of #2335, finding 2).
 
 Refusal: journal ``session.state prompt_refused {prompt_id, reason: "delivery_failed"}`` and withdraw the unused
 registry row in the same transaction, so text left in the TUI can never be accepted later as that prompt; if the hook
@@ -97,7 +102,7 @@ from agent_guest import sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import prompt_digest
+from agent_guest.prompts import attempt_of, holds_turn, prompt_digest, prompt_record, withdraw, withdraw_stale
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -486,13 +491,20 @@ class Delivery:
     def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
         """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
         when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
-        (``False`` when the text could not be written)."""
+        (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew)."""
         self._mark(session_id, True)
         try:
             with self.pane_lock(session_id):
                 session = self._session(session_id)
                 if session is None or session.state not in READY_STATES:
                     return False, None
+                if withdraw_stale(self.context.journal, session_id, prompt_id):
+                    # a newer turn came after its registration: withdrawn and journaled, never typed (`prompts`); the
+                    # delivery is over, also on its last attempt (no `delivery_failed` after the refusal)
+                    return True, True
+                if self._used(session_id, prompt_id) is not False:
+                    # withdrawn meanwhile (the acceptance of a newer turn, `prompts`) or accepted: nothing is typed
+                    return True, True
                 try:
                     written, mark = self._type(name, session_id, prompt_id, text)
                 except (tmux.TmuxError, OSError, subprocess.SubprocessError):
@@ -518,14 +530,19 @@ class Delivery:
         and suspends it) and is still suspended at the end of the wait: its unused registration is withdrawn without a
         refusal, so the runner hands it over again with the resume (``agent_runner.prompts.deliver``: a ``typed`` row
         of a suspended session); a refusal would end the instruction for good. A resume that is still starting is
-        waited for without limit (``_wait_ready``), so this worker types it once the resumed agent is ready."""
+        waited for without limit (``_wait_ready``), so this worker types it once the resumed agent is ready. A
+        continuation (a row that holds a turn) is no instruction a resume hands again, and its registration again
+        finds no row (``prompts``): it is refused ``delivery_failed`` instead, so the runner settles it ``held`` and
+        the hub's next listing hands it over anew (Review 1 of #2335 at 820195a, finding 2)."""
         with self._lock:
             self._queued.discard((session_id, prompt_id))
+        at = iso_ms(self.context.journal.clock.now())
         with self.context.journal.transaction() as db:
-            db.execute(
-                "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
-                (session_id, prompt_id),
-            )
+            held = holds_turn(db, session_id, prompt_id)
+            attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (`prompts`, #2335)
+            if withdraw(db, session_id, prompt_id) and held:
+                body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
+                self.context.journal.insert(db, "session.state", body, session_id)
 
     def _settle(self, session_id: str) -> bool:
         """After an ``interrupt`` of the session: wait the rest of ``INTERRUPT_SETTLE_SECONDS`` once; True when it
@@ -674,8 +691,10 @@ class Delivery:
         return None if row is None else row[0] is not None
 
     def _refuse(self, session_id: str, prompt_id: str) -> None:
-        """``prompt_refused delivery_failed`` and the registration withdrawn, unless the hook accepted it already; its
-        text is then refused by the hook for ``WITHDRAWN_SECONDS`` (``withdrawn``)."""
+        """``prompt_refused delivery_failed`` and the registration withdrawn, only when its unused row was still there
+        (``prompts.withdraw``): a row the hook accepted, or one that is gone - withdrawn by the acceptance of a newer
+        turn, refused or dropped before, its outcome journaled then - is never refused (again) (Review 2 of #2335 at
+        80407f6, finding 2). Its text is then refused by the hook for ``WITHDRAWN_SECONDS`` (``withdrawn``)."""
         now = self.context.journal.clock.now()
         at = iso_ms(now)
         with self._lock:
@@ -683,19 +702,15 @@ class Delivery:
             self._queued.discard((session_id, prompt_id))
         with self.context.journal.transaction() as db:
             row = db.execute(
-                "SELECT used_at, sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ?",
+                "SELECT sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
                 (session_id, prompt_id),
             ).fetchone()
-            if row is not None and row[0] is not None:
+            attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (`prompts`, #2335)
+            if row is None or not withdraw(db, session_id, prompt_id):
                 return
-            if row is not None:
-                with self._lock:
-                    self._withdrawn[(session_id, str(row[1]))] = now + WITHDRAWN_SECONDS
-            db.execute(
-                "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
-                (session_id, prompt_id),
-            )
-            body = {"state": "prompt_refused", "prompt_id": prompt_id, "reason": "delivery_failed", "at": at}
+            with self._lock:
+                self._withdrawn[(session_id, str(row[0]))] = now + WITHDRAWN_SECONDS
+            body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
             self.context.journal.insert(db, "session.state", body, session_id)
 
     # -- interrupt ----------------------------------------------------------------------------------------------

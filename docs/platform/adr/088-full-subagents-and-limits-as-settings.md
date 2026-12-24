@@ -97,16 +97,23 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   that know them.
 
 ### 2. Every limit is one setting with a generous default
-| Setting (hub environment) | Default | Meaning (0 = no limit) |
+| Setting (hub environment) | Default | Meaning (0 = no limit, except where a row says no 0) |
 |---|---|---|
 | `AGENT_HUB_SUBAGENT_MAX_DEPTH` | 5 | nesting depth of children (main session 0) |
 | `AGENT_HUB_SUBAGENT_MAX_RUNNING` | 50 | children of one task that have not ended and are not suspended |
 | `AGENT_HUB_SUBAGENT_MAX_TOTAL` | 0 | children of one task in total |
 | `AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS` | 0 | time since a child's creation after which it is failed `runtime_exceeded` |
+| `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` | 20 | sessions of one task not ended while a first child waits; 1 to 1000, no 0 |
+| `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` | 100 | first children waiting without a device per parent's device; 1 to 1000, no 0 |
+
+The last two rows were added on 2026-12-24 by #2046 (rule E-92): while `child_anywhere` is on, a first child waits for a device only while its task and its parent's device are below them.
+The bound per device keeps the waiting children that one device state lists (`remote_children`, at most 10000 entries) at no more than 1000, a tenth of the list; the arithmetic is in `agent_hub.config.MAX_SUBAGENT_DEVICE_WAITING`.
 
 - **One source.**
   The hub reads them once, enforces depth, running and total in check H4, publishes all four in
   `GET /v1/config` `limits` and in the device state section `limits` (`GET /v1/device/state`).
+  It enforces `…_MAX_TASK_LIVE` and `…_MAX_DEVICE_WAITING` in the child placement of the registration (`agent_hub.operations.placement`, denied `limit_exceeded`) and publishes them in both as the optional `subagent_max_task_live` and `subagent_max_device_waiting`.
+  The runner shows those two in `get_context.limits` (only to a guest with the change `E-92-V5-WAITING-LIMITS`) and in the harness line, apart from the other limits, and names their settings in a denial only when the hub sent them.
   The runner takes every
   value from the device state: the pre-check, the runtime end, `get_context` and the harness line.
   No component keeps

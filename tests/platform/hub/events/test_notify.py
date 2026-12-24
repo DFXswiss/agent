@@ -8,9 +8,9 @@ import uuid
 
 import pytest
 
-from agent_hub.events import notify
+from agent_hub.events import notify, watched
 from agent_hub.events.store import StoredEvent
-from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.stream.publish import UNCONSUMED, Audience, MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -97,3 +97,39 @@ def test_signal_ids_leave_out_text_that_is_no_identifier() -> None:
 def test_replays_announce_nothing(emitted: list[object], published: MemoryPublisher) -> None:
     notify.announce([_stored(replayed=True)])
     assert (emitted, published.items()) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("kind", "hinted"),
+    [
+        ("session.output", "consumed"),
+        ("prompt", "consumed"),
+        ("settings.skills", "consumed"),
+        ("session.tool", "unconsumed"),
+        ("session.hook", "unconsumed"),
+        ("workvm.run", "unconsumed"),
+        ("session.file", "unconsumed"),
+        ("browser.action", None),
+    ],
+)
+def test_the_events_hint_goes_only_with_a_consumed_kind(
+    kind: str, hinted: str | None, emitted: list[tuple[str, object]], published: MemoryPublisher
+) -> None:
+    """The device hint follows `HINTED_KINDS`: `events` for a consumed kind, `events` with the internal field
+    `UNCONSUMED` (sent without it and only to a runner without `wait.self_pull`, `tests/platform/hub/stream/test_ws.py`)
+    for another one, nothing for a watched kind; the browser frame and the signal `event.appended` go with every kind,
+    the browser frame never with the internal field."""
+    devices = sorted([new_id(), new_id()])
+    stored = _stored(kind=kind, devices=frozenset(devices))
+    notify.announce([stored])
+    items = published.items()
+    hints = [(item.audience, item.frame, dict(item.data)) for item in items if item.audience.kind == "device"]
+    data: dict[str, object] = {"scope_id": stored.scope_id, "scope_seq": 3}
+    if hinted == "unconsumed":
+        data[UNCONSUMED] = True
+    expected = [] if hinted is None else [(Audience("device", uuid.UUID(d)), "events", data) for d in devices]
+    assert hints == expected
+    browser = [item for item in published.items() if item.audience.kind == "org"]
+    assert [item.frame for item in browser] == [watched.frame_of(kind)]
+    assert all(UNCONSUMED not in item.data for item in browser)
+    assert [name for name, _ids in emitted] == [notify.SIGNAL]

@@ -24,7 +24,7 @@ from fastapi import Query
 from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
-from agent_hub.features import CI_START_ACTION
+from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
@@ -96,6 +96,7 @@ def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequ
                     checks=body.checks,
                     now=now,
                     session=session_agent(connection, principal),
+                    records=context.config.features.enabled(RECORDS_DECIDE),
                 )
         except store.Refused as refused:
             with connection.transaction():  # the refusal's row outlives the rolled-back transaction of the start

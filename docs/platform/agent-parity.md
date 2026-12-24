@@ -1353,11 +1353,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
 - Action: automation-rules
-  - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description and the hub's figures, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Screen: screens/automation (WM-15a: the rules of an organization on its page "Automation" and of a topic on its view "Automation" with their sealed name and description and the hub's figures,
+    each with its full list, the archived ones page by page, `GET /v1/orgs/{org}/rules`; a rule's page with its trigger, condition and actions in words, `GET /v1/orgs/{org}/rules/{rule}`;
+    one of the three ready rules of the catalog saved by an admin, `GET /v1/orgs/{org}/rule-catalog` and `PUT /v1/orgs/{org}/rules/{rule}` with the sealed `rule.profile`;
+    its name and description changed, archived, `POST /v1/orgs/{org}/rules/{rule}/archive`;
+    the runs of a rule on the tasks of one workgroup the reader reads with their full list, `GET /v1/orgs/{org}/rules/{rule}/runs`; 06-web.md §12.1g);
+    agent only until the editor of WM-15c: a rule's own trigger, condition and actions (`automation save --trigger --field --where --actor --action`); agent only until the version of a rule (#2277): a rule switched off and on (`automation save --disabled`); behind the feature `work_management`; ADR-906 §8, work package WM-14
   - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
   - State: done
 - Action: automation-task
-  - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Screen: – (agent only until WM-15b shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
   - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
   - State: done
 - Action: task-rank

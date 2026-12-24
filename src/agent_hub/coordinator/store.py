@@ -86,6 +86,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.modes import store as modes
+from agent_hub.pulls import review_source
 from agent_hub.records import hub_records, kinds
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
@@ -241,11 +242,15 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
     return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
-_REVIEWS = (
-    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
-    " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
-)
-"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
+_REVIEWS = {
+    records: "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review v WHERE repo_id = %s"
+    f" AND number = %s AND head_sha = %s AND {review_source.row(records)}"
+    " ORDER BY run, at DESC, comment_id DESC, id DESC"
+    for records in (False, True)
+}
+"""The review rows of the head, the newest of each run first (`reviews_of`, `review2_unread`), by the switch
+`records_decide` (`review_source.row`): of the review records while on, of the A38 review comments while off; the rows
+of the other source stay as history and count for nothing."""
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -345,6 +350,41 @@ def gone(newest: Newest, now: datetime) -> bool:
     return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
 
 
+QUIET = ("idle", "suspended", "stopped", "failed")
+"""The states of a subagent session that runs nothing now (`helpers_of`): its turn ended, or the session did."""
+_HELPERS = (
+    "SELECT max(s.created_at) FILTER (WHERE s.state <> ALL(%s)), max(tr.at) FROM hub.session s"
+    " LEFT JOIN LATERAL (SELECT max(t.at) AS at FROM hub.session_transition t WHERE t.session_id = s.id) tr ON true"
+    " WHERE s.task_id = %s AND s.depth > 0"
+)
+"""When the newest running subagent of the task was created, and the newest state change of any of its subagents
+(`helpers_of`), through the index `session_task`."""
+
+
+def helpers_of(connection: Connection, task_id: UUID) -> tuple[datetime | None, datetime | None]:
+    """The task's subagents as the machine reads them (`machine.Facts.helper_busy_since`, `helper_quiet_since`;
+    machine docstring, "A review that runs or ended"): when the newest one that runs was created (None: none runs), and
+    the newest state change of any of them (None: the task has none)."""
+    row = connection.execute(_HELPERS, (list(QUIET), task_id)).fetchone()
+    if row is None:
+        return None, None
+    return cast(datetime | None, row[0]), cast(datetime | None, row[1])
+
+
+_OPERATING = "SELECT EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %s AND state = ANY(%s))"
+"""An operation of the task has not ended: the pending states of ADR-1517's guard (`openpulls.store._BUSY`)."""
+
+
+def operating(connection: Connection, task_id: UUID) -> bool:
+    """Whether an operation of the task is `accepted` or `executing` (`openpulls.store.PENDING_OPERATIONS`): the
+    session works on its job although no session runs, for example the full suite of a `review_2` job's step 0b, and
+    the platform wakes it when the operation ends (`machine.Facts.operating`, Review 2 of #2414)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    row = connection.execute(_OPERATING, (task_id, list(openpulls.PENDING_OPERATIONS))).fetchone()
+    return bool(row is not None and row[0])
+
+
 @dataclass(frozen=True)
 class Stepped:
     """One decision: the new step, and the device to tell of a new job (None: no new job, or no session runs)."""
@@ -438,7 +478,11 @@ def _facts_of(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
+    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
+    # reviews are records (`review_source.row`); after the way back only the comments count
+    records = switches is not None and switches.enabled(RECORDS_DECIDE)
+    rows = connection.execute(_REVIEWS[records], (repo_id, number, head)).fetchall()
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
     # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
@@ -454,9 +498,6 @@ def _facts_of(
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
     reads = own and pull[19] == "ok" and pull[20] is None
-    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
-    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates are records
-    records = switches is not None and switches.enabled(RECORDS_DECIDE)
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
@@ -466,6 +507,11 @@ def _facts_of(
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
+    busy_since, quiet_since = helpers_of(connection, task_id)
+    if newest is not None and newest[3] is not None:
+        # the main session's newest change counts as well: a run is judged ended only after the whole task was quiet
+        quiet_since = newest[3] if quiet_since is None else max(quiet_since, newest[3])
+    ended = gone(newest, now)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -482,7 +528,14 @@ def _facts_of(
         review2=reviews.get(2),
         # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
         # session for (the addendum of 2026-12-21)
-        turn_ended=session in TURN_ENDED or gone(newest, now),
+        turn_ended=session in TURN_ENDED or ended,
+        # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
+        # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
+        gone=ended,
+        helpers_read=True,
+        helper_busy_since=busy_since,
+        helper_quiet_since=quiet_since,
+        operating=operating(connection, task_id),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,

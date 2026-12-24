@@ -1623,7 +1623,9 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
-  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+  - any other field out of form, a `timeout_seconds` outside 60 to 5280 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+    5280 is the work time of the build's VM (13-work-vm.md §12.2b, ADR-1849); the operator CLI names that limit in its refusal before it signs (`--timeout-seconds may be at most 5280: ...`).
+    A version stored before this bound with a larger value stays listed; the central executor refuses to build it (`build_rule_invalid`) until the operator stores a new version.
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
   The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).

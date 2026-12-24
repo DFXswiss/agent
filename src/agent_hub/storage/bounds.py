@@ -64,6 +64,8 @@ GROWING = frozenset(
         "metric_rollup",
         "subscription_sample",
         "operator_sample",
+        "subscription_step",
+        "operator_step",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -210,6 +212,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
             " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
         ),
+        "subscription_step": (
+            "retention",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
+            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
+            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+        ),
+        "operator_step": (
+            "retention",
+            "one row per device, token file, step length and step, kept as subscription_step"
+            " (20261224091001_subscription_step)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -268,6 +281,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "subscription_step_fill": (
+            "latest",
+            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
@@ -312,6 +329,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_count_job": (
             "latest",
             "one row: the job tasks.counts (20261223094944_task_counts_kept)",
+        ),
+        "task_count_by": (
+            "latest",
+            "one row per workgroup, dimension, value and key that ever held a task; a count that falls to zero stays "
+            "(20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "latest",
+            "one row per workgroup, dimension, value, quarter hour with a close and key; the request reads only "
+            "today's (20261223162335_task_counts_by)",
         ),
         "session_open_count": (
             "latest",
@@ -635,6 +662,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_outcome_compare_day": (
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
+        ),
+        "pr_link_outcome_booking": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_report_day": (
+            "record",
+            "the device's items for links the hub booked per UTC day and kind, at most two rows a day (ADR-1316 P8)",
         ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
@@ -1058,11 +1090,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "guest_link": (
             "record",
-            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
-            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
-            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
-            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
-            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), never deleted (E-66):"
+            " made for each code a device asks for a running VM it started, at its start and again while the hub"
+            " names no enrolled link of the VM, at most LINKS_MAX per device within RECENT (the hub's bound) and, as"
+            " the device asks, one per VM within the code's lifetime (ENROLL_TTL); grows with those codes while the"
+            " switch guest_hub_link is on; its newest health report is kept in the row and replaced by the next;"
+            " readers load one link by its ID, one code by its hash, the recent links of one device, the links it made"
+            " lately or the live links of one VM (indexes guest_link_enroll, guest_link_seen, guest_link_made,"
+            " guest_link_vm_enrolled, guest_link_vm_pending)",
         ),
         "ci_handover": (
             "record",

@@ -91,6 +91,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   The write is `PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body` (`provider.TEXT_ONLY`).
   A delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it: at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements.
   No new exit (the hub call inventory F-PR2319).
+- Amended on 2026-12-24: #2441 adds one caller to E2, the job `prflow.dispatch` (`agent_hub.prflow.dispatch.Dispatcher`), only while the switches `hub_pr_orchestration` and `records_decide` are on.
+  With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
+  Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
@@ -194,7 +197,7 @@ One row per distinct call site: one endpoint in one function.
 | H-74 | src/agent_hub/prflow/live.py | `_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Intents `ci_cancel`, `ci_rerun`, `ci_approve` | ≤ `RUN_PAGES` 5 per intent; not wired (note 11) | Read before a write | Runs to cancel, re-run or approve | Seconds |
 | H-75 | src/agent_hub/prflow/live.py | `_cancel` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; not wired (note 11) | WRITE; would be `actions.runs` | Cancel runs of a left head | Not replaceable |
 | H-76 | src/agent_hub/prflow/live.py | `_rerun` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; not wired (note 11) | WRITE; would be `actions.runs` | Re-run failed light checks | Not replaceable |
-| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover` | Once per light workflow file; not wired (note 11) | WRITE; would be `actions.dispatch` | Start light checks | Not replaceable |
+| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover` | Once per light workflow file; through `prflow.dispatch` while `records_decide` is on, else not wired (note 11) | WRITE; `actions.dispatch` | Start light checks | Not replaceable |
 | H-78 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | Head, base and fork at approval time | Seconds |
 | H-79 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET …/pulls?state=open&head={owner}:{ref}&per_page=100` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | That no other open pull shares the fork branch | Seconds |
 | H-80 | src/agent_hub/prflow/live.py | `_changed_at` | REST | `GET …/issues/{n}/events?per_page=100&page=` | Intent `ci_approve` with an unlinked run | ≤ 5 pages per intent; not wired (note 11) | Read before a write | Reopen or base change after a run | Seconds |
@@ -228,7 +231,7 @@ Notes:
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
-7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request.
+7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    At most `PER_PASS` 5 builds run per pass of 1 s.
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
@@ -236,8 +239,9 @@ Notes:
    `checks_of` and `head_statuses` in `gate.py` are reached only from there.
 10. The writer identity is the DFX Agent App with the operations `merge.read` and `merge` through `HubTokens`, or the reader App's own installation with `writer=yes`.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
-11. No code in `src/` constructs `GitHubWriter` or sets `live.WRITER`, so no code binds the path.
-    `OrgWriters.available()` is therefore false and `run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
+11. No code in `src/` sets `live.WRITER`, so no code binds the path of `prflow.live`.
+    `OrgWriters.available()` is therefore false and `live.run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
+    Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2); the other rows of this note stay unwired.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
     A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
@@ -540,7 +544,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-74 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
 | H-75 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
 | H-76 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
-| H-77 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-77 | `none` | Only `prflow.dispatch` reaches it, while `records_decide` is on (#2441) | None; it would be a write confirmed by `workflow_run` | - |
 | H-78 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
 | H-79 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
 | H-80 | `none` | No code reaches it | None; it would be `a` from the `pull_request` actions kept as pull events | - |
@@ -565,7 +569,7 @@ Notes to the verdicts:
 
 20. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
     It compares the tuple `(updated_at, head_sha, ci, comments)` of the stored row with the listed one, where `ci` is the state of the rollup and `comments` the count of comments.
-    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` under the current waiver list, and the Review 2 model of the base.
+    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` its stored facts give, and the Review 2 model of the base.
     `reconcile` itself queues every stored open pull that GitHub no longer lists and writes the repository's facts, the count of open issues and the listed branches.
     The anchor reconciliation must keep every one of these fields.
 21. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
@@ -613,6 +617,14 @@ Notes to the verdicts:
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.
+
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- H-40: ends; the carry by records reads no poster (`visual_copy.cover_recorded`).
+- H-59: ends; replaced by the review record of the older head (`carry.review2_counts`).
 
 ### Counts
 

@@ -70,9 +70,12 @@ SPEC_GUEST = {
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
         # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule and
-        # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json
+        # early_stop_rule: src/agent_guest/contract_changes/WORK-THROUGH.json; question_attempt and accepted_turns:
+        # src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); pull_repos:
+        # src/agent_guest/contract_changes/PULL-REPOS.json
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule",
+        " initial_prompt limits profile fs_key tools moved_target_rule question_rule early_stop_rule question_attempt"
+        " accepted_turns pull_repos",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -82,8 +85,9 @@ SPEC_GUEST = {
         " wire",
         "grant boot_key",
     ),
-    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first", "state"),
+    # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
+    # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
@@ -242,8 +246,10 @@ SPEC_JOURNAL = {
 JOURNAL_ADDITIONS = {
     # contracts/changes/FIX-02.md (a turn a model error ended), AGENT-END-FACTS.md (how an agent ended);
     # moved_target: contracts/changes/ADR-1316-P9b.md; early_stop: contracts/changes/EARLY-STOP.md;
-    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310)
-    "session.state": "harness_version stop_error details moved_target early_stop question_rule",
+    # question_rule: contracts/changes/QUESTION-RULE.md (guest change WORK-THROUGH-ACCEPTED, #2310); question_attempt
+    # and attempt: contracts/changes/WORK-THROUGH-HANDOVER.md (guest change WORK-THROUGH-HANDOVER, #2335)
+    "session.state": "harness_version stop_error details moved_target early_stop question_rule question_attempt"
+    " attempt",
     "session.output": "truncated",
     # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
     "session.tool": "result_lines refused_by_kernel",
@@ -493,7 +499,7 @@ SPEC_NESTED = {
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent"): "kind handle name name_source main parent",
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent/properties/main"): "handle name",
     ("mcp/objects.json", "/$defs/output_get_context/properties/limits"): "subagent_max_depth subagent_max_parallel"
-    " subagent_max_total subagent_max_runtime_seconds",
+    " subagent_max_total subagent_max_runtime_seconds subagent_max_task_live subagent_max_device_waiting",
     ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
     # HOT-52: why a pending operation waits for GitHub and until when
@@ -529,6 +535,17 @@ SPEC_NESTED = {
 @pytest.mark.parametrize(("location", "expected"), list(SPEC_NESTED.items()), ids=str)
 def test_nested_result_fields(contracts: Contracts, location: tuple[str, str], expected: str) -> None:
     assert fields(contracts, *location) == words(expected)
+
+
+@pytest.mark.parametrize("name", ["subagent_max_task_live", "subagent_max_device_waiting"])
+def test_the_waiting_bounds_of_get_context_have_no_0(contracts: Contracts, name: str) -> None:
+    """E-92-V5-WAITING-POSITIVE (the second review of #2046): the hub sends both bounds from 1 to 1000
+    (`agent_hub.config._bounded_int`), so `get_context.limits` admits 1 and refuses 0 for each."""
+    limits = {"$ref": ID_BASE + "mcp/objects.json#/$defs/output_get_context/properties/limits"}
+    validator = contracts.validator("mcp/objects.json").evolve(schema=limits)
+    base = {"subagent_max_depth": 5, "subagent_max_parallel": 0, "subagent_max_total": 0}
+    assert list(validator.iter_errors({**base, name: 1})) == []
+    assert list(validator.iter_errors({**base, name: 0})) != []
 
 
 def test_existing_pull_request_is_a_duplicate_without_original(contracts: Contracts) -> None:
