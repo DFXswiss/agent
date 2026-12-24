@@ -77,6 +77,8 @@ The first plan made it a pass right after the start that never held the start up
 Then the first `POST /v1/tasks` of an admin's private organization built the three lists of its 180 candidates in the request (180 signature checks and three lists written): 97 to 123 ms by the hub's measure, against 54 to 91 ms for the requests after it (tr-a09b0f6ef0fb, 2026-12-24).
 So the pass moved before the first request: work only the first request would pay belongs before the hub serves (ADR-1191 section 4).
 Only a pass that cannot read which lists exist stops the start, as every `at_start` job does.
+The pass finds the lists and the organizations the uses name page by page along their keys, at most 500 rows per statement (`candidate_rows.known`), so no statement of it grows with the number of lists or uses.
+One statement over all of them took 110.1 ms at 1,000 uses (tr-338c969c3cfa, 2026-12-24), and ADR-1191 holds every statement within 100 ms, a job's as well.
 
 ### 3. The stored signature verdict
 

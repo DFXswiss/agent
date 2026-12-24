@@ -213,13 +213,62 @@ OF_RECORD = (
 )
 """The organizations and modes whose rows a write of the record or its use can change: those with a row of it and
 those its use names (or reaches through the pool) that have a list."""
-KNOWN = (
+PAGE = 500
+"""The rows one statement of the job's discovery (`known`) reads at most: each statement reads one page along a key, so
+its time does not grow with the number of lists or uses (ADR-1191: every statement within 100 ms, also a job's). One
+statement over all of them crossed 100 ms at 1,000 uses (110.1 ms, tr-338c969c3cfa)."""
+LISTS_FIRST = "SELECT l.org_id, l.platform FROM hub.access_candidate_list l ORDER BY 1, 2 LIMIT %(n)s"
+LISTS_NEXT = (
     "SELECT l.org_id, l.platform FROM hub.access_candidate_list l"
-    " UNION SELECT g.id, m.platform FROM hub.subscription_use u"
-    " CROSS JOIN LATERAL jsonb_array_elements_text(u.orgs) o(value) JOIN hub.org g ON g.id::text = o.value"
-    " CROSS JOIN (VALUES (false), (true)) m(platform) ORDER BY 1, 2"
+    " WHERE (l.org_id, l.platform) > (%(org)s, %(platform)s) ORDER BY 1, 2 LIMIT %(n)s"
 )
-"""What the job rebuilds: every list there is, and both modes of every organization a use names."""
+"""The lists there are, one page along their key after the last one read."""
+USES_NEXT = (
+    "SELECT u.credential_id, u.orgs FROM hub.subscription_use u"
+    " WHERE u.credential_id > %(after)s ORDER BY u.credential_id LIMIT %(n)s"
+)
+"""The uses, one page along their key after the last one read; the organizations they name are read from `orgs`."""
+ORGS_IN = "SELECT g.id FROM hub.org g WHERE g.id = ANY(%(ids)s)"
+"""Which of the organizations a page of uses names exist."""
+NO_USE = UUID(int=0)
+"""The key before every use (`USES_NEXT`): a credential's ID is never the nil UUID."""
+
+
+def _org_ids(orgs: Any) -> set[UUID]:
+    """The organization IDs of a use's `orgs` (a JSON array of texts); an entry that is no UUID names none."""
+    found: set[UUID] = set()
+    for value in orgs if isinstance(orgs, list) else []:
+        try:
+            found.add(UUID(str(value)))
+        except ValueError:
+            continue
+    return found
+
+
+def known(connection: Connection) -> list[tuple[UUID, bool]]:
+    """What the job rebuilds, in order: every list there is, and both modes of every existing organization a use
+    names - read page by page (`PAGE`), so no statement reads more than one page."""
+    found: set[tuple[UUID, bool]] = set()
+    rows = connection.execute(LISTS_FIRST, {"n": PAGE}).fetchall()
+    while rows:
+        found.update((org, mode) for org, mode in rows)
+        if len(rows) < PAGE:
+            break
+        org, mode = rows[-1]
+        rows = connection.execute(LISTS_NEXT, {"org": org, "platform": mode, "n": PAGE}).fetchall()
+    after = NO_USE
+    while True:
+        uses = connection.execute(USES_NEXT, {"after": after, "n": PAGE}).fetchall()
+        named: set[UUID] = set()
+        for _credential, orgs in uses:
+            named |= _org_ids(orgs)
+        if named:
+            for (org,) in connection.execute(ORGS_IN, {"ids": sorted(named)}).fetchall():
+                found.update(((org, False), (org, True)))
+        if len(uses) < PAGE:
+            break
+        after = uses[-1][0]
+    return sorted(found)
 
 
 @dataclass(frozen=True)
@@ -662,13 +711,13 @@ def rebuild(
     connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes, key: VerdictKey, now: datetime
 ) -> int:
     """The job `access.candidate_rows` (module docstring): `read` for every list and for both modes of every
-    organization a use names (`KNOWN`), each in a transaction of its own, which builds what does not hold. A failure of
+    organization a use names (`known`), each in a transaction of its own, which builds what does not hold. A failure of
     one organization is logged by its kind and leaves the others to it; the mode with the verified platform state only
     while there is one. The number of lists read."""
     with connect() as connection:
-        known = connection.execute(KNOWN).fetchall()
+        targets = known(connection)
     done = 0
-    for org, mode in known:
+    for org, mode in targets:
         try:
             with connect() as connection:
                 platform = platform_state(connection, root_key) if mode else None

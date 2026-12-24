@@ -472,6 +472,30 @@ def test_the_job_builds_both_modes_of_every_named_organization_and_logs_a_failur
     assert (job.interval_seconds, job.initial_delay_seconds, job.at_start) == (60.0, 60.0, True)
 
 
+@pytest.mark.parametrize("page", [1, 2, candidate_rows.PAGE])
+def test_the_job_finds_every_list_and_named_organization_page_by_page(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    seed(keys, owners(keys, 2), 3)
+    other = uuid7()
+    with transaction(keys.hub.pool) as connection:
+        # an entry that is no UUID and one of an organization that does not exist name none
+        connection.execute(
+            "UPDATE hub.subscription_use SET orgs = orgs || %s::jsonb",
+            (f'["not-a-uuid", "{other}"]',),
+        )
+    org = UUID(str(keys.org))
+    monkeypatch.setattr(candidate_rows, "PAGE", page)
+    with keys.hub.pool.connection() as connection:
+        assert candidate_rows.known(connection) == [(org, False), (org, True)]
+    # a list of an organization no use names any more is still found
+    jobs.candidate_rows_pass(keys.hub)
+    with transaction(keys.hub.pool) as connection:
+        connection.execute("UPDATE hub.subscription_use SET orgs = '[]'::jsonb, pool = true")
+    with keys.hub.pool.connection() as connection:
+        assert candidate_rows.known(connection) == [(org, False)]
+
+
 # --- what the decision takes from them ---
 
 
