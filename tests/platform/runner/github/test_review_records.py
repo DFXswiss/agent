@@ -386,7 +386,8 @@ def test_a_present_ci_keeps_the_hubs_decision_whether_the_records_decide(
     reviews = functools.partial(review_records.read, CONTEXT)
     present = {"labels": [{"name": " CI "}], "head": {"sha": HEAD}}
     client: Any = github
-    found = asyncio.run(label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews))
+    reading = label_ci.read_facts(client, REPO, 1, "github.update_pull_request", pull=present, reviews=reviews)
+    found = asyncio.run(reading)
     assert found.registration() == {"requested": True, "present": True, "review1": None}
     assert (found.records, found.unread, github.paths) == (switch, None, [])
     assert found.detail().get("records") is (True if switch else None)

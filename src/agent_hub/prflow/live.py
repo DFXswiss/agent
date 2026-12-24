@@ -159,7 +159,8 @@ class WriteRefused(Exception):
 class Write:
     """One recorded intent to carry out: the repository, the number, the head branch and the head it is for, and the
     organization the repository belongs to (None: no organization, which no `OrgWriters` writes for) and the base the
-    reader's row names at the revalidation (`base`; only an approval reads it)."""
+    reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
+    takes it, `_inputs`)."""
 
     repo: str
     number: int
