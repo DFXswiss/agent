@@ -2987,7 +2987,8 @@ The contracts are `contracts/changes/WM-14.md`.
     Absent, the rule is saved without this check (a client of before the version; the agent tool sends it, the web pages adopt it in their own follow-ups).
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
-    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`; a save that would change a rule at version 1000000 is `409 conflict` `version_exhausted`, nothing audited or written; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`.
+    A save that would change a rule at version 1000000 is `409 conflict` `version_exhausted`, nothing audited or written; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
