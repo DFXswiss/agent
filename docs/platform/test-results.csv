@@ -42,7 +42,7 @@ hub/contexts: merge obligations,0,0,,
 hub/contexts: pull request links and people,0,0,,
 hub/contexts: pull request watch,0,0,,
 hub/coordinator,0,0,,
-hub/core,0,0,,
+hub/core,2026-12-24T20:18:45Z,184.743,2,fail
 hub/credentials,0,0,,
 hub/credentials: device login occupancy,0,0,,
 hub/credentials: own login occupancy,0,0,,
