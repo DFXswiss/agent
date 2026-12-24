@@ -164,10 +164,11 @@ def test_an_observation_and_a_refusal_decide_after_the_push_committed(
     assert len(_log(keys, session)) == 3
 
 
-def test_two_facts_of_one_push_lock_no_task_after_the_audit_chain(keys: Keys, watch: Watch) -> None:
+def test_two_facts_of_one_push_lock_their_task_rows_after_the_push(keys: Keys, watch: Watch) -> None:
     """Two sessions of two tasks on one subscription and two facts in the same push: inside the push the decisions
-    of the first fact would take the lock of the audit chain before the second fact locks a task row. After the
-    commit each fact has a transaction of its own, which locks its task rows first."""
+    of the first fact would hold the lock of the audit chain while the second fact waited for a task row. After the
+    commit each fact has a transaction of its own, which takes the audit lock right before its task rows
+    (`taskstate.lock_tasks_sent`)."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     one, _order = _placed(keys)

@@ -7,7 +7,8 @@ neighbours (`KEY_WRITES`, `taskstate.KEY_LOCK`), as their update would anyway - 
 
 The order of the audit lock and the task rows (`taskstate`, module docstring; the deadlocks of 2026-12-22 to
 2026-12-24): the audit lock first, then the rows, so no writer waits for the audit lock while it holds a task's row -
-on a real PostgreSQL with the production cycle, and in the source (`TASK_ROW_LOCKS`).
+on a real PostgreSQL with the production cycle, and in the source for every lock and every plain update of a task's or
+a session's row (`LockOrder`, `AFTER_AUDIT_LOCK`).
 
 The rule twice: in the source (no other statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and
 on a real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still
@@ -19,10 +20,10 @@ from __future__ import annotations
 import ast
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -35,8 +36,10 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 
 SOURCE = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
-GUARDED = frozenset({"task", "session"})
-"""The tables whose rows no statement locks `FOR UPDATE`."""
+GUARDED = frozenset({"task", "session", "device"})
+"""The tables whose rows no statement locks `FOR UPDATE`: an insert that names such a row holds its `FOR KEY SHARE` and
+then waits for the audit lock, so a writer that took `FOR UPDATE` before the audit lock closed a cycle with it (a
+device's row: `platform.pause.DEVICE_ROW_LOCK`, Review 2 of #2562, finding 3)."""
 EXEMPT: frozenset[str] = frozenset()
 """Files the scan leaves out: none (each deliberate lock is one entry of `KEY_WRITES`)."""
 KEY_WRITES: dict[tuple[str, str], str] = {
@@ -47,7 +50,7 @@ KEY_WRITES: dict[tuple[str, str], str] = {
     ),
 }
 """The `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key (`rank`). Its uses
-name `taskstate.KEY_ROWS` (`TASK_ROW_LOCKS`)."""
+name `taskstate.KEY_ROWS`, after the audit lock (`LockOrder`)."""
 _SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
 SEEN: dict[tuple[str, str], str] = {
     ("auth/passkeys_manage.py", _SUFFIX): "passkey",
@@ -222,8 +225,11 @@ def offenders(
 
 
 def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
+    from agent_hub.platform.pause import DEVICE_ROW_LOCK  # noqa: PLC0415
+
     assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
     assert taskstate.KEY_LOCK == "FOR UPDATE"
+    assert DEVICE_ROW_LOCK == "FOR NO KEY UPDATE"
     assert offenders() == []
     seen = offenders(keys={})  # the scan sees every deliberate lock of `KEY_WRITES`, one per entry
     assert len(seen) == len(KEY_WRITES)
@@ -363,6 +369,24 @@ def test_a_writer_of_a_task_leaves_a_foreign_keys_share_free(ops: Ops, update: s
         assert not _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)
 
 
+def test_a_writer_of_a_device_leaves_a_foreign_keys_share_free(ops: Ops) -> None:
+    """Review 2 of #2562, finding 3: a pause (`platform.pause.set_pause`) held the device's row `FOR UPDATE` and then
+    waited for the audit lock, while a work start held the audit lock (its placement lock) and inserted
+    `hub.work_start`, whose foreign key waits for the row's `FOR KEY SHARE` - a cycle (8 of 12 concurrent pauses
+    answered `503`). Every writer of a device takes `DEVICE_ROW_LOCK`: the share goes on beside it, the next writer
+    still waits."""
+    from agent_hub.platform.pause import DEVICE_ROW_LOCK  # noqa: PLC0415
+
+    device = ops.device.id
+    lock = "SELECT 1 FROM hub.device WHERE id = %s"
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        assert writer.execute(f"{lock} {DEVICE_ROW_LOCK}", (device,)).fetchone() is not None
+        writer.execute("UPDATE hub.device SET placement_paused_at = now() WHERE id = %s", (device,))  # as a pause
+        assert _probe(ops, f"{lock} FOR KEY SHARE", device)
+        assert not _probe(ops, f"{lock} {DEVICE_ROW_LOCK}", device)
+
+
 def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> None:
     task, session = ops.session()
     lock = "SELECT id FROM hub.session WHERE id = %s"
@@ -413,12 +437,15 @@ def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
     through C's place behind it in the queue and could not move C ahead - and then C or B. Now `lock_task` takes the
     audit lock before the row (`taskstate.lock_tasks_sent`): C queues for it holding no row, B takes the row, commits,
     and A and C follow. The steps never depend on timing: B goes on from its audit lock only once A and C wait for it,
-    so a regression deadlocks on every run."""
+    so a regression deadlocks on every run. C is `transitions.apply` itself (the session's report `idle`), so a change of
+    its locks is tested as it runs (Review 2 of #2562, finding 7)."""
     from agent_hub.operations import register as registration  # noqa: PLC0415
+    from agent_hub.sessions import transitions  # noqa: PLC0415
     from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
 
     scene(checkpoints)  # the report's link, of a task of its own
     task, session = ops.session()  # the task of the transition and of the registration
+    device = ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)[0][0]
     body = ops.request(session)
     gate = {"open": False}
     checked = registration._check_header
@@ -431,12 +458,12 @@ def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
             _until(ops, lambda: _audit_locks(ops)[1] >= 2)
 
     def transition() -> None:
-        """C: the locks of `transitions.apply` - the task, its session, then the audit lock of its audit rows."""
+        """C: `transitions.apply` of the session's report `idle` - its task, its session and its audit rows."""
         with ops.hub.pool.connection() as writer, writer.transaction():
             writer.execute("SET LOCAL lock_timeout = '20s'")  # a regression fails, it never hangs
-            assert taskstate.lock_task(writer, task) is not None
-            writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (session,))
-            writer.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+            now = ops.hub.clock()
+            applied = transitions.apply(writer, session, "idle", None, now, received_at=now, reported_by=device)
+            assert applied.changed, applied
 
     monkeypatch.setattr(registration, "_check_header", held_open)
     with ThreadPoolExecutor(max_workers=3) as worker:
@@ -523,163 +550,292 @@ def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> No
         assert taskstate.lock_task(mover, task, key=True) is not None
 
 
-_SKIPPED = '" FOR NO KEY UPDATE SKIP LOCKED",'
-_HELD_HERE = (
-    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE pid = pg_catalog.pg_backend_pid()"
-    " AND locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1 AND granted)"
-)
-"""Whether the transaction of the connection holds the global audit lock already."""
-
-
-def test_the_audit_lock_a_task_writer_now_holds_longer(
-    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The cost of the order (ADR-1191): a writer that took the audit lock only for its first audit row now holds it
-    from its task lock on. Measured on the paths of the production cycle with the hub's own code: for every
-    `taskstate.lock_tasks_sent` whose transaction did not hold the audit lock yet, the time from that call to the
-    transaction's first append to the chain (`audit.chain._append`) - the hold the order adds; a call under a held
-    audit lock adds nothing. The figures are printed (`audit-hold`); the bound of ADR-1191 is on statements, which
-    this changes by one advisory lock per such call."""
-    from agent_hub.audit import chain  # noqa: PLC0415
-    from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
-
-    starts: dict[int, float] = {}
-    added: list[float] = []
-    held = {"before": 0}
-    sent, append = taskstate.lock_tasks_sent, chain._append
-
-    def timed_sent(connection: Any, task_ids: Any, **options: Any) -> Any:
-        if connection.execute(_HELD_HERE, (AUDIT_LOCK,)).fetchone()[0]:
-            held["before"] += 1
-        else:
-            starts.setdefault(id(connection), time.perf_counter())
-        return sent(connection, task_ids, **options)
-
-    def timed_append(connection: Any, rows: Any, **options: Any) -> Any:
-        start = starts.pop(id(connection), None)
-        if start is not None:
-            added.append(time.perf_counter() - start)
-        return append(connection, rows, **options)
-
-    scene(checkpoints)
-    task, session = ops.session()
-    monkeypatch.setattr(taskstate, "lock_tasks_sent", timed_sent)
-    monkeypatch.setattr(chain, "_append", timed_append)
-    flows: dict[str, Callable[[], object]] = {
-        "registration": lambda: ops.decide(session),
-        "pr-watch report": lambda: report(checkpoints, item()),
-        "session transition": lambda: ops.outbox.push(
-            ops.outbox.transition(ops.outbox.position() + 1, session, "idle")
-        ),
-        "operation result": lambda: ops.finish(ops.decide(session)[0]),
-    }
-    lines = []
-    for name, flow in flows.items():
-        starts.clear()
-        added.clear()
-        held["before"] = 0
-        flow()
-        figures = sorted(added)
-        top = f"{figures[-1] * 1000:.2f}" if figures else "-"
-        lines.append(
-            f"audit-hold {name}: added={len(figures)} max_ms={top}"
-            f" under_held_lock={held['before']} without_append={len(starts)}"
-        )
-    with capsys.disabled():
-        print("\n" + "\n".join(lines))
-    assert task
-
-
-TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
-    ("boards/ranks.py", 'f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}",'): (
-        "a spread's neighbours (`lock_neighbours`): `WAIT_AUDIT_LOCK` right before, then without waiting"
+ORDERED = frozenset({"task", "session"})
+"""The tables whose rows every writer locks or updates only after the global audit lock (`taskstate`, module
+docstring): a lock clause of them (`FOR UPDATE`, `FOR NO KEY UPDATE`, `ROW_LOCK`, `KEY_ROWS`, `KEY_LOCK`, a strength
+given at run time) and a plain `UPDATE`, which takes the row's lock as well."""
+AUDIT_WORDS = frozenset({"WAIT_AUDIT_LOCK", "TRY_AUDIT_LOCK", "AUDIT_LOCK"})
+"""The words of a line that takes or tries the global audit lock itself."""
+AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
+    ("capacity/starts.py", "_lock_owner"): (
+        "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the placement lock, which is the"
+        " audit lock (module docstring, 'Lock order'), and `workplace.store.unjudged` in a savepoint it rolls back"
+        " before it takes the placement lock, so it keeps no row"
     ),
-    (
-        "boards/ranks.py",
-        'connection.execute(f"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (ids,))',
-    ): "a spread's neighbours where they are written (`store_neighbours`): `WAIT_AUDIT_LOCK` right before",
-    (
-        "boards/ranks.py",
-        'f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_ROWS}", (list(tasks),)',
-    ): "the moved tasks of `POST /v1/tasks/rank` (`move_many`): the rank lock, `WAIT_AUDIT_LOCK`, these rows",
-    ("capacity/marks.py", _SKIPPED): "`expire`: `try_audit_lock` first, the job never waits",
-    (
-        "capacity/rebalance.py",
-        'task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()',
-    ): "`_locked`: `try_audit_lock` first, the job never waits",
-    ("capacity/starts.py", _SKIPPED): "`_lock_owner`: the work start holds the audit lock before (its lock order)",
-    (
-        "capacity/stuck.py",
-        'row = connection.execute(f"SELECT id FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED",'
-        " (task_id,)).fetchone()",
-    ): "`clear_stale`: `try_audit_lock` first",
-    ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
-        "`_task_free`: `TRY_AUDIT_LOCK` right before (the report holds it from `_lock`; the open-pull guard and the"
-        " coordinator's wake leave a held one to the next pass), or the sweep of `autofix.wake` tries it later"
-        " (`audit_tried`)"
+    ("contexts/outbox.py", "audit"): (
+        "a handler of the outbox (`HANDLERS`): `outbox.process` stores the push's events (`append_events`, the audit"
+        " lock after the scope heads) before it runs any handler"
     ),
-    ("contexts/watch.py", 'f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"'): (
-        "`_START_FACTS`: a probe that never waits (`SKIP LOCKED`), in a savepoint `_startable` rolls back, so it keeps"
+    ("records/store.py", "insert_visual"): (
+        "no caller in the hub's code (the tests store visual records with it): the registration stores a visual record"
+        " through `insert_record` under its audit lock"
+    ),
+    ("contexts/watch.py", "_startable"): (
+        "`_START_FACTS`, a probe that never waits (`SKIP LOCKED`), in a savepoint `_startable` rolls back, so it keeps"
         " no row; the report takes its audit lock before any row it keeps (`_lock`)"
     ),
-    ("failover/sweep.py", _SKIPPED): "`_task`: `handle` and `resume` take the audit lock first",
-    ("failover/watchdog.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
-    ("sessions/overflow.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
-    ("supervision/store.py", 'tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"'): (
-        "`step`: `TRY_AUDIT_LOCK` right before - the job never waits, a held audit lock is the next pass's"
+    ("operations/review_records.py", "record"): (
+        "the record of a registration (`_decide`, `_decide_visual`, `_decide_outside`, by reference): the registration"
+        " holds the audit lock from its step 2 (`operations.register`)"
     ),
-    (
-        "workflows/moves.py",
-        'f" AND org_id = %s FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"',
-    ): "`_move`, a step of a move: `WAIT_AUDIT_LOCK` right before, bounded by the step's `lock_timeout`",
-    ("workplan/store.py", '" WHERE sprint_id = %s ORDER BY id FOR NO KEY UPDATE",'): (
-        "`_members`: `WAIT_AUDIT_LOCK` right before"
-    ),
-    ("workplan/task_fields.py", '" FOR NO KEY UPDATE OF t",'): (
-        "the sub-tasks that follow a task into its sprint: in the fields route after `lock_task` took the audit lock"
+    ("workplan/task_fields.py", "after_update"): (
+        "the extension point `tasks.fields.TASK_AFTER`: the fields route runs it after `lock_task` took the audit lock"
     ),
 }
-"""Every statement of the hub outside `sessions/taskstate.py` that locks a row of `hub.task` itself (filled below),
-each with where it takes the global audit lock before it - the one order of `agent_hub.sessions.taskstate`: the
-audit lock, then the task rows. A new one fails `test_every_task_row_lock_comes_after_the_audit_lock` until it is
-listed here with its reason."""
-_TASK_ROW_CLAUSE = re.compile(
+"""The functions the call graph of `LockOrder` cannot follow to the audit lock - each is called by reference (a table
+of handlers, an extension point) or keeps no row - each with where its caller took the audit lock. Every entry must
+be needed: `test_every_task_or_session_write_comes_after_the_audit_lock` fails for one the graph proves alone."""
+_WRITE = re.compile(r"\bUPDATE hub\.(?:task|session)\b(?!_)")
+_ROW_CLAUSE = re.compile(
     r"(?:\bFOR (?:NO KEY )?UPDATE\b|\{(?:taskstate\.)?(?:ROW_LOCK|KEY_ROWS|KEY_LOCK)\}|\bFOR \{\w+\})"
     r"(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT| \{\w+\}|\)|\"|$|,)"
 )
+_USE = re.compile(r"(?<![\w.])(?:([A-Za-z_]\w*)\.)?([A-Za-z_]\w*)\b")
+_IMPORT = re.compile(r"^\s*(?:from\s+\S+\s+)?import\b")
+_Key = tuple[str, str]
+"""A function or a module constant: `(file, name)`."""
 
 
-def task_row_locks(root: Path = SOURCE) -> list[tuple[str, str]]:
-    """`(file, line)` of every lock clause of the hub's code (but `sessions/taskstate.py`) whose statement locks rows
-    of `hub.task` - `FOR UPDATE`, `FOR NO KEY UPDATE`, `ROW_LOCK`, `KEY_ROWS`, `KEY_LOCK`, a strength given at run
-    time -, read as `offenders` reads a statement (its `OF` list, module constants, no docstrings or comments)."""
-    found: list[tuple[str, str]] = []
-    for path in sorted(root.rglob("*.py")):
-        name = path.relative_to(root).as_posix()
-        source = path.read_text(encoding="utf-8")
-        if name == "sessions/taskstate.py" or "hub.task" not in source:
-            continue
-        constants, prose = _module(source)
-        lines = source.splitlines()
-        for index, line in enumerate(lines):
-            stripped = line.strip()
-            if index + 1 in prose or stripped.startswith("#"):
+class LockOrder:
+    """The call graph of the hub's code, by name and import (`from agent_hub.x import f`, `from agent_hub import x`,
+    `x.f`), for the one lock order: a statement that locks or updates a row of `ORDERED` comes after the audit lock when
+    its function takes it before - a line before it (or before it on its own line) names `AUDIT_WORDS` or calls a
+    function that takes or tries it (`takers`) - or when every use of its function is a call in a function that comes
+    after the audit lock the same way (`guarded`). A function used by reference (a table of handlers, a route) is
+    guarded only as an entry of `roots`. A module constant counts as the functions that name it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.files: dict[str, list[str]] = {}
+        self.prose: dict[str, set[int]] = {}
+        self.sql: dict[str, dict[str, str]] = {}
+        self.functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+        self.spans: dict[_Key, tuple[int, int]] = {}
+        self.names: dict[str, dict[str, tuple[str, str]]] = {}
+        self.aliases: dict[str, dict[str, str]] = {}
+        dotted: dict[str, str] = {}
+        for path in sorted(root.rglob("*.py")):
+            name = path.relative_to(root).as_posix()
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            self.files[name] = source.splitlines()
+            self.sql[name], self.prose[name] = _module(source)
+            self.functions[name] = [
+                node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ]
+            for node in self.functions[name]:
+                self.spans.setdefault((name, node.name), (node.lineno, node.end_lineno or node.lineno))
+            for statement in tree.body:
+                target = statement.targets[0] if isinstance(statement, ast.Assign) else getattr(statement, "target", None)
+                if isinstance(statement, (ast.Assign, ast.AnnAssign)) and isinstance(target, ast.Name):
+                    self.spans[(name, target.id)] = (statement.lineno, statement.end_lineno or statement.lineno)
+            names, aliases = self.names.setdefault(name, {}), self.aliases.setdefault(name, {})
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_hub"):
+                    for alias in node.names:
+                        names[alias.asname or alias.name] = (node.module, alias.name)
+                        aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith("agent_hub") and alias.asname:
+                            aliases[alias.asname] = alias.name
+            dotted["agent_hub." + name.removesuffix(".py").replace("/", ".").removesuffix(".__init__")] = name
+        self.dotted = dotted
+        self.owner: dict[str, list[_Key | None]] = {}
+        self.kinds: set[_Key] = {(name, node.name) for name, nodes in self.functions.items() for node in nodes}
+        for name, lines in self.files.items():
+            owner: list[_Key | None] = [None] * (len(lines) + 2)
+            for key, (start, end) in self.spans.items():  # the module constants first
+                if key[0] == name and key not in self.kinds:
+                    owner[start : end + 1] = [key] * (end + 1 - start)
+            for node in sorted(self.functions[name], key=lambda node: node.lineno):  # an inner one comes later
+                end = node.end_lineno or node.lineno
+                owner[node.lineno : end + 1] = [(name, node.name)] * (end + 1 - node.lineno)
+            self.owner[name] = owner
+        self.uses: dict[tuple[str, int], list[tuple[int, _Key, bool]]] = {}
+        self.words: set[tuple[str, int]] = set()
+        for name, lines in self.files.items():
+            for line in range(1, len(lines) + 1):
+                code = self.code(name, line)
+                if not code or _IMPORT.match(code) or re.match(r"\s*(?:async\s+)?def\s", code):
+                    continue
+                if AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
+                    self.words.add((name, line))
+                for match in _USE.finditer(code):
+                    key = self.resolve(name, match.group(1), match.group(2))
+                    called = code[match.end() : match.end() + 1] == "("
+                    if key is None and match.group(1):  # `_SQL.replace(...)`: a use of the constant itself
+                        key, called = self.resolve(name, None, match.group(1)), False
+                    if key is not None:
+                        self.uses.setdefault((name, line), []).append((match.start(), key, called))
+        self.takers = self._takers()
+        self.first: dict[_Key, int] = {}
+        """The first line of each function that takes or tries the audit lock."""
+        for name, lines in self.files.items():
+            for line in range(1, len(lines) + 1):
+                key = self.owner[name][line]
+                if key in self.kinds and key not in self.first and self._takes(name, line):
+                    self.first[key] = line
+
+    def code(self, name: str, line: int) -> str:
+        """The code of a line: no docstring, no comment."""
+        if line in self.prose[name]:
+            return ""
+        text = self.files[name][line - 1].split("  # ")[0]
+        return "" if text.strip().startswith("#") else text
+
+    def resolve(self, name: str, qualifier: str | None, word: str) -> _Key | None:
+        """The function or module constant a use `qualifier.word` (or `word`) in the file `name` names, or None."""
+        if not qualifier:
+            if (name, word) in self.spans:
+                return name, word
+            module, attribute = self.names[name].get(word, ("", ""))
+            home = self.dotted.get(module)
+            return (home, attribute) if home and (home, attribute) in self.spans else None
+        home = name if qualifier in ("self", "cls") else self.dotted.get(self.aliases[name].get(qualifier, ""))
+        return (home, word) if home and (home, word) in self.spans else None
+
+    def _takes(self, name: str, line: int, column: int | None = None) -> bool:
+        """Whether the line (up to `column`) names `AUDIT_WORDS` or calls a function of `takers`."""
+        code = self.code(name, line)[:column]
+        if (name, line) in self.words and AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
+            return True
+        return any(called and key in self.takers for at, key, called in self.uses.get((name, line), []) if at < len(code))
+
+    def _takers(self) -> set[_Key]:
+        """The functions that take or try the audit lock: a line of theirs names `AUDIT_WORDS` or calls one of them."""
+        callers: dict[_Key, set[_Key]] = {}
+        for (name, line), found in self.uses.items():
+            outer = self.owner[name][line]
+            for _column, key, called in found:
+                if called and outer in self.kinds:
+                    callers.setdefault(key, set()).add(cast(_Key, outer))
+        takers: set[_Key] = set()
+        queue = [key for name, line in self.words if (key := self.owner[name][line]) in self.kinds]
+        while queue:
+            key = queue.pop()
+            if key is not None and key not in takers:
+                takers.add(key)
+                queue += callers.get(key, ())
+        return takers
+
+    def before(self, name: str, line: int, column: int) -> bool:
+        """Whether the function around `line` takes the audit lock before `column` of it."""
+        key = self.owner[name][line]
+        if key not in self.kinds:
+            return False
+        first = self.first.get(cast(_Key, key))
+        return first is not None and (first < line or (first == line and self._takes(name, line, column)))
+
+    def guarded(self, roots: Iterable[_Key]) -> set[_Key]:
+        """The functions and constants every use of which comes after the audit lock (greatest fixed point)."""
+        sites: dict[_Key, list[tuple[bool, _Key | None, bool]]] = {}
+        for (name, line), found in self.uses.items():
+            outer = self.owner[name][line]
+            for column, key, called in found:
+                if outer == key:
+                    continue  # a recursive call, or the constant's own name where it is assigned
+                used = called or key not in self.kinds  # a function named without a call is used by reference
+                sites.setdefault(key, []).append((self.before(name, line, column), outer, used))
+        fixed = set(roots)
+        guarded = set(self.spans)
+        changed = True
+        while changed:
+            changed = False
+            for key in list(guarded - fixed):
+                found = sites.get(key, [])
+                if not found or not all(used and (after or outer in guarded) for after, outer, used in found):
+                    guarded.discard(key)
+                    changed = True
+        return guarded
+
+    def statements(self) -> list[tuple[str, int, int]]:
+        """`(file, line, column)` of every lock clause and plain update of a row of `ORDERED` (not in
+        `sessions/taskstate.py`, which keeps the order itself), read as `offenders` reads a statement."""
+        found = []
+        for name, lines in self.files.items():
+            if name == "sessions/taskstate.py":
                 continue
-            code = stripped.split("  # ")[0]
-            for clause in _TASK_ROW_CLAUSE.finditer(code):
-                statement = _statement(lines, index)
-                head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
-                named = [constants[word] for word in re.findall(r"\b\w+\b", head) if word in constants]
-                if "task" in _locked(" ".join([*named, head]), clause.group(1)):
-                    found.append((name, stripped))
-    return found
+            for line in range(1, len(lines) + 1):
+                code = self.code(name, line)
+                if not code:
+                    continue
+                found += [(name, line, match.start()) for match in _WRITE.finditer(code)]
+                indent = len(code) - len(code.lstrip())
+                stripped = lines[line - 1].strip()
+                for clause in _ROW_CLAUSE.finditer(code):
+                    statement = _statement(lines, line - 1)
+                    head = statement[: len(statement) - len(stripped)] + code[indent : clause.start()]
+                    named = [self.sql[name][word] for word in re.findall(r"\b\w+\b", head) if word in self.sql[name]]
+                    if _locked(" ".join([*named, head]), clause.group(1)) & ORDERED:
+                        found.append((name, line, clause.start()))
+        return found
+
+    def unordered(self, roots: Iterable[_Key]) -> list[str]:
+        """`file:line` of every statement of `statements` that the graph cannot put after the audit lock."""
+        guarded = self.guarded(roots)
+        return [
+            f"{name}:{line}"
+            for name, line, column in self.statements()
+            if not self.before(name, line, column) and self.owner[name][line] not in guarded
+        ]
 
 
-def test_every_task_row_lock_comes_after_the_audit_lock() -> None:
-    """The guard of the one lock order: `taskstate.lock_tasks_sent` takes the audit lock right before the rows, and
-    every other statement that locks a task's row is listed in `TASK_ROW_LOCKS` with where its transaction took the
-    audit lock first (or only tries it, which never waits)."""
-    assert sorted(set(task_row_locks())) == sorted(TASK_ROW_LOCKS)
+def test_every_task_or_session_write_comes_after_the_audit_lock() -> None:
+    """The guard of the one lock order (Review 2 of #2562, finding 6): every statement that locks or updates a row of
+    a task or a session comes after the global audit lock in its function, or in every function that calls it
+    (`LockOrder`); the few functions called by reference are `AFTER_AUDIT_LOCK`, each needed. The gaps of that review
+    - `UPDATE hub.session` of a VM report, of an orchestrator's request - fail here."""
+    graph = LockOrder(SOURCE)
+    assert graph.unordered(AFTER_AUDIT_LOCK) == []
+    for root in AFTER_AUDIT_LOCK:
+        assert root in graph.spans, root
+        assert graph.unordered(set(AFTER_AUDIT_LOCK) - {root}), f"{root} is proven without its entry"
+
+
+def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> None:
+    """The scan itself, on the forms of the hub: a write before the lock, a helper called before it or by reference,
+    a constant named before it; and none where the lock comes first, also through a helper or on the same line."""
+    (tmp_path / "locks.py").write_text(
+        "def lock_task(c, task):\n"
+        "    c.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        '    return c.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (task,))\n'
+        "def lock_session(c, session):\n"
+        '    return c.execute("SELECT id FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session,))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "writes.py").write_text(
+        "from agent_hub import locks\n"
+        "from agent_hub.locks import lock_task\n"
+        '_TOUCH = "UPDATE hub.task SET last_activity_at = now() WHERE id = %s"\n'
+        "def early(c, task):\n"
+        '    c.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", (1, 2))\n'
+        "    lock_task(c, task)\n"
+        "def helper(c, task):\n"
+        "    c.execute(_TOUCH, (task,))\n"
+        "def unlocked(c, task):\n"
+        "    helper(c, task)\n"
+        "def locked(c, task, session):\n"
+        "    lock_task(c, task), locks.lock_session(c, session)\n"
+        "    helper(c, task)\n"
+        "def late(c, session):\n"
+        "    locks.lock_session(c, session)\n"
+        "HANDLERS = {'x': late}\n"
+        "def kept(c, task):\n"
+        "    c.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        "    c.execute(\n"
+        '        "SELECT t.id FROM hub.task t JOIN hub.org o ON o.id = t.org_id"\n'
+        '        " WHERE t.id = %s FOR NO KEY UPDATE OF t SKIP LOCKED", (task,))\n'
+        "def other(c, task):\n"
+        '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
+        '    c.execute("UPDATE hub.task_follow SET state = 1 WHERE task_id = %s", (task,))\n',
+        encoding="utf-8",
+    )
+    graph = LockOrder(tmp_path)
+    # `early` updates before its lock; `helper` is called by `unlocked` too; `lock_session` by `late`, which only a
+    # table names
+    assert graph.unordered(()) == ["locks.py:5", "writes.py:3", "writes.py:5"]
+    assert graph.unordered([("writes.py", "late")]) == ["writes.py:3", "writes.py:5"]
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:

@@ -756,7 +756,7 @@ def set_operator_root(
         raise HubError("forbidden")
     found = connection.execute(
         "SELECT runner_version FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s"
-        " AND state <> 'removed' FOR UPDATE",
+        " AND state <> 'removed' FOR NO KEY UPDATE",  # never `FOR UPDATE` (`platform.pause.DEVICE_ROW_LOCK`)
         (device, org),
     ).fetchone()
     if found is None:

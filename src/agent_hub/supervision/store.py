@@ -4,7 +4,9 @@
   newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
-- `step`: one decision of one task in the caller's transaction. The global audit lock is tried first, then the task
+- `step`: one decision of one task in the caller's transaction. The facts are read and decided without a lock first;
+  only a decision that writes takes the locks, and is read and decided again under them. The global audit lock is
+  tried first, then the task
   row is taken `FOR NO KEY UPDATE SKIP LOCKED` (`taskstate.ROW_LOCK`, the lock of every writer of a task, after the
   audit lock; a task another transaction holds, or the audit lock held by another, is decided by the next pass,
   nothing waits). While the switch `open_pull_guard` is on, the
@@ -123,6 +125,15 @@ def _append(
     return row_id
 
 
+def _decision(
+    connection: Connection, task_id: UUID, now: datetime, *, guard: bool, records: bool
+) -> Decision | None:
+    """The decision of the task's facts and rows as they are read now, without a lock (`step`); None: nothing to
+    write."""
+    found = reading.read(connection, task_id, now, guard=guard, records=records)
+    return None if found is None else decide(found, rows_of(connection, task_id), now)
+
+
 def step(
     connection: Connection,
     task_id: UUID,
@@ -138,7 +149,14 @@ def step(
     whether the switch `records_decide` is on: then the reviews of the head are its review records (`facts.read`).
     The global audit lock comes before the task's row (`agent_hub.sessions.taskstate`, module docstring), only tried
     like the row (`TRY_AUDIT_LOCK`; None while another transaction holds it, decided on the next pass): the step audits
-    its decision under the row, so it never waits for the audit lock while it holds the row, and waits for no lock."""
+    its decision under the row, so it never waits for the audit lock while it holds the row, and waits for no lock.
+
+    The facts are read and decided first without a lock (`_decision`): a task whose decision writes nothing - most
+    candidates of a pass - takes neither the audit lock nor its row, so a pass holds the global audit lock only for the
+    decisions that append a row (ADR-1191). Under the locks the facts are read and decided again, and only that decision
+    is written: what changed between the two reads is decided as if the first read had not been."""
+    if _decision(connection, task_id, now, guard=guard, records=records) is None:
+        return None
     audit_taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
     if not audit_taken or connection.execute(tried, (task_id,)).fetchone() is None:

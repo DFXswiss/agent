@@ -16,7 +16,51 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 
 /** Why the hub refused a move, in the words a part says (the catalog of `core/i18n/lazy/work.*.json`). */
-export type Refusal = 'transition' | 'condition' | 'hierarchy' | 'conflict' | 'forbidden' | 'not_found' | 'failed';
+export type Refusal =
+  | 'transition'
+  | 'condition'
+  | 'hierarchy'
+  | 'rank'
+  | 'conflict'
+  | 'forbidden'
+  | 'not_found'
+  | 'failed';
+
+/** How often a move the hub refused with `409 conflict`, `detail.reason` `rank`, is sent again before the refusal is
+ *  shown (`withRankResend`). */
+export const RANK_RESENDS = 2;
+/** The pause before the first resend in milliseconds; each further resend waits twice as long. */
+export const RANK_RESEND_PAUSE_MS = 150;
+
+/** Whether the hub refused a write of a rank and changed nothing (`409 conflict`, `detail.reason` `rank`): another
+ *  move held a task the move needed, or no room was left in the gap (`agent_hub.boards.ranks`, 03-api.md). */
+export function isRankRefusal(error: unknown): boolean {
+  return (
+    error instanceof HubError && error.code === 'conflict' && isRecord(error.detail) && error.detail.reason === 'rank'
+  );
+}
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Sends a write of a rank (a move by anchor, or a drop with its rank) and sends it again, at most `RANK_RESENDS` times
+ * with a growing pause, while the hub answers `409 conflict` with `detail.reason` `rank`: the hub refuses a move
+ * without waiting when another move holds one of its tasks, and nothing was written, so the same request may go again.
+ * Any other answer, and the refusal after the last resend, is the caller's as it came.
+ */
+export async function withRankResend<T>(
+  send: () => Promise<T>,
+  wait: (ms: number) => Promise<void> = pause,
+): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      if (attempt >= RANK_RESENDS || !isRankRefusal(error)) throw error;
+      await wait(RANK_RESEND_PAUSE_MS * 2 ** attempt);
+    }
+  }
+}
 
 export type DragState =
   | { readonly phase: 'idle' }
@@ -90,6 +134,8 @@ export function refusalOf(error: unknown): { readonly reason: Refusal; readonly 
       ? detail.conditions.filter((code): code is string => typeof code === 'string')
       : [];
     if (reason === 'transition' || reason === 'condition' || reason === 'hierarchy') return { reason, conditions };
+    // the order could not be changed now, also after the resends of `withRankResend`: its own words
+    if (reason === 'rank') return { reason, conditions: [] };
     return { reason: 'conflict', conditions: [] };
   }
   if (error.code === 'forbidden' || error.code === 'not_found') return { reason: error.code, conditions: [] };

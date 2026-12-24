@@ -28,6 +28,7 @@ import type { StoreState } from '../store/store';
 import { pullEvents, type TasksContext } from '../tasks/pull';
 import { putFields, type WorkFields } from '../tasks/tickets';
 import { type Category, isCategory } from './codes';
+import { withRankResend } from './dnd';
 import { NAME_PAGES } from './names';
 import { putListReaders } from './reader';
 import { loadMoves, type Moves } from './transitions';
@@ -522,5 +523,6 @@ export async function dropOnColumn(
     ...dropFields(statuses, moves),
     ...(first !== null && first !== row.task_id && { rank: { before_task_id: first } }),
   };
-  return putFields(context, row, fields);
+  // a `409 conflict` with `rank` wrote nothing, neither the status nor the rank: the same write goes again, a few times
+  return 'rank' in fields ? withRankResend(() => putFields(context, row, fields)) : putFields(context, row, fields);
 }

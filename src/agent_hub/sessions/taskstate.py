@@ -117,8 +117,9 @@ waits for the audit lock itself."""
 KEY_ROWS = f"{KEY_LOCK} NOWAIT"
 """`KEY_LOCK` as a key writer takes it, under the audit lock: without waiting. The only holder it can meet there is an
 insert that names the task (its `FOR KEY SHARE`, which waits for the audit lock next) or a job that only tries the
-audit lock: `psycopg.errors.LockNotAvailable`, which a move answers `409 conflict` (`agent_hub.boards.ranks.concurrent`)
-and the client sends again - a wait there would be a deadlock."""
+audit lock: `psycopg.errors.LockNotAvailable`, which a move answers `409 conflict` with `detail.reason` `rank`
+(`agent_hub.boards.ranks.concurrent`) and which the web client sends again by itself, at most twice (`withRankResend` of
+`web/src/core/work/dnd.ts`) - a wait there would be a deadlock."""
 
 
 def _task(row: tuple[Any, ...]) -> TaskRow:
