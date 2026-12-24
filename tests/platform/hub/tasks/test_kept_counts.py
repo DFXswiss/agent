@@ -11,6 +11,7 @@ owner and person are both the reader's."""
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
 from datetime import timedelta
@@ -19,10 +20,11 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.backup import rebuild
 from agent_hub.db.pool import transaction
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.tasks import days, kept, people, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
@@ -1369,6 +1371,42 @@ def _rows_of_marks(plan: dict[str, Any]) -> int:
     return read
 
 
+_PLACEHOLDER = re.compile(r"%%|%\((\w+)\)s|%s")
+"""The placeholders of a statement of the hub (psycopg's `%s` and `%(name)s`) and a literal `%%`."""
+
+
+def _generic_plan(connection: psycopg.Connection[Any], query: str, params: Any) -> dict[str, Any]:
+    """The executed plan of `query` with `params` as PostgreSQL plans it without the values of its parameters - the
+    generic plan of a prepared statement (`plan_cache_mode = force_generic_plan`), which a connection of the hub runs
+    once psycopg prepared the statement after `prepare_threshold` executions."""
+    values: list[Any] = []
+    numbers: dict[str, int] = {}
+
+    def number(match: re.Match[str]) -> str:
+        if match.group(0) == "%%":
+            return "%"
+        name = match.group(1)
+        if name is None:
+            values.append(params[len(values)])
+            return f"${len(values)}"
+        if name not in numbers:
+            values.append(params[name])
+            numbers[name] = len(values)
+        return f"${numbers[name]}"
+
+    numbered = _PLACEHOLDER.sub(number, query)
+    literals = ", ".join(sql.Literal(value).as_string(connection) for value in values)
+    connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+    connection.execute("PREPARE marks_generic AS " + numbered)
+    try:
+        found = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE marks_generic ({literals})").fetchone()
+    finally:
+        connection.execute("DEALLOCATE marks_generic")
+        connection.execute("RESET plan_cache_mode")
+    assert found is not None
+    return dict(found[0][0]["Plan"])
+
+
 def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
     scene: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
@@ -1377,7 +1415,10 @@ def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
     - a backlog of other tenants' writes was read by every counter request. Here `FOREIGN_MARKS` tasks are marked in
     another organization's workgroup and ten in the reader's: the counters, `people=1`, a person, `mine=1` and the state
     route each read at most `READ_PENDING_MAX + 1` marks per table (the plan's rows of every scan by the marks), answer
-    from the kept counts, and stay exact."""
+    from the kept counts, and stay exact. The bound holds in the plan with the statement's values and in the generic
+    plan of a prepared statement alike: with the watermark a column of the job's row (the state route) or unknown to a
+    generic plan, the reads took the job's index of every mark (`task_count_xid`) and read the other organization's
+    3,000 marks (`tr-a1e39de9616d` at 49fba6d)."""
     _settle(scene)
     other = scene.scene.world.public_org()
     (foreign_wg,) = scene.rows("SELECT id FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", other.id)[0]
@@ -1417,9 +1458,92 @@ def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
             assert found is not None
             read_rows = _rows_of_marks(found[0][0]["Plan"])
             assert read_rows <= bound, (query, read_rows)
+            # the plan a statement gets once its connection prepared it (psycopg's `prepare_threshold`), which knows
+            # no value of the watermark, the workgroups or the bound
+            read_rows = _rows_of_marks(_generic_plan(connection, query, params))
+            assert read_rows <= bound, ("generic plan", query, read_rows)
     for route in ("org", "me"):
         for query in queries:
             assert _counts(scene, query, route) == _present(scene, monkeypatch, query, route), (route, query)
+
+
+BACKLOG_OUTSIDE = 20_000
+"""Tasks with an attention record marked in a workgroup of another organization (`test_every_counter_request_...`)."""
+BACKLOG_INSIDE = 3000
+"""Tasks marked in the reader's workgroup on top of the scene: over `READ_PENDING_MAX`, within `PRESENT_MAX`."""
+BACKLOG_REQUESTS = 5
+"""The requests of each cell of `test_every_counter_request_...`, the first one cold."""
+_BACKLOG_ATTENTION = (
+    "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq,"
+    " subagents_total, subagents_active, updated_at, wait_until, asked_since) SELECT t.id, t.org_id, t.wg_id,"
+    " a.owner_id, a.category, a.reason, a.ref_kind, a.ref_id, a.since, a.seq, a.subagents_total, a.subagents_active,"
+    " a.updated_at, a.wait_until, a.asked_since FROM hub.task t CROSS JOIN LATERAL (SELECT * FROM hub.task_attention"
+    " WHERE wg_id = %s ORDER BY task_id LIMIT 1) a WHERE t.id = ANY(%s::uuid[])"
+)
+"""An attention record for each of the new tasks, a copy of the scene's record with the lowest task ID."""
+
+
+def _backlog(admin: Any, org: str, wg: str, *, source_wg: str, count: int, first_number: int) -> None:
+    """`count` new tasks of `wg` with their attention records, each row marked by its insert (the triggers
+    `task_count_mark` and `task_attention_count_mark`), written as the superuser beside the hub."""
+    ids = [new_id() for _ in range(count)]
+    admin.execute(_FOREIGN_TASKS, (org, wg, ids, [first_number + n for n in range(count)], source_wg))
+    admin.execute(_BACKLOG_ATTENTION, (source_wg, ids))
+
+
+def _backlog_cells(desk: Desk, phase: str, expected: set[str]) -> None:
+    """Each counter request of `COUNTING` and `GROUPED` on both routes, and the state route, `BACKLOG_REQUESTS` times;
+    the answer of each counter request is one of `expected` (`figures`, `counting`)."""
+    status = f"/v1/orgs/{desk.org}/tasks/counts/status"
+    for route in ("org", "me"):
+        for query in (*COUNTING, *GROUPED):
+            for _ in range(BACKLOG_REQUESTS):
+                answer = _counts(desk, query, route)
+                kind = "counting" if set(answer) == {"counting"} else "figures"
+                if "group" in query:
+                    assert kind == "figures", (phase, route, query, answer)
+                else:
+                    assert kind in expected, (phase, route, query, answer)
+    for _ in range(BACKLOG_REQUESTS):
+        assert desk.scene.reader.browser.get(status).status_code == 200
+
+
+def test_every_counter_request_answers_within_100_ms_with_a_backlog_of_marks_inside_and_outside_the_reader(
+    scene: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2239 at 3168418, finding 1, measured at the hub (`agent_hub.http.timing`, ADR-1191): every counter
+    request and every statement behind it within 100 ms, each request on its own, with a backlog of marks the job has
+    not folded - `BACKLOG_OUTSIDE` tasks with attention records in another organization's workgroup (both tables'
+    marks), then `BACKLOG_INSIDE` more in the reader's workgroup (over `READ_PENDING_MAX`). The cells: the counters, a
+    status, a time zone, a person, a topic, `mine=1`, `people=1` and two grouped requests with `people`, on both routes,
+    and the state route - first with the backlog outside alone (answered from the kept counts), then with both (the
+    present read within `PRESENT_MAX` tasks), then over `PRESENT_MAX` (`counting`). Their figures are printed."""
+    _settle(scene)
+    other = scene.scene.world.public_org()
+    (foreign_wg,) = scene.rows("SELECT id FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", other.id)[0]
+    with migrated_db.admin() as admin:
+        _backlog(admin, other.id, foreign_wg, source_wg=scene.wg, count=BACKLOG_OUTSIDE, first_number=700_000)
+        admin.execute("ANALYZE hub.task")
+        admin.execute("ANALYZE hub.task_attention")
+    at_hub = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", at_hub)
+    _backlog_cells(scene, "outside", {"figures"})
+    with migrated_db.admin() as admin:
+        _backlog(admin, scene.org, scene.wg, source_wg=scene.wg, count=BACKLOG_INSIDE, first_number=800_000)
+        admin.execute("ANALYZE hub.task")
+        admin.execute("ANALYZE hub.task_attention")
+    _backlog_cells(scene, "inside, present read", {"figures"})
+    monkeypatch.setattr(kept, "PRESENT_MAX", 100)
+    _backlog_cells(scene, "inside, counting", {"counting"})
+    snapshot = at_hub.snapshot()
+    routes = [item for item in snapshot.routes if "/tasks/counts" in item.route]
+    assert {item.route for item in routes} >= {"/v1/orgs/{org}/tasks/counts", "/v1/me/tasks/counts"}, routes
+    for item in routes:
+        print(f"{item.route}: {item.count} requests, slowest {item.largest * 1000:.1f} ms, {item.over} over 100 ms")
+    longest = max(snapshot.statements, key=lambda each: each.largest)
+    print(f"longest statement {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text[:120]})")
+    assert all(item.over == 0 for item in routes), routes
+    assert all(item.over == 0 for item in snapshot.statements), [item for item in snapshot.statements if item.over]
 
 
 FAR = 100_000_000

@@ -35,6 +35,7 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, putTasks, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
+import { COUNTING_RETRY_MS } from '../../src/core/tasks/counts';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
@@ -2040,6 +2041,31 @@ describe('badge and notifications', () => {
         await vi.advanceTimersByTimeAsync(RETRY_MS);
       });
       expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '5');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows no figure while the hub counts the tasks, never an earlier one, and the new one when it has it', async () => {
+    // KEPT-COUNTS: `counting` is neither a failure nor a count of zero; the earlier figure is no longer current
+    const t = await taskWorld();
+    let answer: unknown = waitingCounts(3);
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => answer);
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(wrap(t, <AttentionBadge org={t.org} />));
+      await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '3'));
+      answer = { counting: { reason: 'marked' } };
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+      await waitFor(() => expect(screen.queryByTestId('shell.badge.attention')).toBeNull());
+      // asked again after `COUNTING_RETRY_MS`, not after the badge's own retry of a failure
+      const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
+      answer = waitingCounts(4);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COUNTING_RETRY_MS);
+      });
+      await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '4'));
+      expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
     } finally {
       vi.useRealTimers();
     }
