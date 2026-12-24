@@ -312,8 +312,10 @@ jobs:
           branch="heavy-results/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # the pull request has no session: the tested commit stands in the place of its prefix (CONTRIBUTING.md)
           title="${COMMIT:0:8} - Heavy test results of develop (run $GITHUB_RUN_ID)"
-          # plain characters alone, at most 140, in a code span: no markup, no link and no mention
-          verdict=$(head -c 1000 entered/verdict.txt | head -n 1 | LC_ALL=C tr -cd 'A-Za-z0-9 .,:;()/_+-' | cut -c -140)
+          # plain characters alone, at most 140, in a code span: no markup, no link and no mention; the first line is cut
+          # in the shell, because a pipe into `head -n 1` can end with SIGPIPE (exit code 141)
+          first=$(head -c 1000 entered/verdict.txt)
+          verdict=$(LC_ALL=C; line=${first%%$'\n'*}; line=${line//[^A-Za-z0-9 .,:;()\/_+-]/}; printf '%s' "${line:0:140}")
           # through the API, so GitHub signs the commit
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
           base64 -w0 entered/test-results.csv > "$RUNNER_TEMP/content"
