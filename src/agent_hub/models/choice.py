@@ -461,7 +461,7 @@ def _family_access(
     record) and, for the subscription kind, the record the organization `org` holds of it (ADR-1882 as amended on
     2026-12-21, `access.org_record`: one indexed probe), which every session of the organization runs on - for an
     admin's private organization also the record of an organization `admin` it is served for (ADR-1907,
-    `shared.admin_orgs` without a device, as the decision places its sessions: `access.ORG_RECORDS`, one statement,
+    `shared.admin_orgs` without a device, as the decision places its sessions: `shared.ADMIN_RECORDS`, one statement,
     only when `org` holds none); for the relayed family (`google`) only the API key record sealed to a central executor
     (`agent_hub.agents.relay.has_record`)."""
     rows = [row for row in combinations.ALLOWED if row.family == family]
@@ -473,7 +473,7 @@ def _family_access(
                 and org is not None
                 and (
                     access.org_record(connection, org, row.credential_kind) is not None
-                    or _admin_record(connection, admin, row.credential_kind)
+                    or _admin_record(connection, org, admin, row.credential_kind)
                 )
             )
             for row in rows
@@ -482,12 +482,11 @@ def _family_access(
     return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
 
 
-def _admin_record(connection: Connection, admin: Sequence[str], kind: str) -> bool:
-    """One of the organizations `admin` an admin's private organization is served for holds its primary record of
-    `kind` (ADR-1907, `access.ORG_RECORDS`); nothing is read without them."""
-    if not admin:
-        return False
-    return connection.execute(access.ORG_RECORDS, (list(admin), kind)).fetchone() is not None
+def _admin_record(connection: Connection, org: UUID, admin: Sequence[str], kind: str) -> bool:
+    """One of the organizations `admin` the admin's private organization `org` is served for holds its primary record
+    of `kind` (ADR-1907, `shared_rule.admin_records`, which judges the volume bound again in the same statement and
+    fails closed); nothing is read without them."""
+    return bool(shared_rule.admin_records(connection, org, admin, kind))
 
 
 def _family_models(

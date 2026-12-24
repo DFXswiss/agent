@@ -346,6 +346,11 @@ Operation types and parameter examples:
   For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
   the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own.
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), a review is no comment but the record of
+  `review.verdict`, and no review comment is asked for, posted or needed; every other pull request keeps its A38
+  review comments.
+<!-- switch end -->
   Every
   comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
   `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
@@ -392,6 +397,10 @@ Operation types and parameter examples:
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
+  an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
+<!-- switch end -->
   `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
   clean Review 2 comment of exactly the current head exist (or of a head the visual baseline carry of ADR-1525 keeps
   for it); who asks is no condition (ADR-1905), also where the repository's trusted `.github/pr-guard.json` sets
@@ -504,6 +513,10 @@ Operation types and parameter examples:
 - `review.verdict` – give your verdict on exactly one head of a pull request (`passed` or `rejected`, a summary and
   optional evidence such as test runs); a new head needs a new verdict:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
+<!-- switch: pull_records -->
+  A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
+  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}]}` (section "Review records").
+<!-- switch end -->
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
 - `github.merge` – ask the hub to merge a finished pull request of your own task at exactly `head_sha` (ADR-1905): the
@@ -515,6 +528,10 @@ Operation types and parameter examples:
   see the merge.
   Ask when your task's instructions ask for the change to be merged, Review 1 and a clean Review 2 name the current
   head, it is ready (not a draft) and its light checks passed; no extra step of a person is needed for it.
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), Review 1 and Review 2 name the current head by
+  their records, and a clean Review 2 is a record without an open merge blocker.
+<!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
   A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
@@ -743,6 +760,7 @@ Operation types and parameter examples:
 - `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
   of people:
   `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+<!-- switch: task_todos -->
 - `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
   with each to-do's state and the count of open ones; an open to-do keeps your task from being finished
   (`task.complete` is refused while one is open):
@@ -755,6 +773,7 @@ Operation types and parameter examples:
   name the to-do in your last answer as one line `Open for a person: drop the to-do <todo_id> | only a person drops a
   to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
+<!-- switch end -->
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -806,6 +825,10 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   failure and the repository permits a retry.
   Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), the platform starts the light checks of a head
+  itself once it stored the Review 1 record of that head without a merge blocker.
+<!-- switch end -->
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
@@ -814,6 +837,10 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   DFXswiss/agent).
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
+<!-- switch: records_decide -->
+  Where records decide (section "Where records decide", case (a)), the Review 1 record of a head takes the place of
+  that comment: the light checks start once the platform stored it without a merge blocker.
+<!-- switch end -->
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
   with `github.workflow_dispatch` on your pull request's branch, never from a work VM; a workflow that is not on the
   list of the operation's contract is refused, and a person adds it there with a reviewed change.
@@ -842,6 +869,13 @@ When `review2_model` is null, the platform does not know the model yet: ask agai
 When the answer has no `review2_model` at all, no such rule applies to the pull request: run Review 2 as before.
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
+<!-- switch: records_decide -->
+Where records decide (section "Where records decide", case (a)), a review is no text on GitHub: it names in `models`
+of its record the model number each lane really ran with, the `model_id` its review subagent was started with.
+The platform takes the model of a Review 2 from these numbers of its record.
+There the Review 2 subagent started with the `model_id` of `review2_model` gives its own `review.verdict` with its
+record, and you post no comment for it.
+<!-- switch end -->
 The content of files in a commit is not
 judged.
 When a word of that kind cannot be left out of a text (a path, a branch name), do not
@@ -919,6 +953,144 @@ A new head needs a new Review 1 comment before its next full run.
   For the class `full`, run Review 1 and Review 2 in full as before.
   With the working mode `auto_merge`, also run Review 2 in full on a `merge` head: auto-merge still asks for a
   Review 2 that names the head itself.
+<!-- switch: records_decide -->
+- Where records decide (section "Where records decide", case (a)), the Review 1 record of a head stored without a
+  merge blocker takes the place of its Review 1 comment in this section: it releases the full suite of that head,
+  `agent a38 run` and `agent a38 job` and the platform's own CI checks of that head.
+  There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
+  itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
+  check.
+  There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
+<!-- switch end -->
+<!-- switch: pull_records -->
+
+## Review records
+
+A review is recorded on the platform: the session that reviews gives `review.verdict` with `record` at exactly the
+head it reviewed (section "Every other action is an operation").
+
+- Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`; it gives
+  the verdict with its record itself.
+  The platform takes one verdict per session and head: a second verdict of the same session at the same head is the
+  `duplicate` of its first, also with other facts, so one session never gives both runs of a head, and a verdict
+  accepted without a record holds that place as well.
+- `record` holds the clear facts: `run` (1 or 2), `passes` (the complete passes, 1 to 5), `models` (the model number
+  of each lane, in lane order) and `findings` in their order, each with its `class`, the `harm` of a merge blocker and,
+  for a to-do of the task it finds not done, that to-do's ID in `reopens`.
+  The text of the review stays in `summary`, sealed; the platform reads only the clear facts.
+- A refused record stores nothing, and the refusal (`params_invalid`, `review_record=<reason>`) names what to correct
+  before you give the verdict again: `review_recorded` (a record of the same run at the same head exists),
+  `findings_limit` (more than 50 findings), `harm_missing` (a merge blocker without its harm), `open_todos_limit` (the
+  task would pass 200 open to-dos), `review_facts` or `finding` (facts that do not fit), `stale_head` (not the head the
+  platform keeps) or `not_reviewer` (your task has no link to the pull request).
+<!-- switch end -->
+<!-- switch: pull_records !records_decide -->
+- Where the platform keeps no row of the pull request it stores no record and accepts the verdict without one: the
+  result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
+  has not read yet), and the review of that pull request stays a comment.
+<!-- switch end -->
+<!-- switch: pull_records records_decide -->
+- Where the platform keeps no row of the pull request it stores no record and accepts the verdict without one: the
+  result's `review_record` names `not_core` (no listed, coordinated core repository) or `not_kept` (a pull request it
+  has not read yet); section "Where records decide" says what follows.
+<!-- switch end -->
+<!-- switch: pull_records -->
+- Members of the organization read the records on the page of the pull request; a visitor without an account reads
+  none.
+<!-- switch end -->
+<!-- switch: pull_records !records_decide -->
+- Until records decide, the review comment stays the review that counts: post it as these rules say, and give the
+  record beside it at the same head.
+<!-- switch end -->
+<!-- switch: records_decide -->
+
+## Where records decide
+
+Records decide the reviews of a pull request of a listed, coordinated core repository; every other pull request keeps
+its review comments.
+Records decide only together with the switch `pull_records`, which the activation turns on with or before
+`records_decide`: a review in case (a) needs its record.
+
+- A review record is the verdict a review subagent gives itself with `review.verdict` and its parameter `record` at
+  exactly the head it reviewed: `run` (1 or 2), `passes`, `models` (the model number of each lane) and `findings`,
+  each with its `class`.
+  A merge blocker is a finding of the class `merge_blocker`: it holds the merge, and a record without one is a record
+  without a defect.
+- Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
+  comment is asked for, posted or needed.
+  Wherever these rules name the Review 1 or Review 2 comment of a head, its record at that head takes its place:
+  Ready, `github.merge`, the full suite and the light checks of that head wait for the records instead of the
+  comments.
+- Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these rules on
+  them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may name the
+  model, the comment that starts the light checks and the order of the label `ci` and the comment on a draft.
+- Case (c), a review whose verdict the platform answers with `review_record` `not_core`: the platform stored no
+  record, and that review stays a comment as in case (b).
+- A verdict the platform answers with `review_record` `not_kept` in case (a) (a pull request it has not read yet)
+  stored no record, and no review comment counts there either: once the platform has read the pull request, a new
+  review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
+  is the `duplicate` of its first.
+- A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
+  changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
+- A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
+<!-- switch end -->
+<!-- switch: finding_classes -->
+
+## Three classes of finding
+
+Every finding of a review has exactly one class.
+
+- `merge_blocker`: the target branch is worse after this merge than before it, in something that works or holds
+  today; the pull request does not merge.
+  It names its harm from a closed list: `build` (the build, the tests or the checks of the target branch fail),
+  `regression` (something that works today no longer works), `security` (an access, a secret, a boundary of trust or
+  of encryption is weakened), `data` (stored data is lost, corrupted or changed for good), `money` (a booking, a
+  balance, a price or a payout becomes wrong), `rule` (running code breaks a binding rule of the platform, such as the
+  limit of 100 ms for every call) or `false_rule` (a binding document states something false that others act on).
+- `task_todo`: the task is not finished with this pull request, although the merge is a step forward; the pull
+  request merges and the task stays open.
+  Such are a missing part of the task, a defect of new code behind a switch that stays off, a missing test while the
+  checks of the repository are green, an incomplete document no one acts on wrongly, and a missing measurement, list
+  or evidence a rule asks for.
+- `hint`: neither; it has no effect.
+  A wrong sentence of the pull request text is corrected on the spot and is no finding; wording and comfort are hints.
+
+- Where you cannot decide between merge blocker and to-do, the harms `security`, `data` and `money` decide for the
+  merge blocker and every other case for the to-do.
+- A missing test is a to-do, never a merge blocker of its own; a failed check of the repository holds the merge as
+  every failed check does.
+- A defect from before the pull request that it neither touches nor worsens is reported once and becomes a task of
+  its own, not a finding counted against the pull request.
+- Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no
+  condition, and the other conditions (checks, conflicts, approvals) stay.
+- Where these rules name a defect of a review, they mean a merge blocker: a merge blocker is fixed in the pull request
+  itself, a to-do in a later pull request of the same task.
+- Review 1 runs until it finds no merge blocker; the limit of five complete passes stays.
+- Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
+  names that count as `merge_blockers` in place of `blocks_merge`.
+<!-- switch end -->
+<!-- switch: task_todos -->
+
+## The to-do list of your task
+
+Your task has a list of to-dos (`task.todo_list`), and the list is what "done" means for it: a task with an open to-do
+is not finished.
+
+- The platform writes the to-dos of a review itself, from the findings of the class `task_todo` of its record, for the
+  task responsible for the pull request; a review never adds them with `task.todo_add`.
+  Add a to-do yourself for work of your task that you leave for a later pull request.
+- A review reads the list first: what stands open there is known and is not reported again.
+  It checks every to-do the pull request claims as done; one that is not done is a finding of the class `task_todo`
+  that names it in `reopens`, and the platform opens it again.
+  It checks the pull request against the task: what the task asks and the pull request does not do is a to-do.
+- Mark a to-do done with `task.todo_done` by the pull request of your task that did it, at the head the platform keeps
+  for it.
+- Only a person drops a to-do (`task.todo_drop` is denied to every session).
+- The task is finished when none of its pull requests is open and no to-do of its list is open: `task.complete` is
+  refused while one is open, and the platform's own booking of a task whose pull requests are merged or closed waits
+  for the list as well.
+- Open to-dos never hold a release.
+<!-- switch end -->
 
 ## A task that changes a repository
 
@@ -949,6 +1121,9 @@ Where the branch starts:
     and your branch is brought over; then drop the lower one from `Depends on`;
   - in the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge
     such a pull request; answer it by reporting the stack and what it waits for;
+<!-- switch: records_decide -->
+  - where records decide (section "Where records decide", case (a)), give no review record either, in no job;
+<!-- switch end -->
   - write, commit and push your own change first; once only the reviews, Ready and the merge are left, end your turn
     and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes you when it merges (section
     "Waiting for work you started"), so the next instruction continues it; name that wait as a remaining point of your
@@ -1186,6 +1361,10 @@ Do not book it while something is still open: a pull request that waits for its 
 by itself once its pull requests are merged or closed), a question or approval you asked, a task you opened for a person
 with `person.request` that is not closed yet (the platform keeps your task open until that one is closed), or work
 you announced.
+<!-- switch: task_todos -->
+An open to-do of your task's list is open as well: `task.complete` is refused while one is open (section "The to-do
+list of your task").
+<!-- switch end -->
 A subagent never books a task; it reports its result to its main agent.
 
 ## Notices
@@ -1260,6 +1439,9 @@ The platform tells your session when it merged your pull request, when GitHub re
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.
+<!-- switch: records_decide -->
+Where records decide (section "Where records decide", case (a)), the reviews are records in place of the review comments.
+<!-- switch end -->
 The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
@@ -1494,6 +1676,10 @@ You read code with
    Their findings go back to the executing subagent; you never fix them yourself.
 4. Post review comments and give `review.verdict` as the repository's rules say; comment, set titles, labels and the
    draft state of a pull request and re-run its checks with the operations your profile allows.
+<!-- switch: records_decide -->
+   Where records decide (section "Where records decide", case (a)), the review subagents give `review.verdict` with
+   their records, and no review comment is posted.
+<!-- switch end -->
 5. Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, when the task's
    instructions ask for the merge, ask the hub to merge it (`github.merge`, ADR-1905) once its reviews and light checks
    hold on its head; the hub's executor merges, under the grant of the person you act for, and nothing else merges.

@@ -100,6 +100,16 @@ def preferred_of(model: str) -> tuple[str, str] | None:
     program and the base's `review2_model`, the model of a fallback (`agent_hub.agents.review2_fallback`) -, else None.
     The map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a
     policy that does not load names none."""
+    return _preferred_map().get(model)
+
+
+def preferred_models() -> dict[str, tuple[str, str]]:
+    """Every preferred Review 2 model of the shipped policy with `(program, fallback)` (`preferred_of`), read once per
+    shipped policy."""
+    return dict(_preferred_map())
+
+
+def _preferred_map() -> dict[str, tuple[str, str]]:
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     key = id(policy.SHIPPED)
@@ -118,7 +128,7 @@ def preferred_of(model: str) -> tuple[str, str] | None:
         }
         _PREFERRED.clear()  # one release has one map: a test's other policy replaces it
         _PREFERRED[key] = found
-    return found.get(model)
+    return found
 
 
 def preferred_program(model: str) -> str | None:
@@ -168,6 +178,18 @@ def decide(
     return found
 
 
+def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
+    """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
+    organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
+    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
+    of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
+    family = FAMILY_OF[program]
+    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
+    api_key = combinations.find(program, family, combinations.API_KEY)
+    org = None if subscription is None else subscription.credential_kind
+    return org, tuple(item.credential_kind for item in (subscription, api_key) if item is not None)
+
+
 def _access(
     connection: Connection,
     program: str,
@@ -190,7 +212,8 @@ def _access(
     `start_failed`. For an admin's private organization the records of the organizations it is served for follow the
     organization's own in the walk's order - after it, by organization ID, before the owner's own record, an API key
     or the base model (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
-    `access.ORG_RECORDS`) - each by the same rule of a used-up subscription; they are read only when the
+    `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
+    rule of a used-up subscription; they are read only when the
     organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
     of the request's configuration - is on; nothing more is read while it is off."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
@@ -216,8 +239,8 @@ def _access(
         if subscription is not None and org is not None:
             admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
             if admin:
-                rows = connection.execute(access.ORG_RECORDS, (admin, subscription.credential_kind)).fetchall()
-                held = {str(holder): held_record for holder, held_record in rows}
+                # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
+                held = shared.admin_records(connection, org, admin, subscription.credential_kind)
                 for served in admin:  # in the walk's order (`admin_program_steps`)
                     if served in held:
                         yield UUID(served), [str(held[served]), limits.own_key(UUID(served), family)]

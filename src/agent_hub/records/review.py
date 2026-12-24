@@ -23,7 +23,7 @@ from typing import Any, LiteralString
 from uuid import UUID
 
 from agent_hub.features import FINDING_CLASSES, Switches
-from agent_hub.records import store
+from agent_hub.records import contained, store
 
 RESPONSIBLE: LiteralString = (
     "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = %s AND org_id = %s"
@@ -39,6 +39,7 @@ def responsible(connection: Any, new: store.NewRecord) -> UUID | None:
 
 
 def store_review(connection: Any, new: store.NewRecord, *, switches: Switches) -> store.Stored:
-    """Store the review record `new` with the to-dos of its findings (module docstring)."""
+    """Store the review record `new` with the to-dos of its findings (module docstring); while `task_todos` is on, a
+    record that opens or reopens to-dos queues the count of the releases (`agent_hub.records.contained`)."""
     todo_task = responsible(connection, new) if switches.enabled(FINDING_CLASSES) else None
-    return store.insert_record(connection, new, todo_task=todo_task)
+    return store.insert_record(connection, new, todo_task=todo_task, count_contained=contained.on(switches))

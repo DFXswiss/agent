@@ -246,6 +246,25 @@ def test_the_findings_of_a_record(desk: Desk, seed: Seed) -> None:
     get(desk, findings_path(desk, "not-an-id"), status=404)
 
 
+OUT_OF_SCOPE = {
+    "not-coordinated": "UPDATE hub.core_repo SET coordinated = false WHERE id = %(repo)s",
+    "unlisted": "UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %(repo)s",
+}
+"""A repository the hub reads only for the overview, and one it no longer lists."""
+
+
+@pytest.mark.parametrize("change", list(OUT_OF_SCOPE.values()), ids=list(OUT_OF_SCOPE))
+def test_the_findings_answer_only_where_the_records_of_the_pull_request_do(desk: Desk, seed: Seed, change: str) -> None:
+    """Review 2 of #2293, hint 3: a record of a repository the hub no longer lists or does not coordinate is unknown by
+    its ID as well, as the records of its pull request are (`store.pull_of`)."""
+    world = World(desk, seed)
+    record = world.review(1, Finding("hint"), seconds=1)
+    assert get(desk, findings_path(desk, str(record.id)))["record"]["id"] == str(record.id)
+    seed.run(change, {"repo": world.repo})
+    get(desk, pull_path(desk) + "/records", status=404)
+    get(desk, findings_path(desk, str(record.id)), status=404)
+
+
 @pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
 def test_records_are_for_members_only(desk: Desk, seed: Seed, private: bool) -> None:
     """Members only, also for a public repository (owner decision of 2026-12-23): a stranger reads nothing, and a

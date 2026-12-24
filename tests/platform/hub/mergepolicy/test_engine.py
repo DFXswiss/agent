@@ -20,8 +20,17 @@ import pytest
 from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
+from agent_hub.evaluation import decide
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
 from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
@@ -123,9 +132,17 @@ def test_the_count_of_open_blockers_is_read_only_with_the_switch() -> None:
     off, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW)
     on, _origin = engine.inputs_of(row(stored(feature_facts(APP)), open_blockers=3), request(), NOW, classes=True)
     short, _origin = engine.inputs_of(row(stored(feature_facts(APP))), request(), NOW, classes=True)
+    # #2383: no review record of the head is a NULL count (`engine.HEAD_BLOCKERS`), which is unknown as well
+    unrecorded, _origin = engine.inputs_of((*row(stored(feature_facts(APP))), None), request(), NOW, classes=True)
     assert (off.classes, off.open_blockers) == (False, None)
     assert (on.classes, on.open_blockers) == (True, 3)
     assert (short.classes, short.open_blockers) == (True, None)
+    assert (unrecorded.classes, unrecorded.open_blockers) == (True, None)
+    unknown = assess(unrecorded)
+    assert unknown.verdict not in ("merge", "person")  # unknown never counts as met
+    assert ("merge_blockers", "unknown") in {(rule.code, rule.outcome) for rule in unknown.rules}
+    [counted] = [rule for rule in unknown.rules if rule.code == "merge_blockers"]
+    assert counted.explanation == "The hub has no merge-blocker count for this head."
 
 
 @pytest.mark.parametrize(
@@ -314,10 +331,17 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW
     assert engine.row_statement(classes=False, records=True) == engine._ROW_RECORDED
-    assert engine.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
-    assert engine.row_statement(classes=True, records=True) == (
-        columns + ", p.open_blockers, " + review_columns.COLUMNS + " FROM " + rest
+    # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
+    counted = (
+        "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+        " AND b.head_sha = p.head_sha AND b.kind = 'review')"
     )
+    assert counted == engine.HEAD_BLOCKERS
+    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM " + rest
+    assert engine.row_statement(classes=True, records=True) == (
+        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM " + rest
+    )
+    assert "open_blockers" not in engine._ROW_BLOCKERS + engine._ROW_RECORDED_BLOCKERS
 
 
 SWITCHED = [(False, False), (False, True), (True, False), (True, True)]
@@ -344,6 +368,254 @@ def test_each_state_of_the_two_switches_reads_its_statement_and_its_columns(clas
         assert found.reasons == (() if passes else ("merge_blockers",))
         asked.extend(sql for sql, _params in pool.asked)
     assert set(asked) == {engine.row_statement(classes=classes, records=records)}
+
+
+ORG_ID = UUID("01a28a0c-0000-7000-8000-000000000002")
+DECIDED = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, RECORDS_DECIDE, E93_AGENT_DB_AUTHORITY}))
+"""The hub's switches with which the executor reads the stored decision (ADR-2363)."""
+ENGINE_ROWS = frozenset(engine.row_statement(classes=classes, records=records) for classes, records in SWITCHED)
+DECIDE_ROWS = frozenset(decide.row_statement(classes=classes, records=records) for classes, records in SWITCHED)
+
+
+class DecidedPool:
+    """Answers the executor's statement with `found`, the decision's statement with `pulled`, keeps every statement
+    and has transactions (`HubAssessor._decided`)."""
+
+    def __init__(self, found: tuple[Any, ...] | None, pulled: tuple[Any, ...] | None, written: int = 1) -> None:
+        self.found = found
+        self.pulled = pulled
+        self.written_rows = written
+        """The `rowcount` of the decision's write: 0 when a computation of newer inputs stored its decision first."""
+        self.asked: list[tuple[str, Any]] = []
+
+    def answer(self, sql: str) -> tuple[Any, ...] | None:
+        if sql in ENGINE_ROWS:
+            return self.found
+        return self.pulled if sql in DECIDE_ROWS else None
+
+    @contextmanager
+    def connection(self) -> Iterator[Any]:
+        pool = self
+
+        class Connection:
+            @contextmanager
+            def transaction(self) -> Iterator[None]:
+                yield
+
+            def execute(self, sql: str, params: Any) -> Any:
+                pool.asked.append((sql, params))
+                answer = pool.answer(sql)
+
+                def fetchone() -> tuple[Any, ...] | None:
+                    return answer
+
+                return SimpleNamespace(fetchone=fetchone, rowcount=pool.written_rows)
+
+        yield Connection()
+
+    def written(self) -> list[Any]:
+        return [params for sql, params in self.asked if sql in (decide._WRITE, decide._WRITE_GUARDED)]
+
+
+def decided_pool(
+    facts: Any,
+    *,
+    origin: str = "api",
+    head_ref: str = "feature/x",
+    base: str = "develop",
+    built_head: str = HEAD,
+    frozen: bool | None = None,
+    state: str = "open",
+    written: int = 1,
+) -> DecidedPool:
+    """The executor's row of the switch `records_decide` (the review columns of a clean record of the head) and the
+    decision's row of the same pull request (`decide.row_statement`: the 15 columns after the origin, its own five,
+    the review columns, the freeze `frozen`, None for no freeze row, the freeze revision and the repository's revision,
+    #2383)."""
+    found = (*row(facts, origin=origin, head_ref=head_ref, built_head=built_head), *RECORDED)
+    # the repository's name as the executor's statement joins it (`r.full_name = m.repo`)
+    pulled = (
+        *found[1:16],
+        ORG_ID,
+        request(base).repo,
+        base,
+        state,
+        True,
+        *RECORDED,
+        frozen,
+        0 if frozen is None else 1,
+        0,
+    )
+    return DecidedPool(found, pulled, written)
+
+
+def decided_assessor(pool: DecidedPool, *, decided: bool, criteria: engine.Criteria = held) -> engine.HubAssessor:
+    """The assessor of the switch `records_decide`, reading the stored decision with `decided` (ADR-2363)."""
+    switches = DECIDED if decided else None
+    return engine.HubAssessor(
+        pool, lambda: NOW, criteria_on_hub=True, criteria=criteria, records=True, decided=decided, switches=switches
+    )
+
+
+UNREAD_FACTS = feature_facts(APP, change_class="none", review1="missing", review2="missing")
+"""Facts without review comments: Review 1 and Review 2 come from the clean record of the head (`RECORDED`)."""
+CASES = [
+    ("feature/x", "develop", feature_facts(APP, change_class="tests", review1="missing", review2="missing"), None),
+    ("feature/x", "develop", UNREAD_FACTS, None),
+    ("feature/x", "develop", feature_facts(APP, change_class="none", checks="failure", draft=True), None),
+    ("staging", "main", release_facts(APP), "success"),
+    ("staging", "main", release_facts(APP), "pending"),
+]
+"""Heads of the feature stage (classed, unclassed, red) and of a release (its gate passed, held)."""
+
+
+@pytest.mark.parametrize("origin", ["api", "merge_order", "auto_merge", "coordinator"])
+@pytest.mark.parametrize(("head_ref", "base", "facts", "gate"), CASES)
+def test_the_stored_decision_answers_as_the_executors_own_assessment(
+    origin: str, head_ref: str, base: str, facts: Any, gate: str | None
+) -> None:
+    """ADR-2363: with `decided` on the executor passes on the stored decision exactly where its own assessment passes -
+    `merge`; `person` for a person's request; `person` for a merge order only in the feature stage, where the order
+    lifts the class, never in a release - with the same method, reasons and blockers; off it assesses as before and
+    reads no decision."""
+    answers: list[tuple[Any, ...]] = []
+    for decided in (False, True):
+        pool = decided_pool(stored(facts, gate), origin=origin, head_ref=head_ref, base=base)
+        found = decided_assessor(pool, decided=decided).assess(request(base))
+        answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
+        assert bool(pool.written()) is decided
+        # the executor's decision runs with `records_decide` on: the read and the guarded write
+        assert {sql for sql, _params in pool.asked} == (
+            {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
+        )
+    assert answers[1] == answers[0]
+
+
+def test_with_decided_a_merge_and_a_persons_head_pass_and_the_decision_is_stored() -> None:
+    classed = feature_facts(APP, change_class="tests", review1="missing", review2="missing")
+    for origin, facts in (("auto_merge", classed), ("api", UNREAD_FACTS), ("merge_order", UNREAD_FACTS)):
+        pool = decided_pool(stored(facts), origin=origin)
+        found = decided_assessor(pool, decided=True).assess(request())
+        assert (found.passes, found.head_sha, found.method, found.reasons) == (True, HEAD, "squash", ())
+        written = pool.written()
+        assert len(written) == 1
+        assert written[0][:7] == (REPO_ID, 42, ORG_ID, HEAD, HEAD, "merge" if facts is classed else "person", [])
+    hubs = decided_assessor(decided_pool(stored(UNREAD_FACTS), origin="auto_merge"), decided=True).assess(request())
+    assert (hubs.passes, hubs.reasons) == (False, ("person",))
+
+
+def test_with_decided_a_merge_order_passes_a_person_verdict_only_in_the_feature_stage() -> None:
+    """The decision is taken without an origin (`decide.ORIGIN`): its `person` stands for a merge order's `merge` only
+    in the feature stage (`assess.assess`), never in a release stage."""
+    feature = decide.Decision("person", HEAD, (), method="squash", stage="feature")
+    release = decide.Decision("person", HEAD, (), method="merge", stage="release_main")
+    assert engine.judged(feature, request(), engine.ORDER, None).passes is True
+    refused = engine.judged(release, request("main"), engine.ORDER, None)
+    assert (refused.passes, refused.reasons, refused.blockers) == (False, ("person",), ("person",))
+    assert engine.judged(release, request("main"), engine.PERSON, None).passes is True
+    assert engine.judged(feature, request(), "auto_merge", None).passes is False
+    moved = engine.judged(feature, request(head="c" * 40), engine.PERSON, None)
+    assert (moved.passes, moved.reasons) == (False, ("person",))
+    merge = decide.Decision("merge", HEAD, (), method="squash", stage="feature")
+    assert engine.judged(merge, request(), "auto_merge", None).method == "squash"
+
+
+@pytest.mark.parametrize("decided", [False, True])
+def test_with_decided_a_frozen_organization_is_refused_and_off_the_assessor_does_not_read_the_freeze(
+    decided: bool,
+) -> None:
+    """ADR-2363: the stored decision carries the freeze; on, the request is refused with `frozen` first. Off, the
+    assessor reads no freeze, as before - the executor checks it itself before and after the assessment."""
+    pool = decided_pool(stored(UNREAD_FACTS), frozen=True)
+    found = decided_assessor(pool, decided=decided).assess(request())
+    if decided:
+        assert (found.passes, found.reasons) == (False, (policy.FROZEN,))
+        assert decide.FROZEN == policy.FROZEN
+        assert pool.written()[0][5:7] == ("blocked", [decide.FROZEN])
+    else:
+        assert (found.passes, found.reasons) == (True, ())
+    for thawed in (None, False):
+        free = decided_assessor(decided_pool(stored(UNREAD_FACTS), frozen=thawed), decided=decided).assess(request())
+        assert (free.passes, free.method) == (True, "squash")
+
+
+@pytest.mark.parametrize("decided", [False, True])
+@pytest.mark.parametrize("frozen", [None, True])
+def test_with_decided_unread_facts_wait_for_the_facts(decided: bool, frozen: bool | None) -> None:
+    """A head without fresh facts is not judged: the decision is `unknown` with `facts` after its gates, and the
+    executor waits for the facts (`FACTS_PENDING`) as before; behind a freeze the request waits in the queue for the
+    thaw first (`policy.FROZEN`). Off, the assessor reads no freeze."""
+    pool = decided_pool(stored(UNREAD_FACTS), built_head="b" * 40, frozen=frozen)
+    found = decided_assessor(pool, decided=decided).assess(request())
+    waits = policy.FROZEN if decided and frozen else FACTS_PENDING
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", (waits,))
+
+
+@pytest.mark.parametrize("facts", [UNREAD_FACTS, feature_facts(APP, change_class="tests")])
+def test_with_decided_a_decision_a_newer_computation_superseded_never_passes(facts: Any) -> None:
+    """ADR-2363: the decision's write stored nothing (`rowcount` 0) because a computation of newer inputs stored its
+    own first (`decide._WRITE`): the executor does not pass on its stale decision but waits (`FACTS_PENDING`), so the
+    request is assessed again on the newer inputs."""
+    pool = decided_pool(stored(facts), written=0)
+    found = decided_assessor(pool, decided=True).assess(request())
+    assert (found.passes, found.method, found.reasons) == (False, None, (FACTS_PENDING,))
+    assert len(pool.written()) == 1  # it tried to store its decision once
+    stored_one = decided_assessor(decided_pool(stored(facts)), decided=True).assess(request())
+    assert stored_one.passes is True  # the same decision, stored, passes
+
+
+def test_held_names_why_the_executor_waits() -> None:
+    clean = decide.Decision("person", HEAD, (), method="squash", stage="feature")
+    assert engine.held(clean, None) is None
+    assert engine.held(dataclasses.replace(clean, stored=False), None) == FACTS_PENDING
+    frozen = decide.Decision("blocked", HEAD, (decide.FROZEN, "checks"))
+    assert engine.held(frozen, None) == policy.FROZEN
+    assert engine.held(frozen, "checks_not_green") == policy.FROZEN  # the freeze waits before any refusal
+    assert engine.held(dataclasses.replace(frozen, stored=False), None) == policy.FROZEN  # a requeue is always safe
+    unread = decide.Decision("unknown", None, ("facts",))
+    assert engine.held(unread, None) == FACTS_PENDING
+    assert engine.held(unread, "checks_not_green") is None
+
+
+def test_with_decided_the_workgroups_refusal_comes_first_and_the_decisions_blockers_follow() -> None:
+    def unmet(_connection: Any, _request: Pinned) -> str:
+        return "checks_not_green"
+
+    pool = decided_pool(stored(feature_facts(APP, change_class="none", checks="failure")))
+    found = decided_assessor(pool, decided=True, criteria=unmet).assess(request())
+    assert (found.passes, found.reasons) == (False, ("checks_not_green",))
+    assert found.blockers[0] == "checks_not_green"
+    assert "checks" in found.blockers[1:]
+
+
+def test_with_decided_an_unknown_or_closed_pull_request_is_refused() -> None:
+    missing = DecidedPool(None, None)
+    found = decided_assessor(missing, decided=True).assess(request())
+    assert (found.passes, found.reasons) == (False, ("pull_unknown",))
+    assert missing.written() == []
+    closed = decided_pool(stored(UNREAD_FACTS), state="closed")
+    found = decided_assessor(closed, decided=True).assess(request())
+    assert (found.passes, found.reasons) == (False, ("pull_unknown",))
+    assert closed.written() == []
+    unknown = engine.judged(decide.Decision("unknown", None, (decide.FAILED,)), request(), engine.PERSON, None)
+    assert (unknown.passes, unknown.head_sha, unknown.reasons) == (False, "", (decide.FAILED,))
+
+
+def test_decided_needs_the_hubs_switches() -> None:
+    with pytest.raises(ValueError, match="switches"):
+        engine.HubAssessor(FakePool(None), lambda: NOW, decided=True)
+
+
+@pytest.mark.parametrize("records", [False, True])
+@pytest.mark.parametrize("authority", [False, True])
+def test_install_reads_the_stored_decision_only_with_both_switches(records: bool, authority: bool) -> None:
+    on = (*((RECORDS_DECIDE,) if records else ()), *((E93_AGENT_DB_AUTHORITY,) if authority else ()))
+    hub = context(MERGE_EXECUTOR, *on)
+    assert engine.install(hub) is True
+    installed = cast(engine.HubAssessor, policy.current())
+    assert installed.decided is (records and authority)
+    assert installed.switches is hub.config.features
+    engine.uninstall()
 
 
 def test_install_takes_the_switch_records_decide() -> None:

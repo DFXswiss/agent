@@ -9,7 +9,8 @@
     ["created_at", "timestamp with time zone"],
     ["expires_at", "timestamp with time zone"],
     ["org_id", "uuid"],
-    ["slot", "uuid"]
+    ["slot", "uuid"],
+    ["credential_id", "uuid"]
   ],
   "closed": [
     ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login"]],
@@ -19,7 +20,8 @@
   "notes": {
     "columns": [
       "KOR-47, migration 0022",
-      "KOR-73, migration 0041 (ADR-100)"
+      "KOR-73, migration 0041 (ADR-100)",
+      "ADR-1882 amendment, migration 20261223200001_transfer_login_replay_order: the record a program.login wrote"
     ],
     "closed": [
       "migration 0099_telegram_bot (ADR-706)",

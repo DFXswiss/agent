@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by pull request records for the local CI record (contracts/changes/PULL-RECORDS-LOCAL-CI.md; switch records_decide, docs/platform/pull-request-records.md): a device reads the local CI records of one head of a pull request of a core repository (03-api.md section 6.1).",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/core-local-ci/{owner}/{name}/{number}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

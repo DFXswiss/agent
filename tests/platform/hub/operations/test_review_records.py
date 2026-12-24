@@ -25,6 +25,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.coordinator import carry, scope
+from agent_hub.device import features as device_features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import register, review_records, reviews
@@ -60,8 +61,12 @@ REVIEW_COLUMNS = (
 """The review columns of #7, which the record writes while `records_decide` is on (`store.decide_review`)."""
 REOPENS = "0193002d-0000-7000-8000-000000000042"
 """A done to-do a finding finds not done (`reopens`)."""
-IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
-"""Records in addition: `pull_records` on, `records_decide` off - the comment decides."""
+IN_ADDITION = Switches(
+    "dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE, features.PULL_RECORDS_ALL_REPOSITORIES}
+)
+"""Records in addition: `pull_records` on, `records_decide` off - the comment decides; `pull_records_all_repositories`
+off, so a repository outside the core repositories answers `not_core` as before (its records:
+`tests/platform/hub/contexts/test_records_outside.py`)."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
 """Every feature on but the records: the hub as before this part."""
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
@@ -303,7 +308,7 @@ def test_where_the_hub_keeps_no_row_the_verdict_stands_without_a_record(
     ops: Ops, change: dict[str, Any], reason: str
 ) -> None:
     """`not_core` and `not_kept` refuse nothing: the verdict is accepted as without the facts, no record is stored,
-    and the answer names the reason - also on a repetition - so the session knows its review stays a comment."""
+    and the answer names the reason - also on a repetition - so the session knows that no record was stored."""
     task, session = ops.session()
     seed(ops, task)
     body = verdict(ops, session, **change)
@@ -635,7 +640,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API == API
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL == API
 
 
 @pytest.mark.parametrize(
@@ -677,7 +682,7 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     audit = CONTRACT.parents[1] / "audit"
     accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["review_record"]["enum"]
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["review_record"]["enum"]
-    assert tuple(accepted) == (review_records.ACCEPTED, *review_records.ACCEPTING)
+    assert tuple(accepted) == (review_records.ACCEPTED, review_records.DECIDES, *review_records.ACCEPTING)
     assert tuple(rejected) == review_records.REFUSING
 
 
@@ -864,10 +869,22 @@ def comment_facts(link: str) -> dict[str, Any]:
     return {**found, "posted": [], "pull": pull}
 
 
+def ended_detail(ops: Ops, operation: object) -> list[tuple[Any, ...]]:
+    """The `review_ended` detail of the decision's audit row of `operation` (null when the row names none)."""
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT detail->>'review_ended' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
+        " AND action = 'operation.rejected'",
+        str(operation),
+    )
+    return rows
+
+
 def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:
     """The test hub's state, `records_decide` on: H3b refuses a review comment of a pull request whose review the record
-    decides with `params_invalid`, recorded like every refusal, and claims nothing; the runner names `review.verdict`
-    in its sentence. A review comment of a pull request the record does not decide passes as before."""
+    decides with `params_invalid`, recorded like every refusal with the detail `review_ended`, and claims nothing. A
+    device that did not announce `review.ended` gets no flag (an older runner's parser refuses every field it does not
+    know), so its runner names the neutral reason of the code. A review comment of a pull request the record does not
+    decide passes as before."""
     task, session = ops.session()
     repo = seed(ops, task)
     linked(ops, task, session, repo, ENDED)
@@ -876,15 +893,54 @@ def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces
     assert response.status_code == 200, response.text
     assert response.json() == {"state": "rejected", "error_code": reviews.ENDED_CODE}
     assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", reviews.ENDED_CODE)
+    assert ended_detail(ops, body["operation_id"]) == [("true",)]
     assert ops.desk.rows("SELECT count(*) FROM hub.review_claim WHERE wg_id = %s", ops.desk.wg) == [(0,)]
     other = ops.request(session, "github.comment", review_once=comment_facts(tag(f"{REPO}#8")))
     assert ops.register(other).json() == {"state": "accepted"}
-    sentence = failures.REVIEW_ENDED
-    assert failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
-    assert "review.verdict" in sentence
-    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, None, sent=True)  # the missing facts
-    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=False)
-    assert not failures.ended_review("web.request", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
+    neutral = failures.hub_reason("github.comment", "rejected", reviews.ENDED_CODE)
+    assert "review.verdict" not in neutral
+    assert not hasattr(failures, "ended_review")  # the runner never guesses the end from the code and the facts
+
+
+def announce_ended(ops: Ops) -> None:
+    """The scene's device announces `review.ended` (a runner that reads the flag)."""
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
+        device_features.REVIEW_ENDED,
+        ops.device.id,
+    )
+
+
+@pytest.mark.parametrize("op_type", sorted(reviews.REVIEW_TYPES))
+def test_a_device_that_announced_review_ended_gets_the_flag_also_on_a_repetition(ops: Ops, op_type: str) -> None:
+    """`records_decide` on, a device that announced `review.ended`: the refusal of H3b names `review_ended: true` for
+    `github.comment` and `web.request` alike, and a repetition of the registration answers the same from the audit row;
+    its runner then names `review.verdict` (`failures.REVIEW_ENDED`)."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    announce_ended(ops)
+    body = ops.request(session, op_type, review_once=comment_facts(ENDED))
+    expected = {"state": "rejected", "error_code": reviews.ENDED_CODE, "review_ended": True}
+    assert ops.register(body).json() == expected
+    assert ops.register(body).json() == {**expected, "replayed": True}
+    assert ended_detail(ops, body["operation_id"]) == [("true",)]
+    assert "review.verdict" in failures.REVIEW_ENDED
+
+
+def test_a_merge_signal_of_the_wrong_shape_names_no_flag(ops: Ops) -> None:
+    """A Review 2 whose merge signal is not in the shape of the switch `finding_classes` (on in the test hub:
+    `blocks_merge` in place of `merge_blockers`, ADR-2294) is refused with the same `params_invalid` and the same kind
+    of facts, also for a pull request whose review the record decides and from a device that announced `review.ended`:
+    no flag and no detail, so the runner keeps the neutral reason."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    announce_ended(ops)
+    wrong = {**comment_facts(ENDED), "run": "second", "blocks_merge": False}
+    body = ops.request(session, "github.comment", review_once=wrong)
+    assert ops.register(body).json() == {"state": "rejected", "error_code": reviews.OUTDATED_CODE}
+    assert ended_detail(ops, body["operation_id"]) == [(None,)]
 
 
 @in_addition

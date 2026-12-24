@@ -18,7 +18,9 @@ call, since the job is no request.
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in
 `hub.task_todo_item`), the measured task with `OWN` to-dos of which `OWN_OPEN` are open, and `RECORDS` review records
-on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left).
+on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left). The
+measured task's last `RECORDS` to-dos are done review to-dos, one of each record, so the measured later page of its list
+reads the run of 40 records with its rows (#2413, `review_runs`).
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
 the hub app, every single one held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
 own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures go to
@@ -113,8 +115,18 @@ _OWN = (
     " CASE WHEN p <= %(open)s THEN 'open' ELSE 'done' END, %(t0)s,"
     " CASE WHEN p > %(open)s THEN %(repo)s::uuid END, CASE WHEN p > %(open)s THEN %(number)s END,"
     " CASE WHEN p > %(open)s THEN %(head)s END, CASE WHEN p > %(open)s THEN %(owner)s::uuid END"
-    " FROM generate_series(1, %(own)s) p"
+    " FROM generate_series(1, %(own)s - %(records)s) p"
 )
+_OWN_REVIEW = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
+    " number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha, done_session_id)"
+    f" SELECT {V7}, r.org_id, r.wg_id, %(task)s, %(own)s - %(records)s + r.k, 'review', r.id, 1, r.repo_id, r.number,"
+    " r.session_id, r.at, 'done', r.at, r.repo_id, r.number, r.head_sha, r.session_id"
+    " FROM (SELECT id, org_id, wg_id, repo_id, number, session_id, head_sha, at, row_number() OVER (ORDER BY id) AS k"
+    " FROM hub.pull_record WHERE repo_id = %(repo)s) r"
+)
+"""The measured task's last `RECORDS` to-dos: one done review to-do of each review record (#2413), so the measured
+later page reads the run of 40 records with its rows."""
 _RECORDS = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     f" passes, models, blockers, todos, hints) SELECT {V7}, %(org)s, %(wg)s, %(repo)s, %(number)s, 'review',"
@@ -159,6 +171,7 @@ def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
         connection.execute("UPDATE hub.task SET open_todos = %(open)s WHERE id = %(task)s", values)
         connection.execute(_RECORDS, values)
         connection.execute(_REVIEW_TODOS, values)
+        connection.execute(_OWN_REVIEW, values)
     with ops.hub.pool.connection() as connection:
         connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record")
         counted = connection.execute("SELECT count(*) FROM hub.task_todo_item").fetchone()
@@ -225,8 +238,12 @@ def _warm_up(writer: SignedClient, todos: str, pull: str) -> str:
 def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, before: str) -> None:
     """One run of a person's calls: both measured pages of the task's list and of the pull request's, an add with its
     done and an add with its drop."""
-    assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
-    assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
+    first = clock(TASK_LIST, lambda: writer.get(todos))
+    assert (first["open_todos"], first["review_runs"]) == (OWN_OPEN, {})
+    later = clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))
+    # the page's last 40 to-dos came from 40 review records: the run of each, read with the page (#2413)
+    assert len(later["todos"]) == 50
+    assert sorted(later["review_runs"].values()) == [1] * RECORDS
     assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
     assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
     added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]

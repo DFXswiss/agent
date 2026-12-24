@@ -308,6 +308,26 @@ def test_the_review_2_job_names_the_base_and_so_the_model() -> None:
     assert "an explicit model_id" not in text
 
 
+def test_the_review_2_job_names_the_model_of_a_task_that_cannot_start_the_preferred_one() -> None:
+    """ADR-1882 second amendment of 2026-12-23: the facts' `review2_model` (`store.unstartable_model`) is the model the
+    `review_2` job names (`_review_facts`), for the first start and the repeated one; without it the job names none
+    apart and the text names the base's decision."""
+    base_model = "claude-other-1"
+    ordered = step(facts(review1=clean(1), base="develop", review2_model=base_model), State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.review2) == ("review_2", base_model)
+    assert Order.of(ordered.order.json()).review2 == base_model
+    assert f'model_id "{base_model}"' in texts.text(ordered.order, "DFXswiss/agent", 7)
+    again = step(
+        facts(review1=clean(1), base="develop", review2_model=base_model), delivered(ordered), machine.REVIEW_WAIT * 2
+    )
+    assert again.order is not None
+    assert (again.order.kind, again.order.review2, again.tries) == ("review_2", base_model, 2)
+    plain = step(facts(review1=clean(1), base="develop"), State()).order
+    assert plain is not None
+    assert plain.review2 is None
+
+
 def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
     """Second live test of the mode (2026-12-21): a Review 2 of another model than the base's moved the machine on.
     Of the head's comments (`store._REVIEWS`, the newest of each run first) the newest Review 2 counts only with the
@@ -574,7 +594,7 @@ def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_re
     (`hub.core_review.comment_id` null), so the fix job of a red light check names the record's findings by
     `Order.findings`, once per head, and a fix job given before those findings arrived is replaced by one that names
     them; off, nothing of this applies."""
-    record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
+    record = Review(machine.DEFECTS, None, NOW)  # the row of a record: no comment ID
     plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
     red = replace(plain, review1=record)
     fixing = step(red, State())
@@ -617,6 +637,89 @@ def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organi
     done = step(facts(**reviewed), delivered(closing))
     assert (done.step, done.writes) == ("done", (write,))
     assert State.of(done.json(NOW)) == done
+
+
+@pytest.mark.parametrize("hub_writes", [False, True])
+def test_with_records_deciding_nobody_posts_the_closing_comment(hub_writes: bool) -> None:
+    """The owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice records"): with
+    `pull_records` and `records_decide` on the hub's `closing` record alone counts - the closing job names no comment
+    for the session and the hub records no closing comment of its own, with or without its writer; Ready stays."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": hub_writes}
+    closing = step(facts(**reviewed, records_decide=True), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.recorded, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        False,
+        True,
+    )
+    assert (closing.order.comments, closing.order.carried, closing.writes) == ((101, 102), (None, None), ())
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.RECORDED_CLOSING in prompt
+    assert texts.READY in prompt
+    assert texts.HUB_CLOSING not in prompt
+    assert "Finished at head" not in prompt
+    assert texts.CLOSING_STEPS[0] not in prompt
+    assert State.of(closing.json(NOW)) == closing
+    done = step(facts(**reviewed, records_decide=True), delivered(closing))
+    assert (done.step, done.writes) == ("done", ())
+    # without the switches the job is as before
+    before = step(facts(**reviewed), State())
+    assert before.order is not None
+    assert before.order.recorded is False
+    assert "recorded" not in before.order.json()
+
+
+def test_review_rows_of_records_close_without_a_comment_and_name_no_comment() -> None:
+    """Review rows of review records name no comment (`comment_id` None, switch `records_decide`). With
+    `records_decide` and `pull_records_closing` on (`Facts.records_decide`) the closing job names no closing comment and
+    the hub records none; with the kind's switch off the closing comment names the hub's review records, never a
+    comment `None`, and restates no review result."""
+    record: int | None = None  # the review row of a record: no comment (`Review.comment_id`)
+    reviewed = {"review1": Review(machine.NO_DEFECT, record, NOW), "review2": Review(machine.NO_DEFECT, record, NOW)}
+    deciding = step(facts(**reviewed, ci="success", records=True, records_decide=True, hub_writes=True), State())
+    order = cast(Order, deciding.order)
+    assert (order.kind, order.recorded, order.hub, order.comments, deciding.writes) == (
+        "closing",
+        True,
+        False,
+        (None, None),
+        (),
+    )
+    prompt = texts.text(order, REPO, 7)
+    assert texts.RECORDED_CLOSING in prompt
+    assert "Finished at head" not in prompt
+    assert "None" not in prompt
+    stored = step(facts(**reviewed, ci="success", records=True, hub_writes=True), State())
+    [write] = stored.writes
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: both A38 records of this head are kept by the hub and every check of the head"
+        " passed."
+    )
+    assert texts.RECORDS_LINE.format(first="the hub's review record", second="the hub's review record") in comment
+    assert "None" not in comment
+    assert "Review 1" not in comment
+    assert "Review 2" not in comment
+    carried = texts.closing_comment(_order("closing", comments=(None, None), carried=(OTHER, None)), REPO, 7)
+    assert texts.CARRIED_RECORD_LINE.format(head=OTHER) in carried
+    assert "None" not in carried
+
+
+def test_review_rows_of_comments_keep_today_s_closing_comment() -> None:
+    """With the switches off the review rows name their comments and the closing comment is today's text."""
+    closing = step(facts(review1=clean(1), review2=clean(2), ci="success", hub_writes=True), State())
+    order = cast(Order, closing.order)
+    assert (order.kind, order.recorded, order.hub, order.comments) == ("closing", False, True, (101, 102))
+    [write] = closing.writes
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: both A38 records of this head are posted above and every check of the head"
+        " passed."
+    )
+    assert "- A38 records: comments 101 and 102" in comment
+    assert "the hub's review record" not in comment
 
 
 def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
@@ -1467,6 +1570,22 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
     fixed = texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
     # Review 1's subagent of the profile `review` answers with its comment (amendment of 2026-12-23)
     assert unscoped == fixed.replace(texts.REVIEW2_POSTING.format(run=1), texts.REVIEW2_ANSWER.format(run=1))
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
+def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
+    """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
+    record counts only for its own head; off, the job reads as before. A scope comes only from review comments
+    (`scope._FINDINGS`, `carry` candidates), so its paragraph names their IDs in both states (Review 1 of #2364, F1)."""
+    scope = scoped(findings=(52, 41))
+    prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
+    assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
+    assert "Check that the findings of the earlier review comments 52, 41 are fixed." in prompt
+    unscoped = texts.text(_order("review_1", run=1, records=records), REPO, 7)
+    assert (texts.RECORD_FIRST_STEP in unscoped) is records
+    assert ("first run agent a38 review-scope" in unscoped) is not records
+    classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
+    assert ("review-scope with --classes" in classes) is not records
 
 
 def _order(kind: str, **params: object) -> Order:

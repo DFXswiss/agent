@@ -347,13 +347,28 @@ def rule_runs(
         raise HubError("not_found")
     page, values = _before(before)
     rows = connection.execute(
-        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
-        " ORDER BY id DESC LIMIT %(limit)s",
+        rule_runs_sql(page),
         {"rule": rule, "wg": workgroup, "limit": limit + 1, **values},
         prepare=False,
     ).fetchall()
     runs, after = _page(rows, limit, run_json)
     return {"runs": runs, "next_before": after}
+
+
+def rule_runs_sql(page: str) -> str:
+    """The statement of `rule_runs`: one range of the index `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC).
+    Ordered by `id DESC` with `rule_id = ` and `wg_id = `, the planner took the primary key backwards and filtered,
+    which reads every newer run of the table for a workgroup whose runs are older than most (hub-call inventory
+    V-PR2285: 204.5 ms at 500,000 runs). Naming the index's columns in the order is not enough: a column bound to one
+    value by `=` leaves the order, which then is `id DESC` again. Bound by `= ANY` of a one-element array the rule stays
+    in the order (the same rows, the same order), and an order by the rule, then `id DESC`, is one only that index
+    gives - its first column an array condition, which keeps a btree's order - so the primary key would need a sort of
+    every match. The workgroup stays bound by `=`: an array condition on the second column would end the index's
+    order."""
+    return (
+        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = ANY(ARRAY[%(rule)s]::uuid[])"
+        f" AND wg_id = %(wg)s{page} ORDER BY rule_id, wg_id, id DESC LIMIT %(limit)s"
+    )
 
 
 def task_runs(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:

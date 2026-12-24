@@ -7,6 +7,7 @@
 //   the tests; the helpers here build answers of the same form for the cases the fixtures do not hold.
 //   - `contract/pull-with-records.json` = `contracts/fixtures/api/pull.response/valid/with-records.json` (#2293)
 //   - `contract/records-basic.json`, `records-more.json` = `…/pull-records.response/valid/basic.json`, `more.json`
+//   - `contract/records-notices.json` = `…/pull-records.response/valid/notices.json` (#2350: codes and login)
 //   - `contract/findings-basic.json` = `…/pull-record-findings.response/valid/basic.json` (#2293)
 //   - `contract/pull-decision.json`, `pull-decision-none.json` = `…/pull.response/valid/decision.json`,
 //     `decision-none.json` (#2298)
@@ -15,7 +16,7 @@
 //   `task_todo`). Its valid fixtures are copied unchanged into `contract/` (names below); the helpers here build answers
 //   of the same form for the cases the fixtures do not hold.
 //   - `contract/todos-basic.json`, `todos-empty.json` = `contracts/fixtures/api/task-todos.response/valid/basic.json`,
-//     `empty.json`
+//     `empty.json`; `contract/todos-review-runs.json` = `…/task-todos.response/valid/review-runs.json` (#2413)
 //   - `contract/todo-post-request.json`, `todo-post.json` = `…/task-todo-post.request/valid/basic.json`,
 //     `…/task-todo-post.response/valid/basic.json`
 //   - `contract/todo-done-request.json`, `todo-done.json` = `…/task-todo-done.request/valid/basic.json`,

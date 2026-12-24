@@ -113,9 +113,12 @@ BOUNDS: dict[str, str] = {
     "/v1/device/guest-links": "capped:128",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
+    # pull request records: the local CI records of one head, at most `records.device_local_ci.MAX_RUNS` (20)
+    "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup

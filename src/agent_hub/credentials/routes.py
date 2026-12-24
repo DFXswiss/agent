@@ -59,6 +59,10 @@ account (`accounts.same`, read before the write; a measured naming alone never i
 used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
 subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
 amendment 2026-12-17).
+The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
+addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
+`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
+names no account, always; a repeat of the stored bytes keeps them.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -108,7 +112,7 @@ from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write
+from agent_hub.requests.store import authorizes_write, bind_record
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
@@ -277,6 +281,12 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
+        if change.stored and found_kind in addresses.KINDS and not same:
+            # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
+            # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
+            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
+            # so every new version of it ends them
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
@@ -303,6 +313,10 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
+        if found_kind in addresses.KINDS and change.record is not None:
+            # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
+            # holds its row, so a publication that held the record first is seen and ended
+            addresses.clear_for_login(connection, change.record, now)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
@@ -457,6 +471,13 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
+        # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
+        # names another one - the former owner's slot read empty after the record moved - is refused, and the
+        # transaction with its write rolls back
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(body.record["header"]["id"])
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if body.request_id is not None and kind in addresses.KINDS:
             # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
             # the stored addresses of the record end with its write; a renewal is the same account and keeps them
