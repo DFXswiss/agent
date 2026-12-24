@@ -59,8 +59,9 @@ const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
   ({ org: t.org, link: { taskId: TASK, wg: t.wg }, writer }) as unknown as DeepLinkHit;
 
 function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
-  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-  t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+  // both scopes answer as one hub: an ascending page (`next_after`) of one would mark the client's hub as an old one
+  // (`net/pages.ts`), and the read of the other's events, a review's summary among them, would fail
+  for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
   mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
 }
 
