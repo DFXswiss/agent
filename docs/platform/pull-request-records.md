@@ -317,7 +317,9 @@ The kind `release` keeps what the platform's session prepared for a release pull
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
   The one carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
-  Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader builds them again; until then the decision names the missing facts.
+  Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
+  Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
+  The start of the light checks is held back only by a run of a light workflow of the repository that was not skipped; the canceller's skipped `cancel older runs (<target>) / nothing to run` on every head is none (DFXswiss/agent#2477).
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - Auto-merge takes the class a review confirms from the clear half of its record, never from a comment: while `records_decide` is off it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
@@ -1015,6 +1017,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
   Precondition: the switch `records_decide`.
   Built: the hub dispatches the light workflows of every such repository itself while the record decides, from the trusted `lifecycle.light_workflows` it keeps with the facts of the head (`prflow.dispatch`, pull request #2441).
+  Not in a repository whose light checks the platform runs itself (`light.PLATFORM`, DFXswiss/backend): the controller starts its checks of `.agent/ci.json` on the clean Review 1 record, and no runner takes that repository's GitHub workflows.
+  There the hub plans no start, recovery, `ci_lost` or re-run of a GitHub workflow, and its dispatch holds a start recorded before as `held:platform_ci` (DFXswiss/agent#2494).
   Built: the controller names the pull request in its question `review` (`number`), and the runner's answer (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of that head of that pull request with `records` true.
   The answer names what the record is in `record` (`clean`, `missing`, `not_clean`, `unread`) and the code of a failed read in `unread` (`review_records.unread_code`), which the controller logs as `ci.review_unread` while it holds.
   One function answers whether the head is reviewed now, for the gate and for every queued check alike (`_review1`, `src/agent_runner/ci/controller.py:2956`).

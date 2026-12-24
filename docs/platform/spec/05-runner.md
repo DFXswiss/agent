@@ -627,7 +627,17 @@ Steps (each idempotent):
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  hint and every 30 s.
+  A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
+  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
+  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
+  had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
+  remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
+  A pull of any caller that raised or left a scope blocked by a failing consumer or begin is tried again after 1 s,
+  then after twice the wait before, at most 30 s, until a pull ends without either; a held key or a stopped org does
+  not count.
+  The hub leaves out the events of a scope sealed with an epoch below the first one the device
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned.
@@ -2199,7 +2209,9 @@ A row without it gets no line.
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not.
   The first change of a
-  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  repository for which no pull request of the session's task is known to the guest (a repository the start's
+  `pull_repos` named - the hub's open core pull requests of the task, guest change `PULL-REPOS`, added by
+  `agent_guest.draftpr.seed` when the guest accepts a create or a resume - or a `github.create_pull_request` of
   the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
   the journal record `session.pr_missing {since, at}` once per task and repository, and a main session gets the
   instruction to open the draft now - in the same hook answer, for a commit in the answer of that
