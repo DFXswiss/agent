@@ -132,6 +132,24 @@ def test_the_figures_follow_the_judgement_of_the_disk() -> None:
     assert held.disk_free_mib(Capacity.of(incomplete), disk.NONE) is None
 
 
+def test_a_disk_wait_whose_free_disk_holds_the_need_says_the_figures_are_measured_again() -> None:
+    """Review 2 of #2233: `disk.judge` waits without a measured shortfall while the figures changed between the reads
+    of the figures and of the reservations (`Reserved.measured`, a heartbeat in between); the sentence read "20.0 GiB
+    of disk free for 15.0 GiB needed" with "does not hold the VM now". A shortfall keeps the sentence of before."""
+    capacity = Capacity.of({**ROOM, disk.ROOM: 20 * GIB})
+    stale = disk.Reserved(image_figures=(("stamp", 1),))  # judged against other figures than these
+    assert disk.judge(capacity, 15 * GIB, reserved=stale) == disk.LATER
+    found = held.held_back("disk", capacity, cpus=1, memory_mib=2048, disk_mib=15 * GIB, reserved=stale)
+    assert found["short"] == ["disk"]
+    assert found["disk"] == {"need_mib": 15 * GIB, "free_mib": 20 * GIB}
+    assert f": {held.AGAIN}. " in found["message"]
+    assert held.TEXTS["disk"] not in found["message"]
+    full = Capacity.of({**ROOM, disk.ROOM: 8 * GIB})
+    short = held.held_back("disk", full, cpus=1, memory_mib=2048, disk_mib=15 * GIB)
+    assert f": {held.TEXTS['disk']}. " in short["message"]
+    assert held.AGAIN not in short["message"]
+
+
 def test_an_unknown_reason_is_named_as_it_is() -> None:
     found = held.held_back("later_reason", Capacity.of(ROOM), cpus=1, memory_mib=2048, disk_mib=15 * GIB)
     assert found["reason"] == "later_reason"

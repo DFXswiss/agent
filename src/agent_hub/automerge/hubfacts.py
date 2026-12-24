@@ -42,6 +42,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
   guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
   head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
+- **Release hold** (ADR-1821 section 7): the build of the release pull request into `main` of DFXswiss/agent that
+  GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
+  missing approving review holds it, which a merge request of origin `release` waits for; auto-merge's decision does
+  not read it.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
@@ -130,7 +134,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, review_columns, visual_carry
+from agent_hub.automerge import check_details, declared, release_hold, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -980,6 +984,8 @@ async def build(
     )
     facts.update(_guarded_facts(guarded), **review_columns.mark())
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
+    # ADR-1821 section 7: whether only the missing review holds a release
+    facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
@@ -1307,7 +1313,9 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
-    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name."""
+    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name. A row nothing
+    changed on stays as it is, so its `read_at` says since when the check stands so: the tree of the merge conditions
+    asks whether one changed after the decision (`agent_hub.merging.conditions`)."""
     sha, runs, statuses = merged
     rows: dict[tuple[str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
@@ -1323,10 +1331,12 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             )
     for (kind, name), (state, conclusion, ident) in rows.items():
         connection.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+            "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, read_at) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
-            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at",
+            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
+            " WHERE (k.status, k.conclusion, k.github_id)"
+            " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
             (new_id(now), org_id, pull.repo_id, sha, kind, name, state, conclusion, ident, now),
         )
 
@@ -1791,8 +1801,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, check_details.KEY):
-        # the Ready rule's, the light start's or the tree's alone: never part of auto-merge's key or decision
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY):
+        # the Ready rule's, the light start's, the release executor's or the tree's alone: never part of auto-merge's
+        # key or decision
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

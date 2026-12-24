@@ -950,6 +950,7 @@
   },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
+   "SWEEP_LIMIT": "page",
    "limit": "page"
   },
   "src/agent_hub/stream/bus.py": {
@@ -1176,6 +1177,9 @@
    "MAX_DEPTH": "structure",
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_runner/crypto/deploysig/sshsig.py": {
+   "MAX_SIGNATURE_BYTES": "size"
+  },
   "src/agent_runner/crypto/directmessage.py": {
    "MAX_CT_BYTES": "size",
    "MAX_READERS": "answer"
@@ -1384,6 +1388,14 @@
   },
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
+  },
+  "src/agent_runner/github/release_review.py": {
+   "LIMIT_S": "time"
+  },
+  "src/agent_runner/github/release_text.py": {
+   "MAX_BYTES": "size",
+   "MAX_VALIDITY": "time",
+   "PULL_MAX": "integer"
   },
   "src/agent_runner/github/rebase.py": {
    "MAX_BLOB_READS": "answer",
@@ -2810,6 +2822,9 @@
   "src/agent_hub/release/facts.py": {
    "MAX_AGE": "time"
   },
+  "src/agent_hub/release/review.py": {
+   "MAX_WRITES": "retry"
+  },
   "src/agent_hub/release/text.py": {
    "MAX_BYTES": "size",
    "MAX_VALIDITY": "time",
@@ -2947,6 +2962,9 @@
   }
  },
  "slices": {
+  "src/agent_hub/automerge/release_hold.py": {
+   "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
+  },
   "src/agent_hub/prflow/dispatch.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
@@ -3221,7 +3239,7 @@
    "/properties/addresses/maxItems": "open",
    "/properties/owner_requests/properties/count/maximum": "open",
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
-   "/properties/program_records/maxItems": "integer",
+   "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
    "/properties/subscriptions/maxItems": "open"
   },
@@ -5797,6 +5815,12 @@
   "contracts/api/deploy-targets-list.response.json": {
    "/$defs/target/properties/ask/maxItems": "open",
    "/properties/targets/maxItems": "page"
+  },
+  "contracts/api/device-request-release-review.response.json": {
+   "/properties/approved/items/maximum": "integer",
+   "/properties/approved/maxItems": "answer",
+   "/properties/no_access/items/maximum": "integer",
+   "/properties/no_access/maxItems": "answer"
   },
   "contracts/api/workgroup-release-approvals-post.request.json": {
    "/properties/seq/maximum": "integer"

@@ -14,11 +14,12 @@ Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `p
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
-Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
-merge of the release pull request `staging` -> `main`.
+Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
+conditions of its own.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head; both releases need results of the heavy tests that are younger than 72 hours, from a run a person orders on `develop`.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head.
+In every core repository the release into `main` needs fresh results of the heavy tests, as [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) says.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
@@ -472,7 +473,7 @@ Every run of the merge queue of develop runs them as well, on the merge result (
 No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
 Changed by the amendment of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a dispatch compares with the merge base, not with the tip of develop, so it skips them when the branch changes none of these paths.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the job `web` runs them in an ordered run of the heavy suites on `develop`, and the releases need its fresh result.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the job `web` runs them in an ordered run of the heavy suites on `develop`, and the release into `main` needs its fresh result.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
@@ -491,7 +492,7 @@ One after the other they took 120 s on GitHub's runner and pushed the job to 326
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): those jobs run in an ordered run of the heavy suites on `develop`, and the releases need their fresh results.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): those jobs run in an ordered run of the heavy suites on `develop`, and the release into `main` needs their fresh results.
 Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): `check` runs them for a feature PR that changes what they read, and only the Python checks of `e2e/platform` for every other.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
@@ -499,7 +500,7 @@ The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` c
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head; both releases need results of the heavy tests that are younger than 72 hours, from a run a person orders on `develop`.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head; the release into `main` needs fresh results of the heavy tests.
 So the rule "heavy suites only by hand" of the summary and the Decision holds for that head again; no pull request into `develop` gets a heavy suite without a person's start.
 It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: a run of a suite a person started on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.

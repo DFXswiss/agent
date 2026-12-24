@@ -29,12 +29,17 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
 - The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and the rule is `unknown`, never met.
-- While the pull request or one of its checks changed after that decision, a passed rule that rests on the checks (all checks, the guard, the release gate, the migrations) is `running` with `facts_waiting`, and so is the conflict until GitHub's answer is known; a conflict the hub's row already names is `open`.
+- While the pull request or one of its checks changed after that decision, a passed rule that rests on the checks (all checks, the guard, the release gate, the migrations) is `running` with `facts_waiting`, and so is the conflict until GitHub's answer for the current base is known; a conflict the hub's row names for the current base is `open`.
+- A failed rule of the conflict is `unknown` with `conflict_unjudged` unless GitHub's answer for the current base is a conflict.
+- `read_at` of a check of GitHub's merge commit is the time since which the hub has read it unchanged.
 - The entry of the assessor is `open` with `executor_unavailable` while the hub's executor cannot merge for the organization.
 - The workgroup's constraints, its switch, the freeze, the queue of the base and the last merge request are the hub's own rows, judged by the executor's own check; the checks and the merge blockers of a review are the rows the hub keeps.
+- The entry `driver` of the hub's own point says what the coordinator does or waits for to bring the pull request to its merge: `driver_job_<kind>` its current job, `driver_waits_<reason>` the named reason of its wait (ADR-1417).
+  It is `open` only when a person has to act, and no condition of the merge: once every other entry is met, or while the hub does not lead the head, it is `not_needed`.
 - A running check says since when it runs and how long its last ten successful runs usually took, in minutes the hub computes, and links to its run; one that waits for a runner says that instead.
 - A required check without a run is `open` and says why: Review 1 is not clean, the hub's start is still to come, sent or failed, or its run waits for earlier steps.
 - A run stopped by its time limit says so and is no failed test; a skipped helper job, whose workflow the trusted configuration ignores, is no check and has no entry.
+- A release that waits for the GitHub approval of its commit (`github_approval_pending`) says so as `running` under the last merge request; one whose approval failed is `open` there with the reason.
 - The answer holds codes, numbers, the base branch and the names of the checks: the client has the words for each `kind` and `found.code` in German and English, computes no state and never reads GitHub.
 - A rule of the hub without a place in the tree fails `tests/platform/hub/mergepolicy/test_tree.py`, and a code without words fails `tests/platform/hub/mergepolicy/test_tree_words.py`.
 

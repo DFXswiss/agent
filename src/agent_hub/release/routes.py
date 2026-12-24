@@ -23,6 +23,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.release import approvals, gate
 from agent_hub.release.models import ApprovalBody
+from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -31,7 +32,7 @@ APPROVALS = "/v1/workgroups/{wg}/release-approvals"
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return approvals.list_requests(connection, user, wg, repo=repo, number=number)
+        return approvals.list_requests(connection, user, wg, repo=repo, number=number, now=context.clock())
 
 
 @router.get(
@@ -55,21 +56,25 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
         proposal_sig=body.proposal_sig,
         credential_id=body.credential_id,
         signature=body.signature,
+        review=body.review,
     )
     with context.pool.connection() as connection:
         with connection.transaction():
-            answer, refusal = approvals.approve(
+            done = approvals.approve(
                 connection,
                 cast(UUID, principal.principal_id),
                 wg,
                 approval,
                 now=context.clock(),
                 rp=gate.relying_of(context.config),
+                root_key=context.config.platform_root_key,
                 session=session_agent(connection, principal),
             )
-        if refusal is not None:  # raised after the commit, so a request it voided stays void
-            raise refusal
-    return cast(dict[str, Any], answer)
+        if done.refusal is not None:  # raised after the commit, so a request it voided stays void
+            raise done.refusal
+    if done.released is not None:  # after the commit: the central executor fetches the request the approval released
+        hint(done.released.device_id, "request", {"request_id": str(done.released.id)})
+    return cast(dict[str, Any], done.answer)
 
 
 @router.post(APPROVALS, auth="browser", right="wg:write", feature=MERGE_REQUESTS)

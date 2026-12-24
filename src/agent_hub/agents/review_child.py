@@ -180,16 +180,16 @@ def decide(
     return found
 
 
-def needed(
+def usable(
     connection: Connection, program: str, *, owner: UUID, org: UUID, model: str, now: datetime, admin_on: bool
-) -> str | None:
-    """The device feature the access of a reviewer of `program` needs now (`Combination.needs`, `_access`): the one of a
-    further record while no primary one is usable, None as a rule. The next attempt of a refused reviewer asks it again
-    (`agent_hub.sessions.child_retry`), because the records may have been used up since its request."""
+) -> tuple[Combination | None, str | None]:
+    """The access of a reviewer of `program` now, as its request decides it (`_access`): the combination with the device
+    feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
+    attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
+    used up since its request. `(None, None)` for a program without a family here, without a statement."""
     if program not in FAMILY_OF:
-        return None
-    found, _reason = _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
-    return None if found is None else found.needs
+        return None, None
+    return _access(connection, program, owner=owner, org=org, model=model, now=now, admin_on=admin_on)
 
 
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:

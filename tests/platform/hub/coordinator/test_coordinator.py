@@ -190,10 +190,11 @@ def _review(
     head: str = HEAD,
     number: int = NUMBER,
     record: tuple[str, str] | None = None,
+    author: str = "dev-two",
 ) -> None:
     """The review row of a run at `head` as the reader keeps it: of the review comment `comment`, or, with `record`
     (the giver's task and session), of a review record of the run stored for it (`comment` None), as
-    `store.decide_review` writes it."""
+    `store.decide_review` writes it; by `author` (the guard counts the pull request's author alone, `_pull`)."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     record_id = None
     if record is not None:
@@ -216,7 +217,7 @@ def _review(
         )
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
-        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
@@ -227,6 +228,7 @@ def _review(
         head,
         result,
         defects,
+        author,
         at,
         at,
     )

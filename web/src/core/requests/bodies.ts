@@ -33,6 +33,9 @@ export const REQUEST_KINDS = [
   'model.login',
   // the second agent program's subscription login, routed like `claude.login` (the owner decision of 2026-12-14)
   'program.login',
+  // the GitHub approval of a release (ADR-1821 section 7), handed in with the release approval only
+  // (`core/release/releaseReview.ts` registers its bodies)
+  'github.release_review',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -282,6 +285,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'telegram.link':
     case 'model.check':
     case 'model.login':
+    case 'github.release_review':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
       // `contracts/requests/program.login.request.json`: the second program's subscription, nothing else
@@ -438,6 +442,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'telegram.link':
       case 'model.check':
       case 'model.login':
+      case 'github.release_review':
         return registered.get(kind)?.response(body) ?? false;
       case 'program.login':
         // the device-code login: the address and, where the program shows one, its code; `done` without a token

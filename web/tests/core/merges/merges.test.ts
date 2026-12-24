@@ -32,6 +32,7 @@ import {
   type MergeRequest,
   REASONS,
   reasonKey,
+  reasonValues,
   RULES,
 } from '../../../src/core/merges/model';
 import { changedPlaces, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
@@ -185,6 +186,11 @@ describe('forms', () => {
   it('has words for every reason of ADR-1660 and "another reason" for any other code', () => {
     for (const code of [...REASONS, ...RULES]) expect(reasonKey(code)).toBe(`merge.reason.${code}`);
     expect(reasonKey('later_reason')).toBe('merge.reason.other');
+    expect(reasonKey('rule_required_signatures')).toBe('merge.reason.unknown_rule');
+    expect(reasonValues('rule_required_signatures')).toEqual({ rule: 'required_signatures' });
+    expect(reasonValues('later_reason')).toEqual({});
+    for (const catalog of [de, en])
+      expect((catalog as Record<string, string>)['reason.unknown_rule']).toContain('{rule}');
     for (const catalog of [de, en])
       for (const code of [...REASONS, ...RULES]) expect(catalog, code).toHaveProperty([`reason.${code}`]);
   });

@@ -224,7 +224,7 @@ guard.
   A
   `workflow_run` trigger, as the guard has, would add one check run there for every suite run of the repository (about
   a thousand a day) and is therefore left out.
-- Sessions of the platform read in `images/harness/RULES.md` ("The full test suite runs only after Review 1") that a
+- Sessions of the platform read in `images/harness/RULES.md` ("No CI before Review 1") that a
   failed `review 1` in this repository means a held run, not a defect of the change.
 - Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the
   other pull request may need a push.

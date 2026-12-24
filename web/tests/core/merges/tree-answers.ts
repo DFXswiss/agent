@@ -127,6 +127,7 @@ export const metPoints = (): RawEntry[] => [
     leaf('assessor', 'met', 'assessor_ready'),
     leaf('base_idle', 'met', 'base_idle'),
     leaf('last_attempt', 'met', 'no_failed_attempt'),
+    leaf('driver', 'not_needed', 'driver_none'),
   ]),
 ];
 

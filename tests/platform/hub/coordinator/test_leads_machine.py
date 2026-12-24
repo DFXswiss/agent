@@ -219,3 +219,89 @@ def test_the_replay_of_2488() -> None:
     assert order_of(state).kind == "closing"
     merged = step(replace(ready, open=False), state, 130 * MINUTE)
     assert merged.step == "closed"
+
+
+def test_one_conflict_is_ordered_once() -> None:
+    """Review 1 of #2659: whatever the merge state in between or a question to the person say, until it is over."""
+    conflict = led(mergeable="conflict")
+    given = delivered(step(conflict, State()))
+    assert (order_of(given).kind, given.conflict_given) == ("conflict", True)
+    assert State.of(given.json(NOW)) == given
+    assert machine.conflict_ordered(given.json(NOW))
+    # GitHub computes the merge state anew: the job stays the head's, also when the conflict is back
+    unknown = step(led(mergeable="unknown"), given, MINUTE)
+    assert (unknown.order, unknown.step, unknown.wait_reason) == (given.order, "conflict", "fix_running")
+    assert step(conflict, unknown, 2 * MINUTE).order == given.order
+    # no new head: the person is asked, and the conflict stays ordered
+    asked = delivered(step(conflict, given, machine.FIX_WAIT + MINUTE))
+    assert (order_of(asked).reason, asked.conflict_given) == ("no_push", True)
+    assert machine.conflict_ordered(asked.json(NOW))
+    # a clean merge state ends that conflict: a later one of the same head is a new one
+    over = step(led(), given, MINUTE)
+    assert (order_of(over).kind, over.conflict_given) == ("quick_checks", False)
+    again = step(conflict, delivered(over), 2 * MINUTE)
+    assert order_of(again).kind == "conflict"
+    assert order_of(again).id != order_of(given).id
+    assert not machine.conflict_ordered(step(led(head=OTHER), given, MINUTE).json(NOW))
+
+
+def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
+    conflict = led(mergeable="conflict", fix_open=True)
+    waiting = step(conflict, State())
+    assert (waiting.step, waiting.order, waiting.wait_reason) == ("conflict", None, "auto_fix")
+    assert step(conflict, waiting, machine.FIX_WAIT).order is None
+    asked = step(conflict, waiting, machine.FIX_WAIT + MINUTE)
+    assert (order_of(asked).kind, order_of(asked).reason, asked.conflict_given) == ("ask", "no_push", True)
+    # the order ended without a new head: the conflict has no job, so the machine gives it
+    assert order_of(step(led(mergeable="conflict"), waiting, MINUTE)).kind == "conflict"
+    # while GitHub's merge state is unknown the order stands as well: no merge of the base beside it
+    unknown = step(led(mergeable="unknown", fix_open=True), State())
+    held = step(led(mergeable="unknown", fix_open=True), unknown, machine.MERGE_WAIT + MINUTE)
+    assert (held.order, held.wait_reason) == (None, "merge_unknown")
+    assert order_of(step(led(mergeable="unknown"), unknown, machine.MERGE_WAIT + MINUTE)).kind == "conflict"
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        led(),
+        led(review1=clean(1)),
+        led(review1=clean(1), ci="failure"),
+        led(review1=clean(1), review2=clean(2), ci="success"),
+    ],
+    ids=["quick_checks", "review_2", "fix_checks", "closing"],
+)
+def test_a_conflict_takes_the_place_of_a_job_no_session_got(found: Facts) -> None:
+    """Review 1 of #2580: a conflict waited behind the pull request's own undelivered job."""
+    waiting = step(found, State())
+    assert waiting.waiting
+    conflict = step(replace(found, mergeable="conflict", turn_ended=False), waiting, MINUTE)
+    assert (order_of(conflict).kind, conflict.waiting) == ("conflict", True)
+    # it ends without a new head: the job no session got comes again
+    again = step(found, delivered(conflict), 2 * MINUTE)
+    assert order_of(again).kind == order_of(waiting).kind
+
+
+def test_a_conflict_leaves_a_job_it_gives_no_job_for() -> None:
+    waiting = step(led(), State())
+    for changes in ({"held": True}, {"fix_open": True}, {"unchanged": True}):
+        assert step(led(mergeable="conflict", **changes), waiting, MINUTE).order == waiting.order
+    # the switch off: as before
+    before = step(facts(), State())
+    assert step(facts(mergeable="conflict"), before, MINUTE).order == before.order
+    # a job the session got is not taken back while its turn runs, but the conflict follows at once
+    got = delivered(waiting)
+    assert order_of(step(led(mergeable="conflict", turn_ended=False), got, MINUTE)).kind == "conflict"
+
+
+def test_heads_pushed_out_of_the_quick_checks_end_at_the_person() -> None:
+    """Review 2 of #2580: the quick checks had no bound."""
+    state = delivered(step(led(head=f"{0:040x}"), State()))
+    for number in range(1, machine.ROUNDS + 1):
+        state = delivered(step(led(head=f"{number:040x}"), state, number * MINUTE))
+        assert (order_of(state).kind, state.rounds) == ("quick_checks", number)
+    past = step(led(head="f" * 40), state, 20 * MINUTE)
+    assert (order_of(past).kind, order_of(past).reason) == ("ask", "rounds")
+    # the person's word brings a new head, which counts from the start
+    renewed = step(led(head="e" * 40), delivered(past), 30 * MINUTE)
+    assert (order_of(renewed).kind, renewed.rounds) == ("quick_checks", 0)

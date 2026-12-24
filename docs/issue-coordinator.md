@@ -642,7 +642,7 @@ One head follows this order:
 
 This order still runs the complete suite (step 3) before the first review comment (step 5).
 Since ADR-655
-([Full suite after Review 1](a38.md#full-suite-after-review-1)) the full suite of a pull request runs only after the
+([Full suite after Review 1](a38.md#full-suite-after-review-1)) a full suite counts only after the
 defect-free Review 1 comment of the same head, so step 3 belongs after step 5; the coordinator does not follow that
 order yet.
 Until it does, the A38 guard refuses the report that step 3 publishes before the first review comment of the

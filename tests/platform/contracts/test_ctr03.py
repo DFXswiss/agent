@@ -66,6 +66,7 @@ SPEC_REQUEST_KINDS = (
     " terminal.attach telegram.link"
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
+    " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -171,6 +172,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
+        "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
