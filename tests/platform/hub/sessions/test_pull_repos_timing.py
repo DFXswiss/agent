@@ -22,11 +22,12 @@ from __future__ import annotations
 import json
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
 
+from agent_hub.device.state import StateRequest
 from agent_hub.sessions import device_state, pull_repos
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import World, new_id
@@ -117,7 +118,7 @@ def test_the_pull_repos_of_a_device_are_read_in_a_few_milliseconds(
         for n in range(1, LISTED + 1)
     ]
     with desk.hub.pool.connection() as conn:
-        request = SimpleNamespace(connection=conn)
+        request = cast(StateRequest, SimpleNamespace(connection=conn))  # the provider reads only the connection
         device_state._pull_repos(request, mains)  # warm
         found = {item["session_id"]: item["pull_repos"] for item in mains if "pull_repos" in item}
         plan = _plan(conn, [desk.org])
