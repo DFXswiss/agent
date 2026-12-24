@@ -161,7 +161,8 @@ class Hub:
             rid = path.rsplit("/", 1)[1]
             return {"owner_id": self.org, "owner_kind": "org", "primary": False, "record": self.company[rid]}
         if method == "POST" and path.startswith(f"{base}/credentials/rotations/"):
-            return self._rotation(*path.rsplit("/", 2)[1:], body)
+            _, rotation, step = path.rsplit("/", 2)
+            return self._rotation(rotation, step, body)
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
             return self._rotated(body["epoch"], body["records"])
         raise AssertionError((method, path))
@@ -507,6 +508,7 @@ def test_a_rotation_of_more_records_uploads_them_in_parts(account: Account, monk
     orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
     monkeypatch.setattr(orgsubs, "ROTATED_AT_ONCE", 4)
     monkeypatch.setattr(orgsubs, "PART_RECORDS", 2)
+    account.hub.calls.clear()  # the transfer made the first epoch, a rotation in one request without a record
     assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 5}
     assert [len(part) for _rotation, part in account.hub.parts] == [2, 2, 1]
     assert sorted(record["header"]["id"] for _rotation, part in account.hub.parts for record in part) == sorted(ids)

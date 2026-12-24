@@ -164,7 +164,9 @@ def test_a_part_is_judged_as_a_record_of_a_rotation(desk: Any) -> None:
     wrong = _upload(studio, rotation, [_again(studio, record_id, epoch=3)], 3)
     assert (wrong.status_code, wrong.json()["detail"]) == (409, {"expected": 2})
     assert _upload(studio, rotation, [record]).json() == {"records": 1}
-    assert _upload(studio, rotation, [record, _again(studio, second)]).status_code == 409  # sealed anew: other bytes
+    anew = [_again(studio, record_id), _again(studio, second)]  # the first sealed anew: other bytes than it holds
+    _refused(_upload(studio, rotation, anew), 409, "version_conflict")
+    assert _uploaded(studio) == 1  # nothing of the refused part, the new record beside it neither
     assert _upload(studio, rotation, [record]).json() == {"records": 1}  # a repeat after a lost answer
     _refused(_upload(studio, rotation, [_again(studio, record_id, name="Seat 9")]), 409, "version_conflict")
     assert _uploaded(studio) == 1
@@ -230,8 +232,13 @@ def test_a_restart_during_an_upload_leaves_no_check_to_the_requests(desk: Any, m
     assert verdict.warm(lambda: transaction(context.pool), context.config.platform_root_key) == 3
     assert _finish(studio, rotation).status_code == 200
     checked: list[bytes] = []
-    original = verdict.ed25519_verify
-    monkeypatch.setattr(verdict, "ed25519_verify", lambda *args: (checked.append(args[1]), original(*args))[1])
+    original = verdict.verify_stored
+
+    def counted(header: object, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
+        checked.append(sig)
+        return original(header, ct, sig, key)
+
+    monkeypatch.setattr(verdict, "verify_stored", counted)
     found = _list(studio)
     assert checked == []
     assert (len(found["subscriptions"]), len(found["program_records"])) == (1, 2)
