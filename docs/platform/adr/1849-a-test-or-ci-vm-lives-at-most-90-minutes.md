@@ -63,6 +63,7 @@ The owner's order after the activation: a `timeout_seconds` above what the VM li
    A larger build rule is `build_rule_invalid` at the hub and the central executor, and the operator CLI names the limit before it signs.
 3. **Stored records stay readable.**
    The stored parameters and events of a run keep 86400, the build orders of the device state 21600 and the sealed order of a placed run 86400, so records and requests from before this addendum still read; the bound cuts such a value as before.
+   The CI area of a device takes a check order up to 21600 as well (`agent_runner.ci.area.ORDER_TIMEOUT_MAX`), so a check an older controller placed from a `.agent/ci.json` it read with the former bound still runs and is cut by the VM's life.
    A build rule stored with a larger value stays listed, and the executor refuses to build it until a new version is stored; production held two rules, both 3600 s, when this was decided.
 4. **Older guests and runners.**
    An older guest's contract takes up to 86400 and forwards a larger value, which the runner refuses with the same sentence.

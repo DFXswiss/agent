@@ -1071,6 +1071,7 @@
   },
   "src/agent_runner/ci/area.py": {
    "NUMBER_MAX": "integer",
+   "ORDER_TIMEOUT_MAX": "time",
    "BUILD_MAX_BYTES": "setting",
    "image_max": "setting",
    "ATTEMPTS_MAX": "retry",
