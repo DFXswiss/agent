@@ -219,7 +219,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
-| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head, mergeable, head checks, last 30 draft events | In the `pulls.read` pass, `outside_read.read_due`, switch `pull_records_outside_hub` (#2531) | ≤ `PER_PASS` 5 rows per pass, each at most once per `READ_SECONDS` 60 while open | Reader guard, GraphQL points (note 1) | `hub.pull_record_pull` `state`, `facts`, `read_at` for Ready outside the core list | 60 s; Ready waits for a read younger than 180 s |
+| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head, mergeable, checks, draft events | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, each ≤ once per 60 s | Reader guard, GraphQL points (note 1) | `state`, `facts`, `read_at` of `hub.pull_record_pull` | 60 s |
 
 Notes:
 
