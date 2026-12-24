@@ -106,6 +106,12 @@ FEATURE_FIELDS: Mapping[str, str] = {
 
 SOURCES: Mapping[str, tuple[str, str, str]] = {
     "closed": ("pull_request", "ADR-695", "The pull request is closed or merged."),
+    "waits_for": ("pull_request", "ADR-695", "A label waits-for:<login> names a person the pull request waits for."),
+    "earlier_open": (
+        "pull_request",
+        "ADR-695",
+        "An earlier pull request the line Merge order names is still open.",
+    ),
     "draft": ("pull_request", "ADR-1298", "The pull request is a draft."),
     "fork": ("pull_request", "ADR-695", "The head is a branch of a fork."),
     "release_base": (

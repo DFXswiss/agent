@@ -206,6 +206,18 @@ def test_a_head_the_conditions_hold_back_keeps_its_reason_and_asks_nothing(
     assert marks(ops) == [(None, f"held:{reason}")]
 
 
+def test_a_label_waits_for_holds_the_merge_until_the_read_names_it_no_more(ops: Ops) -> None:
+    """ADR-695, addendum of 2026-12-25; the end of the label changes the read, so the row is built again."""
+    ready(ops, seen={**READ, "waits_for": True})
+    assert merged(ops) == {"waits_for": 1}
+    assert asked(ops) == []
+    assert marks(ops) == [(None, "held:waits_for")]
+    assert "held:waits_for" in outside_merge.HELD_FOR_GOOD
+    read(ops, READ)
+    built(ops)
+    assert merged(ops) == {"asked": 1}
+
+
 def test_a_repository_outside_the_installations_reach_or_listed_asks_nothing(ops: Ops) -> None:
     ready(ops)
     assert merged(ops, Installation(ops.desk.org, reached=False)) == {"out_of_scope": 1}
@@ -440,26 +452,28 @@ def test_the_reader_builds_nothing_for_a_pull_request_not_ready_for_the_merge(
 
 def test_the_read_keeps_the_default_branch() -> None:
     repository = {**ANSWER["repository"], "defaultBranchRef": {"name": "develop"}}
-    _state, facts = outside_read.facts_of({"repository": repository})
+    _state, facts = outside_read.facts_of({"repository": repository}, REPO, NUMBER)
     assert facts is not None
     assert facts["default_branch"] == "develop"
-    _state, facts = outside_read.facts_of({"repository": {**repository, "defaultBranchRef": {"name": "a b"}}})
+    unnamed = {**repository, "defaultBranchRef": {"name": "a b"}}
+    _state, facts = outside_read.facts_of({"repository": unnamed}, REPO, NUMBER)
     assert facts is not None
     assert facts["default_branch"] is None
 
 
 def test_the_read_keeps_the_base_and_whether_the_trusted_guard_file_exists() -> None:
     pull = {**ANSWER["repository"]["pullRequest"], "baseRefName": BASE}
-    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}})
+    _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
     assert (facts["base_ref"], facts["guard_file"]) == (BASE, False)
     guard = {"text": '{"lifecycle": {}}', "isTruncated": False}
     unread = {"text": "{", "isTruncated": False}
     for found, exists in ((guard, True), (unread, None)):
-        _state, facts = outside_read.facts_of({"repository": {"guard": found, "pullRequest": pull}})
+        _state, facts = outside_read.facts_of({"repository": {"guard": found, "pullRequest": pull}}, REPO, NUMBER)
         assert facts is not None
         assert facts["guard_file"] is exists
-    _state, facts = outside_read.facts_of({"repository": {"pullRequest": {**pull, "baseRefName": "a b"}}})
+    unnamed = {"pullRequest": {**pull, "baseRefName": "a b"}}
+    _state, facts = outside_read.facts_of({"repository": unnamed}, REPO, NUMBER)
     assert facts is not None
     assert facts["base_ref"] is None
 
@@ -665,7 +679,12 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         False,
     ]
     assert outside_merge.base_refusal({"base_ref": "master"}, BASE) == "release_base"
-    assert set(outside_merge.HELD_FOR_GOOD) == {"held:release_base", "held:person", "held:stage"}
+    assert set(outside_merge.HELD_FOR_GOOD) == {
+        "held:release_base",
+        "held:person",
+        "held:stage",
+        "held:waits_for",
+    }
 
 
 @pytest.mark.parametrize("origin", ["api", "auto_merge", "merge_order", "coordinator"])

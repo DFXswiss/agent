@@ -1235,6 +1235,17 @@ def _answers(lines: list[str], items: list[str | None], name: str, kept: list[st
     return found, False
 
 
+def answer_of(body: str, section: str, name: str) -> str | None:
+    """The answer of the line `name` in the visible `section` of a pull request text (`_answers`, its first list item);
+    None without the section or the line, and for a text whose `<details>` do not close (`visible`)."""
+    shown, coded = visible(body, hidden=_HIDDEN), visible(body, hidden=_HIDDEN, inline=False)
+    if shown is None:
+        return None
+    lines = _scan(shown.splitlines(), TEAM)[2].get(section, [])
+    kept = _scan(coded.splitlines(), TEAM)[2].get(section, []) if coded is not None else []
+    return _answers(lines, [_bulleted(line) for line in lines], name, kept)[0]
+
+
 def _bare_negative(answer: str) -> bool:
     """True for an answer that starts with a bare negative (`_NONE`) and gives fewer than `NONE_REASON` words after
     it."""

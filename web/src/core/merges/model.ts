@@ -265,6 +265,8 @@ export const isLive = (request: Pick<MergeRequest, 'state'>): boolean =>
  *  reasons of a request the assessment refused; each has words as the reasons above. */
 export const RULES = [
   'closed',
+  'waits_for',
+  'earlier_open',
   'draft',
   'fork',
   'release_base',
