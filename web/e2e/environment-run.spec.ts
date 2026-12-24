@@ -127,25 +127,34 @@ test('the request guard stops everything else before it leaves, logs it and fail
     });
     expect(code).toBe(1);
     expect(of(log, 'run')[0]).toMatchObject({ result: 'failed', api_version: { version: '1', commit: 'abc' } });
-    const results = Object.fromEntries(
-      of(log, 'test').map((line) => [String(line.test).split(' > ').at(-1), line.result]),
-    );
-    const errors = of(log, 'test').map((line) => `${String(line.test)}: ${String(line.error)}`);
-    // the guard fails them, but the last one, which a locked member stops
-    expect.soft(errors.slice(1, -1).filter((error) => !error.includes('stopped by the request guard'))).toEqual([]);
-    expect.soft(errors.at(-1)).toContain('route() is not allowed in a run');
-    expect.soft(results, errors[0]).toEqual({
-      'reads and follows a listed redirect': 'passed',
-      'another host': 'failed',
-      'a write': 'failed',
-      'an unlisted path': 'failed',
-      'a redirect to an unlisted path': 'failed',
-      'a WebSocket': 'failed',
-      'an event stream': 'failed',
-      'the request fixture': 'failed',
-      'a connection of its own': 'failed',
-      'routing of its own': 'failed',
-    });
+    // why each check ends as it does: null for one that passes, the guard's own finding, or what a locked member says
+    const guard = 'stopped by the request guard';
+    const expected: Record<string, string | null> = {
+      'reads and follows a listed redirect': null,
+      'another host': guard,
+      'a write': guard,
+      'an unlisted path': guard,
+      'a redirect to an unlisted path': guard,
+      'a WebSocket': guard,
+      'an event stream': guard,
+      'the request fixture': guard,
+      'a connection of its own': guard,
+      'a write of a shared worker': guard,
+      'a WebSocket of a worker': guard,
+      'reads still open at the end': null,
+      'routing of its own': 'route() is not allowed in a run',
+      'a browser of its own': 'launch() is not allowed in a run',
+      'a request with options': 'takes no options in a run',
+    };
+    const tests = new Map(of(log, 'test').map((line) => [String(line.test).split(' > ').at(-1)!, line]));
+    expect([...tests.keys()]).toEqual(Object.keys(expected));
+    for (const [name, reason] of Object.entries(expected)) {
+      const { result, error } = tests.get(name)!;
+      expect
+        .soft([result, reason ?? error], `${name}: ${String(error)}`)
+        .toEqual([reason ? 'failed' : 'passed', reason]);
+      if (reason !== null) expect.soft(String(error), name).toContain(reason);
+    }
     const blocked = of(log, 'request').filter((line) => line.outcome === 'blocked');
     const addresses = blocked.map((line) => `${line.source} ${line.method} ${String(line.url).replace(origin, '')}`);
     expect
@@ -159,6 +168,8 @@ test('the request guard stops everything else before it leaves, logs it and fail
         'browser GET /v1/events',
         'request GET /unlisted',
         `node null ${origin.replace('http://', '')}`,
+        'browser POST /page',
+        `browser CONNECT ${origin.replace('http://', '')}`,
       ]);
     // nothing else reached the server, and the secret stands nowhere in the log
     expect(received.filter((line) => !paths.some((path) => line === `GET ${path}`))).toEqual([]);

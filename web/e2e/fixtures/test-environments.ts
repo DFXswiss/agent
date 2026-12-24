@@ -171,9 +171,16 @@ const SENSITIVE_SEPARATOR = new RegExp(
   `(?:${SENSITIVE_WORDS})(?:[A-Za-z0-9_.\\[\\]-]|%5[BD])*(?:\\s|\\\\?["'\`]|%22)*(?:=>|[=:]|%3[AD])[ \\t]*`,
   'i',
 );
-const ADDRESS_IN_TEXT = /https?:\/\/[^\s"'<>)]+/g;
+const ADDRESS_IN_TEXT = /(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
 
-/** The address without user, password, fragment and the values of parameters that may carry a secret. */
+/** Values that are sensitive under any name: Bearer and Basic values, JWTs and mail addresses, also encoded. */
+const redactValues = (text: string): string =>
+  text
+    .replace(/\b(Bearer|Basic)(?:\s|%20|\+)+[A-Za-z0-9._~+/=%-]+/gi, `$1 ${REMOVED}`)
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/g, REMOVED)
+    .replace(/[\w.%+-]+(?:@|%40)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi, REMOVED);
+
+/** The address without user, password, fragment and the values that may carry a secret. */
 export function redactUrl(raw: string): string {
   if (!URL.canParse(raw)) return redactText(raw);
   const url = new URL(raw);
@@ -181,13 +188,14 @@ export function redactUrl(raw: string): string {
   url.password = '';
   url.hash = '';
   for (const name of new Set(url.searchParams.keys()))
-    if (SENSITIVE_NAME.test(name)) url.searchParams.set(name, REMOVED);
-  return url.toString();
+    if (SENSITIVE_NAME.test(name) || url.searchParams.getAll(name).some((value) => redactText(value) !== value))
+      url.searchParams.set(name, REMOVED);
+  return redactValues(url.toString());
 }
 
 /**
  * A free text (an error, a console message, a step title): everything from the first sensitive name with a separator to
- * the end is replaced; addresses before it pass `redactUrl`; Bearer and Basic values and JWTs are replaced everywhere.
+ * the end is replaced; addresses before it pass `redactUrl`; the values of `redactValues` are replaced everywhere.
  */
 export function redactText(text: string): string {
   const first = SENSITIVE_SEPARATOR.exec(text);
@@ -195,14 +203,12 @@ export function redactText(text: string): string {
   const clean = kept.replace(ADDRESS_IN_TEXT, (address, at: number) =>
     // an address the cut goes through ends at the sensitive name: only its user and password are left to remove
     first && at + address.length >= kept.length
-      ? address.replace(/^(https?:\/\/)[^/@\s]*@/i, '$1')
+      ? address.replace(/^((?:https?|wss?):\/\/)[^/@\s]*@/i, '$1')
       : URL.canParse(address)
         ? redactUrl(address)
         : address,
   );
-  return `${clean}${first ? REMOVED : ''}`
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REMOVED}`)
-    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/g, REMOVED);
+  return redactValues(`${clean}${first ? REMOVED : ''}`);
 }
 
 /** The attachment that carries the log of one test from `environment-guard.ts` to the reporter. */

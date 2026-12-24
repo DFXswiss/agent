@@ -7,6 +7,14 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import i18n from './eslint/i18n.js';
 
+/** What a shared spec does not name: it would answer a request itself, start a browser or leave the request guard. */
+const GUARDED_NAMES = [
+  ...['route', 'unroute', 'unrouteAll', 'routeFromHAR', 'routeWebSocket'],
+  ...['newCDPSession', 'browser', 'browserType', 'playwright', 'storageState', 'serviceWorkers'],
+  ...['launch', 'launchPersistentContext', 'launchServer', 'connect', 'connectOverCDP', 'launchOptions', 'proxy'],
+  ...['constructor', 'getBuiltinModule', 'staySignedIn', 'startNetFree'],
+];
+
 export default tseslint.config(
   { ignores: ['node_modules/', 'test-results/', 'environment-results/', 'playwright-report/', 'e2e/.probe/'] },
   js.configs.recommended,
@@ -80,15 +88,19 @@ export default tseslint.config(
           ],
         },
       ],
-      'no-restricted-globals': ['error', 'fetch', 'globalThis', 'process', 'require', 'EventSource', 'WebSocket'],
+      'no-restricted-globals': [
+        'error',
+        ...['fetch', 'globalThis', 'global', 'process', 'require', 'eval', 'Function'],
+        ...['EventSource', 'WebSocket', 'Worker', 'SharedWorker'],
+      ],
       'no-restricted-syntax': [
         'error',
         { selector: 'ImportExpression', message: 'A shared spec loads nothing at run time.' },
-        {
-          selector:
-            ':matches(MemberExpression > .property, Property > .key)[name=/^(route|unroute|unrouteAll|routeFromHAR|routeWebSocket|newCDPSession|browser|playwright|storageState|serviceWorkers|staySignedIn|startNetFree)$/]',
+        // each name as `a.name`, `{ name }` and `a['name']`
+        ...['name', 'value'].map((attribute) => ({
+          selector: `:matches(MemberExpression > .property, Property > .key)[${attribute}=/^(${GUARDED_NAMES.join('|')})$/]`,
           message: 'A shared spec neither answers requests itself nor goes around the request guard.',
-        },
+        })),
       ],
     },
   },

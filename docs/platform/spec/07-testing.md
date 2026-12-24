@@ -909,6 +909,7 @@ Every other spec runs in `ci` only.
 - **What it may send**: the reads (GET, HEAD) of `web/allowed-requests.json`, to the origin of the environment only.
   The request guard (`web/e2e/fixtures/environment-guard.ts`) checks every request, also each hop of a redirect, before it leaves.
   Another host, a write, an unlisted path, a WebSocket, an event stream or a connection of the test code is blocked, logged and fails the test.
+  The browser runs behind a local proxy that refuses everything, so a request that bypasses the guard, for example of a worker, ends there and fails the test too.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
   Each request has its waiting time (`wait_ms`); values that may be secret are removed.
   The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).

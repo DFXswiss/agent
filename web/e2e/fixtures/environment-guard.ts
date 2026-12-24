@@ -6,7 +6,11 @@
 // - Anything else is blocked, logged and fails the test when it ends, also when the test caught the error: another host,
 //   a write, an unlisted path, a WebSocket, an event stream (a GET that is not on the list), and a connection the test
 //   code opens itself.
+// - The browser has a proxy that refuses everything: what does not pass the guard's route (a shared worker, a WebSocket
+//   of a worker) ends there. The test code starts no browser of its own.
 // - Every context starts empty, without a stored session and with service workers blocked.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
   test as base,
   expect,
@@ -24,6 +28,7 @@ import {
   ENVIRONMENT_LOG,
   redactText,
   redactUrl,
+  refusal,
   requestRecord,
   resolveEnvironmentRun,
   type Answer,
@@ -35,9 +40,29 @@ if (process.env.E2E_ENVIRONMENT_CONFIG !== '1')
   throw new Error('E2E_RUN_ENVIRONMENT is set: start the run with playwright.environments.config.ts');
 const run = resolveEnvironmentRun(process.env);
 
-/** Connections the test code opened itself and that were refused, until a test's log takes them. */
-const refusedConnections: string[] = [];
-closeNetwork((target) => refusedConnections.push(target));
+/** What the test code or the browser sent past the guard and was refused, until a test's log takes it. */
+const refusedConnections: RequestFields[] = [];
+const refuse = (source: RequestFields['source'], method: string | null, url: string, reason: string) =>
+  void refusedConnections.push({ source, method, url, outcome: 'blocked', reason });
+closeNetwork((target) => refuse('node', null, target, 'opened by the test code itself'));
+
+/** Runs `use` with the address of a proxy that refuses and reports every request. */
+async function withRefusingProxy(use: (server: string) => Promise<void>): Promise<void> {
+  const reason = "sent past the guard's route";
+  const proxy = createServer((request, response) => {
+    refuse('browser', request.method ?? null, request.url ?? '', reason);
+    response.writeHead(403).end();
+  });
+  // a tunnel, for https and every WebSocket: only its host is known
+  proxy.on('connect', (request, socket) => {
+    refuse('browser', 'CONNECT', request.url ?? '', reason);
+    socket.on('error', () => undefined).end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  await use(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+  proxy.closeAllConnections();
+  await new Promise((resolve) => proxy.close(resolve));
+}
 
 /** The records of one test, and what fails it. */
 class TestLog {
@@ -47,12 +72,7 @@ class TestLog {
 
   add(fields: RequestFields): void {
     this.records.push(requestRecord(fields));
-    if (['blocked', 'unchecked', 'unfinished'].includes(fields.outcome))
-      this.violations.push(
-        redactText(
-          `${fields.outcome} ${fields.method ?? 'connection'} ${redactUrl(fields.url ?? '')}: ${fields.reason}`,
-        ),
-      );
+    if (['blocked', 'unchecked', 'unfinished'].includes(fields.outcome)) this.violations.push(violationText(fields));
   }
 
   /** Registers a request until its line is written; returns its work. */
@@ -74,10 +94,13 @@ class TestLog {
   }
 
   takeRefusedConnections(): void {
-    for (const url of refusedConnections.splice(0))
-      this.add({ source: 'node', method: null, url, outcome: 'blocked', reason: 'opened by the test code itself' });
+    for (const fields of refusedConnections.splice(0)) this.add(fields);
   }
 }
+
+/** Address and reason are redacted on their own, so a value removed from the one never hides the other. */
+const violationText = ({ outcome, method, url, reason }: RequestFields): string =>
+  `${outcome} ${method ?? 'connection'} ${redactUrl(url ?? '')}: ${redactText(reason ?? '')}`;
 
 /** The log of the running test; a context outside a test has none and is refused. */
 let current: TestLog | undefined;
@@ -135,7 +158,8 @@ async function handle(log: TestLog, route: Route): Promise<void> {
 
 /** Sends `get` and `head` of a `request` through the guard and locks its other methods; Playwright keeps its object. */
 function guardRequest(request: APIRequestContext, log: TestLog): void {
-  const send = (method: string) => (path: string) => {
+  const send = (method: string) => (path: string, options?: unknown) => {
+    if (options !== undefined) throw new Error(`a request takes no options in a run on ${run.name}`);
     const address = new URL(path, run.origin).toString();
     const answered = read(log, 'request', method, address, {}).then(({ url, answer }) => {
       log.add({ source: 'request', method, url, answer, outcome: 'finished' });
@@ -165,6 +189,7 @@ function lock(target: object, names: readonly string[]): void {
     });
 }
 const ROUTING = ['route', 'unroute', 'unrouteAll', 'routeFromHAR', 'routeWebSocket'];
+const STARTS = ['launch', 'launchPersistentContext', 'launchServer', 'connect', 'connectOverCDP'];
 
 /** The requests of each guarded context that have not passed the guard's route. */
 const guarded = new Map<BrowserContext, Set<Request>>();
@@ -209,6 +234,7 @@ function guardBrowser(browser: Browser): Browser {
     value: async (options: BrowserContextOptions = {}) => {
       if (current === undefined) throw new Error('a run opens a browser context only inside a test');
       if (options.storageState !== undefined) throw new Error('a run starts without a stored session');
+      if (options.proxy !== undefined) throw new Error('a run keeps the proxy of the request guard');
       const context = await open({ ...options, serviceWorkers: 'block' });
       await guardContext(context, current);
       return context;
@@ -230,11 +256,21 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
     async ({ browserName: _browserName }, use) => {
       await use();
       if (refusedConnections.length > 0)
-        throw new Error(`blocked after the last test: ${redactText(refusedConnections.join(', '))}`);
+        throw new Error(`after the last test: ${refusedConnections.map(violationText).join(', ')}`);
     },
     { scope: 'worker', auto: true },
   ],
-  browser: [async ({ browser }, use) => use(guardBrowser(browser)), { scope: 'worker' }],
+  launchOptions: [
+    async ({ launchOptions }, use) => withRefusingProxy((server) => use({ ...launchOptions, proxy: { server } })),
+    { scope: 'worker' },
+  ],
+  browser: [
+    async ({ browser, playwright }, use) => {
+      for (const type of [playwright.chromium, playwright.firefox, playwright.webkit]) lock(type, STARTS);
+      await use(guardBrowser(browser));
+    },
+    { scope: 'worker' },
+  ],
   environmentLog: [
     async ({ baseURL: _baseURL }, use, info) => {
       const log = (current = new TestLog());
@@ -243,14 +279,13 @@ export const test = base.extend<Fixtures, { refusedAfterTests: void }>({
       await log.settle();
       current = undefined;
       for (const unrouted of guarded.values())
-        for (const request of unrouted)
-          log.add({
-            source: 'browser',
-            method: request.method(),
-            url: request.url(),
-            outcome: 'unchecked',
-            reason: "the browser sent it without the guard's route",
-          });
+        for (const request of unrouted) {
+          const sent = { source: 'browser', method: request.method(), url: request.url() } as const;
+          // a page closed while it loads; had the request left the browser, the proxy would have refused it
+          if (refusal(run, sent.method, sent.url) === null)
+            log.add({ ...sent, outcome: 'aborted', reason: 'the page closed before the guard sent it' });
+          else log.add({ ...sent, outcome: 'unchecked', reason: "the browser sent it without the guard's route" });
+        }
       guarded.clear();
       log.takeRefusedConnections();
       const { records, violations } = log;

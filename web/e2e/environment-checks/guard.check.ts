@@ -53,6 +53,47 @@ test('a connection of its own', async ({ baseURL }) => {
   await fetch(`${baseURL}/unlisted`).catch(() => undefined);
 });
 
+/** Runs `script` in a worker of the page until it calls `done()`. */
+const inWorker = (page: Page, kind: 'Worker' | 'SharedWorker', script: string) =>
+  page.evaluate(
+    ([shared, body]) =>
+      new Promise((resolve) => {
+        const start = shared
+          ? `onconnect = (event) => { const done = () => event.ports[0].postMessage(1); ${body} }`
+          : `const done = () => postMessage(1); ${body}`;
+        const url = URL.createObjectURL(new Blob([start], { type: 'text/javascript' }));
+        const port = shared ? new SharedWorker(url).port : new Worker(url);
+        port.onmessage = () => resolve(null);
+      }),
+    [kind === 'SharedWorker', script] as const,
+  );
+
+test('a write of a shared worker', async ({ page, baseURL }) => {
+  await page.goto('/page');
+  const write = `fetch('${baseURL}/page', { method: 'POST', mode: 'no-cors' }).then(done, done);`;
+  await inWorker(page, 'SharedWorker', write);
+});
+
+test('a WebSocket of a worker', async ({ page, baseURL }) => {
+  await page.goto('/page');
+  await inWorker(page, 'Worker', `new WebSocket('${baseURL!.replace('http', 'ws')}/live').onclose = done;`);
+});
+
+test('reads still open at the end', async ({ page }) => {
+  await page.goto('/page');
+  await page.evaluate(() => {
+    for (let count = 0; count < 20; count += 1) void fetch('/page').catch(() => undefined);
+  });
+});
+
 test('routing of its own', async ({ page }) => {
   await page.route('**/*', (route) => route.continue());
+});
+
+test('a browser of its own', async ({ page }) => {
+  await page.context().browser()!.browserType().launch();
+});
+
+test('a request with options', async ({ request }) => {
+  await request.get('/page', { headers: { accept: 'text/html' } });
 });

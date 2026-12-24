@@ -139,6 +139,15 @@ describe('the log', () => {
     expect(redactText('sent Bearer abc.def')).toBe('sent Bearer [removed]');
     expect(redactText(`got eyJhbGciOiJI.${'a'.repeat(9)}.b here`)).toBe('got [removed] here');
     expect(redactUrl('no address, token=1')).toBe('no address, token=[removed]');
+    // a secret under a harmless name, in a path, and in the address of a WebSocket
+    const jwt = `eyJhbGciOiJI.${'a'.repeat(9)}.b`;
+    for (const value of [jwt, 'Bearer%20abc.def', 'a.b%40c.test', 'https%3A%2F%2Fb.test%2F%3Fotp%3D123'])
+      expect(redactUrl(`https://a.test/x?q=1&next=${value}`), value).toBe('https://a.test/x?q=1&next=%5Bremoved%5D');
+    expect(redactUrl(`https://a.test/x/${jwt}/a.b@c.test`)).toBe('https://a.test/x/[removed]/[removed]');
+    expect(redactText('sent to a.b@c.test, then wss://u:p@a.test/x?key=1')).toBe(
+      'sent to [removed], then wss://a.test/x?key=[removed]',
+    );
+    expect(redactText('open wss://u:p@a.test/x now')).toBe('open wss://a.test/x now');
   });
 
   it('has every key in every request line, and null for a time nobody measured', () => {
@@ -229,13 +238,18 @@ describe('the lint rules of a shared spec', () => {
     for (const [code, rule] of [
       ["import { test } from '@playwright/test';\ntest('x', () => {});", 'no-restricted-imports'],
       ["import { test } from '../fixtures/test.ts';\ntest('x', () => {});", 'no-restricted-imports'],
-      ["import net from 'node:net';\nnet.connect(1);", 'no-restricted-imports'],
+      ["import net from 'node:net';\nString(net);", 'no-restricted-imports'],
       ["await fetch('/');", 'no-restricted-globals'],
       ['process.exit();', 'no-restricted-globals'],
       ["await import('../helpers/user.ts');", 'no-restricted-syntax'],
       ["export const a = (page) => page.route('**', () => {});", 'no-restricted-syntax'],
       ['export const a = ({ browser }) => String(browser);', 'no-restricted-syntax'],
       ["export const a = { storageState: 'x' };", 'no-restricted-syntax'],
+      ["export const a = (page) => page['route']('**', () => {});", 'no-restricted-syntax'],
+      ['export const a = (type) => type.launch();', 'no-restricted-syntax'],
+      ["export const a = (() => {}).constructor('return 1');", 'no-restricted-syntax'],
+      ["new SharedWorker('/w.js');", 'no-restricted-globals'],
+      ['global.fetch();', 'no-restricted-globals'],
     ] as const)
       expect(await lint(code), code).toEqual([rule]);
   });
