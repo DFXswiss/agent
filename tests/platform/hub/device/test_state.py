@@ -49,8 +49,10 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `github.merge`, answered with the hub's own merge request (8); WP-29b of ADR-1932: `ready_target` in a
         # registration of `github.update_pull_request`, decided and written by the hub (9); the
         # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
-        # pull request records: `review_record` in a registration of `review.verdict` (12)
-        "api": 12,
+        # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
+        # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
+        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13)
+        "api": 13,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -59,6 +61,15 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        # pull-request-records.md: the other switches of the session rules, `records_decide` also the device's reads
+        # of the review records (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
+        "local_ci_record": True,  # pull request records: the flags of the kind (`agent_hub.records.kinds`)
+        "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,  # the records outside the core repositories (every feature on)
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -158,7 +169,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 12,
+        "api": 13,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -167,7 +178,62 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
+        "local_ci_record": True,
+        "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
+        "pull_records_all_repositories": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("off", "flags"),
+    [
+        ({features.PULL_RECORDS_LOCAL_CI}, (False, False)),
+        ({features.PULL_RECORDS}, (False, False)),
+        ({features.RECORDS_DECIDE}, (True, False)),
+        (set(), (True, True)),
+    ],
+    ids=["kind-off", "no-pull-records", "records-in-addition", "records-decide"],
+)
+def test_the_limits_name_the_flags_of_the_local_ci_record_as_the_hub_runs_it(
+    fleet: Fleet, off: set[str], flags: tuple[bool, bool]
+) -> None:
+    """pull request records: `local_ci_record` is true exactly while `pull_records` and `pull_records_local_ci` are
+    on, `local_ci_decides` while `records_decide` is on as well, from the config alone."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    changed = features.Switches(switches.environment, switches.on - off)
+    app_state.hub = replace(original, config=replace(original.config, features=changed))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    assert (limits["local_ci_record"], limits["local_ci_decides"]) == flags
+
+
+@pytest.mark.parametrize(
+    "switch", [features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE]
+)
+def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Fleet, switch: str) -> None:
+    """pull-request-records.md: each switch the session rules are stated by is false while it alone is off, and the
+    others stay as the hub runs them."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {switch})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    named = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    assert {name: limits[name] for name in named} == {name: name != switch for name in named}
 
 
 def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fleet) -> None:
@@ -245,6 +311,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "review2_models": review2.models(),
         # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
         "review2_fallbacks": {},
+        # ADR-1882 second amendment of 2026-12-23: no session, no task that cannot start the preferred model
+        "review2_task_models": {},
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
         # #2194 (ADR-2194): the version of the hub's early-stop text rule, only while the switch `work_through` is on

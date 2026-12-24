@@ -8,8 +8,13 @@ for an accepted one the record, its findings and the pull request's counts (`sto
 record while `records_decide` is on (`store.decide_review`: the repository's scope `COORDINATED`, the record's row of
 `hub.core_review` `INSERT_REVIEW`, and `agent_hub.pulls.records.write_reviews` - the pull request's row `PULL`, the
 repository `REPO`, the review rows of the head's records `HEAD_REVIEWS`, their counts `RECORD_COUNTS`, the update of
-the review columns `WRITE` and its change rows `CHANGE`), and the comparison with the review comment of the head
-(`store.compare_with_comment`, `AGREEMENT`). For a Review 1 without a merge blocker, while `hub_pr_orchestration` is on
+the review columns `WRITE` and its change rows `CHANGE`); nothing compares it with the review comment of the head.
+With `finding_classes` and `task_todos` on (ADR-2294 point 6, `agent_hub.records.review`) a record with a `task_todo`
+finding also reads the responsible task by keys (`RESPONSIBLE_OF`), holds its row with the session's task in the order
+of their IDs (`taskstate.lock_tasks`, the statement that held the session's task alone before), reads its count of open
+to-dos (`OPEN_TODOS`), counts the done to-dos it names (`DONE`), and stores the to-dos it opens or opens again
+(`store.insert_record`: `COUNT_OPEN`, `TODOS_OWNED`, `REOPEN_DONE`, `NEXT_POSITION`, `INSERT_TODOS`).
+For a Review 1 without a merge blocker, while `hub_pr_orchestration` is on
 and the repository has a release chain, `decide_review` also plans and records the dispatch of the head's light checks
 (`agent_hub.prflow.jobs.plan_record`: the pull request `prflow.store.read_pull` and the assessment of its head
 `FactsAssessor(records=True).assess`; `record_planned`: the intent `prflow.store.record_new`). The state measured is
@@ -25,15 +30,19 @@ measured pull request with `BUSY_HEADS` earlier heads of the same, `BUSY_LINKS` 
 session's task.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
-keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
-the same run and head (`review_recorded`), the repetition of that refusal, an accepted clean Review 2 of the head, which
-writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
-pull request the hub keeps no row of (`not_kept`, accepted without a record) and, on a clean head of its own with
-fresh kept facts, an accepted Review 1 without a merge blocker, which records the dispatch intent - every single request
-through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
-every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). The test
-prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
-"Tests marked `timing`")."""
+keeps: an accepted record, whose `task_todo` finding opens a to-do of the session's task (the responsible one), its
+repetition, the same verdict under a new operation ID (`duplicate`), a second record of the same run and head
+(`review_recorded`), the repetition of that refusal, an accepted Review 2 of the head without a merge blocker that
+opens the round's to-do again once it is done (marked done, not measured), which writes the Review 2 columns (defect 8
+of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
+pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review 1 comment of the measured pull
+request, which check H3b refuses while the record decides (`agent_hub.operations.reviews.ended`, one probe
+`RECORDED_PULL`), one of a pull request the workgroup does not watch, accepted and claimed (the probe twice) and, on a
+clean head of its own with fresh kept facts, an accepted Review 1 without a merge blocker, which records the dispatch
+intent - every single request through the hub app from the client's call to its answer, and at the hub
+(`agent_hub.http.timing`): every request and every statement of the route must hold the bound, no percentile and no
+second round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -48,11 +57,15 @@ from agent_hub.prflow import jobs as flow
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import store as pull_store
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_review_records import (
     ACCEPTED,
     DUPLICATE,
+    ENDED,
+    PLAIN,
     REPO,
+    comment_facts,
+    linked,
     refused,
     seed,
     stored_none,
@@ -127,11 +140,17 @@ CASES = (
     "duplicate",
     "review_recorded",
     "review_recorded repeated",
-    "review 2 accepted",
+    "review 2 reopens a to-do",
     "stale_head",
     "not_kept",
+    "review comment ended",
+    "review comment of another pull request",
     "review 1 clean accepted",
 )
+ENDED_ANSWER = ("rejected", "params_invalid", None, False)
+"""H3b's end of a review comment while `records_decide` is on (`agent_hub.operations.reviews.ended`)."""
+OTHER = tag(f"{REPO}#8")
+"""A link tag the workgroup does not watch: its review comment is accepted and claimed as before."""
 CLEAN_FACTS = """
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
@@ -206,6 +225,7 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     monkeypatch.setattr(flow, "chains", lambda entries=None: {REPO: Chain.of(["develop", "staging", "main"])})
     task, session = ops.session()
     repo = _seed(owner, ops, task)
+    linked(ops, task, session, repo, ENDED)  # the record decides the review of #7 (`reviews.recorded`)
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured: one accepted record on a head of its own, and one clean Review 1 on a clean head of
     # its own, so the assessor's and `record_new`'s statements do not run cold in round 0
@@ -242,13 +262,13 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
         (repo,),
     ).fetchone()
     # two records per round (Review 1 and Review 2) and the warm-up's on the round's head, and one clean Review 1 on
-    # the round's clean head; each Review 1 of a round's head is compared with the round's comment, which agrees (the
-    # clean head has no comment: nothing is counted); with `records_decide` each record wrote its review row and the
-    # review columns, and each clean Review 1 recorded the dispatch of its head's light checks (the warm-up's clean
-    # head `WARM_CLEAN` is counted only among the decided records)
+    # the round's clean head; none is compared with the round's comment, so the retired counters stay unwritten; with
+    # `records_decide` each record wrote its review row and the review columns, and each clean Review 1 recorded the
+    # dispatch of its head's light checks (the warm-up's clean head `WARM_CLEAN` is counted only among the decided
+    # records)
     assert stored == (2 * ROUNDS + 1,)
     assert clean == (ROUNDS,)
-    assert agreed == (ROUNDS + 1, 0)
+    assert agreed == (0, 0)
     assert decided == (3 * ROUNDS + 2,)
     assert dispatched == (ROUNDS,)
     assert columns is not None
@@ -265,6 +285,33 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
+def _comment(ops: Ops, session: str, link: str, head: str) -> dict[str, Any]:
+    """A registration of a clean Review 1 comment of `link` at `head` (check H3b, `reviews.ended` and the claim)."""
+    return ops.request(session, "github.comment", review_once={**comment_facts(link), "head": head})
+
+
+ROUND_TODO = """
+SELECT t.id FROM hub.task_todo_item t JOIN hub.pull_record r ON r.id = t.record_id
+WHERE r.repo_id = %(repo)s AND r.number = 7 AND r.head_sha = %(head)s AND r.kind = 'review' AND r.run = 1
+"""
+"""The to-do the round's accepted Review 1 record opened for its `task_todo` finding."""
+DONE = """
+UPDATE hub.task_todo_item SET state = 'done', state_at = now(), done_repo_id = repo_id, done_number = number,
+  done_head_sha = %(head)s, done_session_id = session_id WHERE id = %(todo)s;
+UPDATE hub.task SET open_todos = open_todos - 1 WHERE id = (SELECT task_id FROM hub.task_todo_item WHERE id = %(todo)s)
+"""
+"""The to-do done by #7 at the round's head and the task's count, as `store.finish_todo` writes them."""
+
+
+def _done(owner: psycopg.Connection[Any], repo: Any, head: str) -> str:
+    """The to-do the round's accepted record opened, marked done (not measured); its ID."""
+    row = owner.execute(ROUND_TODO, {"repo": repo, "head": head}).fetchone()
+    assert row is not None
+    for statement in DONE.split(";"):
+        owner.execute(statement, {"head": head, "todo": row[0]})
+    return str(row[0])
+
+
 def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
     """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms; the clean head of
     the last case is set up after the others, so its kept facts are read after their changes (`_clean`)."""
@@ -277,11 +324,21 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
         ("duplicate", verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
         ("review_recorded", second, refused("review_recorded")),
         ("review_recorded repeated", second, (*refused("review_recorded")[:3], True)),
-        ("review 2 accepted", verdict(ops, session, head_sha=head, run=2, findings=[]), ACCEPTED),
-        ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
-        ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
     ]
     took: dict[str, float] = {}
+    for case, body, expected in cases:
+        answer, ms = _timed(ops, body)
+        assert answer == expected, case
+        took[case] = ms
+    # the to-do the round's accepted record opened, marked done (not measured), which Review 2 opens again
+    reopens = [{"class": "task_todo", "reopens": _done(owner, repo, head)}]
+    cases = [
+        ("review 2 reopens a to-do", verdict(ops, session, head_sha=head, run=2, findings=reopens), ACCEPTED),
+        ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
+        ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
+        ("review comment ended", _comment(ops, session, ENDED, head), ENDED_ANSWER),
+        ("review comment of another pull request", _comment(ops, session, OTHER, head), PLAIN),
+    ]
     for case, body, expected in cases:
         answer, ms = _timed(ops, body)
         assert answer == expected, case

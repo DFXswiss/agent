@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pull-records.response.json",
   "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records response",
-  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records (03-api.md section 4.20), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: the records of a pull request of a listed core repository, newest first, at most 50; next is the before of the next page, null at the end",
+  "description": "body of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records (03-api.md section 4.20), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: the records of a pull request of a listed core repository, newest first, at most 50; next is the before of the next page, null at the end. While the switch pull_records_all_repositories is on, also a pull request outside the core repositories that a task created, pushed to or rebased through the platform; the first page of such a pull request adds its row as pull and the records of its head as head_records",
   "type": "object",
   "properties": {
     "records": {
@@ -22,8 +22,43 @@
           "type": "null"
         }
       ]
+    },
+    "pull": {
+      "$ref": "objects.json#/$defs/pull_record_pull"
+    },
+    "head_records": {
+      "description": "only on the first page of a pull request outside the core repositories, beside pull: the review record of each run and the newest record of every other kind at the head of pull, whatever page of the history holds them",
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "$ref": "objects.json#/$defs/pull_record"
+      }
     }
   },
+  "anyOf": [
+    {
+      "required": [
+        "pull",
+        "head_records"
+      ]
+    },
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "pull"
+            ]
+          },
+          {
+            "required": [
+              "head_records"
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "required": [
     "records",
     "next"

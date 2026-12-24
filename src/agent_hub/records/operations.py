@@ -132,20 +132,39 @@ def _one(connection: Connection, task: TaskRow, todo: store.Todo) -> dict[str, A
     return {"todo": todos.shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def listed(connection: Connection, task: TaskRow, after: int) -> dict[str, Any]:
-    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route)."""
+def listed(connection: Connection, task: TaskRow, after: int, *, runs: bool = False) -> dict[str, Any]:
+    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route).
+    With `runs` (the route, `contracts/api/task-todos.response.json`) also `review_runs`: the run of each review record
+    the page's to-dos came from, by the record's ID, as the page's statement read it (`store.TODOS_OF_TASK`); the
+    result of `task.todo_list` never carries it (its contract is the guest's, `contracts/ops/objects.json`)."""
     page = store.todos_of_task(connection, task.org_id, task.id, after)
-    return {
+    answer: dict[str, Any] = {
         "todos": todos.shown(connection, page.rows),
         "next_after": page.next,
         "open_todos": _count(connection, task),
     }
+    if runs:
+        answer["review_runs"] = {
+            str(todo.record): todo.run for todo in page.rows if todo.record is not None and todo.run is not None
+        }
+    return answer
 
 
 def perform(
-    connection: Connection, kind: str, session: Session, field: TaskTodo, *, operation: UUID, now: datetime
+    connection: Connection,
+    kind: str,
+    session: Session,
+    field: TaskTodo,
+    *,
+    operation: UUID,
+    now: datetime,
+    beyond: bool = False,
+    count_contained: bool = False,
 ) -> dict[str, Any]:
-    """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer."""
+    """The work of an accepted to-do operation (module docstring; `refusal` passed before): the answer. `beyond`
+    (switch `pull_records_all_repositories` on): a `task.todo_done` may name a pull request outside the core
+    repositories (`todos.done_pull`). `count_contained` (switch `task_todos` on): the write queues the count of the
+    release pull requests last (`agent_hub.records.store`)."""
     task = session.task
     try:
         with connection.transaction():  # a savepoint: a refused work writes nothing
@@ -161,20 +180,24 @@ def perform(
                     now=now,
                     session=session.session_id,
                     todo_id=operation,
+                    count_contained=count_contained,
                 )
                 action = todos.ADD
             else:
                 number, head = int(str(field.number)), str(field.head_sha)
+                repo, pull = todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
                 todo = store.finish_todo(
                     connection,
                     task.org_id,
                     task.id,
                     UUID(str(field.todo_id)),
-                    repo=todos.done_pull(connection, task, str(field.repo), number, head),
+                    repo=repo,
+                    pull=pull,
                     number=number,
                     head=head,
                     now=now,
                     session=session.session_id,
+                    count_contained=count_contained,
                 )
                 action = todos.DONE
             todos.record(
@@ -240,6 +263,7 @@ def replayed(
     operation: UUID,
     session: UUID,
     first_refused: bool | None = None,
+    beyond: bool = False,
 ) -> dict[str, Any] | None:
     """The answer of a repeated registration of an accepted type (module docstring), writing nothing; the caller
     checked the switch, the field's form (`replay_refusal`) and that the field is the one the first registration
@@ -253,7 +277,7 @@ def replayed(
     changed since (a push read, the pull request linked, the repository listed): `params_invalid` with the reason
     `first_refused` (the work stays undone; a new operation does it), never a conflict for an unchanged request. On a
     row written before, the to-do itself tells whether this session did it so (`_bound`); otherwise such a to-do is
-    `409 id_conflict`, because the first outcome cannot be told."""
+    `409 id_conflict`, because the first outcome cannot be told. `beyond` as of `perform`."""
     if kind == LIST:
         return listed(connection, task, field.after or 0)
     if kind == COMPLETE:
@@ -264,7 +288,7 @@ def replayed(
         return _replayed_add(connection, task, todo, first_refused=first_refused)
     if todo is None or todo.task != task.id:
         return {"error": "not_found"}
-    return _replayed_done(connection, task, todo, field, session=session, first_refused=first_refused)
+    return _replayed_done(connection, task, todo, field, session=session, first_refused=first_refused, beyond=beyond)
 
 
 def _replayed_add(
@@ -293,6 +317,7 @@ def _replayed_done(
     *,
     session: UUID,
     first_refused: bool | None,
+    beyond: bool = False,
 ) -> dict[str, Any]:
     """The answer of a repeated `task.todo_done` whose to-do is one of the task (`replayed`, which documents it)."""
     if first_refused is False:
@@ -300,7 +325,8 @@ def _replayed_done(
     if first_refused is None and _bound(connection, todo, field, session):
         return _one(connection, task, todo)
     try:
-        todos.done_pull(connection, task, str(field.repo), int(str(field.number)), str(field.head_sha))
+        number, head = int(str(field.number)), str(field.head_sha)
+        todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
     except HubError as error:
         return _error(error)
     if todo.state != "open":

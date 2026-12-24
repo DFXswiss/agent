@@ -34,6 +34,7 @@ from agent_hub.features import (
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
+from agent_hub.merging import freeze
 from agent_hub.merging.policy import Pinned
 from agent_hub.registry import JOBS as JOB_POINT
 from agent_hub.registry import discover
@@ -108,10 +109,14 @@ ROWS = {decide.row_statement(classes=classes, records=records) for classes, reco
 class FakePool:
     """Answers `decide._OPEN` with `opened`, each statement of `ROWS` with `rows` by number and counts `decide._END`."""
 
-    def __init__(self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0) -> None:
+    def __init__(
+        self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0, written: int = 1
+    ) -> None:
         self.opened = opened
         self.rows = rows
         self.ended = ended
+        self.written_rows = written
+        """The `rowcount` of the decision's write: 0 when the guarded write (`decide._WRITE_GUARDED`) stored nothing."""
         self.asked: list[tuple[str, Any]] = []
 
     @contextmanager
@@ -129,12 +134,12 @@ class FakePool:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
-                return SimpleNamespace(rowcount=pool.ended if sql == decide._END else 1)
+                return SimpleNamespace(rowcount=pool.ended if sql == decide._END else pool.written_rows)
 
         yield Connection()
 
     def written(self) -> list[Any]:
-        return [params for sql, params in self.asked if sql == decide._WRITE]
+        return [params for sql, params in self.asked if sql in (decide._WRITE, decide._WRITE_GUARDED)]
 
 
 class Untouched:
@@ -174,12 +179,22 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
-NO_RECORD = (None, None, None, None)
-"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record."""
-RECORDED = ("no_defect", True, "no_defect", True)
-"""The review columns of a clean Review 1 and Review 2 record of the head."""
-ONLY_REVIEW1 = ("no_defect", True, None, False)
-"""The review columns of a clean Review 1 record of the head and no Review 2."""
+NO_RECORD = (None, None, None, None, None, 0, 0)
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, then the freeze
+column `z.frozen` and the freeze revision (0) of an organization without a freeze row, then the repository's revision
+(0, never changed)."""
+RECORDED = ("no_defect", True, "no_defect", True, None, 0, 0)
+"""The review columns of a clean Review 1 and Review 2 record of the head, then no freeze row and the repository's
+revision."""
+ONLY_REVIEW1 = ("no_defect", True, None, False, None, 0, 0)
+"""The review columns of a clean Review 1 record of the head and no Review 2, then no freeze row and the repository's
+revision."""
+
+
+def recorded(frozen: bool | None, revision: int = 0, repo_revision: int = 0) -> tuple[Any, ...]:
+    """`RECORDED` with the freeze column `z.frozen` of `frozen` (None: the organization has no freeze row), the freeze
+    revision `revision` and the repository's revision `repo_revision`."""
+    return (*RECORDED[: review_columns.COUNT], frozen, revision, repo_revision)
 
 
 @pytest.mark.parametrize("records", [False, True])
@@ -205,22 +220,113 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
-    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == decide._ROW_RECORDED
+    assert "pull_record" not in decide._ROW + decide._ROW_RECORDED
+    assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
+    assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
+    assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest) == decide._ROW_RECORDED
     assert decide.row_statement(classes=False, records=False) == decide._ROW
     assert decide.row_statement(classes=False, records=True) == decide._ROW_RECORDED
 
 
+FREEZE = ", z.frozen, COALESCE(z.revision, 0), r.decision_revision"
+"""The freeze and its revision (ADR-2363), then the repository's revision (#2383), the last three columns of the
+statements of the switch `records_decide`."""
+HEAD_BLOCKERS = (
+    "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+)
+"""The merge blockers of the review records at the head the statement reads, counted by key (#2383): the executor and
+the stored decision read the same expression, never the kept `p.open_blockers`."""
+
+
+def frozen(rest: str) -> str:
+    """The `FROM` part of `rest` with the organization's freeze joined by its key (switch `records_decide`)."""
+    tables, where = rest.split(" WHERE ", 1)
+    return tables + " LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id WHERE " + where
+
+
 def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_columns() -> None:
-    """ADR-2294: only while the switch `finding_classes` is on does step 2 read `p.open_blockers`, at `OPEN_BLOCKERS`,
-    and the review columns of `records_decide` follow it (`reviews_at`)."""
+    """ADR-2294 as amended by #2383: only while the switch `finding_classes` is on does step 2 read the merge blockers
+    of the review records at the head it reads (`HEAD_BLOCKERS`, the executor's own expression), at `OPEN_BLOCKERS`,
+    never the kept `p.open_blockers`; the review columns of `records_decide` follow it (`reviews_at`), then the freeze
+    (`frozen_at`, ADR-2363) and the repository's revision (`repo_revision_at`)."""
     columns, rest = decide._ROW.split(" FROM ", 1)
-    assert decide.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
+    assert engine.HEAD_BLOCKERS == HEAD_BLOCKERS
+    assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + " FROM " + rest
     assert decide.row_statement(classes=True, records=True) == (
-        columns + ", p.open_blockers, " + review_columns.COLUMNS + " FROM " + rest
+        columns + ", " + HEAD_BLOCKERS + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest)
     )
+    assert all("open_blockers" not in statement for statement in ROWS)
     assert decide.OPEN_BLOCKERS == decide.REVIEWS
     assert (decide.reviews_at(False), decide.reviews_at(True)) == (decide.REVIEWS, decide.REVIEWS + 1)
+    assert decide.frozen_at(False) == decide.REVIEWS + review_columns.COUNT
+    assert decide.frozen_at(True) == decide.REVIEWS + 1 + review_columns.COUNT
+    assert all(decide.revision_at(classes) == decide.frozen_at(classes) + 1 for classes in (False, True))
+    assert all(decide.repo_revision_at(classes) == decide.revision_at(classes) + 1 for classes in (False, True))
     assert len(ROWS) == len(SWITCHED)
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_with_classes_a_head_without_a_review_record_is_unknown_and_holds(records: bool) -> None:
+    """#2383: no review record of the head is a NULL count, which is unknown and never met - the decision names
+    `merge_blockers` and is no merge, as with an open merge blocker; a count of 0 at the head passes."""
+    unread = feature_facts(APP, change_class="tests", review1="missing", review2="missing")
+    facts = stored(unread if records else feature_facts(APP, change_class="tests"))
+    reviews = RECORDED if records else ()
+    unknown = decide.decision_of(
+        (*row(facts, open_blockers=0)[:-1], None, *reviews), APP.name, "develop", NOW, classes=True, records=records
+    )
+    assert unknown == decide.Decision("wait", HEAD, ("merge_blockers",))
+    clean = decide.decision_of(
+        (*row(facts, open_blockers=0), *reviews), APP.name, "develop", NOW, classes=True, records=records
+    )
+    assert clean == decide.Decision("merge", HEAD, ())
+
+
+@pytest.mark.parametrize("classes", [False, True])
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+def test_with_records_a_frozen_organization_is_the_first_blocker_and_blocks(classes: bool, change_class: str) -> None:
+    """ADR-2363: with the switch `records_decide` on, a frozen organization (`z.frozen` true) is the gate `frozen`,
+    first among the blockers, before the hub-wide gates, and turns `merge` and `person` into `blocked`; no freeze row
+    (NULL) and a thawed one (false) change nothing."""
+    facts = stored(feature_facts(APP, change_class=change_class, review1="missing", review2="missing"))
+    found = row(facts, open_blockers=0 if classes else None)
+    verdict = "merge" if change_class == "tests" else "person"
+    for thawed in (None, False):
+        free = decide.decision_of((*found, *recorded(thawed)), APP.name, "develop", NOW, classes=classes, records=True)
+        assert (free.verdict, free.assessed_sha, free.blockers) == (verdict, HEAD, ())
+        assert free.method == "squash"
+        assert free.stage == "feature"
+    held = decide.decision_of((*found, *recorded(True)), APP.name, "develop", NOW, classes=classes, records=True)
+    assert held == decide.Decision("blocked", HEAD, (decide.FROZEN,))
+    assert held.method is None
+    gated = decide.decision_of(
+        (*found, *recorded(True)), APP.name, "develop", NOW, (engine.CRITERIA,), classes=classes, records=True
+    )
+    assert gated == decide.Decision("blocked", HEAD, (decide.FROZEN, engine.CRITERIA))
+    assert decide.FROZEN == "frozen"
+
+
+def test_with_records_a_frozen_organization_keeps_the_rules_that_fail_after_it() -> None:
+    """A frozen organization comes first and the pull request's own failing rules follow it; an unread head stays
+    `unknown` behind the freeze, so the executor still waits for its facts (`Decision.unread`)."""
+    red = stored(feature_facts(APP, checks="failure", red_checks=True, review1="missing", review2="missing"))
+    open_rules = decide.decision_of((*row(red), *recorded(None)), APP.name, "develop", NOW, records=True)
+    held = decide.decision_of((*row(red), *recorded(True)), APP.name, "develop", NOW, records=True)
+    assert held.blockers == (decide.FROZEN, *open_rules.blockers)
+    assert held.verdict == open_rules.verdict
+    unread = decide.decision_of((*row(None), *recorded(True)), APP.name, "develop", NOW, records=True)
+    assert (unread.verdict, unread.blockers) == ("unknown", (decide.FROZEN, "facts"))
+    assert unread.unread() is True
+    assert unread.stage is not None
+    assert decide.Decision("unknown", None, (decide.FAILED,)).unread() is False
+    assert decide.Decision("unknown", None, (decide.CONTRADICTORY, "facts")).unread() is False
+
+
+def test_without_records_the_freeze_is_not_read() -> None:
+    """Switch `records_decide` off: the statement reads no freeze, and a trailing column is never taken for one."""
+    found = (*row(stored(feature_facts(APP, change_class="tests"))), True)
+    assert decide.decision_of(found, APP.name, "develop", NOW) == decide.Decision("merge", HEAD, ())
 
 
 @pytest.mark.parametrize("review2", ["missing", "waived"])
@@ -393,6 +499,137 @@ def test_a_pass_reads_the_one_statement_of_the_switches_through_decide_switched(
     assert read == [decide.row_statement(classes=classes, records=records)]
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_decided_returns_the_decision_it_stores_and_none_for_a_pull_request_that_is_not_open(records: bool) -> None:
+    """ADR-2363: `decided` is steps 2 and 3 once - it returns the decision it writes by the pull request's key, with the
+    merge method and the stage the executor reads, and None where `decide_switched` answers `not_open`; with the switch
+    `records_decide` the freeze of the row is its first blocker."""
+    on = (MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *((RECORDS_DECIDE,) if records else ()))
+    switches = Switches("dev", frozenset(on))
+    facts = stored(feature_facts(APP, change_class="none"))
+    rows: dict[int, tuple[Any, ...] | None] = {
+        42: (*row(facts), *(recorded(True) if records else ())),
+        43: row(facts, state="closed"),
+    }
+    pool = FakePool([], rows)
+    with pool.connection() as connection:
+        found = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decide.decided(connection, REPO_ID, 43, NOW, switches) is None
+        assert decide.decided(connection, REPO_ID, 44, NOW, switches) is None
+        assert decide.decide_switched(connection, REPO_ID, 43, NOW, switches) == "not_open"
+    assert found is not None
+    expected = decide.Decision("blocked", HEAD, (decide.FROZEN,)) if records else decide.Decision("person", HEAD, ())
+    assert found == expected
+    assert (found.method, found.stage) == (None if records else "squash", "feature")
+    written = pool.written()
+    assert len(written) == 1
+    assert written[0][:7] == (REPO_ID, 42, ORG_ID, HEAD, HEAD, found.verdict, list(found.blockers))
+
+
+def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answers_superseded() -> None:
+    """ADR-2363, switch `records_decide` on: `decide._WRITE_GUARDED` carries the freeze revision the decision read and
+    stores nothing when the inputs the computation read are no longer current (`rowcount` 0); `decided` then says so
+    (`Decision.stored` false) and the verdict is `superseded`, never the stale one. The write itself on PostgreSQL is
+    `test_decide_db.py`."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, RECORDS_DECIDE}))
+    facts = stored(feature_facts(APP, change_class="tests"))
+    rows: dict[int, tuple[Any, ...] | None] = {42: (*row(facts), *recorded(False, 7, 5))}
+    lost = FakePool([], rows, written=0)
+    with lost.connection() as connection:
+        found = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == decide.SUPERSEDED
+    assert found is not None
+    assert found.stored is False
+    assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
+    assert len(lost.asked[1][1]) == 13
+    assert lost.asked[1][1][11:] == (7, 5)  # the freeze's and the repository's revisions the decision read
+    won = FakePool([], rows)
+    with won.connection() as connection:
+        kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
+    assert kept is not None
+    assert (kept.verdict, kept.stored) == (found.verdict, True)
+    # both guards: the inputs joined by their keys (also for the first insert) and the stored decision's own inputs
+    assert "JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number" in decide._WRITE_GUARDED
+    assert "LEFT JOIN hub.merge_freeze z ON z.org_id = v.org_id" in decide._WRITE_GUARDED
+    assert "AND COALESCE(z.revision, 0) = v.freeze_revision ON CONFLICT" in decide._WRITE_GUARDED
+    assert "EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at" in decide._WRITE_GUARDED
+    assert "EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at" in decide._WRITE_GUARDED
+    assert "EXCLUDED.freeze_revision >= hub.core_pull_decision.freeze_revision" in decide._WRITE_GUARDED
+    # #2383: the repository's revision, joined by its key and compared with the stored one, and the time of the
+    # computation as the last key of the order of the same inputs
+    assert "JOIN hub.core_repo r ON r.id = p.repo_id AND r.decision_revision = v.repo_revision" in decide._WRITE_GUARDED
+    assert "EXCLUDED.repo_revision >= hub.core_pull_decision.repo_revision" in decide._WRITE_GUARDED
+    assert decide._WRITE_GUARDED.endswith(" AND " + decide._STORED_ORDER)
+    assert decide._STORED_ORDER.startswith("(COALESCE(EXCLUDED.source_changed_at, '-infinity'),")
+    assert decide._STORED_ORDER.endswith("hub.core_pull_decision.assessed_at)")
+
+
+def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_always_stored() -> None:
+    """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement from before
+    (`decide._WRITE`, without a guard or a freeze revision) and returns the decision as stored whatever the
+    `rowcount`, so `decide_switched` answers the verdict as before and never `superseded`."""
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    rows: dict[int, tuple[Any, ...] | None] = {42: row(stored(feature_facts(APP, change_class="tests")))}
+    pool = FakePool([], rows, written=0)
+    with pool.connection() as connection:
+        found = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "merge"
+    assert found is not None
+    assert (found.verdict, found.stored) == ("merge", True)
+    assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
+    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at")
+    assert " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT" in decide._WRITE
+    assert "WHERE" not in decide._WRITE
+    assert "freeze_revision" not in decide._WRITE
+    assert "repo_revision" not in decide._WRITE  # a write with the switch off leaves both revisions as they are
+
+
+@pytest.mark.parametrize("change", [True, False])
+def test_a_change_of_the_freeze_runs_only_its_statements_from_before(
+    monkeypatch: pytest.MonkeyPatch, change: bool
+) -> None:
+    """ADR-2363 point 5: in every state of the switches the freeze route runs the statements it ran before, its read,
+    its lock of the row and its write, then the audit row, and no other; the database moves the freeze's revision
+    (the trigger `merge_freeze_revision`), so the route never waits for a decision. The same state again reads
+    only."""
+    asked: list[str] = []
+    audited: list[str] = []
+
+    def nothing(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    def audit(connection: Any, row: Any) -> None:
+        audited.append(asked[-1])
+
+    class Connection:
+        def execute(self, sql: str, params: Any) -> Any:
+            asked.append(sql)
+            found = (sql.startswith("UPDATE"), ORG_ID, NOW)
+
+            def fetchone() -> tuple[Any, ...]:
+                return found
+
+            return SimpleNamespace(fetchone=fetchone)
+
+    monkeypatch.setattr("agent_hub.merging.freeze.managers.require", nothing)
+    monkeypatch.setattr(freeze, "unchanged", nothing)
+    monkeypatch.setattr(freeze, "append_audit", audit)
+    connection: Any = Connection()
+    answer = freeze.put(connection, ORG_ID, ORG_ID, frozen_=change, now=NOW)
+    assert answer["frozen"] is change
+    if change:
+        assert asked[:2] == [freeze._ONE, f"{freeze._ONE} FOR UPDATE"]
+        assert asked[2] == (
+            "UPDATE hub.merge_freeze SET frozen = %s, set_by = %s, set_at = %s WHERE org_id = %s"
+            " RETURNING frozen, set_by, set_at"
+        )
+        assert len(asked) == 3
+        assert audited == [asked[2]]  # the audit row right after the write
+    else:
+        assert asked == [freeze._ONE]  # the same state again: a read only
+    assert "revision" not in " ".join(asked)
+
+
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(decide, "BATCH", 2)
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
@@ -403,12 +640,10 @@ def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_one_failing_pull_request_never_stops_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(
-        connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any, *, classes: bool, records: bool
-    ) -> str:
+    def broken(connection: Any, repo_id: UUID, number: int, now: Any, switches: Switches) -> decide.Decision | None:
         raise RuntimeError("lost connection")
 
-    monkeypatch.setattr(decide, "_decide", broken)
+    monkeypatch.setattr(decide, "decided", broken)
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
     assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY)) == {"failed": 2}
     assert pool.asked[-1][0] == decide._END
@@ -421,6 +656,7 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "d.verdict <> 'ended'" in decide._END
     assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
-    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._END)
+    assert "ON CONFLICT (repo_id, number)" in decide._WRITE_GUARDED
+    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._WRITE_GUARDED, decide._END)
     assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

@@ -70,8 +70,12 @@ function useOrgSubscriptions(orgs: readonly string[]): {
           if (!current) return;
           setStates((before) => new Map(before).set(org, { kind: 'ready', found }));
           // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
-          // section 6c): written in the background, only while this read is still the newest of the page
-          void syncOrgAddresses(app.tasks, found, () => current).catch(() => 0);
+          // section 6c): written in the background, only while this read is still the newest of the page; a write the
+          // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again
+          void syncOrgAddresses(app.tasks, found, () => current).then(
+            (done) => current && done.stale && reload(),
+            () => undefined,
+          );
         },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
@@ -80,7 +84,7 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     return () => {
       current = false;
     };
-  }, [app, orgs, round]);
+  }, [app, orgs, round, reload]);
   return { states, reload };
 }
 

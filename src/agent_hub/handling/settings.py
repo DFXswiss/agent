@@ -55,8 +55,9 @@ DEFAULTS: Mapping[str, str] = MappingProxyType(
     }
 )
 """DFX's setting, the defaults for every organization without a row of its own (ADR-1012 section 4); the executor and
-single-session model are the 5.6 Opus model (decisions/CLI-355.md decision 9, amendment). A row an organization stored
-keeps its own values, and a task keeps the role model it was stored with (`hub.task.model_by_role`)."""
+single-session model are the 5.6 Opus model since the rollout (decisions/CLI-355.md decision 9, amendments). A row an
+organization stored keeps its own values, and a task keeps the role model it was stored with
+(`hub.task.model_by_role`)."""
 ROLE_OF: Mapping[str, str] = MappingProxyType({SESSION: "session_model", ORCHESTRATOR: "orchestrator_model"})
 """The field of the model of a task's main session by its handling."""
 

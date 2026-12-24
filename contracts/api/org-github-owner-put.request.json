@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-github-owner-put.request.json",
+  "title": "PUT /v1/orgs/{org}/github-owners/{owner} request",
+  "description": "An empty body: the organization asks for the mapping of the GitHub owner {owner} to it (ADR-2032 S3b).",
+  "$ref": "../common.json#/$defs/empty"
+}

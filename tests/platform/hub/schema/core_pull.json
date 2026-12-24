@@ -66,7 +66,8 @@
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
-    "(repo_id, number) WHERE (state = 'open'::text)"
+    "(repo_id, number) WHERE (state = 'open'::text)",
+    "(repo_id, number) WHERE (release AND (state = 'open'::text))"
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -94,8 +95,8 @@
       "the responsible task of ADR-1137 section 6, kept by the database (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)",
       "the counts of the records: merge blockers at the head, to-dos left, open to-dos of the contained tasks",
       "(docs/platform/pull-request-records.md, migration 20261223134000_pull_records)",
-      "the comparisons of review records with the review comments of the same head and run that agreed and differed",
-      "(docs/platform/pull-request-records.md, migration 20261223190000_pull_record_agreement)"
+      "retired, kept with their values and never dropped: the former comparisons of review records with review comments",
+      "(migration 20261223190000_pull_record_agreement; contract change PULL-RECORDS-NO-COMPARISON)"
     ],
     "defaults": [
       "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns"

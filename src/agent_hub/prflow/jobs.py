@@ -186,13 +186,6 @@ def record_planned(connection: Any, planned: RecordPlan, *, switches: Any, now: 
     return "recorded" if added else "known"
 
 
-def on_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, switches: Any, now: Any) -> str:
-    """`plan_record` and `record_planned` in one step, for a caller whose facts of the head are as they were before
-    the record."""
-    planned = plan_record(connection, repo_id, number, head_sha, switches=switches, now=now)
-    return record_planned(connection, planned, switches=switches, now=now)
-
-
 def sweep(context: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome and of the recorded intents (empty while off)."""
     switches = context.config.features

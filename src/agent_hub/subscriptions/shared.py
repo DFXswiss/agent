@@ -61,11 +61,13 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   organizations the reading retained). Every reading above that serves drops its organizations, so it gets only its
   own accesses, as while the switch is off; the count is read at every call like the membership (in a pass of
   `decide_again` once per private organization and organization set) and only when the rule names an organization,
-  and a change of an organization's verdict is logged once. The read of the records a reading serves holds the bound
-  again itself and fails closed (`released_in` with `private`), so a release committed between the count and that read
-  never serves above it. The accounting of a use already ordered (`admin_orgs` without `devices`) counts nothing and
-  keeps that use. The runner reads no count: it admits only what
-  the hub orders, and the hub orders nothing of a withheld organization's admin organizations.
+  and a change of the verdict of the organization's observation - the readings without a device - is logged once. The
+  read of the records a reading serves - the releases (`released_in` with `private`) and the records of the second
+  program (`admin_records`) - judges the aggregate bound again in the same statement and fails closed, so the verdict
+  and the records it governs come from one snapshot, whatever is committed between the count and that read. The
+  accounting of a use already ordered (`admin_orgs` without `devices`) counts nothing and keeps that use. The runner
+  reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
+  organizations.
 
 This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
 """
@@ -107,15 +109,19 @@ OWNER_IN_ORG = (
 ID) the use names, or is that organization itself (a subscription the organization owns, ADR-1892). The mirror is
 written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
 (ADR-788 section 1)."""
-RELEASED = (
-    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
-    " WHERE o.value = ANY(%(orgs)s::text[]) AND "
-    + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
-    + ") FROM hub.subscription_use u"
+NAMED = (
+    "ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
+    " WHERE o.value = ANY(%(orgs)s::text[]) AND " + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value") + ")"
+)
+"""Over a use `u` and its record `c` (`RELEASED`, `RELEASED_BOUNDED`): the organizations of `orgs` the use names that
+the record's owner is an active member of."""
+RELEASED_FROM = (
+    " FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
     " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
-    " ORDER BY c.updated_at DESC, c.id DESC"
 )
+"""The uses and records the rule reads (`RELEASED`, `RELEASED_BOUNDED`)."""
+RELEASED = "SELECT c.id, c.owner_id, u.pool, " + NAMED + RELEASED_FROM + " ORDER BY c.updated_at DESC, c.id DESC"
 """The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of."""
 
 
@@ -147,16 +153,25 @@ def released_in(
 
     `private`: the private organization whose sessions `orgs` - it and the organizations of its admin reading - serve
     (ADR-1907 section 7a). The volume bound was judged on an earlier statement; this read is the one whose records are
-    served, so it holds the bound itself and fails closed (`_own_only`): with more than `ADMIN_PRIVATE_LIMIT` records it
-    returns only those released for `private` itself, as while the switch is off."""
+    served, so it judges the bound again in the same statement (`RELEASED_BOUNDED`: the aggregate count of
+    `CANDIDATES` over `orgs`, both programs, and the releases from one snapshot) and fails closed (`_own_only`): above
+    `ADMIN_PRIVATE_LIMIT` it returns only those released for `private` itself, as while the switch is off. Without
+    `private`, or when `orgs` names no organization besides it, exactly the former statement runs."""
     asked = sorted(set(orgs))
     granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
+    if private is not None and any(org != private for org in asked):
+        return _released_bounded(connection, asked, granted, platform, private)
     with connection.transaction():
         # no JIT: compiling costs more than this read takes, as `agent_hub.monitoring.capacity._no_jit` does it;
         # importing that module here closes an import cycle (its imports reach `agent_hub.notifications.rules`, whose
         # imports reach `agent_hub.agents.defaults` and this module)
         connection.execute("SET LOCAL jit = off")
         rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
+    return _releases(rows, granted, platform)
+
+
+def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformState | None) -> list[Release]:
+    """The releases of the rows of `RELEASED` (record, owner, pool flag, named organizations), in their order."""
     found = []
     for record, owner, pool, named in rows:
         # the pool counts only for a granted organization and when its owner holds the platform role `operator`
@@ -165,8 +180,21 @@ def released_in(
         pooled = tuple(granted) if operator else ()
         if named or pooled:
             found.append(Release(record, owner, tuple(sorted(named)), pooled))
-    if private is not None and any(org != private for org in asked) and len(found) > ADMIN_PRIVATE_LIMIT:
-        LOG.warning("admin_private_closed org=%s records=%d bound=%d", private, len(found), ADMIN_PRIVATE_LIMIT)
+    return found
+
+
+def _released_bounded(
+    connection: Connection, asked: list[str], granted: list[str], platform: PlatformState | None, private: str
+) -> list[Release]:
+    """`released_in` with `private` (its docstring): the releases and the aggregate count over `asked` read by one
+    statement (`RELEASED_BOUNDED`, run `pinned` like the count), so the verdict and the records it governs come from
+    one snapshot; above the bound only the releases of `private` itself (`_own_only`)."""
+    names = {**_bounded_names(private, asked), "orgs": asked, "pooled": bool(granted)}
+    rows = pinned(connection, RELEASED_BOUNDED, names)
+    counted = int(rows[0][0])
+    found = _releases([row[1:] for row in rows if row[1] is not None], granted, platform)
+    if counted > ADMIN_PRIVATE_LIMIT:
+        _closed(private, counted, "releases")
         return _own_only(found, private)
     return found
 
@@ -401,7 +429,7 @@ and the organizations the asking reader retained for it (`withheld`) -, counted 
 further `claude_subscription` record whose use names one of those organizations its owner is an active member of (or
 is), every record whose use puts it into the operator's pool (counted whether or not the pool is granted, so at least
 as many as any reading of the same organizations serves), and those organizations' own records of the second program
-(`access.ORG_RECORDS`, at most one each), each record once. The counting statement of ADR-1907 (Consequences) is the
+(`ADMIN_RECORDS`, at most one each), each record once. The counting statement of ADR-1907 (Consequences) is the
 same over the organizations of the rule alone.
 
 What one count reads: each of the three branches returns at most `over` records (its own `LIMIT`), so the rows the
@@ -416,9 +444,36 @@ its membership checked, and counts nothing, so stale releases are read without a
 through the partial index `subscription_use_pool`, which holds only the uses in the pool, until `over` of them are
 further records - no other use is read, however many there are; the records of the second program by
 `credential_owner_primary`, at most one per served organization."""
+COUNTED = (
+    "WITH k(org, counted) AS MATERIALIZED (" + CANDIDATES + ") SELECT k.counted, {columns} FROM k"
+    " LEFT JOIN LATERAL ({rows}) r ON true"
+)
+"""A read of served records together with the aggregate count of its one private organization (`CANDIDATES` over the
+organizations it asks), in one statement and so from one snapshot: the count in every row, and one row with the count
+alone when no record is found (`RELEASED_BOUNDED`, `ADMIN_RECORDS`). The count is a `MATERIALIZED` common table
+expression, so it runs once: as a subquery the planner may place it inside the join and count again for every record
+read."""
+RELEASED_BOUNDED = (
+    COUNTED.format(
+        columns="r.id, r.owner_id, r.pool, r.named",
+        rows="SELECT c.id, c.owner_id, u.pool, " + NAMED + " AS named, c.updated_at" + RELEASED_FROM,
+    )
+    + " ORDER BY r.updated_at DESC, r.id DESC"
+)
+"""`RELEASED` of a private organization and the organizations of its reading (`released_in` with `private`), with the
+aggregate count of both programs over exactly those organizations, in `RELEASED`'s order."""
+ADMIN_RECORDS = COUNTED.format(
+    columns="r.owner_id::text, r.id",
+    rows="SELECT c.owner_id, c.id FROM hub.credential c WHERE c.owner_id = ANY(%(admin)s::uuid[])"
+    " AND c.kind = %(kind)s AND c.owner_kind = 'org' AND c.is_primary",
+)
+"""The primary records of one kind of the organizations a private organization is served for (`admin_records`: probes
+of the unique index `credential_owner_primary`), with the aggregate count of both programs over the private
+organization and those organizations."""
 _NOTED: dict[str, tuple[int, bool]] = {}
 """The newest observation of `withheld` this process logged per private organization (`_note`): its stamp and its
-verdict; only a change is logged, never one per request. It decides nothing: every reading counts again, and no
+verdict; only a change is logged, never one per request. Only the readings without a device are observed (`withheld`,
+`note`), so every entry follows one organization-level reading. It decides nothing: every reading counts again, and no
 reading of it serves anything (module docstring)."""
 _NOTED_LOCK = threading.Lock()
 """Guards only the compare-and-set of `_NOTED` (`_note`), never a statement: the threads of one hub process observe
@@ -481,21 +536,72 @@ def candidates_of(
     return found
 
 
+def _bounded_names(private: str, orgs: Sequence[str]) -> dict[str, Any]:
+    """The parameters of `CANDIDATES` for the one private organization `private` over `orgs` (`COUNTED`)."""
+    return {
+        "served": json.dumps({private: list(_served_key(private, orgs))}),
+        "kinds": PROGRAM_KINDS,
+        "over": ADMIN_PRIVATE_LIMIT + 1,
+    }
+
+
+def _closed(private: str, counted: int, read: str) -> None:
+    """Log a read of served records that failed closed (`released_in` with `private`, `admin_records`): the private
+    organization's ID, the count up to the bound and what was read, nothing of its subscriptions."""
+    LOG.warning(
+        "admin_private_closed org=%s candidates=%d bound=%d read=%s", private, counted, ADMIN_PRIVATE_LIMIT, read
+    )
+
+
+def admin_records(
+    connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str
+) -> dict[str, UUID]:
+    """The primary records of `kind` the organizations `admin` hold - the organizations the private organization
+    `private` is served for (ADR-1907, "The organization's own subscription of the second program") -, by organization;
+    nothing is read without `admin`. The records served of the second program: the decision's walk
+    (`agent_hub.models.access._admin_records`), the model picker (`agent_hub.models.choice._admin_record`) and the
+    Review 2 reviewer (`agent_hub.agents.review_child._access`) read them here. Like `released_in` with `private` the
+    read judges the volume bound again in its own statement (`ADMIN_RECORDS`: the aggregate count of `CANDIDATES` over
+    `private` and `admin`, both programs, and the records from one snapshot) and fails closed: above
+    `ADMIN_PRIVATE_LIMIT` no record of `admin` is served (the private organization's own record is read on its own,
+    `access.org_program_step`)."""
+    if not admin:
+        return {}
+    orgs = sorted({str(org) for org in admin})
+    names = {**_bounded_names(str(private), orgs), "admin": orgs, "kind": kind}
+    rows = pinned(connection, ADMIN_RECORDS, names)
+    counted = int(rows[0][0])
+    if counted > ADMIN_PRIVATE_LIMIT:
+        _closed(str(private), counted, "records")
+        return {}
+    return {str(owner): UUID(str(record)) for _counted, owner, record in rows if owner is not None}
+
+
 def withheld(
-    connection: Connection, served: Mapping[str, Sequence[str]], kept: dict[Any, Any] | None = None
+    connection: Connection,
+    served: Mapping[str, Sequence[str]],
+    kept: dict[Any, Any] | None = None,
+    *,
+    note: bool = True,
 ) -> set[str]:
     """**The one verdict of the volume bound** (`ADMIN_PRIVATE_LIMIT`): the private organizations of `served` whose
     candidates over exactly the organizations the asking reader retained for them exceed it. Every reading of the rule
     that serves (`admin_orgs` with or without a device, `admin_orgs_of`, `admin_private_of`) counts the set it returns
     and drops it when withheld, so the decision, the second program's walk, the reviewer, the views, the hold by
     urgency and the occasions all see such an organization with its own accesses only; the read of the records served
-    holds the bound again itself (`released_in` with `private`). A change of an organization's verdict is logged
-    (`_note`) only for the counts this call read: a count kept in the pass (`kept`) was noted when it was read, under
-    the stamp of that read, and is never noted again under a newer one."""
+    holds the bound again itself, in the same statement (`released_in` with `private`, `admin_records`).
+
+    `note`: whether this reading is the organization's observation whose changes are logged (`_note`): only the
+    readings without a device are (`admin_orgs` without a device, `admin_orgs_of`, `admin_private_of`), which count one
+    set per private organization whatever device asks (`ON_ORG_DEVICE`); the decision's reading with a device counts
+    the organizations of that device, which differ between devices, and is never noted, so two devices of one private
+    organization never make its log alternate (ADR-1907 section 7a). A change is logged only for the counts this call
+    read: a count kept in the pass (`kept`) was noted when it was read, under the stamp of that read, and is never noted
+    again under a newer one."""
     read = {
         org
         for org, orgs in served.items()
-        if kept is None or ("admin_candidates", org, _served_key(org, orgs)) not in kept
+        if note and (kept is None or ("admin_candidates", org, _served_key(org, orgs)) not in kept)
     }
     stamp = next(_STAMPS)
     counts = candidates_of(connection, served, kept)
@@ -558,8 +664,9 @@ def admin_reading(
     found = tuple(str(row[0]) for row in connection.execute(query, {**names, **FEATURE_NAMES}))
     if not found or not devices:
         return AdminReading(found, paired=bool(found))
-    # the count is over exactly the organizations retained here, so the verdict and the set it serves are one
-    if withheld(connection, {str(org): found}, kept):
+    # the count is over exactly the organizations retained here, so the verdict and the set it serves are one; only
+    # the reading without a device is the organization's observation the log follows (`withheld`)
+    if withheld(connection, {str(org): found}, kept, note=device is None):
         return AdminReading((), withheld=True, paired=True)
     return AdminReading(found, paired=True)
 

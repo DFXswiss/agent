@@ -7,9 +7,13 @@
     ["state", "text"],
     ["reason", "text"],
     ["updated_at", "timestamp with time zone"],
-    ["further", "boolean"]
+    ["further", "boolean"],
+    ["done_seq", "integer"]
   ],
   "primary_key": ["transfer_id", "credential_id"],
+  "unique": [
+    "credential_id, done_seq) WHERE (state = 'done'::text"
+  ],
   "indexes": [
     "(credential_id)",
     "(to_owner) WHERE (state = 'pending'::text)",
@@ -18,15 +22,22 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
-    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"]
+    ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"],
+    ["subscription_transfer_item_further", "A", ["row", "before", "insert"], "subscription_transfer_item_further"],
+    ["subscription_transfer_item_login_open", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_login_open"]
   ],
   "notes": {
     "columns": [
       "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the mark of an item of a",
-      "further subscription"
+      "further subscription; migration 20261223200001_transfer_login_replay_order: the completion order of a record's",
+      "done moves"
     ],
     "primary_key": [
       "one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)"
+    ],
+    "unique": [
+      "ADR-1882 amendment, migration 20261223200001_transfer_login_replay_order: a record's done moves numbered once",
+      "each, its last one read as one entry"
     ],
     "indexes": [
       "ADR-1882 amendment, migration 20261223172212_subscription_transfer_item_further: the pending items of further",
@@ -35,8 +46,13 @@
       "review of #2311), which bounds the work of a deletion"
     ],
     "triggers": [
-      "the mark of a further subscription on insert, for every writer (ADR-1882 amendment, migration",
-      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert)"
+      "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
+      "20261223200001_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state); the mark of",
+      "a further subscription on insert, for every writer (ADR-1882 amendment, migration",
+      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert); no move of a login while",
+      "its former owner has an active login request, for every writer (Review 2 of #2325, the same migration",
+      "20261223200001_transfer_login_replay_order, bound or not since 20261223233051_transfer_login_open_any; 1 = row,",
+      "2 = before, 4 = insert, 16 = update of state)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

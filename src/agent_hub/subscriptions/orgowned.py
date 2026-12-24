@@ -155,14 +155,16 @@ class Item:
 _MOVED_BY = (
     "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT i.transfer_id, i.from_owner, i.to_owner"
     " FROM hub.subscription_transfer_item i WHERE i.credential_id = r.id AND i.state = 'done'"
-    " ORDER BY i.updated_at DESC LIMIT 1) AS last"
+    " ORDER BY i.done_seq DESC LIMIT 1) AS last"
     " WHERE last.from_owner = %s AND last.to_owner = %s"
     " AND (SELECT t.direction FROM hub.subscription_transfer t WHERE t.id = last.transfer_id) = 'to_org'"
 )
 """The records among some whose last done move brought them from the user to the organization (the rollback's
-condition): per record its newest done item alone, by the partial index `subscription_transfer_item_credential_done`
-(the migration `20261223155634_subscription_transfer_item_last_done`), and that item's job by its primary key - so a
-long finished history of a record is never read."""
+condition): per record its last done item by the completion order `done_seq` - numbered per record under both owners'
+locks when the item became done, never the wall clock of `updated_at`, which two moves may share - read as one entry of
+the unique partial index `subscription_transfer_item_credential_last` (the migration
+`20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
+record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
@@ -491,6 +493,29 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
         connection.execute(f"UPDATE {table} SET owner_id = %s WHERE credential_id = %s", (owner, record_id))
 
 
+LOGIN_OPEN = "subscription_transfer_item_login_open"
+"""The constraint name with which the trigger of that name refuses an item of a second-program login while its former
+owner has an active `program.login`, bound or not (the migration `20261223233051_transfer_login_open_any`): that
+request may still write - through the previous hub code also without its binding -, so its owner's login does not move
+until it ended, and no write of a request started before a move lands after it."""
+
+
+def _mark_done(connection: Connection, transfer_id: UUID, record_id: UUID, now: datetime) -> None:
+    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. A refusal of the trigger
+    `LOGIN_OPEN` is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls
+    back; the person repeats the move once that request ended (`--job`). Any other violation is raised as it is."""
+    try:
+        connection.execute(
+            "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
+            " WHERE transfer_id = %s AND credential_id = %s",
+            (now, transfer_id, record_id),
+        )
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name != LOGIN_OPEN:
+            raise
+        raise HubError("conflict", detail={"reason": "in_use"}) from None
+
+
 def put_item(
     connection: Connection,
     *,
@@ -549,11 +574,7 @@ def put_item(
         (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
     )
     _move_mirrors(connection, record_id, target)
-    connection.execute(
-        "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
-        " WHERE transfer_id = %s AND credential_id = %s",
-        (now, transfer_id, record_id),
-    )
+    _mark_done(connection, transfer_id, record_id, now)
     connection.execute(
         "UPDATE hub.subscription_transfer SET done = done + 1, updated_at = %s WHERE id = %s", (now, transfer_id)
     )

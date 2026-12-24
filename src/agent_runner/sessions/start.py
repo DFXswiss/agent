@@ -192,13 +192,6 @@ def _unknown_model(model: str, change: str) -> StartFailed:
     return StartFailed(UNEXPECTED, failure.model_details(model, change))
 
 
-def unknown_model(exc: StartFailed) -> bool:
-    """`exc` is the failure of `known_model` for a required model the VM's golden does not know: a start set up again
-    on another VM of the same golden cannot help it, so `Starter.restart` raises it like `FINAL_REASONS` and the
-    session ends with it and its details, never as a retry (decisions/CLI-355.md decision 9, amendment)."""
-    return exc.details is not None and failure.MODEL_GUEST_CHANGE in exc.details
-
-
 async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> selection.Choice:
     """`choice` as the guest of `vm_id` may run it (decisions/CLI-355.md decision 9, amendment of 2026-12-23): for a
     session of the first program on `subscription` or `api_key` access, the hub names per model the guest change the
@@ -505,10 +498,12 @@ class Starter:
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
-        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and a required model the new VM's golden
-        does not know, `unknown_model`) raises its `StartFailed`, so the caller ends the session with that reason and
-        its details instead of a retry; so does a claim of an access outside the permitted provider families the hub did
-        not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and every failure decided at the step
+        `model`, `failure.model_step`: a required model the new VM's golden does not know, or a decision of the hub the
+        model needs that it did not name, `decision_missing`) raises its `StartFailed`, so the caller ends the session
+        with that reason and its details instead of a retry; so does a claim of an access outside the permitted provider
+        families the hub did not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable`
+        (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or desired.vm_dedicated or await self._dedicated(old):
@@ -545,7 +540,7 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
                 raise _final(exc) from exc
-            if exc.reason in FINAL_REASONS or unknown_model(exc):
+            if exc.reason in FINAL_REASONS or failure.model_step(exc.details):
                 raise
             return False
         except RunnerError as exc:
