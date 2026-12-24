@@ -841,7 +841,8 @@ Everything below acts only while `pull_records_all_repositories` is on, for a pu
 - The full suite and the label `ci` follow the Review 1 record (#2433, a person's decision): the device's read of the review facts of a head (`GET /v1/device/core-reviews/{owner}/{name}/{head}`, `agent_hub.pulls.device_reviews`) answers such a pull request from its row while `records_decide` is on as well, as it answers a pull request of a core repository.
   A defect-free Review 1 record at the row's head counts as the Review 1 comment counts for a core pull request, so `agent a38 run` and `agent a38 job` start and the label `ci` may be added; a record at another head counts for nothing.
   The read stays a read of the hub: the device reads no GitHub for it ([KONZEPT E-93](KONZEPT.md#e-93)), and the device's messages name `review.verdict` there, never a comment.
-  Only the rows of the asking task's organization count; the read names no task, so a device of several organizations keeps the comments outside the core list.
+  Only the rows of the asking task's organization count; the read names no task.
+  A device of several organizations - a pool device, whose CI controller asks for the pull request and not for a task - reads the rows of all of them: they count only while they all belong to one organization, the one that keeps the pull request, and none of the device's organizations lists the repository; else the comments decide (#2629).
   A pull request without a row, a head that is the current head of no row, or a repository the organization lists keeps the answer of today, and the comments decide for it.
   With the switch off the answer stays exactly as before.
 - #2399 is merged, and the owner decided that the step goes first without the hub's own access to such repositories; the hub's own way, the light checks from the Review 1 record and Ready from the records, follows later behind a switch of its own.
