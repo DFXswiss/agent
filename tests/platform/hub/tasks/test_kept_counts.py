@@ -850,6 +850,39 @@ def test_a_catch_up_round_ends_while_new_tasks_keep_coming(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+def test_a_fold_round_ends_while_new_tasks_keep_coming(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """The fold's rounds, as the catch-up's of finding 2 (Review 2 of #2239 at b4948d6): a round walks the tasks
+    marked since the watermark in the order of their IDs. New tasks get ever higher IDs, so a round with no upper bound
+    fixed at its start takes the tasks created after each of its steps as well and never ends while more than one
+    step's worth keeps coming: the watermark never moves, the marks since it pile up past `READ_PENDING_MAX`, and every
+    request the kept counts serve stops answering from them. Here five new tasks are created before every fold step,
+    more than one step takes (`FOLD_BATCH` 4): rounds end within a bounded number of steps and move the watermark, and
+    once the tasks stop coming the counts are exact."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 4)
+    context = _context(scene)
+    watermark = "SELECT watermark FROM hub.task_count_job WHERE id = 1"
+    before = scene.rows(watermark)[0][0]
+    created = [0]
+    rounds = steps = 0
+    while rounds < 3 and steps < 60:
+        steps += 1
+        ids = [new_id() for _ in range(5)]
+        numbers = [800000 + created[0] + n for n in range(5)]
+        created[0] += 5
+        scene.execute(_APPEND, ids, numbers, scene.wg)
+        with transaction(context.pool) as connection:
+            if kept.fold_step(connection, context.clock()) == kept.ROUND:
+                rounds += 1
+    assert rounds >= 3, f"a fold round took every new task and never ended: {rounds} rounds in {steps} steps"
+    assert scene.rows(watermark)[0][0] > before
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_pinned_snapshot_keeps_a_catch_up_going_after_the_writes_stopped(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
