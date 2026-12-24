@@ -222,8 +222,8 @@ def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: As
     estimate: `points`, `remaining_seconds`, `estimate_seconds`) under the request's filters, of a Scrum board those of
     the sprint it shows. The tasks of the board's topic in the board's organization (a topic ref is unique only within
     it, ADR-906 section 1) are read per column along the index `task_org_topic_status`: those with a status ID by the
-    statuses that stand in a live column (`CARD_STATUSES`), those without one by their category - the column `STATUS_KEY`
-    gives each task, without evaluating it per task, so a column reads its own tasks only (E-87; [V32])."""
+    statuses that stand in a live column (`CARD_STATUSES`), those without one by their category - the column
+    `STATUS_KEY` gives each task, without evaluating it per task, so a column reads its own tasks only (E-87; [V32])."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     clauses = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
@@ -280,11 +280,11 @@ grouping)."""
 
 PREPARED = False
 """The board's statements over the tasks of its topic are never prepared (`prepare=False`, as
-`agent_hub.pulls.overview._prepare`, `agent_hub.prflow.view.read` and `agent_hub.scheduler.reach`): PostgreSQL plans them
-with the request's organization, topic and columns each time and never switches to a generic plan. psycopg prepares a
-statement at its fifth execution on a connection, and the generic plan guesses one task per topic: over a topic of
-100,000 tasks the view's one read then took 726 ms instead of 45 ms and the count of a column's cards 2,466 ms instead of
-76 ms (M-PR2332 of the hub call inventory)."""
+`agent_hub.pulls.overview._prepare`, `agent_hub.prflow.view.read` and `agent_hub.scheduler.reach`): PostgreSQL plans
+them with the request's organization, topic and columns each time and never switches to a generic plan. psycopg
+prepares a statement at its fifth execution on a connection, and the generic plan guesses one task per topic: over a
+topic of 100,000 tasks the view's one read then took 726 ms instead of 45 ms and the count of a column's cards 2,466 ms
+instead of 76 ms (M-PR2332 of the hub call inventory)."""
 
 
 def roomy(connection: Connection) -> None:

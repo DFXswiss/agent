@@ -7,8 +7,8 @@ The scene: the topic's `TASKS` tasks in one organization and workgroup over the 
 (those of its three category defaults hold no status ID, as the trigger `task_workflow_status` keeps them), a third of
 them completed, points on most; a Kanban board of six columns over those statuses with the swimlane `urgency`; `SHARED`
 tasks of another organization's topic with the same ref (ADR-906 section 1, "A topic's identity"); and `OTHERS` tasks of
-`ORGS` other organizations with `TOPICS` topics each, which also hold a row of `hub.topic_workflow` per topic. The seeded
-tables are vacuumed and analysed first, and the heap frozen as the served hub freezes it
+`ORGS` other organizations with `TOPICS` topics each, which also hold a row of `hub.topic_workflow` per topic. The
+seeded tables are vacuumed and analysed first, and the heap frozen as the served hub freezes it
 (`agent_hub.app.freeze_start_heap`). Each call runs three first requests, then `WARM` warm ones, one at a time over the
 hub's pool, so each of its connections runs each statement more often than psycopg's threshold of five executions before
 it prepares one: a statement whose generic plan is slow fails here.
@@ -47,7 +47,19 @@ CATEGORIES = ("todo", "inProgress", "completed")
 SHOWN = 29
 """The statuses the board shows: the workflow's three category defaults and 26 own ones; its thirtieth live status is
 the one the change of the workflow archives and takes back, which holds no task."""
-OVERRIDDEN = ("id", "org_id", "wg_id", "number", "rank", "topic_id", "status", "status_id", "state", "closed_at", "points")
+OVERRIDDEN = (
+    "id",
+    "org_id",
+    "wg_id",
+    "number",
+    "rank",
+    "topic_id",
+    "status",
+    "status_id",
+    "state",
+    "closed_at",
+    "points",
+)
 
 
 def _seed(desk: Desk, subject: str, statuses: list[str | None], template: str) -> None:
@@ -139,7 +151,8 @@ def _measure(desk: Desk, label: str, send: Any) -> tuple[int, float, list[str]]:
     elapsed = time.perf_counter() - started
     found = timing.TIMINGS.snapshot()
     assert found.failures == first.failures == 0
-    over = sum(item.over for item in (*first.routes, *first.statements, *found.routes, *found.statements))
+    over = sum(item.over for item in (*first.routes, *found.routes))
+    over += sum(item.over for item in (*first.statements, *found.statements))
     longest = max([item.largest for item in found.routes] or [0.0])
     mean = sum(item.seconds for item in found.routes) / max(1, sum(item.count for item in found.routes))
     worst = sorted((*first.statements, *found.statements), key=lambda item: -item.largest)[:3]
@@ -159,7 +172,7 @@ def test_a_board_of_a_large_topic_and_its_workflow_hold_the_bound(desk: Desk) ->
     own = [status(new_id(), CATEGORIES[n % 3]) for n in range(3, SHOWN)]
     flow = Flow(desk, statuses=[*own, status(spare, "inProgress")]).saved()
     assert assign(desk, subject, flow.id).status_code == 200
-    keys =[*CATEGORIES, *(entry["status_id"] for entry in own)]
+    keys = [*CATEGORIES, *(entry["status_id"] for entry in own)]
     # the task the copies are made of, in the topic, and the board of six columns over the 29 statuses
     template = capture(desk)
     assert fields(desk, template, {"topic_id": subject}).status_code == 200
