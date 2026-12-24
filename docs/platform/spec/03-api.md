@@ -5317,13 +5317,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
   - Request → Response: body `{schema, outcome, fault, tail}` (`launcher-result/v1`: `done`, or `failed` with one fault of the closed list and at most 2,048 characters of `limactl`'s error) → `{state}` (`done`, `failed` or `expired`).
     The first result of a queued order ends it and clears its boot data (audit `device.launcher_order`, actor the device); a result of an order that ended already changes nothing and answers the recorded state; another device's order or an unknown ID is `404 not_found`.
-    While another transaction holds the queued order (a second result, the job `launcher.expire`) the request changes nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher sends the result again (`agent_hub.launcher.orders._CLAIM`, ML-04).
+    While another transaction holds the queued order, or when the order is still queued after the hub's claim, the request changes nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher sends the result again (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/launcher/report` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
   - Request → Response: body `launcher-report/v1` (version, uptime, the time of the measurement, the instances with the state Lima writes, the images, the capacity with the disk terms of D-2020-15, the launcher's health, the orders it carries out and the evidence snapshot of D-2020-17 or null) → `{open_orders}`.
     `open_orders` is the count of the device's queued orders, so the launcher fetches at once when there is work.
     Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
-    While another report of the device is stored the request stores nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher reports again with its snapshot still pending (`agent_hub.launcher.reports._CLAIM`, ML-04).
+    While another report of the device is stored or a writer holds the device row, the request stores nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher reports again with its snapshot still pending (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
   - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).

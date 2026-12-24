@@ -24,7 +24,10 @@
   another transaction holds it - a second result, or the job `launcher.expire` before its commit - the request changes
   nothing and answers `503 unavailable` with `Retry-After: 1` (`agent_hub.errors.busy`), so neither result nor job is
   waited for (ADR-1191), and the launcher keeps the result and sends it again; the update after the claim is one
-  conditional statement (`state = 'queued'`), so two results end the order once.
+  conditional statement (`state = 'queued'`), so two results end the order once. The order is read again only when the
+  claim found no queued row or the update ended none; that read is a later snapshot (read committed), so an order it
+  finds queued - committed by a producer meanwhile - is answered `busy` as well, never with the state `queued`, which
+  is no answer of a result; the update itself checks no foreign key, because it keeps `device_id`.
 - Every audit row of an order (`queued`, `done`, `failed`, `expired`) is written by `_record`, which never waits for the
   global audit lock (ADR-1191): appended at once while the lock is free, else stored in `hub.audit_read_wait` in the
   writer's transaction, and a step of an order whose earlier step still waits there waits behind it, so the steps of
@@ -99,8 +102,7 @@ _INSERT = (
     " VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id"
 )
 _CLAIM = (
-    "SELECT 1 FROM hub.launcher_order WHERE id = %s AND device_id = %s AND state = 'queued'"
-    " FOR NO KEY UPDATE NOWAIT"
+    "SELECT 1 FROM hub.launcher_order WHERE id = %s AND device_id = %s AND state = 'queued' FOR NO KEY UPDATE NOWAIT"
 )
 """The claim of a queued order's row before its result, never waited for (module docstring): `LockNotAvailable` while
 another result or the job `launcher.expire` holds the row; the lock of an update of the row (`_END`), which excludes
@@ -307,7 +309,7 @@ def record_result(
     connection: Connection, device: UUID, order_id: UUID, body: ResultRequest, *, now: datetime
 ) -> dict[str, Any]:
     """`POST /v1/device/launcher/orders/{id}/result` (module docstring): `{state}`, or `agent_hub.errors.busy` while
-    another transaction holds the queued order's row (`_CLAIM`)."""
+    another transaction holds the queued order's row (`_CLAIM`) or the order is still queued after it."""
     state = DONE if body.outcome == "done" else FAILED
     try:
         claimed = connection.execute(_CLAIM, (order_id, device)).fetchone()
@@ -325,8 +327,13 @@ def record_result(
     found = connection.execute(_ONE, (order_id,)).fetchone()
     if found is None or _order(found).device_id != device:
         raise HubError("not_found")
+    order = _order(found)
+    if order.state == QUEUED:
+        # a queued order this later statement sees but the claim did not (read committed: a producer committed it
+        # between the two), or one the update did not end: no state to answer, so the launcher sends the result again
+        raise busy()
     unchanged()  # a repeated or late result of an order that ended: the recorded state, nothing changes
-    return {"state": _order(found).state}
+    return {"state": order.state}
 
 
 def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID, str]]:

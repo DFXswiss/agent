@@ -633,3 +633,36 @@ def test_a_report_never_waits_for_another_report_of_the_device(bench: Bench) -> 
     assert bench.rows(STORED_REPORT, bench.device.id) == [(3600, False)]
     assert bench.client.post(REPORT, json=later).json() == {"open_orders": 0}
     assert bench.rows(STORED_REPORT, bench.device.id) == [(3615, True)]
+
+
+def test_a_first_report_never_waits_for_a_writer_of_the_device_row(bench: Bench) -> None:
+    """Review 2 at b4c25770, finding 2: while a writer holds the device row `FOR UPDATE` (as `platform.vm_class` and
+    `platform.retire` do), the first report of the device, whose insert would check its foreign key, answers
+    `503 unavailable` with `Retry-After: 1` at once and stores nothing; another device reports meanwhile, and the report
+    sent again after the writer's commit is stored with its snapshot."""
+
+    def device_writer(connection: Any) -> object:
+        return connection.execute("SELECT 1 FROM hub.device WHERE id = %s FOR UPDATE", (bench.device.id,)).fetchone()
+
+    later = report(uptime_s=3615, evidence=EVIDENCE)
+    with ThreadPoolExecutor(max_workers=1) as worker, _held(bench, device_writer):
+        _busy(_sent(worker, lambda: bench.client.post(REPORT, json=later)))
+        assert bench.rows(STORED_REPORT, bench.device.id) == []
+        assert _sent(worker, lambda: bench.other_client.post(REPORT, json=report())).json() == {"open_orders": 0}
+    assert bench.client.post(REPORT, json=later).json() == {"open_orders": 0}
+    assert bench.rows(STORED_REPORT, bench.device.id) == [(3615, True)]
+
+
+def test_a_result_never_answers_queued(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 at b4c25770, finding 3: the claim finds no queued row, but the later read of the order does (a producer
+    committed it between the two statements, simulated by a claim that finds nothing): the result answers
+    `503 unavailable` with `Retry-After: 1`, never the state `queued`, and writes nothing; sent again with the real
+    claim, it ends the order once with one audit row."""
+    stop = bench.enqueue()
+    monkeypatch.setattr(orders, "_CLAIM", "SELECT 1 FROM hub.launcher_order WHERE id = %s AND device_id = %s AND false")
+    _busy(bench.client.post(result_path(stop.id), json=done()))
+    assert bench.rows("SELECT state FROM hub.launcher_order WHERE id = %s", stop.id) == [("queued",)]
+    assert bench.audits(stop.id) == [("hub", "queued", None)]
+    monkeypatch.undo()
+    assert bench.client.post(result_path(stop.id), json=done()).json() == {"state": "done"}
+    assert bench.audits(stop.id) == [("hub", "queued", None), ("device", "done", None)]

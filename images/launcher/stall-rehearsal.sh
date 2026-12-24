@@ -312,7 +312,7 @@ resume() {
 		say "opendirectoryd resumed, lookups answer again"
 		return 0
 	fi
-	say "FAIL opendirectoryd was not resumed or lookups do not answer: it may still be stopped (logins and sudo stall)"
+	say "FAIL opendirectoryd was not resumed or lookups do not answer: it may still be stopped (logins and every account lookup stall)"
 	say "FAIL in this root shell, run 'killall -CONT opendirectoryd' by hand now"
 	return 1
 }
