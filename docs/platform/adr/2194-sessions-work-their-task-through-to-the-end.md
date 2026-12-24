@@ -193,7 +193,7 @@ the rule's version and the kind, the hub decides from its own state and continue
      An instruction leans to answer-only for these wordings: a work clause after a condition without punctuation, a work clause that opens with a preposition or a time word, and a request for work worded as another kind of question.
      It leans to answer-only as well for an imperative of class (2) that names a document to write.
      It does so too for a word inside a request form that begins with a German answer verb stem other than "erklären", a noun, adjective or compound that opens with it, which is read as an answer verb (`rule._DE_ANSWER`).
-     Those stems are beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk and bevorzug, and prüf or schau when "ob" follows within 40 characters; the word counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
+     Those stems are beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk and bevorzug, and prüf or schau when a word that begins with "ob" follows within 40 characters of the same sentence; the word counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
      So "Kannst du den Vorschlag umsetzen?" and "Kannst du den Denkfehler beheben?" are read as answer-only: the early stop is not continued, the session stops, and a person has to continue it.
      That case is follow-up work, not a defect of this change (the owner's decision of 2026-12-24).
      It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective or compound of "erklären", also inside a request form.
@@ -204,6 +204,7 @@ the rule's version and the kind, the hub decides from its own state and continue
      An instruction read as answer-only, and a final text read as no early stop, leave the early stop of that turn uncontinued: the session stops, and a person has to continue it.
      An instruction read as work lets an answer that ended early get a continuation within the bound, at most `MAX_CONTINUATIONS` (2) per instruction of a person, each audited.
      Further single wordings are follow-up work, not defects of this change (the owner's decision of 2026-12-24).
+     The patterns in `agent_hub.earlystop.rule` are what decides, and this paragraph describes them without replacing them.
 
 ## Amendment of 2026-12-23 (#2310)
 
