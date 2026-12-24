@@ -429,7 +429,47 @@ HUB_LABEL = (
 """The step of a `review_2` job whose label `ci` the hub sets (`Order.hub`)."""
 
 
+QUICK_STEPS = (
+    "1. The hub orders Review 1 of this head next. Run the lint, format and type checks the repository's"
+    " CONTRIBUTING.md names{tests} with the operation test.run on exactly this head ({head}; a clean clone of"
+    " github.bundle)."
+    " A check that passed on exactly this head already is not run again: name its run. A pull request that changes only"
+    " Markdown files needs none of them.",
+    "2. Wait inside your turn until every run ended, and name each run and its result in your answer.",
+    "3. When a check is red, compare it with the base branch: a failure the base has too is not this change's; name it"
+    " and leave it. Fix every other one, then commit and push all fixes in one push: the hub starts again with the new"
+    " head. When all are green, push nothing.",
+    "4. Start no review and no light check: the hub orders both.",
+)
+"""The job `quick_checks` (ADR-1417 addendum "The hub leads every pull request"): the results of the runs are sealed for
+the hub, so the session acts on a red one and a green head simply stays."""
+LEADS = (
+    "Right after a clean Review 1 of a head the hub goes on with exactly that head: push nothing to it. Open to-dos and"
+    " hints never hold a step; do them in a later pull request of this task. Only a merge blocker, a red check or a"
+    " conflict brings a new head, and the hub orders each of them."
+)
+"""The line a review or closing job adds while the hub leads (`Order.leads`): DFXswiss/agent#2488 stood still for hours
+because its session repaired to-dos of a clean Review 1 instead of going on."""
+
+
+def _quick(order: Order, repo: str) -> list[str]:
+    """The job `quick_checks` (`QUICK_STEPS`) with the repository's own quick tests (`light.quick_tests`)."""
+    tests = light.quick_tests(repo)
+    named = f" and {', '.join(tests)}" if tests else ""
+    return [QUICK_STEPS[0].format(tests=named, head=order.head), *QUICK_STEPS[1:]]
+
+
 def _steps(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
+    """The steps of the job; while the hub leads, a review and the closing job end with what never holds a step
+    (`LEADS`)."""
+    if order.kind == machine.QUICK:
+        return _quick(order, repo)
+    steps = _steps_of(order, repo, number, classes)
+    led = order.leads and order.kind in (machine.REVIEW_1, machine.REVIEW_2, machine.CLOSING)
+    return [*steps, LEADS] if led else steps
+
+
+def _steps_of(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     kind = order.kind
     if kind in (machine.REVIEW_1, machine.REVIEW_2):
         return _review(order, repo, number, classes)

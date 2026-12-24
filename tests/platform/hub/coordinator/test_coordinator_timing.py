@@ -8,12 +8,13 @@ state's `others` (ADR-1417 addendum "Every open pull request"), so the listing r
 job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
 the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
 the statements and the decision of a task with several open pull requests (the addendum's own test) and the closing
-record a pass writes (its own test)."""
+record a pass writes and the enrolment of `hub_leads_pulls` (their own tests)."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -21,9 +22,10 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import carry, machine, store
+from agent_hub.coordinator import carry, enrol, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.modes import catalog
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -532,3 +534,46 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = %s AND kind = 'closing'", repo, NUMBER
     )
     assert count == CALLS  # one record per new head, none for the head that has its record
+
+
+@pytest.mark.timing
+def test_the_enrolment_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub leads every pull request (switch `hub_leads_pulls`, `agent_hub.coordinator.enrol`): the statement that
+    finds the tasks to lead beside `LINKS` links and `LINKS` closed pull requests of other tasks and `JOBS` open ones
+    whose task has the mode, and the whole transaction that switches it on for one task, each in every one of `CALLS`
+    calls. The mode is removed outside the timer before each measured switch-on."""
+    _jobs(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'merged', 'develop',"
+        " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile'"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, "e" * 40, LINKS),
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode", "task")))
+    pool, task_id = ops.hub.pool, UUID(task)
+    context = SimpleNamespace(pool=pool, clock=ops.hub.app.state.hub.clock)
+    mode = cast(Any, catalog.find(store.MODE, False))
+
+    def found() -> None:
+        with transaction(pool) as connection:
+            assert enrol.wanted(connection) == [task_id]
+
+    def switched() -> None:
+        assert enrol._switch_on(context, task_id, mode, Effects())
+
+    def removed() -> None:
+        ops.desk.execute("DELETE FROM hub.task_mode WHERE task_id = %s", task)
+
+    _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))

@@ -904,6 +904,7 @@ refused address-independently; private ranges are in the table.
 - Rehearsal: `images/workvm/host-rehearsal.sh` (root, a test device with the client) runs plan, install of one slot,
   the checks, a disconnect/reconnect and a restart of the client's service, and the uninstall, compares the state
   with the state before, and uninstalls by itself after a deadline when the operator's session breaks.
+  Before the install it loads a scratch anchor no ruleset refers to while it lists it, and checks that `pfctl` names every listing the load cut off with its `DIOCGET…: … busy` error (`cut_listing`; no cut provoked is a failure, because nothing is proven then).
 - The work VMs resolve through Cloudflare's public resolvers (`.dns` of the clone), through the same tunnel; the host
   resolver is off (it would ask the site's resolver when the client is down).
 - `images/workvm/egress-check.sh --account <slot> --site-ip <site address> [--vm NAME] [--disconnect-test]` (root,
@@ -1644,7 +1645,7 @@ it runs on the device whose controller holds its head archive.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
   Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
-  Files that arrived and cannot be stored are `not_kept`; the parts that wait for the device of their session count for `device_bytes` as well.
+  Files that arrived and cannot be stored are `not_kept`; when an archive is stored, the parts that wait on this device for the device of their session count for `device_bytes` as well.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 

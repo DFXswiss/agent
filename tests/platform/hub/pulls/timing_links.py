@@ -37,6 +37,7 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT {_task("t")}, %(org)s, %(org)s, %(org)s, CASE WHEN t %% 3 = 0 THEN 'closed' ELSE 'working' END,
   %(now)s, %(now)s, %(now)s, CASE WHEN t %% 3 = 0 THEN %(now)s::timestamptz END
 FROM generate_series(1, {TASKS}) t;
+ALTER TABLE hub.core_pull_task DISABLE TRIGGER core_pull_task_claims;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
 SELECT {V7}, %(org)s, p.repo_id, p.number, {_task("k.t")}, {V7}, k.role, 'operation',
   %(now)s - j * interval '1 minute'
@@ -56,8 +57,15 @@ WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
 SELECT {V7}, %(org)s, p.repo_id, p.number, {_task("1 + p.number %% " + str(TASKS))}, 'title', %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 17 = 1 AND p.number %% {NO_TASK_EVERY} <> 0;
+ALTER TABLE hub.core_pull_task ENABLE TRIGGER core_pull_task_claims;
+UPDATE hub.core_pull p SET claimed = hub.core_pull_claimed_now(p.repo_id, p.number, p.org_id),
+  responsible_task = hub.core_pull_responsible_now(p.repo_id, p.number, p.org_id, p.title)
+WHERE p.org_id = %(org)s AND p.number %% {NO_TASK_EVERY} <> 0;
 """
-"""The tasks and links (module docstring); `NO_TASK_EVERY` makes the pull requests without a responsible task."""
+"""The tasks and links (module docstring); `NO_TASK_EVERY` makes the pull requests without a responsible task. The
+trigger `core_pull_task_claims` reads a pull request's claim and responsible task again for each of the 300,000 links,
+which took most of the seed's time (a test's 180 s ended while it was still seeding): the bulk inserts run without it,
+and the same two functions then set both once per pull request."""
 
 
 def job_summary(line: str) -> None:

@@ -666,8 +666,9 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change
-  a request makes is in an audit row that names it (invariant 5).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the own `status_id`
+  the move kept, with `status_kept` (no status change of a rule, section 8), so every stored change a request makes is in an audit row that names it (invariant 5) and the audit
+  alone tells the status after a move (the reports' projection, section 7).
   The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
   2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
   through the Agent API).
@@ -677,7 +678,8 @@ the contract changes `contracts/changes/WM-03.md`).
   The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
   each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
   every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
-  workflow, `key_number`, `sprint_id`) and sends its frame.
+  workflow, `key_number`, `sprint_id`; and an own `status_id` the move kept, unchanged, with `status_kept`) and sends
+  its frame.
   Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
   or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
   A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
@@ -2303,6 +2305,95 @@ Settled by the packages WM-12 (projections and reports; their pages by WM-13) an
 pull requests: routes and their fields, rights per route, audit and read actions, contracts, database tables and
 indexes, bounds, pages and their routes, commands and options, tests.
 
+**Built by WM-12** (amendment of this section; the contract is 03-api.md §4.6.16, the tables 02-data-model.md §2.4.13,
+the contract changes `contracts/changes/WM-12.md`).
+
+- **The projections** (`agent_hub.reports.projection`): the job `reports.project` reads the audit rows `task.create`,
+  `task.close`, `task.fields`, `task.worklog`, `task.worklog_void`, `sprint.start` and `sprint.complete` in the order
+  of `seq` from its cursor and keeps per task what they said last (`hub.report_task`), per topic, workgroup and quarter
+  hour the tasks that entered it, those resolved in it and its tasks per status (`hub.report_topic`), per sprint,
+  workgroup and quarter hour its tasks and done tasks in the three units of a board and the work logged on them
+  (`hub.report_sprint_series`), per sprint and workgroup what it held at its start and its done tasks at its
+  completion (`hub.report_sprint`), and per work log booked on a sprint that sprint (`hub.report_worklog`).
+  It starts at `seq` 0, so the past is projected as far back as the audit rows reach.
+  A void or an edit of a work log takes its seconds back from the sprint the log was booked on, at the time of the void,
+  so a sprint's logged work is always the hub's sum of its unvoided logs (also after its completion).
+  A move to another topic that keeps the task's own status names it in the move's audit row (`task.fields`, written by
+  `agent_hub.tasks.fields.update` and for the sub-tasks by `agent_hub.workitems.task_fields`), so the audit alone
+  decides the status and a rebuild keeps it.
+  `agent-hub reports-reset` rebuilds them anew, one run at a time: one short durable transaction puts the cursor back
+  to `seq` 0 and sets the marker `reset_at` of `hub.report_cursor`, steps of at most 5,000 rows each (`RESET_ROWS`)
+  delete the derived rows, and a last durable transaction clears the marker; while it is set the job does not step,
+  whatever the tables hold, so no delete step removes a row the job projected, and it logs each pass that a reset has
+  begun and not ended, while the answers say `current` false (a reset stopped before its end is ended by the next run
+  of the command); then the job projects the audit again in its steps beside the running hub (over the dead rows the
+  reset left, until a vacuum clears them, a step and a read of `_write_series` can take over 100 ms - the figures of
+  the steps after a reset are in inventory entry V-PR1834); `agent-hub rebuild-projections` leaves these tables alone, since computing them
+  inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
+  job's tables with one computed anew, byte for byte).
+  KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the
+  owner (proposed: E-66 (d)); no request and no job deletes there.
+- **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
+  projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
+  `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
+  writer's hold of that lock.
+  The job adds nothing to a request: no write path calls it, it takes no lock of `LOCK_ORDER`, only its own advisory
+  lock, which it only tries; `seq` is given under the audit lock held to the commit, so a cursor on `seq` misses no
+  committed row.
+  The price is a lag of seconds; every answer names `projected_at` (the time of the job's last step) and `current`
+  (false while the oldest audit row the job has not applied is over a minute old), the same for every reader and
+  independent of the activity of any workgroup.
+  It is no snapshot of the kind rejected above: it keeps the whole history at a quarter hour and fills the past.
+  While the feature is off the job does nothing and goes on from its cursor once it is on.
+- **No read while the projection is being built**: before the job first stood at the head of the audit chain, and from
+  the first transaction of `agent-hub reports-reset` until it stands there again (`reached_at` null, which the reset's
+  first transaction clears together with setting the marker), every report reads none of the six tables and answers at
+  once `rebuilding` true, `projected_at` null, `current` false and no figures (`agent_hub.reports.view`,
+  "Rebuilding").
+  Two reasons: the rows a reset deletes stay in the indexes until a vacuum, and the probe of the newest row before an
+  instant (`states_at`, `ORDER BY bucket DESC LIMIT 1`) steps backwards over every dead entry between that instant and
+  the nearest live row - with the tables emptied, 148.0 and 158.4 ms for a page of 92 days of a reader of 4 workgroups
+  in the first review's measurement of the statement at 630,720 rows of `report_topic`, so a call over 100 ms; and the
+  job re-projects in the order of the audit, so until it stands at the head the days of a page may be partly projected.
+  Once it stands there every probed row has been written again, so the nearest index entry of a probe is a live row
+  and the dead entry of the same key the only one it steps over; inventory entry V-PR1834 holds the figures through the
+  served hub over the whole window.
+  The rebuild answer depends on the cursor alone, the same for every reader of the scope (invariant 2), and presents no
+  figure of a projection that is being built; the alternative of a generation in the key of every row (a reset starts
+  the next generation, readers and the job use the current one, the old one is deleted later) was not chosen: it
+  changes every key, statement and index of the projection for figures nobody may see until the job reached the head
+  anyway.
+- **Days in every time zone**: a stored row is the state at the end of its quarter hour (UTC), and every offset of a
+  zone in use since 1979 is a multiple of a quarter hour, so a reader's day ends at a row's bound in every zone; the
+  state at a day's end is one probe of the newest row before it, whatever the length of the history and the number of
+  tasks.
+- **Who counts** (invariant 2): every figure counts the tasks of the workgroups the reader reads, as sprint health does;
+  each series row exists per workgroup and once for all workgroups, and a report reads the latter only when the reader
+  reads every workgroup of the scope - the same figures with fewer probes; the workgroups of the scope and the rows
+  come from one snapshot (`REPEATABLE READ`), so a step of the job is in both or in neither.
+  A page probes at most 4,000 rows (its days and one more instant, times the readable workgroups of the scope); a
+  reader of more than 2,000 workgroups of a scope is answered `413 quota_exceeded`; a velocity page holds at most
+  4,000 divided by the reader's workgroups of sprints, and a reader of more than 4,000 workgroups is refused alike.
+- **The five reports** (`agent_hub.reports.view`), each a route of `org:member` behind the switch:
+  burndown and burnup of a sprint (`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown|burnup?tz&from`, pages of at
+  most 92 days of the sprint with `next_from`), velocity of a board (`GET …/boards/{board}/reports/velocity?before&limit`,
+  the closed sprints newest first, 1 to 20 per page, default 7), cumulative flow and created against resolved of a topic
+  (`GET …/topics/{topic}/reports/cumulative-flow|created-resolved?tz&from&to`, at most 92 days, by default the
+  reader's 30 last days).
+  The figures are in the board's unit as sprint health counts it (`UNIT_SQL`: points, the remaining else the original
+  estimate, tasks); the burndown's ideal line falls from what the sprint held at its start to nothing at its last day;
+  `committed` is what a sprint held at its start, `completed` its done tasks at its completion.
+  A task "created" in a topic is one that entered it, by its creation in it or a move into it, and "resolved" one that
+  reached the category `completed` in it or entered it completed: an event count, so a task that leaves a topic stays
+  counted on its day there.
+- **Commands of the agent tool:** `report burndown|burnup --org --sprint --from`, `report velocity --org --board
+  --limit --before`, `report flow|created --org --topic --from --to` (`agent_platform.reports`), with the time zone of
+  the machine.
+- **Read actions:** `read.org.sprint.burndown`, `read.org.sprint.burnup`, `read.org.board.velocity`,
+  `read.org.topic.cumulative_flow`, `read.org.topic.created_resolved`.
+- **Not built here, with the package that owns it:** the report pages (WM-13), the report gadgets of dashboards
+  (WM-24).
+
 ### 8. Automation rules
 
 **Decision.**
@@ -2456,6 +2547,10 @@ What it settled beyond the decision above:
   on no run twice.
   An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
   `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  A `task.fields` row that names a `status_id` with `status_kept` - the own status a move to another topic kept,
+  unchanged (WM-12, section 7) - is no status change: it gives neither `status_changed` nor `field_changed` of
+  `status_id`, while the move's `topic_id` is an event as always; a move whose new workflow sets another status
+  names it without `status_kept` and is a status change.
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
 - **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
@@ -4217,6 +4312,35 @@ reused element of the web client a file of the package imports it and uses it be
   - New: the mention picker of the prompt (`MentionPicker`)
   - Existing element: the searchable picker (`web/src/ui/lists/Picker.tsx`, `Picker`)
   - Its different job: `Picker` is a dialog's list of choices, its search shown only beyond its bound and every row a control of its own; the mention picker completes at the caret of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option and Enter inserts it; it is bounded the same way (eight people and the picker's note of how many match)
+
+**Reused and added by WM-12** (amendment of this section; the reports of §7).
+
+- Reused: the audit chain, its `seq` given under the audit lock to the commit (`src/agent_hub/audit/chain.py:50`, `AUDIT_LOCK`): the cursor of the job reads committed rows only
+- Reused: the cursor job of the audit verification, its steps under a tried advisory lock and its passes with a pause (`src/agent_hub/audit/verification.py:244` `verify_step`, `:264` `verify_pass`): the shape of `step` and `project_pass` of `agent_hub.reports.projection`
+- Reused: the commit without a wait for the disk's flush of the request nonce (`src/agent_hub/http/nonces.py:46` `INSERT`, `set_config('synchronous_commit', 'off', true)` in the same statement): the statement that tries the lock of a step of `agent_hub.reports.projection` (`_TRY_LOCK`)
+- Reused: hub jobs and their discovery (`src/agent_hub/jobs/runner.py:75` `Job`, `src/agent_hub/registry.py:36` `JOBS`): the job `reports.project`
+- Reused: the CLI extension point (`src/agent_hub/registry.py:37` `CLI`): `agent-hub reports-reset`
+- Reused: the routes with their feature and read action (`src/agent_hub/http/routing.py:174` `HubRouter`, `:115` `make_spec`): the five routes and their read rows
+- Reused: the workgroups a member reads (`src/agent_hub/attention/read.py:81` `readable_workgroups`) and the right of a member (`src/agent_hub/orgs/rights.py:168` `require`): who counts (invariant 2)
+- Reused: the days of a request (`src/agent_hub/tasks/days.py:56` `zone_of`, `:93` `parse_day`, `:105` `day_start`): the reader's days (invariant 15)
+- Reused: a sprint, its board and its unit (`src/agent_hub/workplan/store.py:231` `of_org`, `:239` `board_row`, `:109` `UNIT_SQL`) and sprint health's count over the readable workgroups (`src/agent_hub/workplan/health.py:40` `health_of`): the figures in the board's unit
+- Reused: a topic of the organization (`src/agent_hub/tasks/fields.py:244` `topic_known`), a board's path (`src/agent_hub/boards/store.py:157` `parse_board`), a path's ID (`src/agent_hub/workgroups/routes.py:47` `path_id`) and a query's count (`src/agent_hub/events/routes.py:107` `parse_count`)
+- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:892` `CLASSES`, `src/agent_hub/storage/bounds.py:73` `BOUNDS`, `src/agent_hub/backup/tables.py:765` `EXCLUDED` (the derived tables not exported), `src/agent_hub/backup/rebuild.py:81` `NOT_PROJECTED`): the seven new tables
+- Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
+- Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
+- Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
+- Reused: the written row of a task (`src/agent_hub/tasks/fields.py:421` `_written`) and of a sub-task, which the job writes since #1957 (`src/agent_hub/workitems/follow.py:241` `step`, `:422` `changed` with `keep_status`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
+- Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint`, `topic` and `board`): `413 quota_exceeded` of a reader of more workgroups than a page can probe
+- Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
+- New: the job `reports.project`
+  - Existing element: the job `audit.verify` (`src/agent_hub/audit/verification.py:244`)
+  - Its different job: `audit.verify` checks the hashes of the chain and stores how far it came; `reports.project` applies the rows of seven actions to the report tables, and its cursor is how far they hold the audit
+- New: `agent-hub reports-reset`
+  - Existing element: `agent-hub rebuild-projections` (`src/agent_hub/backup/rebuild.py`)
+  - Its different job: the rebuild computes every projection inside one transaction that locks every table it rebuilds; the reset only deletes the report tables and lets the job compute them again in its short steps, beside the running hub, since that computation takes minutes at production's audit (145 s per 2,000,000 rows)
+- New: `hub.report_task`
+  - Existing element: the task's row `hub.task`
+  - Its different job: the task's row is the state every write and reader uses; `report_task` is what the audit said last of a task, the state the next audit row changes, rebuilt from the audit and read by no report
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
