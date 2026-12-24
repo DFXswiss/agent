@@ -13,6 +13,7 @@ server; only the paths of the golden image are replaced by test paths (``/opt/ag
 from __future__ import annotations
 
 import contextlib
+import gc
 import hashlib
 import http.client
 import http.server
@@ -47,11 +48,11 @@ from agent_guest.control_routes import capture
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.sandbox import unit
 from agent_guest.state import StateError
+from tests.platform import threadcheck
 from tests.platform.guest import cryptolib
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux.conftest import LAUNCHER, SANDBOX_DIR, TEST_ROOT, Guest, ldd_paths
-from tests.platform.guest_linux.listener import LISTENER
 
 # real Claude Code in the VM (download on a cold cache, model turns): longer than the 180 s default limit (FIX-01)
 pytestmark = [pytest.mark.linux, pytest.mark.timeout(900)]
@@ -667,8 +668,17 @@ class _ForwardServer(http.server.ThreadingHTTPServer):
 
 
 def _release_platform_port() -> None:
-    """Stop the conftest's stand-in listener on 7700 (the forwarder needs the port)."""
-    LISTENER.stop()
+    """Shut down the conftest's stand-in listener on 7700 (the forwarder needs the port)."""
+    for item in gc.get_objects():
+        if isinstance(item, socket.socket) and item.fileno() != -1:
+            try:
+                name = item.getsockname()
+            except OSError:
+                continue
+            if name == ("127.0.0.1", unit.PLATFORM_PORT):
+                with contextlib.suppress(OSError):
+                    item.shutdown(socket.SHUT_RDWR)
+                item.close()
 
 
 @pytest.fixture
@@ -686,9 +696,23 @@ def model_gateway() -> Iterator[ModelDouble]:
 
 
 def _restore_platform_listener() -> None:
-    """Later tests expect something listening on 7700 again (conftest contract); the session fixture
-    `platform_listener` stops it after the last test."""
-    LISTENER.start()
+    """Later tests expect something listening on 7700 again (conftest contract)."""
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", unit.PLATFORM_PORT))
+    server.listen(16)
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            conn.close()
+
+    thread = threading.Thread(target=serve, name="platform-listener", daemon=True)
+    threadcheck.share(thread)  # the listener of the session fixture `platform_listener`, not of this test
+    thread.start()
 
 
 def test_real_claude_code_answers_through_the_session(
