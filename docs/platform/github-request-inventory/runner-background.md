@@ -263,8 +263,11 @@ Notes:
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
 16. The hub's switch `keeper_event_scope` (ADR-2032) narrows the early rounds of B-001 and B-002 to the repositories the waking events named (`events.keeper_pause`, `watch.run_once` step 12).
     An early round asks `BackgroundPulls` only for the uncovered links of those repositories, and B-002 follows only those answers.
-    A full round, which asks every repository as before, starts at most `TICK_S` after the previous full round started, also while events keep coming, or right after it ended when it took longer.
+    A full round, which asks every repository as before, starts at the later of `TICK_S` after the previous full round started and `KEEPER_MIN_S` after the previous round ended, also while events keep coming.
+    No round starts less than `KEEPER_MIN_S` after the previous round ended, so after a full round of `d` seconds with no round between, the next one starts at most `max(TICK_S, d + KEEPER_MIN_S)` after it started.
+    A scoped round that ends less than `KEEPER_MIN_S` before the deadline moves the full round to `KEEPER_MIN_S` after its end.
     Without the switch every round is full, and a round starts at most `TICK_S` after the previous round ended.
+    The first pause after the switch went off still ends by the deadline of the last full round, and a wait begun with the switch on gives a full round once it is off.
     B-019 and B-020 follow the pull requests a round reads, and only a full round drops the kept rules of bases it did not ask for, so a scoped round never makes a full round read a rule again.
     A link whose repository the event names otherwise, after a rename or a push to a fork's branch, waits for the next full round, and so does the work of the links outside the scope that reads nothing at GitHub: their report and the hub's answer to it (tells, orders), relayed notices, handing a notice again and lost notices.
     The saving is not measured: the share of early rounds among the rounds of the watch is not known.

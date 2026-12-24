@@ -191,9 +191,9 @@ every watching session in every live state itself, and computes nothing of a con
    round fetches the whole assignment, keeps its maps for every assigned link and reports the links it could not open;
    only a full round asks anew for every base it keeps a rule of and drops the others (`Memory.rules_asked`,
    `_prune_rules`). A link outside the scope - also one whose repository the events name otherwise, after a rename or
-   a push to a fork's branch - is read, told and handed its relayed notice by the next full round, which starts at
-   most `TICK_S` after the previous full round started, or right after it ended when it took longer. Off, every round
-   is a full round, as before.
+   a push to a fork's branch - is read, told and handed its relayed notice by the next full round, which starts at the
+   later of `TICK_S` after the previous full round started and `KEEPER_MIN_S` after the previous round ended. Off,
+   every round is a full round, as before.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the

@@ -55,10 +55,15 @@ until `TICK_S` after the start of the last full round (`Feed.full_at`, the daemo
 while events keep coming; an event before that ends the wait, `KEEPER_MIN_S` later the scope is taken and cleared
 together with `Feed.keeper`, and the round reads only the links of those repositories (`watch.run_once`, step 12).
 Once that time has passed - and for the first round with the switch on - the round is a full round and its start the
-new `full_at`. So a full round starts at most `TICK_S` after the previous full round started, or right after it ended
-when it took longer; without the switch a round starts at most `TICK_S` after the previous round ended, and every
-round is full. Off - also before the first device state and against a hub that names no switch -, every round is a
-full round, as before. An event that names no repository wakes nothing, as before.
+new `full_at`. No round starts less than `KEEPER_MIN_S` after the previous round ended, as without the switch. So a
+full round starts at the later of `TICK_S` after the previous full round started and `KEEPER_MIN_S` after the previous
+round ended; after a full round of `d` seconds with no round between, the next one starts at most
+`max(TICK_S, d + KEEPER_MIN_S)` after it started, and a scoped round that ends less than `KEEPER_MIN_S` before the
+deadline moves the full round to `KEEPER_MIN_S` after its end. Without the switch a round starts at most `TICK_S`
+after the previous round ended, and every round is full. Off - also before the first device state and against a hub
+that names no switch -, every round is a full round, as before; the first pause after the switch went off still ends
+by the deadline of the last full round, and a wait begun with the switch on gives a full round once it is off. An
+event that names no repository wakes nothing, as before.
 
 **Waiting for checks** (`wait`): `github.get_checks` with `wait_seconds` (`merge.get_checks`) waits on `Waiters` for an
 event of its commit, at most until its fallback time (`fallback_s`: `quota.FRESH_LIVE_S` while live, else
@@ -373,40 +378,45 @@ async def keeper_pause(context: Any, seconds: float) -> frozenset[str] | None:
     """The conflict watch's pause between two ticks: `seconds`, or until a `push` or `pull_request` event asked for a
     round - then `KEEPER_MIN_S` more, so a burst of events never runs rounds back to back (module docstring). The
     repositories whose events asked for the round while the switch `keeper_event_scope` is on and the full round is not
-    due yet (module docstring, "The scope of an early round"); None for a full round."""
+    due yet (module docstring, "The scope of an early round"); None for a full round. It is called when a round ended,
+    and with the switch on no round starts less than `KEEPER_MIN_S` after that."""
     feed = feed_for(context)
-    if not SCOPED[0]:
-        feed.full_at = None  # switched on again later, the first round waits as without the switch
+    floor = min(KEEPER_MIN_S, seconds)
+    if not SCOPED[0] and feed.full_at is None:  # off: every round is full and waits as before the switch
         if await until(context, feed.keeper, seconds):
             feed.keeper.clear()
             feed.scope.clear()
-            await context.host.sleep(min(KEEPER_MIN_S, seconds))
+            await context.host.sleep(floor)
         return None
-    clock = context.host.clock
     if feed.full_at is None:  # the first round with the switch on waits as without it and is a full round
         if await until(context, feed.keeper, seconds):
-            await context.host.sleep(min(KEEPER_MIN_S, seconds))
+            await context.host.sleep(floor)
         _full(context, feed)
         return None
+    # on, or switched off since the last full round with it on: that round's deadline still holds for this pause
+    clock = context.host.clock
+    end = clock()
     due = feed.full_at + seconds
-    left = due - clock()
-    if left > 0 and await until(context, feed.keeper, left):
-        await context.host.sleep(min(KEEPER_MIN_S, left))
-        if clock() < due:
-            scope = frozenset(feed.scope)  # taken and cleared with `keeper` in one step: no event between is lost
-            feed.keeper.clear()
-            feed.scope.clear()
-            return scope
+    woke = await until(context, feed.keeper, due - end) if due > end else feed.keeper.is_set()
+    # `floor` after the event, or the deadline if that comes first, but never sooner than `floor` after the round ended
+    start = max(min(clock() + floor, due), end + floor)
+    if start > clock():
+        await context.host.sleep(start - clock())
+    if woke and start < due and SCOPED[0]:
+        scope = frozenset(feed.scope)  # taken and cleared with `keeper` in one step: no event between is lost
+        feed.keeper.clear()
+        feed.scope.clear()
+        return scope
     _full(context, feed)
     return None
 
 
 def _full(context: Any, feed: Feed) -> None:
-    """A full round of the conflict watch with the switch `keeper_event_scope` on: the events so far are in it, and its
-    start is the new `Feed.full_at`."""
+    """A full round of the conflict watch: the events so far are in it, and with the switch `keeper_event_scope` on its
+    start is the new `Feed.full_at` (off, None: the next pause waits as before the switch)."""
     feed.keeper.clear()
     feed.scope.clear()
-    feed.full_at = context.host.clock()
+    feed.full_at = context.host.clock() if SCOPED[0] else None
 
 
 def fallback_s(context: Any, repo: str) -> float:

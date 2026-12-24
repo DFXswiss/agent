@@ -5,6 +5,7 @@ the code sleeps. No repository here is real."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -24,12 +25,18 @@ class Clock:
 
     now: float = 1000.0
     sleeps: list[float] = field(default_factory=list)
+    during: Callable[[], None] | None = None
+    """Something that happens one second into the next sleep, which ends there."""
 
     def __call__(self) -> float:
         return self.now
 
     async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
+        if self.during is not None:
+            self.during()
+            self.during = None
+            seconds = 1.0
         self.now += seconds
         await asyncio.sleep(0)
 
@@ -140,10 +147,12 @@ def test_the_deadline_forces_a_full_round_under_a_steady_stream_of_events(scoped
         kinds: list[bool] = []
         for _ in range(20):
             await delivered(context, push(ONE))  # an event before every pause: never a quiet tick
+            ended = clock.now
             scope = await events.keeper_pause(context, TICK)
+            assert clock.now - ended >= events.KEEPER_MIN_S  # never back to back
             kinds.append(scope is None)
-            if scope is None:
-                assert clock.now - full_at <= TICK  # at most `TICK_S` after the previous full round started
+            if scope is None:  # the later of the deadline and `KEEPER_MIN_S` after the previous round ended
+                assert clock.now <= max(full_at + TICK, ended + events.KEEPER_MIN_S)
                 full_at = clock.now
             await clock.sleep(1.0)  # the round itself
         assert kinds.count(True) >= 2
@@ -160,7 +169,50 @@ def test_a_full_round_that_took_longer_than_the_tick_is_followed_by_a_full_round
         await delivered(context, push(ONE))
         clock.sleeps.clear()
         assert await events.keeper_pause(context, TICK) is None
-        assert clock.sleeps == []  # at once: the full round is due
+        assert clock.sleeps == [events.KEEPER_MIN_S]  # the full round is due, but never back to back
+        await clock.sleep(TICK - 10)  # a full round shorter than the tick, ended less than `KEEPER_MIN_S` before it
+        clock.sleeps.clear()
+        assert await events.keeper_pause(context, TICK) is None  # no event
+        assert clock.sleeps == [10.0, events.KEEPER_MIN_S - 10.0]
+
+    asyncio.run(body())
+
+
+def test_the_switch_turned_off_after_a_scoped_round_keeps_the_deadline_of_the_last_full_round(scoped: None) -> None:
+    async def body() -> None:
+        context, clock = daemon()
+        assert await events.keeper_pause(context, TICK) is None
+        full_at = clock.now
+        await delivered(context, push(ONE))
+        assert await events.keeper_pause(context, TICK) == frozenset({"/repos/invented-owner/one"})
+        await clock.sleep(1.0)  # the scoped round
+        events.SCOPED[0] = False
+        assert await events.keeper_pause(context, TICK) is None
+        assert clock.now == full_at + TICK  # not a whole tick after the scoped round
+        assert events.feed_for(context).full_at is None
+        clock.sleeps.clear()
+        assert await events.keeper_pause(context, TICK) is None
+        assert clock.sleeps == [TICK]  # from then on as before the switch
+
+    asyncio.run(body())
+
+
+def test_a_wait_begun_with_the_switch_on_gives_a_full_round_once_it_is_off(scoped: None) -> None:
+    async def body() -> None:
+        context, clock = daemon()
+        assert await events.keeper_pause(context, TICK) is None
+        feed = events.feed_for(context)
+
+        def off_and_event() -> None:
+            events.SCOPED[0] = False
+            feed.scope.add(events.repo_path(ONE))
+            feed.keeper.set()
+
+        clock.during = off_and_event
+        assert await events.keeper_pause(context, TICK) is None
+        assert feed.full_at is None
+        assert feed.scope == set()
+        assert not feed.keeper.is_set()
 
     asyncio.run(body())
 

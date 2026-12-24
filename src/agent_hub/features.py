@@ -492,9 +492,10 @@ KEEPER_EVENT_SCOPE = "keeper_event_scope"
 """The scope of the conflict watch's early rounds on the devices (ADR-2032; `agent_runner.github.events.keeper_pause`,
 `agent_runner.github.watch.run_once` step 12): the device state names it in `limits.keeper_event_scope`. On, a round
 that `push` or `pull_request` events woke before the device's full round is due reads only the links of the repositories
-those events named; a full round, which reads every link, starts at most `TICK_S` (120 s) after the previous full round
-started, or right after it ended when it took longer. Off, every round of the watch reads every link, as before. No
-route, no table and no event kind is behind it."""
+those events named; a full round, which reads every link, starts at the later of `TICK_S` (120 s) after the previous
+full round started and `KEEPER_MIN_S` (15 s) after the previous round ended, and no round starts sooner than that after
+the previous one ended. Off, every round of the watch reads every link, as before. No route, no table and no event kind
+is behind it."""
 GUEST_HUB_LINK = "guest_hub_link"
 """The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
 ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes

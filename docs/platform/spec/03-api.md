@@ -6466,6 +6466,7 @@ An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/g
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
 The switch of the finding classes (ADR-2294): the device state names it as `limits.finding_classes`, true while the switch `finding_classes` is on, read from the hub's switches without a statement; the device's copy of the guard reads the review comments with it, and absent (an older hub) it is off.
 The switches of the session rules (`docs/platform/pull-request-records.md`): the device state names `limits.pull_records`, `limits.task_todos` and `limits.records_decide` in the same way, and with `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
+The switch of the scope of the conflict watch's early rounds (ADR-2032): the device state names it as `limits.keeper_event_scope`, true while the switch `keeper_event_scope` is on, read from the hub's switches without a statement; the runner takes it with every fetch of the device state (`agent_runner.github.events.publish`), and absent (an older hub) it is off.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).
