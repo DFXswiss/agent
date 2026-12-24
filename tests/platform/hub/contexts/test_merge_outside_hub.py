@@ -197,9 +197,15 @@ def test_the_conditions_take_self_merge_of_2550_where_the_base_branch_has_it(
 
 
 def test_without_the_module_of_2550_the_hub_does_not_merge_every_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(name: str) -> Any:
-        raise ModuleNotFoundError(name)
+    real = importlib.import_module
 
+    def missing(name: str, package: str | None = None) -> Any:
+        # only the module of #2550 is missing: every other import (also a fixture's teardown) works as before
+        if name == outside_merge.SELF_MERGE:
+            raise ModuleNotFoundError(name)
+        return real(name, package)
+
+    monkeypatch.delitem(sys.modules, outside_merge.SELF_MERGE, raising=False)
     monkeypatch.setattr(importlib, "import_module", missing)
     assert outside_merge.self_merge() is False
     assert outside_merge.conditions() == Conditions()
