@@ -14,8 +14,8 @@
 //   challenge is the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
 //   `userVerification: "required"`, no extensions -, wrapped unchanged (`wrapAssertion`), sealed and stored for the
 //   device (`POST /v1/deploy-targets/{id}/signatures`), then given to the hub (`POST
-//   /v1/workgroups/{wg}/release-approvals`), which verifies everything again; the second valid approval with a distinct
-//   key is the merge order. Nothing here signs by itself, and a sign-in is never an approval.
+//   /v1/workgroups/{wg}/release-approvals`), which verifies everything again; the valid approval is the merge
+//   order. Nothing here signs by itself, and a sign-in is never an approval.
 import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';
 import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';
@@ -181,7 +181,7 @@ export interface ApprovalRequest {
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
-   *  from the target's allowlist leaves it open at 1/2); null when the hub names none. */
+   *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
 }
 

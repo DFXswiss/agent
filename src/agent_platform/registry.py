@@ -62,6 +62,7 @@ from agent_platform import (
     prwho,
     pulls,
     release_overview,
+    release_rollout,
     repos,
     rules,
     security,
@@ -83,6 +84,7 @@ from agent_platform import (
     telegramprompt,
     testruns,
     todos,
+    topicmove,
     vault,
     vmswitch,
     vnc,
@@ -105,6 +107,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     inbox.register,
     security.register,
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
+    release_rollout.register,
     creds.register,
     identities.register,
     release_overview.register,  # after `deploy`: the group `release`
@@ -166,6 +169,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     workflows.register,
     issuetypes.register,
     follow.register,
+    topicmove.register,  # after `workflows`: `topic move` joins the group `topic`
     boards.register,
     tasksearch.register,
     taskimport.register,

@@ -1231,12 +1231,9 @@ def test_a_target_whose_disk_a_pending_session_vm_of_the_run_workgroup_holds_tak
 
 
 @pytest.mark.parametrize("stage", ["placed", "accepted", "running", "ended"])
-def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves, stage: str) -> None:
-    """Review 2 of #1776 on e2e0771: `work_vm_one_core_all` comes on while a run of two cores is in flight (the poll
-    judged with the hub's switches all on). A run none of whose attempts started is refused with the rule and its live
-    attempt ends; one that started runs on, and an ended one answers its outcome (`starts._run_started`), as the rule
-    holds before the test VM starts on the session's own device as well."""
-    from agent_hub.sessions import work_cap  # noqa: PLC0415
+def test_the_one_core_rule_leaves_a_larger_run_alone(scene: Moves, stage: str) -> None:
+    """#2481: the test VM of `test.run` is no work VM, so `work_vm_one_core_all` (the poll judged with the hub's
+    switches all on) ends a run of two cores at no stage: its attempt goes on, and an ended one answers its outcome."""
     from agent_hub.sessions.effects import Effects  # noqa: PLC0415
     from tests.platform import feature_switches  # noqa: PLC0415
 
@@ -1265,58 +1262,10 @@ def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves,
             switches=feature_switches.without(),
         )
     ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
-    if stage in ("placed", "accepted"):
-        assert found == work_cap.start_refused(2, 1)
-        assert state == "cancelled"
-    else:
-        assert found["state"] != "impossible", found
-        assert found.get("reason") != work_cap.CAP, found
-        assert found["placement_state"] == stage, found
-        assert state == stage
-        if stage == "ended":
-            assert found["outcome"] == "passed"
-
-
-def test_a_start_that_lands_while_the_one_core_rule_judges_the_run_keeps_it_running(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 1 of #1776 on e437a47: the target's `started` report commits after the poll's request came in but before
-    its close (made certain: the report is sent from within `starts._close`, before it writes). The close ends only an
-    attempt that has not started, and the started run is read after it, so the run keeps running and the poll does not
-    answer the rule."""
-    from agent_hub.sessions import work_cap  # noqa: PLC0415
-    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
-    from tests.platform import feature_switches  # noqa: PLC0415
-
-    _, session = scene.task(state="working")
-    op = operation(scene, session)
-    answer = poll(scene, session, op, cpus=2).json()
-    target = scene.fleet.client(_target_of(scene, answer))
-    pid = answer["placement_id"]
-    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).status_code == 200
-    close = starts._close
-
-    def started_meanwhile(*args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("unstarted"):
-            started = {"placement_id": pid, "event": "started", "token": "b" * 32}
-            assert target.post(REPORT, json=started).json() == {"state": "running", "go": True}
-        return close(*args, **kwargs)
-
-    monkeypatch.setattr(starts, "_close", started_meanwhile)
-    with scene.desk.hub.pool.connection() as connection, connection.transaction():
-        found = starts.dispatch(
-            connection,
-            UUID(scene.short.id),
-            starts.Request(**run(session, op, cpus=2)),
-            scene.now(),
-            90,
-            effects=Effects(),
-            switches=feature_switches.without(),
-        )
-    assert found != work_cap.start_refused(2, 1), found
-    assert found["placement_state"] == "running", found
-    ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
-    assert state == "running"
+    assert found["state"] != "impossible", found
+    assert found["placement_state"] == state == stage, found
+    if stage == "ended":
+        assert found["outcome"] == "passed"
 
 
 def test_a_placement_hints_its_target_at_once(scene: Moves, published: Any) -> None:

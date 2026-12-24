@@ -6,9 +6,9 @@ checks as long as GitHub itself does not require them.
   kept facts, as the merge executor's assessor takes it), the check runs and statuses the hub keeps of the head and of
   GitHub's merge commit (`hub.core_check`), and the ones that are missing: what the trusted lifecycle requires
   (`rules.checks.lifecycle_open`), the declared release gate and the contexts GitHub requires (`release.rules`).
-  `state` is one word: `unread` (no fresh facts of the head), `unclear` (the facts name a failure, a wait or a gap the hub cannot
-  name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check that did not
-  pass, by `label`, with its state.
+  `state` is one word: `unread` (no fresh facts of the head), `unclear` (the facts name a failure, a wait or a gap the
+  hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
+  that did not pass, by `label`, with its state.
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
   The page's overview (`overview.view`) and the approval route (`admit`) ask the same function, so the page is never
   the only guard.

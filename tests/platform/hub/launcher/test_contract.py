@@ -6,6 +6,7 @@
 - The parameters of every valid order fixture pass `orders.checked_params` unchanged, and an order the hub serves
   (`orders.wire`) fits the schema, for every kind.
 - The closed lists of the code equal those of the schema: the order kinds, the faults, the bounds of a report.
+- One form of an image's address (`models.ADDRESS_PATTERN`) in the models and in every contract that names one.
 """
 
 from __future__ import annotations
@@ -66,6 +67,49 @@ def test_the_parameters_of_every_valid_order_pass_unchanged() -> None:
         assert (orders.RESERVED in order["params"]) == (order["kind"] == "start")
 
 
+def test_a_report_keeps_its_images_as_develop_stored_them_and_only_a_start_order_names_an_address() -> None:
+    """ML-05: the address belongs to the start order's image (`models.StartImage`, `$defs/start_image`); a report's
+    image (`models.Image`, `$defs/image`) names none, and its stored form (`reports.py`, `model_dump(mode="json")`) is
+    the report's images byte for byte, with no `address` key."""
+    report = load_json(FIXTURES / "device-launcher-report.request" / "valid" / "basic.json")
+    assert models.ReportRequest.model_validate(report).model_dump(mode="json")["images"] == report["images"]
+    assert set(models.Image.model_fields) == {"sha256", "size_bytes"}
+    assert set(models.StartImage.model_fields) == {"sha256", "size_bytes", "address"}
+    assert models.StartParams.model_fields["image"].annotation is models.StartImage
+    assert "address" not in SCHEMA["image"]["properties"]
+    assert SCHEMA["start_params"]["properties"]["image"] == {"$ref": "#/$defs/start_image"}
+
+
+def _patterns(value: object) -> list[str]:
+    """Every `pattern` of an https address in the schema `value`."""
+    if isinstance(value, dict):
+        own = [value["pattern"]] if str(value.get("pattern", "")).startswith("^https://") else []
+        return own + [found for item in value.values() for found in _patterns(item)]
+    if isinstance(value, list):
+        return [found for item in value for found in _patterns(item)]
+    return []
+
+
+@pytest.mark.parametrize("mark", ['"', "\\", "<", "{", "^"])
+def test_one_address_form_in_the_models_and_every_contract_that_names_one(contracts: Contracts, mark: str) -> None:
+    """Review 2 of #2231 at e1f064b: the address of a start order and the addresses and channels of both image routes
+    have one form, `models.ADDRESS_PATTERN` (`models.ADDRESS_CHARS`, no character a URI carries only escaped); an
+    address with such a character - also the quotation mark and the backslash, which JSON escapes in two bytes - is
+    refused by the launcher's schema and by the queue's model."""
+    for name in ("device-images.response", "platform-images.response"):
+        found = _patterns(load_json(CONTRACTS / "api" / f"{name}.json"))
+        assert found
+        assert set(found) == {models.ADDRESS_PATTERN}
+    assert SCHEMA["start_image"]["properties"]["address"]["pattern"] == models.ADDRESS_PATTERN
+    order = load_json(FIXTURES / "device-launcher-orders.response" / "valid" / "start-with-address.json")
+    assert not contracts.errors("api/device-launcher-orders.response.json", order)
+    params = order["orders"][0]["params"]
+    params["image"]["address"] = params["image"]["address"].replace("/archive/", f"/arch{mark}ive/")
+    assert contracts.errors("api/device-launcher-orders.response.json", order)
+    with pytest.raises(ValueError, match="order"):
+        orders.checked_params("start", _produced(params))  # as a producer names it, without the hub's reserve
+
+
 PARAMETER_CASES = (
     "unknown-kind",
     "start-without-boot",
@@ -75,6 +119,8 @@ PARAMETER_CASES = (
     "image-by-name",
     "stop-with-image",
     "vm-by-name",
+    "plain-address",
+    "null-address",
 )
 """The invalid order fixtures whose kind or parameters are out of the contract; the others are about the envelope the
 hub writes itself (`unsigned`, `other-version`) or the length of the list (`too-many`)."""

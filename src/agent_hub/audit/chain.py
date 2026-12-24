@@ -377,6 +377,27 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     return found[len(early) :]
 
 
+def touch(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[str]:
+    """Read, without the audit lock, the places in the index of the hash (`audit_hash_key`) where an append of `rows`
+    would write if no other row came first, and answer the hashes it would give them. A row's hash follows from the
+    chain's head, so its leaf of that index - a random one, rarely in the shared buffers of a large audit - is known
+    only then: an append under the lock read 4 or 5 such leaves from the disk for 5 rows, 66 to 168 ms (inventory
+    M-PR2190). A writer that knows its rows before it takes the lock (the job `workflows.moves`) reads the leaves here
+    first; when another row came first meanwhile, the append reads its own leaves as before. Decides nothing and writes
+    nothing."""
+    if not rows:
+        return []
+    head = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+    seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
+    hashes: list[str] = []
+    for row in rows:
+        seq += 1
+        prev_hash = _prepared_hash(seq, _prepared(row), prev_hash)
+        hashes.append(prev_hash)
+    connection.execute("SELECT 1 FROM hub.audit WHERE hash = ANY(%s::text[])", (hashes,)).fetchall()
+    return hashes
+
+
 def prepare(row: AuditRow) -> AuditRow:
     """`row` as `append_audits` stores it, checked: the acting agent of this context filled in where it names none and
     `at` in milliseconds. For a row stored now and appended later, in another context

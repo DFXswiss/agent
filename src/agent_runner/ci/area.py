@@ -575,6 +575,15 @@ class Check:
         return answer
 
 
+def assignment_of(found: Check) -> dict[str, str]:
+    """What a CI VM carries for the samples (`WorkVms.ci_checks`, contracts/changes/FLEET-ASSIGNMENT.md): the check's
+    `check_id` and name, and the head commit when the controller named the head (`head_env`). No repository, number,
+    command or output leaves the device this way: the hub names the repository and pull request from its own records
+    of the head (`hub.core_pull`, E-93), never from the device's word."""
+    head = dict(found.env).get("AGENT_CI_HEAD_SHA")
+    return {"check_id": found.check_id, "check": found.spec.name, **({} if head is None else {"sha": head})}
+
+
 @dataclass
 class Area:
     workvms: WorkVms
@@ -1160,6 +1169,8 @@ class Area:
         found.workvm_id, found.ready_ms, found.state = vm.id, int((got - begun) * 1000), "running"
         life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.workvms.deps.now())
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
+        # the check the VM carries for the samples (`WorkVms.ci_checks`); removed again in `_finish`
+        self.workvms.ci_checks[vm.id] = assignment_of(found)
 
         async def work() -> None:
             await self._execute(vm, found, life)
@@ -1386,6 +1397,7 @@ class Area:
             with contextlib.suppress(OSError):
                 await bulkio.run(found.image_target.unlink, missing_ok=True)
         ended = self.workvms.deps.now()  # the job's end, before the summary is read
+        self.workvms.ci_checks.pop(vm.id, None)  # the check ended: the VM carries none any more
         try:
             if found.job_id is not None and life is None:
                 await self._collect(vm, found, found.job_id, ended)

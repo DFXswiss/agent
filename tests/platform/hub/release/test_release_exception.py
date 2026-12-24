@@ -406,7 +406,7 @@ def test_more_open_checks_than_one_exception_names_are_unclear(release: Release)
 # --- the executor ---
 
 
-def test_a_green_release_two_people_ordered_passes_the_real_assessment(checkpoints: Checkpoints) -> None:
+def test_a_green_release_a_person_ordered_passes_the_real_assessment(checkpoints: Checkpoints) -> None:
     """Red on the old state: `person` was no origin `release`, so the hub refused every approved release."""
     release = Release(checkpoints)
     _green(checkpoints)
@@ -566,6 +566,18 @@ def test_only_this_release_and_nothing_but_the_checks_is_excepted(release: Relea
         assert not _excepted(release, _pinned(release, **change), "checks"), change
     for blocker in ("changes_requested", "draft", "migrations", "person", constraints.DUTIES):
         assert not _excepted(release, _pinned(release), blocker, "checks"), blocker
+
+
+@pytest.mark.usefixtures("two_keys")
+def test_every_approval_of_a_release_excepts_the_same_checks(release: Release) -> None:
+    """With a threshold of two keys: a later approval cannot except a check the first one did not."""
+    status, body = release.give(exception=list(RED))
+    assert (status, body["state"]) == (200, "open"), body
+    check(release.checkpoints, "e2e", "failure", id=9)
+    pull_facts(release.checkpoints, **RED_FACTS)
+    status, body = release.give(1, exception=[*RED, "platform / e2e"])
+    assert (status, body["detail"]) == (409, {"reason": exception.MISMATCH})
+    assert len(release.stored()) == 1
 
 
 def test_an_approval_without_the_exception_takes_it_away(release: Release) -> None:

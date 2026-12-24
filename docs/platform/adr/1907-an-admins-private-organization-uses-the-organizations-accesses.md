@@ -32,7 +32,8 @@ The runner's and the relay's check of such an order against their own verified l
 
 ## The organization's own subscription of the second program
 
-The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key.
+The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key, and any further ones beside it.
+On a device that announced `model.program_records` a session of P takes the further records of P and of every X as a session of X does, each organization's own in the order of the choice among them (`access._further_steps`, `shared.ADMIN_FURTHER`); they count toward the volume bound of section 7a.
 It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
 Its readers are the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
 They read the session's own organization; for a session of P they also read the organizations X, as the scope above requires.
@@ -302,7 +303,6 @@ WITH pairs AS (
   SELECT s.private_org, c.id
   FROM served s
   JOIN hub.credential c ON c.owner_id = s.org AND c.kind = 'openai_subscription' AND c.owner_kind = 'org'
-    AND c.is_primary
 )
 SELECT private_org, count(DISTINCT id) AS candidates
 FROM (SELECT * FROM released UNION ALL SELECT * FROM program) found

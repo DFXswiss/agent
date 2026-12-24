@@ -281,7 +281,7 @@
       "enum": [
         1
       ],
-      "description": "the size of a work VM in CPU cores as a request names it (work_vm.cpus of the catalogue vm/packages.json): a work VM - task, session, subagent and browser VM and the test VM of test.run - has exactly 1 core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); a larger work VM is offered nowhere, kept only for compatibility as the one value 1, and any other value is refused with vm_size_invalid; the session VM of a workgroup and the VM of a CI check are not touched by this rule and keep vm_cpus"
+      "description": "the size of a work VM in CPU cores as a request names it (work_vm.cpus of the catalogue vm/packages.json): a work VM - task, session, subagent and browser VM, not the test VM of test.run - has exactly 1 core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); a larger work VM is offered nowhere, kept only for compatibility as the one value 1, and any other value is refused with vm_size_invalid; the session VM of a workgroup and the VM of a CI check are not touched by this rule and keep vm_cpus"
     },
     "vm_class": {
       "type": "string",
@@ -671,16 +671,27 @@
     },
     "placement_pause": {
       "type": "object",
-      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote",
+      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote; by is null for a device the platform closed for a production release (addendum 12), whose request release names",
       "properties": {
         "at": {
           "$ref": "#/$defs/time"
         },
         "by": {
-          "$ref": "#/$defs/uuid"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "reason": {
           "$ref": "#/$defs/placement_pause_reason"
+        },
+        "release": {
+          "$ref": "#/$defs/sha256_hex",
+          "description": "the ID of the release request the platform closed the device for; present exactly when by is null"
         }
       },
       "required": [
@@ -1785,6 +1796,7 @@
                 "keys_exhausted",
                 "follow_running",
                 "follow_not_failed",
+                "move_not_failed",
                 "personal_agent_only",
                 "rank",
                 "readers_changed",

@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-image-builds.response.json",
+  "title": "POST /v1/platform/image-builds response",
+  "description": "ordered with the new build (a waiting build of the same kind is superseded), or exists with the build of this kind and commit that lives or was published (nothing changes)",
+  "type": "object",
+  "properties": {
+    "result": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "exists"
+      ]
+    },
+    "build": {
+      "$ref": "#/$defs/build"
+    }
+  },
+  "required": [
+    "result",
+    "build"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "build": {
+      "type": "object",
+      "description": "a build of an image the operator ordered, with its state (contracts/changes/ML-05.md)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "golden",
+            "work"
+          ]
+        },
+        "source_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 21600
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 68719476736
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "placed",
+            "started",
+            "built",
+            "published",
+            "failed",
+            "superseded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executor_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placements": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 68719476736
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "placed_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source_commit",
+        "task_id",
+        "cpus",
+        "timeout_seconds",
+        "max_bytes",
+        "state",
+        "reason",
+        "device_id",
+        "executor_id",
+        "placements",
+        "sha256",
+        "size_bytes",
+        "created_at",
+        "placed_at",
+        "ended_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

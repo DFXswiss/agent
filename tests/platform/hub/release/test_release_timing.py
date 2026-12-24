@@ -88,10 +88,10 @@ def _measure(timer: Timer, call: Any, reset: Any = None) -> list[float]:
     return found
 
 
-@pytest.mark.timing
-def test_every_route_and_the_executor_check_stay_below_100_ms(
+def _volume(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[Any, Any, Timer]:
+    """The scene with the volume: the writer with a release grant, the device and the timer of the hub's answers."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
@@ -108,6 +108,25 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 | {"org": checkpoints.outbox.desk.org, "repo": repo_id(checkpoints)},
             )
     quiet(migrated_db, *SEEDED)
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    return writer, device, timer
+
+
+def _judge(measured: dict[str, list[float]]) -> None:
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
+    assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("two_keys")
+def test_every_route_and_the_executor_check_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
+    hub = checkpoints.outbox.hub
     first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
@@ -143,8 +162,6 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
             " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
         )
 
-    timer = Timer(hub.app.middleware_stack)
-    monkeypatch.setattr(hub.app, "middleware_stack", timer)
     browser = writer.browser
     assert ok(browser.post(path(checkpoints), json=body(first, one)))["count"] == 1
     measured = {
@@ -186,10 +203,7 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
                 assert len(stale.sweep_once(connection, hub.clock())) == 1
                 sweeps.append(time.perf_counter() - started)
     measured["background void"] = sweeps
-    for name, durations in measured.items():
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+    _judge(measured)
 
 
 PAGE_VOLUME = f"""
@@ -218,8 +232,8 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
 ) -> None:
     """ADR-1821 section 12: the page's read with 200 titles, 300 checks of the head (49 red and the red release
     gate), 100 migrations, 80 switches and 50 checks GitHub requires, an admin's approval that excepts the 50 red ones
-    (request and exception reset outside the timer), and the executor's look at the exception, among 100,000 checks of
-    other heads and 5,000 pull requests."""
+    and orders the merge (request, exception and merge request reset outside the timer), and the
+    executor's look at the exception, among 100,000 checks of other heads and 5,000 pull requests."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, writer = checkpoints.outbox.hub, checkpoints.scene.writer
@@ -238,28 +252,33 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     red = sorted([*(f"platform / job {n}" for n in range(1, 50)), "release gate"])
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
-    keys = [enroll(checkpoints, writer.id) for _ in range(2)]
-    signatures = [key.approve(release) for key in keys]
-    for key in keys:
-        device.deliver(release, fingerprint_of(key), writer.id)
-
-    def body(index: int) -> dict[str, Any]:
-        return {
-            "target": str(device.target),
-            "seq": seq,
-            "text": release,
-            "proposal_sig": signed,
-            "credential_id": keys[index].credential_id,
-            "signature": signatures[index],
-            "exception": red,
-        }
+    key = enroll(checkpoints, writer.id)
+    device.deliver(release, fingerprint_of(key), writer.id)
+    body = {
+        "target": str(device.target),
+        "seq": seq,
+        "text": release,
+        "proposal_sig": signed,
+        "credential_id": key.credential_id,
+        "signature": key.approve(release),
+        "exception": red,
+    }
 
     def reset() -> None:
-        """No approval and no exception of the request (outside the timer, the owner's connection)."""
+        """No release request, approval or exception and no live merge request (outside the timer, the owner's
+        connection)."""
         for table in ("release_exception", "release_approval"):
             owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {table}_no_change")
             owner.execute(f"DELETE FROM hub.{table}")
             owner.execute(f"ALTER TABLE hub.{table} ENABLE ALWAYS TRIGGER {table}_no_change")
+        owner.execute("DELETE FROM hub.release_request")
+        owner.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
+            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
+        )
+
+    def order() -> None:
+        assert ok(browser.post(path(checkpoints), json=body, extensions=NOT_CONTRACT))["state"] == "ordered"
 
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -276,13 +295,11 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     assert answer["exception"] == {"reason": None, "checks": []}
     measured = {
         "GET release-overview": _measure(timer, lambda: ok(browser.get(page, params=asked))),
-        "POST release-approvals (exception of 50)": _measure(
-            timer, lambda: ok(browser.post(path(checkpoints), json=body(0), extensions=NOT_CONTRACT)), reset
-        ),
+        "POST release-approvals (exception of 50, orders)": _measure(timer, order, reset),
     }
-    if not owner.execute("SELECT 1 FROM hub.merge_request WHERE origin = 'release'").fetchone():
-        ok(browser.post(path(checkpoints), json=body(1), extensions=NOT_CONTRACT))
-    [row] = owner.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE origin = 'release'").fetchall()
+    [row] = owner.execute(
+        f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE origin = 'release' AND state = 'queued'"
+    ).fetchall()
     refused = Assessment(False, "", engine.VERSION, None, ("checks",), blockers=("checks", "release_gate"))
     looks = []
     with hub.pool.connection() as connection:
@@ -291,11 +308,47 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
             assert exception.excepted(connection, pinned(row), refused, hub.clock()).passes
             looks.append(time.perf_counter() - started)
     measured["executor exception"] = looks
-    for name, durations in measured.items():
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+    _judge(measured)
 
 
 def _rid(release: str) -> str:
     return text.request_id(release)
+
+
+@pytest.mark.timing
+def test_the_one_approval_that_stores_and_orders_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live threshold: one call stores the request and its approval and creates the merge request."""
+    assert gate.REQUIRED == 1
+    writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
+    key = enroll(checkpoints, writer.id)
+    release = release_text(checkpoints.outbox.hub.clock())
+    seq, signed = device.propose(release)
+    device.deliver(release, fingerprint_of(key), writer.id)
+    body = {
+        "target": str(device.target),
+        "seq": seq,
+        "text": release,
+        "proposal_sig": signed,
+        "credential_id": key.credential_id,
+        "signature": key.approve(release),
+    }
+
+    def reset() -> None:
+        """No request of this text and no live merge request (outside the timer, the owner's connection)."""
+        found = "(SELECT id FROM hub.release_request WHERE request_id = %s)"
+        owner.execute("ALTER TABLE hub.release_approval DISABLE TRIGGER release_approval_no_change")
+        owner.execute(f"DELETE FROM hub.release_approval WHERE release_id IN {found}", (_rid(release),))
+        owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        owner.execute("DELETE FROM hub.release_request WHERE request_id = %s", (_rid(release),))
+        owner.execute(
+            "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
+            " idempotency_key = 'old-' || replace(id::text, '-', '') WHERE state = 'queued'"
+        )
+
+    def order() -> None:
+        answer = ok(writer.browser.post(path(checkpoints), json=body, extensions=NOT_CONTRACT))
+        assert (answer["state"], answer["count"]) == ("ordered", 1)
+
+    _judge({"POST release-approvals (one, stores and orders)": _measure(timer, order, reset)})

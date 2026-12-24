@@ -13,6 +13,12 @@ This runbook names the files and how an operator sets and changes them; it chang
 - `AGENT_HUB_RELEASE_TRUST_FIXTURE=1` is for a test hub only (the browser regression of the release gate): the directory and files its test wrote into a temporary directory are then owned by the hub process's own user instead of `root`; every other check stays, and the production hub refuses to start with it.
 - The web suite's test hub gets both settings only from `scripts/hub_test_server.py --release-trust-fixture-dir <absolute directory>`, an existing directory made for that run; it never passes an inherited `AGENT_HUB_*` variable on.
 
+## Before the setting is made
+
+- The hub merges after one counting approval, so the target's own gate must accept one approval first (its `REQUIRED_KEYS` is 1 and its version counts release approvals by that setting).
+- Otherwise the hub merges the release into `main` and the target refuses to deploy it: production then stays on the old commit until the gate accepts it.
+- Check this on the target before setting `AGENT_HUB_RELEASE_TRUST_DIR`, and unset it again before the gate ever asks for more approvals than the hub does.
+
 ## The files
 
 - `allowed_signers`: a byte-for-byte copy of the gate's `allowed_signers` of the target `agent-core/agent-hub` on its device.
@@ -29,8 +35,8 @@ This runbook names the files and how an operator sets and changes them; it chang
 
 - A line of `allowed_signers` counts when its key type is `sk-ecdsa-sha2-nistp256@openssh.com`, its application is the platform's RP ID and its options name `namespaces` containing `dfx-deploy-prd`.
 - A `cert-authority` line, another key type or a line without that namespace never counts; principals are ignored.
-- A release counts with two distinct counting keys, for exactly the configured target whose stored device key equals `device_sig.pub`.
-- The hub checks this when each approval arrives and again right before the merge executor's write.
+- A release counts with one counting key, for exactly the configured target whose stored device key equals `device_sig.pub`.
+- The hub checks this when the approval arrives and again right before the merge executor's write.
 
 ## Fail-closed
 
