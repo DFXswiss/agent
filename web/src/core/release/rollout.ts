@@ -29,8 +29,13 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const HEAD_LINES = 5;
 /** The highest `n`; more steps do not fit into one status text. */
 export const MAX_N = 99;
-const MAX_DEVICE = 100;
 const MAX_CAUSE = 200;
+/** The label of a device: its number in the rollout, never a host name. */
+const DEVICE = /^runner-[1-9]\d{0,2}$/;
+/** What a cause begins with that says more than its text, and the one state it belongs to. */
+const CAUSES = { 'State unknown: ': 'failed', 'Not available: ': 'not_permitted' } as const;
+/** The begin of the cause of a step `done` that is `not_permitted`: the rollout ended and is not whole. */
+const INCOMPLETE = 'Incomplete: ';
 
 /** One step of the rollout as the device recorded it. */
 export interface Step {
@@ -64,32 +69,44 @@ function timeOf(value: unknown): number | null {
   return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
 }
 
-/** Null or a text of 1 to `limit` characters without control characters. */
-const isLabel = (value: unknown, limit: number): value is string | null =>
-  value === null ||
-  (typeof value === 'string' &&
+const isDevice = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && DEVICE.test(value));
+
+/** The cause that `state` asks for: null while a step runs or when it did its work, else a text of 1 to 200 characters
+ *  without control characters, whose known begin fits the state. */
+function isCause(value: unknown, state: StepState): value is string | null {
+  if (state === 'running' || state === 'done') return value === null;
+  return (
+    typeof value === 'string' &&
     value.length > 0 &&
-    [...value].length <= limit &&
+    [...value].length <= MAX_CAUSE &&
     isWellFormed(value) &&
-    !/\p{Cc}/u.test(value));
+    !/\p{Cc}/u.test(value) &&
+    Object.entries(CAUSES).every(([begin, of]) => !value.startsWith(begin) || state === of)
+  );
+}
 
 const isNumber = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_N;
 
 /** The record of exactly version 1, or null. */
 function stepOf(value: Record<string, unknown>): Step | null {
-  const { v, n, step, device, state, cause } = value;
+  const { v, n, step, device, cause } = value;
+  const state = value.state as StepState;
   if (Object.keys(value).sort().join() !== KEYS || v !== 1 || !isNumber(n)) return null;
   if (!(STEPS as readonly unknown[]).includes(step) || !(STEP_STATES as readonly unknown[]).includes(state))
     return null;
-  if (!isLabel(device, MAX_DEVICE) || !isLabel(cause, MAX_CAUSE)) return null;
+  if (!isDevice(device) || !isCause(cause, state)) return null;
+  // the end is written once it is known, and a reopen without a device says that none was paused
+  if (step === 'done' && (state === 'running' || state === 'skipped')) return null;
+  if (step === 'reopen' && device === null && state !== 'skipped') return null;
   const started = timeOf(value.started);
   const ended = timeOf(value.ended);
   if (started === null || (ended === null && value.ended !== null) || (ended !== null && ended < started)) return null;
   // a running step has no end, one that did its work or failed has one
   if (state === 'running' && ended !== null) return null;
   if ((state === 'done' || state === 'failed') && ended === null) return null;
-  return { n, step: step as StepName, device, state: state as StepState, started, ended, cause };
+  return { n, step: step as StepName, device, state, started, ended, cause };
 }
 
 function objectOf(line: string): Record<string, unknown> | null {
@@ -120,29 +137,70 @@ export function parseRollout(text: string, requestId: string): Records {
   };
 }
 
-/** What the records together say:
+/** What the records together say. The step `done` alone ends the flow; while it is missing the rollout is running.
  *  - `unreported`: no record of this release;
- *  - `stopped`: a step failed or was not permitted and the flow did not end after it (`at`: the last such step);
- *  - `ended_faulty`: the flow ended although a step failed or was not permitted (`at`);
- *  - `unclear`: a record is not readable, so nothing more is said;
- *  - `finished`: the step `done` is done;
+ *  - `refused`: the only record is a failed `done`: the request was refused before the start (`at`);
+ *  - `stopped`: `done` failed or was not permitted (`at`: the last other step that failed or was not permitted, else
+ *    `done`);
+ *  - `incomplete`: `done` was not permitted and its cause begins with `Incomplete: ` (`at`), never a success;
+ *  - `unclear`: a record is not readable or missing, or the records contradict each other, so nothing more is said;
+ *  - `ended_faulty`: `done` is done although a step failed or was not permitted (`at`);
+ *  - `finished`: `done` is done;
+ *  - `running_faulty`: the flow goes on after a step that failed or was not permitted (`at`);
  *  - `running`: a step runs (`at`);
  *  - `between`: the last reported step ended and no next one is reported. */
-export type FlowKind = 'unreported' | 'stopped' | 'ended_faulty' | 'unclear' | 'finished' | 'running' | 'between';
+export type FlowKind =
+  | 'unreported'
+  | 'refused'
+  | 'stopped'
+  | 'incomplete'
+  | 'unclear'
+  | 'ended_faulty'
+  | 'finished'
+  | 'running_faulty'
+  | 'running'
+  | 'between';
 export interface FlowState {
   readonly kind: FlowKind;
   readonly at: Step | null;
 }
 
-export function flowOf({ rows, lost }: Records): FlowState {
+/** Whether a step is the end of a rollout that is not whole. */
+export const isIncomplete = (step: Step): boolean =>
+  step.step === 'done' && step.state === 'not_permitted' && step.cause!.startsWith(INCOMPLETE);
+
+/** Whether every record is there and readable: the numbers count from 1 without a gap, `done` is the last one, and no
+ *  step stands twice for a device (the first device is the `canary` and never a `device` again). */
+function isWhole({ rows, lost }: Records): boolean {
+  const seen = new Set<string>();
+  return (
+    lost === 0 &&
+    rows.every(({ n, record }, index) => {
+      if (record === null || n !== index + 1) return false;
+      if (record.step === 'done' && n !== rows.length) return false;
+      const key = `${record.step === 'device' ? 'canary' : record.step} ${record.device ?? ''}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+  );
+}
+
+export function flowOf(records: Records): FlowState {
+  const { rows, lost } = records;
   if (rows.length === 0 && lost === 0) return { kind: 'unreported', at: null };
   const steps = rows.flatMap((row) => (row.record === null ? [] : [row.record]));
   const last = (test: (step: Step) => boolean): Step | null => steps.filter(test).at(-1) ?? null;
-  const ended = last((step) => step.step === 'done' && step.state === 'done') !== null;
-  const fault = last((step) => step.state === 'failed' || step.state === 'not_permitted');
-  if (fault !== null) return { kind: ended ? 'ended_faulty' : 'stopped', at: fault };
-  if (lost > 0 || steps.length < rows.length) return { kind: 'unclear', at: null };
-  if (ended) return { kind: 'finished', at: null };
+  const end = last((step) => step.step === 'done');
+  const fault = last((step) => step.step !== 'done' && (step.state === 'failed' || step.state === 'not_permitted'));
+  if (end !== null && end.state !== 'done') {
+    if (isIncomplete(end)) return { kind: 'incomplete', at: end };
+    if (end.state === 'failed' && end.n === 1 && rows.length === 1 && lost === 0) return { kind: 'refused', at: end };
+    return { kind: 'stopped', at: fault ?? end };
+  }
+  if (!isWhole(records)) return { kind: 'unclear', at: null };
+  if (end !== null) return fault === null ? { kind: 'finished', at: null } : { kind: 'ended_faulty', at: fault };
+  if (fault !== null) return { kind: 'running_faulty', at: fault };
   const running = last((step) => step.state === 'running');
   return running === null ? { kind: 'between', at: steps.at(-1)! } : { kind: 'running', at: running };
 }

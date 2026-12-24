@@ -84,13 +84,13 @@ def test_the_steps_of_the_newest_status_the_device_signed(tool: Tool, hub: HubFa
     order(gate)
     silent = rollout(tool, gate)
     assert (silent["target"], silent["request_id"], silent["reported"], silent["steps"]) == (gate.id, ID, None, [])
-    report(gate, status(record(state="failed"), time="2026-12-19T09:20:00Z"))
+    report(gate, status(record(state="failed", cause="x"), time="2026-12-19T09:20:00Z"))
     report(
         gate, status(f"approved {ID} x ops=SHA256:x", record(), record(n=2, step="hub", state="running", ended=None))
     )
     # skipped: a stranger's status, one of another target, texts that are no status, and malformed entries
-    report(gate, status(record(state="failed")), Ed25519PrivateKey.generate())
-    report(gate, status(record(state="failed"), target="other/target"))
+    report(gate, status(record(state="failed", cause="x")), Ed25519PrivateKey.generate())
+    report(gate, status(record(state="failed", cause="x"), target="other/target"))
     for text in (
         "ok\n",
         "dfx-deploy-status-v1\nx\nx\nx\nx\n",
@@ -106,6 +106,7 @@ def test_the_steps_of_the_newest_status_the_device_signed(tool: Tool, hub: HubFa
     gate.raw(gate.header("status", {"deployed": ""}), {**body, "text": "no final line end"})
     answer = rollout(tool, gate)
     assert (answer["reported"], answer["lost"], answer["cut"]) == ("2026-12-19T09:30:00Z", 0, False)
+    assert (silent["flow"], answer["flow"]) == ("unreported", "running")
     assert [(row["n"], row["record"]["step"], row["record"]["state"]) for row in answer["steps"]] == [
         (1, "pause", "done"),
         (2, "hub", "running"),
@@ -131,7 +132,7 @@ def test_what_replaces_what_is_ignored_and_what_is_lost() -> None:
         record(request="x"),
     )
     assert read(*lost) == ([], len(lost))
-    assert read(record(cause="é" * 200, device="unit 1", state="skipped"))[0][0]["record"]["cause"] == "é" * 200
+    assert read(record(cause="é" * 200, device="runner-1", state="skipped"))[0][0]["record"]["cause"] == "é" * 200
 
 
 @pytest.mark.parametrize(
@@ -152,12 +153,58 @@ def test_what_replaces_what_is_ignored_and_what_is_lost() -> None:
         {"state": "running"},
         {"ended": None},
         {"state": "failed", "ended": None},
-        {"cause": "x" * 201},
-        {"cause": ""},
-        {"cause": "a\u0007b"},
+        {"state": "failed", "cause": "x" * 201},
+        {"state": "failed", "cause": ""},
+        {"state": "failed", "cause": "a\u0007b"},
+        {"state": "failed"},
+        {"state": "not_permitted"},
+        {"state": "skipped"},
+        {"cause": "x"},
+        {"state": "running", "ended": None, "cause": "x"},
+        {"state": "not_permitted", "cause": "State unknown: x"},
+        {"state": "failed", "cause": "Not available: x"},
+        {"step": "done", "state": "running", "ended": None},
+        {"step": "done", "state": "skipped", "cause": "x"},
+        {"step": "reopen"},
         {"device": 4},
-        {"device": "x" * 101},
+        {"device": "machine.example"},
+        {"device": "runner-0"},
+        {"device": "runner-1000"},
+        {"device": "runner-1\n"},
     ],
 )
 def test_a_record_of_another_form_is_not_readable(change: Json) -> None:
     assert read(record(**change)) == ([{"n": 1, "record": None}], 0)
+
+
+FAILED: Json = {"state": "failed", "cause": "x"}
+REFUSED: Json = {"state": "not_permitted", "cause": "Not available: x"}
+INCOMPLETE: Json = {"state": "not_permitted", "cause": "Incomplete: the devices are not updated yet"}
+RUNNING: Json = {"state": "running", "ended": None}
+
+
+@pytest.mark.parametrize(
+    ("lines", "flow"),
+    [
+        ([], "unreported"),
+        ([{}, {"step": "hub", **RUNNING}], "running"),
+        ([{}, {"step": "hub"}], "between"),
+        ([FAILED, {"step": "reopen", "device": "runner-1", **RUNNING}], "running_faulty"),
+        ([{}, {"step": "done"}], "finished"),
+        ([REFUSED, {"step": "done"}], "ended_faulty"),
+        ([{}, {"step": "done", **INCOMPLETE}], "incomplete"),
+        ([{"step": "hub", **INCOMPLETE}], "running_faulty"),
+        ([{"step": "done", **FAILED}], "refused"),
+        ([{"step": "done", **REFUSED}], "stopped"),
+        ([{}, {"step": "done", **FAILED}], "stopped"),
+        ([{"v": 2}, {"step": "done"}], "unclear"),
+        ([{"n": 0}, {"step": "done"}], "unclear"),
+        ([{}, {"step": "done", "n": 3}], "unclear"),
+        ([{"step": "done"}, {}], "unclear"),
+        ([{"step": "canary", "device": "runner-1"}, {"step": "device", "device": "runner-1"}], "unclear"),
+        ([{"step": "canary", "device": "runner-1"}, {"step": "device", "device": "runner-2"}], "between"),
+    ],
+)
+def test_what_the_records_together_say(lines: list[Json], flow: str) -> None:
+    found = read(*(record(**{"n": index, **change}) for index, change in enumerate(lines, start=1)))
+    assert release_rollout.flow_of(*found) == flow

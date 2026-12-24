@@ -102,18 +102,14 @@ describe('the rollout steps', () => {
     await says('unreported');
     expect(flow()).toHaveTextContent('has not reported a rollout of this release yet');
     expect(screen.queryByTestId('release.rollout.reported')).toBeNull();
-    await made.report(
-      record(1, 'pause'),
-      record(2, 'canary', { device: 'unit 1', state: 'running', ended: null, cause: 'waits for its session' }),
-    );
+    await made.report(record(1, 'pause'), record(2, 'canary', { device: 'runner-1', state: 'running', ended: null }));
     view.rerender(made.page('2'));
     await says('running');
     expect(flow()).toHaveTextContent('Step 2 is running: Update the first device.');
     expect(screen.getByTestId('release.rollout.reported')).toBeVisible();
     const rows = screen.getAllByTestId('release.rollout.step');
     expect(rows.map((row) => row.getAttribute('data-state'))).toEqual(['done', 'running']);
-    expect(rows[1]).toHaveTextContent('unit 1');
-    expect(rows[1]).toHaveTextContent('waits for its session');
+    expect(rows[1]).toHaveTextContent('runner-1');
     expect(screen.getAllByTestId('release.rollout.step.started')).toHaveLength(2);
     expect(screen.getAllByTestId('release.rollout.step.ended')).toHaveLength(1);
   });
@@ -121,7 +117,11 @@ describe('the rollout steps', () => {
   it('says in German that the flow stopped at a step that was not permitted', async () => {
     const made = await setup('de');
     made.order();
-    await made.report(record(1, 'pause'), record(2, 'executor', { state: 'not_permitted', cause: 'kein Zugang' }));
+    await made.report(
+      record(1, 'pause'),
+      record(2, 'executor', { state: 'not_permitted', cause: 'kein Zugang' }),
+      record(3, 'done', { state: 'failed', cause: 'x' }),
+    );
     render(made.page());
     await says('stopped');
     expect(flow()).toHaveTextContent('Der Rollout ist bei Schritt 2 stehen geblieben: Executor aktualisieren');
@@ -129,10 +129,27 @@ describe('the rollout steps', () => {
     expect(flow()).toHaveTextContent('kein Zugang');
   });
 
+  it('says plainly that a rollout is incomplete, never that it finished', async () => {
+    const made = await setup();
+    made.order();
+    const cause = 'Incomplete: the devices are not updated yet';
+    await made.report(record(1, 'hub'), record(2, 'done', { state: 'not_permitted', cause }));
+    render(made.page());
+    await says('incomplete');
+    expect(screen.getByTestId('release.rollout.flow')).toHaveTextContent('The rollout ended incomplete.');
+    expect(screen.getByTestId('release.rollout.flow')).toHaveClass('text-red-800');
+    const end = screen.getAllByTestId('release.rollout.step')[1]!;
+    expect(end).toHaveTextContent(/2\. Finish\s*Incomplete/);
+    expect(end).not.toHaveTextContent('Not permitted');
+    expect(end).toHaveTextContent(cause);
+  });
+
   it('shows a record it cannot read as such and folds the earlier of more than ten steps', async () => {
     const made = await setup();
     made.order();
-    const many = Array.from({ length: 11 }, (_, index) => record(index + 1, 'device', { device: `unit ${index}` }));
+    const many = Array.from({ length: 11 }, (_, index) =>
+      record(index + 1, 'device', { device: `runner-${index + 1}` }),
+    );
     await made.report(...many, record(12, 'drain'), { v: 1 });
     render(made.page());
     await says('unclear');

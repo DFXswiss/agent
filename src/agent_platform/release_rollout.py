@@ -6,7 +6,7 @@ workgroup's release target, and the newest status of its mailbox that opens with
 Ed25519 SSHSIG in `dfx-deploy-status` and names the target. The records are the JSON lines after the five head lines of
 that status text: a later line with the same `n` replaces the earlier one, a record of another request is ignored, and
 one that is not exactly of version 1 is answered as not readable (`record` null under its `n`, else counted in `lost`),
-never guessed.
+never guessed. `flow` says in one word what they say together (`flow_of`).
 """
 
 from __future__ import annotations
@@ -38,7 +38,11 @@ STEPS = frozenset({"pause", "backup", "hub", "canary", "device", "executor", "re
 STATES = frozenset({"running", "done", "failed", "not_permitted", "skipped"})
 KEYS = frozenset({"v", "request", "n", "step", "device", "state", "started", "ended", "cause"})
 MAX_N = 99
-MAX_DEVICE, MAX_CAUSE = 100, 200
+MAX_CAUSE = 200
+DEVICE_RE = re.compile(r"runner-[1-9][0-9]{0,2}")
+CAUSES = {"State unknown: ": "failed", "Not available: ": "not_permitted"}
+INCOMPLETE = "Incomplete: "
+FAULTS = ("failed", "not_permitted")
 DEPLOYED_RE = re.compile(r"(?:[0-9a-f]{64})?")
 
 
@@ -46,10 +50,19 @@ def _is_number(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_N
 
 
-def _is_label(value: object, limit: int) -> bool:
-    if value is None:
-        return True
-    if not isinstance(value, str) or not 1 <= len(value) <= limit:
+def _is_device(value: object) -> bool:
+    """Null or the device's number in the rollout; a host name is none."""
+    return value is None or (isinstance(value, str) and DEVICE_RE.fullmatch(value) is not None)
+
+
+def _is_cause(value: object, state: str) -> bool:
+    """The cause `state` asks for: null while a step runs or when it did its work, else a text whose known begin fits
+    the state."""
+    if state in ("running", "done"):
+        return value is None
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_CAUSE:
+        return False
+    if any(value.startswith(begin) and state != of for begin, of in CAUSES.items()):
         return False
     return all(unicodedata.category(char) != "Cc" for char in value)
 
@@ -70,7 +83,12 @@ def _step(value: dict[str, Any]) -> dict[str, Any] | None:
     step, state, ended = value["step"], value["state"], value["ended"]
     if not isinstance(step, str) or step not in STEPS or not isinstance(state, str) or state not in STATES:
         return None
-    if not _is_label(value["device"], MAX_DEVICE) or not _is_label(value["cause"], MAX_CAUSE):
+    if not _is_device(value["device"]) or not _is_cause(value["cause"], state):
+        return None
+    # the end is written once it is known, and a reopen without a device says that none was paused
+    if step == "done" and state in ("running", "skipped"):
+        return None
+    if step == "reopen" and value["device"] is None and state != "skipped":
         return None
     start, end = _time(value["started"]), _time(ended)
     if start is None or (end is None and ended is not None) or (end is not None and end < start):
@@ -105,6 +123,40 @@ def parse_rollout(text: str, request_id: str) -> tuple[list[dict[str, Any]], int
         else:
             lost += 1
     return [{"n": n, "record": found[n]} for n in sorted(found)], lost
+
+
+def _is_whole(rows: list[dict[str, Any]], lost: int) -> bool:
+    """Whether every record is there and readable: numbers from 1 without a gap, `done` the last one, and no step twice
+    for a device (the first device is the `canary` and never a `device` again)."""
+    seen: set[tuple[str, str | None]] = set()
+    for index, row in enumerate(rows, start=1):
+        record = row["record"]
+        if record is None or row["n"] != index or (record["step"] == "done" and index != len(rows)):
+            return False
+        seen.add(("canary" if record["step"] == "device" else record["step"], record["device"]))
+    return lost == 0 and len(seen) == len(rows)
+
+
+def flow_of(rows: list[dict[str, Any]], lost: int) -> str:
+    """What the records together say, the words of the web client's `flowOf`: the step `done` alone ends the flow, and
+    one that was not permitted with a cause that begins with `Incomplete: ` is no success."""
+    if not rows and not lost:
+        return "unreported"
+    steps = [row["record"] for row in rows if row["record"] is not None]
+    end = next((step for step in reversed(steps) if step["step"] == "done"), None)
+    faulty = any(step["step"] != "done" and step["state"] in FAULTS for step in steps)
+    if end is not None and end["state"] != "done":
+        if end["state"] == "not_permitted" and end["cause"].startswith(INCOMPLETE):
+            return "incomplete"
+        alone = (end["state"], end["n"], len(rows), lost) == ("failed", 1, 1, 0)
+        return "refused" if alone else "stopped"
+    if not _is_whole(rows, lost):
+        return "unclear"
+    if end is not None:
+        return "ended_faulty" if faulty else "finished"
+    if faulty:
+        return "running_faulty"
+    return "running" if any(step["state"] == "running" for step in steps) else "between"
 
 
 def _open_status(entry: object, target: str, reader: X25519PrivateKey) -> tuple[str, str]:
@@ -178,7 +230,8 @@ def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
         raise unverified("response_invalid")
     # the hub answers the newest request first
     ordered = next((item for item in map(deploy._approval, requests) if item["state"] == "ordered"), None)
-    shown: dict[str, Any] = {"target": None, "request_id": None, "reported": None, "steps": [], "lost": 0, "cut": False}
+    shown: dict[str, Any] = {"target": None, "request_id": None, "reported": None, "flow": "unreported"}
+    shown.update(steps=[], lost=0, cut=False)
     if ordered is None:
         return shown
     shown["request_id"] = ordered["request_id"]
@@ -193,6 +246,7 @@ def release_rollout(account: Account, wg: str, pull: int) -> dict[str, Any]:
     if status is not None:
         shown["reported"] = status[0]
         shown["steps"], shown["lost"] = parse_rollout(status[1], ordered["request_id"])
+        shown["flow"] = flow_of(shown["steps"], shown["lost"])
     return shown
 
 

@@ -179,25 +179,40 @@ Exactly these keys, in any order; the line below shows them in the order the dev
 {"v":1,"request":"<request ID>","n":2,"step":"backup","device":null,"state":"running","started":"2026-12-19T10:00:00.000Z","ended":null,"cause":null}
 ```
 
-- `v` is `1`; `request` is the request ID of section 3 (64 lower-case hex characters); `n` is a whole number from 1 to 99, the place of the step in the flow.
-- `step` is one of `pause`, `backup`, `hub`, `canary`, `device`, `executor`, `reopen` and `done`; a rollout to several devices writes `device` once per device, each with its own `n`.
+- `v` is `1`; `request` is the request ID of section 3 (64 lower-case hex characters); `n` is a whole number from 1 to 99.
+- `n` counts 1, 2, 3 and so on in the order the steps begin, one per step and device, without a gap; several `n` can share a step such as `pause`.
+- `step` is one of `pause`, `backup`, `hub`, `canary`, `device`, `executor`, `reopen` and `done`.
+- `pause`, `device` and `reopen` stand once per device; the first device appears only as `canary` and never again as `device`.
+- When no device was paused there is one `reopen` with `device` null and the state `skipped`; every other `reopen` names its device.
+- `done` is written only at the end, never as `running` or `skipped`.
 - `state` is one of `running`, `done`, `failed`, `not_permitted` and `skipped`.
 - `started` and `ended` are times `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC, and `ended` is never before `started`.
 - `ended` is null for `running` and a time for `done` and `failed`; for `not_permitted` and `skipped` it may be either.
-- `device` is null or a label of 1 to 100 characters, `cause` null or a text of 1 to 200 characters, both without control characters.
+- `device` is null or the device's label `runner-1`, `runner-2` and so on (up to three digits), never a host name.
+- `cause` is null for `running` and `done`; for every other state it is a text of 1 to 200 characters without control characters.
+- A cause that begins with `State unknown: ` belongs to `failed` only: the step failed because its result is unknown.
+- A cause that begins with `Not available: ` belongs to `not_permitted` only.
 - The text is printable ASCII, so every other character inside a string is written as a JSON escape `\uXXXX`.
 - No key appears twice, and the object holds no further key.
 
 **What the device keeps.**
-Every status carries the whole flow of the newest release request whose rollout began, not only what changed, and later runs repeat it until another rollout begins.
+Every status carries the whole flow of the newest release request the device began or refused, not only what changed, and later runs repeat it until the next one.
+It holds only the newest line of each `n`, so that the text stays within its size limit.
 A later line with the same `n` replaces the earlier one.
-The flow ends with the step `done` in the state `done`; a flow that stops keeps the step that failed or was not permitted with its cause.
+The step `done` ends the flow, and while it is missing the rollout is running, also after a step that failed.
+
+- `done` in the state `done`: the rollout is finished.
+- `done` in the state `not_permitted` with a cause that begins with `Incomplete: `: the rollout ended and is incomplete, for example because the devices are not updated yet; this is never a success.
+- `done` in the state `failed`, or `not_permitted` with another cause: the rollout stopped.
+- A request refused before the start is a single line: the step `done`, the state `failed`, and the reason as its cause.
 
 **What the page does.**
 It reads only the newest status whose signature verifies with the target's device key and that names the target, for the newest request of the pull request the hub ordered.
 It ignores a record of another request, and it shows a record that is not exactly of this form as not readable and never guesses it.
-While a record is not readable it says neither that the rollout runs nor that it finished.
-It says plainly when the flow stopped and at which step, and without records it says that the target has not reported a rollout yet.
+While a record is not readable or missing, or the records contradict these rules, it says neither that the rollout runs nor that it finished.
+It says plainly when the flow was refused, stopped or ended incomplete and names the step.
+It never calls a rollout a success in which a step failed or was not permitted.
+Without records it says that the target has not reported a rollout yet.
 The steps are a report for people; neither the hub nor the page decides anything from them.
 
 ## Settled points

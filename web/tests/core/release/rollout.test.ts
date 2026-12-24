@@ -45,7 +45,7 @@ describe('the records of a status text', () => {
       record({ n: 3, step: 'hub', ...running }),
       `approved ${ID} x ops=SHA256:x`,
       record(),
-      record({ n: 2, step: 'backup', state: 'skipped', device: 'unit 1', cause: 'kept "as is"' }),
+      record({ n: 2, step: 'pause', state: 'skipped', device: 'runner-1', cause: 'kept "as is"' }),
     );
     expect(found.lost).toBe(0);
     expect(found.rows.map((row) => row.n)).toEqual([1, 2, 3]);
@@ -58,9 +58,9 @@ describe('the records of a status text', () => {
       ended: Date.UTC(2026, 11, 19, 9, 10, 5, 250),
       cause: null,
     });
-    expect(found.rows[1]!.record).toMatchObject({ state: 'skipped', device: 'unit 1', cause: 'kept "as is"' });
+    expect(found.rows[1]!.record).toMatchObject({ state: 'skipped', device: 'runner-1', cause: 'kept "as is"' });
     for (const step of ['pause', 'backup', 'hub', 'canary', 'device', 'executor', 'reopen', 'done'])
-      expect(parse(record({ step })).rows[0]!.record?.step).toBe(step);
+      expect(parse(record({ step, device: step === 'reopen' ? 'runner-1' : null })).rows[0]!.record?.step).toBe(step);
   });
 
   it('leaves a status readable to the reader of the gate, which ignores the records', () => {
@@ -93,11 +93,23 @@ describe('the records of a status text', () => {
     ['a running step with an end', { state: 'running' }],
     ['a step that is done without an end', { ended: null }],
     ['a failed step without an end', { state: 'failed', ended: null }],
-    ['a cause over 200 characters', { cause: 'x'.repeat(201) }],
-    ['an empty cause', { cause: '' }],
-    ['a cause with a control character', { cause: 'a\u0007b' }],
+    ['a cause over 200 characters', { state: 'failed', cause: 'x'.repeat(201) }],
+    ['an empty cause', { state: 'failed', cause: '' }],
+    ['a cause with a control character', { state: 'failed', cause: 'a\u0007b' }],
+    ['a failed step without a cause', { state: 'failed' }],
+    ['a step that was not permitted without a cause', { state: 'not_permitted' }],
+    ['a skipped step without a cause', { state: 'skipped' }],
+    ['a step that is done with a cause', { cause: 'x' }],
+    ['a running step with a cause', { ...running, cause: 'x' }],
+    ['an unknown result that did not fail', { state: 'not_permitted', cause: 'State unknown: x' }],
+    ['a missing thing that failed', { state: 'failed', cause: 'Not available: x' }],
+    ['an end that runs', { step: 'done', ...running }],
+    ['an end that was skipped', { step: 'done', state: 'skipped', cause: 'x' }],
+    ['a reopen without a device that is not skipped', { step: 'reopen' }],
     ['a device that is no text', { device: 4 }],
-    ['a device over 100 characters', { device: 'x'.repeat(101) }],
+    ['a device that is a name', { device: 'machine.example' }],
+    ['a device without a number from 1', { device: 'runner-0' }],
+    ['a device number that is too long', { device: 'runner-1000' }],
   ])('shows %s as not readable under its number', (_name, change) => {
     expect(parse(record(change))).toEqual({ rows: [{ n: 1, record: null }], lost: 0 });
   });
@@ -118,28 +130,53 @@ describe('the records of a status text', () => {
 
   it('takes the longest allowed cause and escaped characters', () => {
     const cause = 'é'.repeat(200);
-    const escaped = JSON.stringify(record({ cause })).replaceAll('é', '\\u00e9');
+    const escaped = JSON.stringify(record({ state: 'failed', cause })).replaceAll('é', '\\u00e9');
     expect(parse(escaped).rows[0]!.record?.cause).toBe(cause);
   });
 });
 
 describe('what the records together say', () => {
   const flow = (...lines: object[]) => flowOf(parse(...lines));
+  const failed = { state: 'failed', cause: 'x' };
+  const refused = { state: 'not_permitted', cause: 'Not available: x' };
   it('names each state of the flow', () => {
     expect(flow()).toEqual({ kind: 'unreported', at: null });
     expect(flow(record(), record({ n: 2, step: 'hub', ...running }))).toMatchObject({ kind: 'running', at: { n: 2 } });
     expect(flow(record(), record({ n: 2, step: 'hub' }))).toMatchObject({ kind: 'between', at: { n: 2 } });
     expect(flow(record(), record({ n: 2, step: 'done' }))).toEqual({ kind: 'finished', at: null });
-    expect(flow(record({ state: 'failed' }))).toMatchObject({ kind: 'stopped', at: { n: 1 } });
-    // a later step does not hide that an earlier one stopped the flow
-    expect(flow(record({ state: 'not_permitted' }), record({ n: 2, step: 'reopen' }))).toMatchObject({
+    expect(flow(record(refused), record({ n: 2, step: 'done' }))).toMatchObject({ kind: 'ended_faulty', at: { n: 1 } });
+  });
+
+  it('keeps running until the end is written, also after a step that did not succeed', () => {
+    const next = record({ n: 2, step: 'reopen', device: 'runner-1', ...running });
+    for (const fault of [failed, refused])
+      expect(flow(record(fault), next)).toMatchObject({ kind: 'running_faulty', at: { n: 1 } });
+  });
+
+  it('names the step at which it stopped, or the end when no other step failed', () => {
+    const none = record({ n: 2, step: 'reopen', state: 'skipped', cause: 'x' });
+    expect(flow(record(failed), none, record({ n: 3, step: 'done', ...failed }))).toMatchObject({
       kind: 'stopped',
-      at: { n: 1, state: 'not_permitted' },
-    });
-    expect(flow(record({ state: 'failed' }), record({ n: 2, step: 'done' }))).toMatchObject({
-      kind: 'ended_faulty',
       at: { n: 1 },
     });
+    expect(flow(record(), record({ n: 2, step: 'done', ...refused }))).toMatchObject({ kind: 'stopped', at: { n: 2 } });
+  });
+
+  it('says that a request was refused before the start only for a single failed end', () => {
+    expect(flow(record({ step: 'done', ...failed }))).toMatchObject({ kind: 'refused', at: { cause: 'x' } });
+    expect(flow(record({ step: 'done', ...refused })).kind).toBe('stopped');
+    expect(flow(record({ n: 2, step: 'done', ...failed })).kind).toBe('stopped');
+    expect(flow(record({ n: 0 }), record({ step: 'done', ...failed })).kind).toBe('stopped');
+  });
+
+  it('never calls an incomplete rollout finished', () => {
+    const incomplete = { state: 'not_permitted', cause: 'Incomplete: the devices are not updated yet' };
+    expect(flow(record(), record({ n: 2, step: 'done', ...incomplete }))).toMatchObject({
+      kind: 'incomplete',
+      at: { n: 2 },
+    });
+    // the words mean that only at the end
+    expect(flow(record({ step: 'hub', ...incomplete })).kind).toBe('running_faulty');
   });
 
   it('never says finished or running while a record is not readable, but still says that it stopped', () => {
@@ -147,7 +184,19 @@ describe('what the records together say', () => {
     expect(flow(record({ n: 0 }), record(running)).kind).toBe('unclear');
     const lostOnly: Records = { rows: [], lost: 1 };
     expect(flowOf(lostOnly).kind).toBe('unclear');
-    expect(flow(record({ v: 2 }), record({ n: 2, state: 'failed' })).kind).toBe('stopped');
+    expect(flow(record({ v: 2 }), record({ n: 2, step: 'done', ...failed })).kind).toBe('stopped');
+  });
+
+  it('takes several devices, the first one as the canary only, and no record that is missing or stands twice', () => {
+    const on = (n: number, step: string, unit: number) => record({ n, step, device: `runner-${unit}` });
+    const end = (n: number) => record({ n, step: 'done' });
+    expect(flow(on(1, 'pause', 1), on(2, 'pause', 2), on(3, 'canary', 1), on(4, 'device', 2), end(5)).kind).toBe(
+      'finished',
+    );
+    expect(flow(on(1, 'canary', 1), on(2, 'device', 1), end(3)).kind).toBe('unclear');
+    expect(flow(on(1, 'pause', 1), on(2, 'pause', 1), end(3)).kind).toBe('unclear');
+    expect(flow(record(), end(3)).kind).toBe('unclear');
+    expect(flow(end(1), record({ n: 2 })).kind).toBe('unclear');
   });
 });
 

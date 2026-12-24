@@ -1,12 +1,13 @@
 // The rollout of the pull request's ordered release as the target reports it (ADR-1821 section 11,
 // `core/release/rollout.ts`), below the approval on the page of the release pull request. Nothing is shown before a
-// request is ordered. Then one sentence says how the flow stands - also that nothing is reported yet, that it stopped
-// or that a record is not readable -, with the time of the target's last report, and each step stands with its state,
+// request is ordered. Then one sentence says how the flow stands - also that nothing is reported yet, that it stopped,
+// that it is incomplete or that a record is not readable -, with the time of the target's last report, and each step stands with its state,
 // device, times and cause. While the page is visible and the rollout has not finished, it is read again every
 // `FRESH_MS`; the steps shown stay while it reads. At most ten steps are shown, the newest, the earlier ones folded.
 import { useEffect, useRef, useState } from 'react';
 import {
   type FlowState,
+  isIncomplete,
   readRollout,
   type Rollout,
   type Row,
@@ -140,7 +141,7 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
   );
 }
 
-const FAULTY: readonly FlowState['kind'][] = ['stopped', 'ended_faulty'];
+const FAULTY: readonly FlowState['kind'][] = ['refused', 'stopped', 'incomplete', 'ended_faulty', 'running_faulty'];
 
 function FlowLine({ flow }: { readonly flow: FlowState }) {
   const { t } = useI18n();
@@ -195,7 +196,11 @@ function Known({ step }: { readonly step: Step }) {
         <span className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]">
           {t('release.rollout.item', { n: step.n, step: t(`release.rollout.step.${step.step}`) })}
         </span>
-        <StateLabel label={t(`release.rollout.state.${step.state}`)} ring={RING[step.state]} code={step.state} />
+        <StateLabel
+          label={t(isIncomplete(step) ? 'release.rollout.incomplete' : `release.rollout.state.${step.state}`)}
+          ring={RING[step.state]}
+          code={step.state}
+        />
         {step.device !== null && (
           <span
             className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
