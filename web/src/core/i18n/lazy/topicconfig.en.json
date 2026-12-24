@@ -94,6 +94,7 @@
   "boards.saving": "The board is being saved.",
   "boards.failed-save": "The board could not be saved: {reason}",
   "boards.conflict": "This board was changed meanwhile, so nothing was saved. Reload to see it as it is now.",
+  "boards.conflict-unsure": "The earlier save may have arrived, or this board was changed meanwhile, so nothing more was saved. Reload to see it as it is now.",
   "boards.archived-meanwhile": "This board was archived meanwhile, so nothing was saved. Reload to see the boards as they are now.",
   "boards.added": "The board {name} is added.",
   "boards.saved": "The board {name} is saved.",

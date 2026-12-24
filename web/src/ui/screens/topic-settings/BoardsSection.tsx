@@ -10,6 +10,9 @@
 // the hub's row first, then the sealed profile (`core/work/boards.ts`); each is followed by a read of the section. A
 // change sends the version the section read; a board that changed or was archived meanwhile is refused by the hub
 // (`version_conflict`, `conflict` `archived`): the dialog says so, saves nothing and reads the board again on request.
+// A change repeated after its first `PUT` got no answer names the version read before as well; the hub's refusal then
+// cannot tell the dialog's own first change from another writer's, so the dialog says that the earlier save may have
+// arrived (`UNSURE`), never that nothing was saved.
 //
 // Not offered here, and said where it matters: the archive and restore of a board and the change of a Scrum board to
 // Kanban (hub-call inventory `V31`, `V40`), which stay with the agent tool (`agent-platform boards`).
@@ -17,6 +20,7 @@ import { useMemo, useRef, useState } from 'react';
 import { uuid7 } from '../../../core/encoding/ids';
 import { HubError } from '../../../core/net/signedFetch';
 import { isRecord } from '../../../core/registry';
+import { SendError } from '../../../core/tasks/send';
 import { checkedName } from '../../../core/work/config';
 import { isCategory } from '../../../core/work/codes';
 import {
@@ -71,12 +75,39 @@ const CONFLICT = 'version_conflict';
 /** The hub refuses a change of a board archived since the section read it (`409 conflict`, `archived`). */
 const ARCHIVED = 'board_archived';
 
+/** A change of a stored board repeated after an earlier `PUT` of the same dialog got no answer, refused by the hub for
+ *  its version: the earlier one may have arrived, or another writer changed the board; the dialog cannot tell which. */
+const UNSURE = 'version_conflict_unsure';
+
 /** The code of a failed save: a board archived meanwhile by its own code, else as WM-19a's pages say it. */
 function saveCode(error: unknown): string {
   if (error instanceof HubError && error.code === 'conflict' && isRecord(error.detail)) {
     if (error.detail.reason === 'archived') return ARCHIVED;
   }
   return writeCode(error);
+}
+
+/** The words of a save refused because the board is no longer as the dialog read it; each comes with "Reload". */
+const MEANWHILE: ReadonlyMap<string, string> = new Map([
+  [CONFLICT, 'topicconfig.boards.conflict'],
+  [UNSURE, 'topicconfig.boards.conflict-unsure'],
+  [ARCHIVED, 'topicconfig.boards.archived-meanwhile'],
+]);
+
+/** Whether a failed request may have arrived: no refusal of the hub (a 4xx) came back for it. */
+const unanswered = (error: unknown): boolean => !(error instanceof HubError && error.status >= 400 && error.status < 500);
+
+/** Sends the `PUT` of a stored board's change for a dialog; `sent` remembers an earlier one of the dialog without an
+ *  answer, so a version refusal of the repeat is said as unsure (`UNSURE`), never as "nothing was saved". */
+async function putChange(sent: { current: boolean }, put: () => Promise<unknown>): Promise<void> {
+  const repeat = sent.current;
+  try {
+    await put();
+  } catch (error) {
+    if (unanswered(error)) sent.current = true;
+    if (repeat && writeCode(error) === CONFLICT) throw new SendError(UNSURE);
+    throw error;
+  }
 }
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
@@ -286,12 +317,11 @@ function Failure({
 }) {
   const { t } = useI18n();
   const reason = useReason();
-  if (code === CONFLICT || code === ARCHIVED) {
+  const meanwhile = MEANWHILE.get(code);
+  if (meanwhile !== undefined) {
     return (
       <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid={testId} data-code={code}>
-        <p className="text-sm text-theme-danger-text">
-          {t(code === CONFLICT ? 'topicconfig.boards.conflict' : 'topicconfig.boards.archived-meanwhile')}
-        </p>
+        <p className="text-sm text-theme-danger-text">{t(meanwhile)}</p>
         <button
           type="button"
           className={`${DIALOG_BUTTON} self-start`}
@@ -375,6 +405,8 @@ function SettingsDialog({
   // and the name would be sealed twice
   const [id] = useState(() => board?.id ?? uuid7());
   const done = useRef({ name: '', row: false, sent: false });
+  // a change of a stored board whose `PUT` got no answer (`putChange`)
+  const lost = useRef(false);
   const [problem, setProblem] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -419,7 +451,7 @@ function SettingsDialog({
       } else {
         const changed = board.mode !== mode || board.swimlane !== swimlane || board.estimateUnit !== unit;
         if (changed && !done.current.row) {
-          await putBoard(app.tasks, org, id, settingsBody(board, settings));
+          await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(board, settings)));
           done.current.row = true;
         }
         await writeName();
@@ -574,6 +606,8 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
   const [problem, setProblem] = useState<{ readonly problem: 'name' | 'wip'; readonly column: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // a save whose `PUT` got no answer (`putChange`)
+  const lost = useRef(false);
   const keys = liveKeys(board);
   const change = (id: string, field: 'name' | 'wip', text: string) =>
     setDraft((before) => ({
@@ -597,7 +631,7 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
     setBusy(true);
     setFailure(null);
     try {
-      await putBoard(app.tasks, org, board.id, built.body);
+      await putChange(lost, () => putBoard(app.tasks, org, board.id, built.body));
     } catch (error) {
       setFailure(saveCode(error));
       setBusy(false);
