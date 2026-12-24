@@ -21,8 +21,9 @@ From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will 
 A merge into `main` is not the release of production.
 The release timer of the production host is off; an operator
 releases a commit of `main` by hand with the steps of §0, and only after the approval of that commit.
-Open: no
-tool for the approval exists yet.
+The release without SSH, one approval of the merged commit on the approval page and the device's gate deploying it,
+is not yet switched on on the device:
+[production-release-without-ssh.md](production-release-without-ssh.md).
 
 A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens
@@ -41,7 +42,7 @@ runs, to the devices of that environment.
 In DEV and STG the host's timer runs these steps in this order for the head commit of the environment's branch.
 In
 production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
-one valid approval of that commit from an allowlisted key (open: no tool for this approval yet).
+one valid approval of that commit from an allowlisted key (the path without SSH: [production-release-without-ssh.md](production-release-without-ssh.md)).
 The
 running hub serves until step 4.
 A step that turns red ends the release (step 5 first decides its way back, below).

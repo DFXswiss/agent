@@ -140,7 +140,8 @@ The review does not change files.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
   Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it.
   A two-key gate for all environments is planned.
-  Production is released only after one valid approval from an allowlisted key ([ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)): a merge into `main` is not the release of production, and no tool for the approval exists yet (open).
+  Production is released only after one valid approval from an allowlisted key ([ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)): a merge into `main` is not the release of production.
+  The release without SSH, one approval on agent.dfx.swiss and the device's gate, is not yet switched on on the device ([production-release-without-ssh.md](docs/platform/runbooks/production-release-without-ssh.md)).
   From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will introduce two approvals again later.
   Once [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is accepted and built, the approval of this repository's production comes before the merge of its release pull request `staging` -> `main` instead, and the target deploys exactly that merge commit (the exception under "Release flow" below).
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
