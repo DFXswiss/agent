@@ -18,11 +18,12 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import MAX_DETAIL_TEXT
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging import executor
-from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, REVIEW_PENDING, Assessment, Pinned
 from agent_hub.release import exception, gate
 from agent_hub.release import facts as release_facts
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -109,7 +110,10 @@ class Release:
     def stored(self) -> list[tuple[Any, ...]]:
         return self.checkpoints.outbox.desk.rows(
             "SELECT a.person_id::text, e.person_id::text, e.number, e.head, e.checks FROM hub.release_exception e"
-            " JOIN hub.release_approval a ON a.id = e.approval_id AND a.release_id = e.release_id ORDER BY e.at, e.id"
+            " JOIN (SELECT id, release_id, person_id FROM hub.release_approval UNION ALL"
+            " SELECT id, release_id, person_id FROM hub.release_approval_again) a"
+            " ON a.id = e.approval_id AND a.release_id = e.release_id"
+            " ORDER BY e.at, e.id"
         )
 
     def run(self) -> tuple[Writer, list[tuple[Any, ...]]]:
@@ -120,7 +124,9 @@ class Release:
             hub.pool, hub.clock, criteria_on_hub=True, criteria=constraints.KeptCriteria(hub.clock)
         )
         executor.run_pass(hub.pool, hub.clock, assessor=assessor, writer=writer)
-        rows = self.checkpoints.outbox.desk.rows("SELECT state, reason, blockers FROM hub.merge_request")
+        rows = self.checkpoints.outbox.desk.rows(
+            "SELECT state, reason, blockers FROM hub.merge_request ORDER BY created_at, id"
+        )
         return writer, rows
 
 
@@ -268,10 +274,9 @@ def test_a_required_check_that_passed_or_was_skipped_holds_nothing(release: Rele
 def test_without_a_fresh_read_of_githubs_rules_there_is_no_exception(release: Release, unread: str) -> None:
     old = release.checkpoints.outbox.hub.clock() - release_facts.MAX_AGE - timedelta(seconds=1)
     release.checkpoints.outbox.desk.execute(
-        "UPDATE hub.release_overview SET rules_read_at = %s, required = %s::text[], approvals_required = %s",
+        "UPDATE hub.release_overview SET rules_read_at = %s, required = %s::text[]",
         None if unread == "never" else old,
         None if unread == "never" else [],
-        None if unread == "never" else 0,
     )
     assert _denied(release) == exception.RULES_UNREAD
 
@@ -671,6 +676,102 @@ def test_a_release_without_an_exception_meets_the_workgroups_own_criterion_on_th
     writer, [(state, _reason, blockers)] = release.run()
     assert (writer.calls, state) == ([], "refused")
     assert constraints.NOT_GREEN in blockers
+
+
+# --- the missing review beside the exception (section 7) ---
+
+
+def _unreviewed(release: Release) -> None:
+    """The red head without its approving review, as the reader builds its facts after the next step of the clock."""
+    release.checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    pull_facts(release.checkpoints, **RED_FACTS, github=(True, "blocked"), approvals=0, hold=release_hold.REVIEW)
+
+
+def test_an_exception_with_a_missing_review_waits_and_then_merges(release: Release) -> None:
+    """Red without the change: the click was locked with `review_missing`, and the order was refused at once."""
+    keep(release.checkpoints, merge_criteria={"github_approvals": 1})
+    _unreviewed(release)
+    page = release.page()
+    assert (page["lock"], page["exception"]) == ("checks_red", {"reason": None, "checks": []})
+    release.order()
+    for _ in range(2):
+        writer, rows = release.run()
+        assert (writer.calls, rows) == ([], [("queued", REVIEW_PENDING, None)])
+        _unreviewed(release)
+    release.checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    pull_facts(release.checkpoints, **RED_FACTS)  # the review counts, and GitHub names only the open checks
+    writer, rows = release.run()
+    assert [(head, method) for _id, head, method in writer.calls] == [(HEAD, "merge")]
+    assert [row[0] for row in rows] == ["merged"]
+
+
+SINCE: dict[str, Any] = {
+    exception.NOT_ADMIN: lambda r: org_role(r.checkpoints, r.writer.id, "member"),
+    exception.MISMATCH: lambda r: check(r.checkpoints, "e2e", "failure", id=9),
+    exception.REQUIRED: lambda r: overview_row(r.checkpoints, required=("unit",)),
+    "changes_requested": None,
+}
+
+
+@pytest.mark.parametrize("reason", SINCE)
+def test_the_exception_is_judged_anew_while_the_release_waits_for_its_review(release: Release, reason: str) -> None:
+    _unreviewed(release)
+    release.order()
+    keep(release.checkpoints)
+    assert [row[:2] for row in release.run()[1]] == [("queued", REVIEW_PENDING)]
+    _unreviewed(release)
+    if SINCE[reason] is None:
+        pull_facts(
+            release.checkpoints,
+            **RED_FACTS,
+            github=(True, "blocked"),
+            approvals=0,
+            hold=release_hold.REVIEW,
+            changes_requested=True,
+        )
+    else:
+        SINCE[reason](release)
+    writer, [(state, _reason, blockers)] = release.run()
+    assert (writer.calls, state) == ([], "refused")
+    assert reason in blockers
+
+
+# --- approved again after a refusal (section 7) ---
+
+
+def _further(release: Release) -> None:
+    """The ordered release is refused for one more red check."""
+    release.order()
+    check(release.checkpoints, "e2e", "failure", id=9)
+    pull_facts(release.checkpoints, **RED_FACTS)
+    assert _refused(release)[0] == "assessment_failed"
+    release.checkpoints.outbox.hub.clock.advance(1)
+
+
+def test_a_release_refused_for_a_red_check_is_approved_again_with_its_own_exception(release: Release) -> None:
+    """The same text and the same key. Red without the change: `key_used` until the text expired."""
+    _further(release)
+    for names in (None, list(RED)):  # the first approval's exception is none of this one
+        status, body = release.give(exception=names)
+        assert (status, body["detail"]["reason"]) == (409, "checks_red" if names is None else exception.MISMATCH)
+    status, body = release.give(exception=[*RED, "platform / e2e"])
+    assert (status, body["state"]) == (200, "ordered"), body
+    assert [len(row[4]) for row in release.stored()] == [2, 3]
+    writer, rows = release.run()
+    assert [row[0] for row in rows] == ["refused", "merged"]
+    assert len(writer.calls) == 1
+
+
+def test_only_the_exception_of_the_newest_approval_counts(release: Release) -> None:
+    _further(release)
+    check(release.checkpoints, "e2e", "success", id=9)
+    _green(release.checkpoints)
+    release.order(None)  # the head is green: approved again without an exception
+    assert len(release.stored()) == 1
+    red_checks(release.checkpoints)  # the very checks the first approval excepted fail again
+    writer, rows = release.run()
+    assert (writer.calls, rows[-1][0]) == ([], "refused")
+    assert "checks" in rows[-1][2]
 
 
 def _pinned(release: Release, **changes: Any) -> Pinned:

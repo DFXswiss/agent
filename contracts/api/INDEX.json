@@ -2170,6 +2170,25 @@
       "owner": "BROWSER-NO-PICTURES"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/release-review",
+      "name": "device-request-release-review",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-release-review.request.json",
+      "response": "api/device-request-release-review.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
       "method": "PUT",
       "path": "/v1/device/contexts/{object}/chunks/{index}",
       "name": "device-context-chunk-put",

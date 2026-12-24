@@ -20,8 +20,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from psycopg.types.json import Jsonb
 
 from agent_core.signing import b64url_encode
+from agent_hub.automerge import release_hold
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.automerge.rules.checks import LIFECYCLE_OPEN
 from agent_hub.crypto.encoding import format_time
@@ -324,16 +326,20 @@ def facts(
     parents: tuple[str, str] | None = (BASE, HEAD),
     tree: str = TREE,
     read_at: datetime | None = None,
+    approved: list[int] | None = None,
+    no_access: list[int] | None = None,
 ) -> None:
     """The background facts of the release pull request as the job `release.facts` keeps them."""
     desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
     merge = None if parents is None else "c" * 40
     desk.execute(
         "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head, tree,"
-        " read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, number) DO UPDATE SET"
+        " read_at, approved_by, approved_no_access) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::bigint[],"
+        " %s::bigint[]) ON CONFLICT (org_id, number) DO UPDATE SET"
         " head_sha = EXCLUDED.head_sha, main_sha = EXCLUDED.main_sha, merge_sha = EXCLUDED.merge_sha,"
         " parent_base = EXCLUDED.parent_base, parent_head = EXCLUDED.parent_head, tree = EXCLUDED.tree,"
-        " read_at = EXCLUDED.read_at",
+        " read_at = EXCLUDED.read_at, approved_by = EXCLUDED.approved_by,"
+        " approved_no_access = EXCLUDED.approved_no_access",
         desk.org,
         NUMBER,
         head,
@@ -343,6 +349,25 @@ def facts(
         None if parents is None else parents[1],
         None if parents is None else tree,
         read_at or hub.clock(),
+        approved or [],
+        no_access or [],
+    )
+
+
+def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *, approvals: int = 1) -> None:
+    """The reader's facts of the head as the merge executor reads them (`hub.core_pull_facts`), built one second from
+    now: `kept`, else facts that name nothing but the number of GitHub approvals."""
+    now = checkpoints.outbox.hub.clock() + timedelta(seconds=1)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(%s, p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
+        " source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"approvals": approvals} if kept is None else kept),
+        now,
+        now,
+        NUMBER,
     )
 
 
@@ -353,18 +378,23 @@ def pull_facts(
     gate: str | None = "success",
     lifecycle: dict[str, Any] | None = None,
     github: tuple[bool | None, str] | None = None,
+    approvals: int = 1,
+    hold: str | None = None,
     **changes: Any,
 ) -> None:
     """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
     (`conditions.Facts`), `gate` (the commit status `release gate`) or `lifecycle` (`rules.checks.lifecycle_open`) say
     otherwise. `github`: GitHub's own two answers `mergeable` and `mergeable_state`; without it what GitHub answers
     where it requires nothing on `main` (`draft`, `unstable` with an open check, else `clean`). Both facts are built
-    from them as the reader builds them (`hubfacts.build`, `hubfacts.GITHUB_MERGE`)."""
+    from them as the reader builds them (`hubfacts.build`, `hubfacts.GITHUB_MERGE`). `approvals`: the approving
+    reviews of the head; `hold`: what the reader keeps of a missing one (`release_hold.KEY`)."""
     if github is None:
         waits = gate in ("failure", "pending") or changes.get("red_checks") is True
         github = (True, "draft" if changes.get("draft") else "unstable" if waits else "clean")
     repo = corpus.REPOS[0]
-    found = replace(corpus.release_facts(repo), **{**changes, "mergeable": github == (True, "clean")})
+    found = replace(
+        corpus.release_facts(repo), **{**changes, "approvals": approvals, "mergeable": github == (True, "clean")}
+    )
     data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
     data["head_at"] = format_time(found.head_at)
     data["merge_methods"] = list(found.merge_methods or ())
@@ -372,6 +402,8 @@ def pull_facts(
     if lifecycle is not None:
         data[LIFECYCLE_OPEN] = lifecycle
     data[GITHUB_MERGE] = {"mergeable": github[0], "state": github[1]}
+    if hold is not None:
+        data[release_hold.KEY] = hold
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -427,26 +459,23 @@ def overview_row(
     head: str = HEAD,
     base: str = BASE,
     required: tuple[str, ...] = (),
-    approvals: int = 0,
 ) -> None:
     """What the job `release.overview` kept of the release pull request for exactly `head` and `base`, and just now of
-    the checks (`required`) and the number of approving reviews (`approvals`) GitHub requires on `main`."""
+    the checks GitHub requires on `main` (`required`)."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
-        " migrations, switches, read_at, required, approvals_required, rules_read_at) VALUES (%s, %s, %s, %s,"
+        " migrations, switches, read_at, required, rules_read_at) VALUES (%s, %s, %s, %s,"
         ' ARRAY[1829, 1828], 2, \'{"hub": ["20261224111936_release_page"], "runner": []}\', ARRAY[\'merge_requests\'],'
-        " %s, %s::text[], %s, %s)"
+        " %s, %s::text[], %s)"
         " ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha,"
-        " required = EXCLUDED.required, approvals_required = EXCLUDED.approvals_required,"
-        " rules_read_at = EXCLUDED.rules_read_at",
+        " required = EXCLUDED.required, rules_read_at = EXCLUDED.rules_read_at",
         desk.org,
         NUMBER,
         head,
         base,
         now,
         list(required),
-        approvals,
         now,
     )
 
@@ -458,10 +487,10 @@ def org_role(checkpoints: Checkpoints, user: str, role: str) -> None:
 
 
 def scene_release(checkpoints: Checkpoints) -> None:
-    """The open release pull request with current facts, green checks and its overview read."""
+    """The open release pull request with current facts, green checks, no approving review and its overview read."""
     release_pull(checkpoints)
     facts(checkpoints)
-    pull_facts(checkpoints)
+    pull_facts(checkpoints, approvals=0)
     overview_row(checkpoints)
 
 
@@ -479,12 +508,14 @@ def approve(
     deliver: bool = True,
     exception: Mapping[str, str] | Sequence[str] | None = None,
     extensions: dict[str, Any] | None = None,
+    review: Any = None,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
     device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
     approving person (an agent client: the scene's writer, whose agent it is in these suites). `exception`: the excepted
-    checks with the states the page showed, or only names, each of which it showed as `failed`."""
+    checks with the states the page showed, or only names, each of which it showed as `failed`. `review` is the sealed
+    `github.release_review` handed in with it."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
@@ -499,6 +530,8 @@ def approve(
     }
     if exception is not None:
         body["exception"] = named(exception)
+    if review is not None:
+        body["review"] = review
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body, extensions=extensions))
 

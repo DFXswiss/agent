@@ -22,6 +22,7 @@ import { utf8 } from '../../../src/core/encoding/bytes';
 import type { ApprovalKey } from '../../../src/core/release/approvalKeys';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  againKey,
   approvalOf,
   approvalOptions,
   type ApprovalRequest,
@@ -32,6 +33,8 @@ import {
   loadReleasePull,
   type Proposal,
   releaseTarget,
+  RENEWABLE,
+  renewable,
   send,
   SendFailed,
   UNDELIVERED,
@@ -243,6 +246,7 @@ describe('approval requests', () => {
     ['a request ID out of form', request({ request_id: 'x' })],
     ['a pull that is no number', request({ pull: '2274' })],
     ['a pull below one', request({ pull: 0 })],
+    ['a GitHub approval out of form', request({ github_approval: { state: 'given', reason: null, at: null } })],
     ['approvals that are no list', request({ approvals: {}, count: 0 })],
     ['a count above the approvals', request({ count: 2 })],
     ['a negative count', request({ count: -1 })],
@@ -453,6 +457,75 @@ describe('one approval', () => {
     expect(counted(signed, approvalOf({ ...answered(shown, [first.fingerprint]), request_id: 'e'.repeat(64) }))).toBe(
       false,
     );
+  });
+
+  it('hands the sealed GitHub approval in with the approval, sealed anew on every try after the one gesture', async () => {
+    const { client, hub, context, proposal: shown, auth, first } = await ready();
+    const signed = await sign(context, auth.credentials, {
+      wg: WG,
+      proposal: shown,
+      key: first,
+      rpId: RP,
+      origin: ORIGIN,
+    });
+    const gestures = auth.state.lastGet;
+    const sealed: unknown[] = [];
+    const seal = async (made: typeof signed) => {
+      sealed.push(made.signature);
+      return { header: { id: String(sealed.length) } } as never;
+    };
+    hub.approve = () => {
+      throw new HubError('unavailable', 502);
+    };
+    const lost = (await send(context, signed, seal).catch((caught: unknown) => caught)) as SendFailed;
+    const waiting = { state: 'waiting', reason: null, at: null };
+    hub.approve = () => ({ ...answered(shown, [first.fingerprint]), github_approval: waiting });
+    expect((await send(context, lost.signed, seal)).githubApproval).toEqual(waiting);
+    expect(sealed).toEqual([signed.signature, signed.signature]);
+    const route = `POST /v1/workgroups/${WG}/release-approvals`;
+    const reviews = () => client.of(route).map((call) => (call.body as { review?: unknown }).review);
+    expect(reviews()).toEqual([{ header: { id: '1' } }, { header: { id: '2' } }]);
+    expect(auth.state.lastGet).toBe(gestures);
+    // the device list does not read (or the hub is older): the approval still goes, without it, and the page is told
+    let unsealed = 0;
+    const failing = () => Promise.reject(new HubError('request_invalid', 400));
+    await send(context, signed, failing, () => (unsealed += 1));
+    expect('review' in (client.of(route).at(-1)!.body as object)).toBe(false);
+    await send(context, signed, failing);
+    expect(unsealed).toBe(1);
+    // no device can give it: the approval goes without
+    await send(context, signed, async () => null);
+    expect('review' in (client.of(route).at(-1)!.body as object)).toBe(false);
+  });
+
+  it('knows a request that may be approved again, by which key, and that it did not count that approval yet', async () => {
+    const { context, proposal: shown, auth, first, second } = await ready();
+    const signed = await sign(context, auth.credentials, {
+      wg: WG,
+      proposal: shown,
+      key: first,
+      rpId: RP,
+      origin: ORIGIN,
+    });
+    const at = (state: string, reason: string | null) =>
+      ({
+        ...approvalOf(answered(shown, [second.fingerprint, first.fingerprint])),
+        mergeRequest: { state, reason },
+      }) as unknown as ApprovalRequest;
+    for (const reason of RENEWABLE) {
+      expect(renewable(at('refused', reason))).toBe(true);
+      expect(counted(signed, at('refused', reason))).toBe(false);
+    }
+    for (const other of [at('refused', 'branch_protected'), at('refused', null), at('queued', 'approvals_missing')]) {
+      expect(renewable(other)).toBe(false);
+      expect(counted(signed, other)).toBe(true);
+    }
+    expect(renewable(null)).toBe(false);
+    expect(renewable(approvalOf(answered(shown, [])))).toBe(false);
+    // a key that approved already keeps the count; without one another key approves
+    expect(againKey([first, second], approvalOf(answered(shown, [second.fingerprint])))).toBe(second);
+    expect(againKey([first, second], approvalOf(answered(shown, [])))).toBe(first);
+    expect(againKey([], approvalOf(answered(shown, [])))).toBeNull();
   });
 
   it('posts the same entry again first after the hub found it undelivered, then the same approval', async () => {

@@ -141,7 +141,7 @@ describe('the lock', () => {
     const exception: Exception = { head: HEAD, checks: FAILED };
     expect(covers({ head: HEAD, checks: [] }, read())).toBe(false);
     expect(covers({ head: HEAD, checks: [] }, red({ open: [] }))).toBe(false);
-    for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'review_missing', 'github_blocked'])
+    for (const code of ['checks_unread', 'checks_unclear', 'frozen', 'github_behind', 'github_blocked'])
       expect(lock({ overview: red({ lock: code }), exception })).toBe(code);
   });
 });

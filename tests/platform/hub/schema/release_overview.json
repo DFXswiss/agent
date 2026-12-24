@@ -12,7 +12,6 @@
     ["read_error", "text"],
     ["error_at", "timestamp with time zone"],
     ["required", "ARRAY"],
-    ["approvals_required", "integer"],
     ["rules_read_at", "timestamp with time zone"],
     ["rules_error", "text"],
     ["rules_error_at", "timestamp with time zone"]

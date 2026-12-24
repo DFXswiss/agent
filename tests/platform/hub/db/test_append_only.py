@@ -131,19 +131,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
             list(record.values()),
         )
         row["record_id"] = record["id"]
-    if table == "release_approval":
+    if table in ("release_approval", "release_approval_again", "release_exception"):
         row["release_id"] = _release_request(connection)
-    if table == "release_exception":
-        approval = _row("release_approval")
-        approval["release_id"] = row["release_id"] = _release_request(connection)
-        connection.execute(
-            sql.SQL("INSERT INTO hub.release_approval ({}) VALUES ({})").format(
-                sql.SQL(", ").join(sql.Identifier(column) for column in approval),
-                sql.SQL(", ").join(sql.Placeholder() for _ in approval),
-            ),
-            list(approval.values()),
-        )
-        row["approval_id"] = approval["id"]
     if table == "core_pull_open_person":
         snapshot = _row("core_pull_open_snapshot")
         connection.execute(
@@ -167,7 +156,6 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
 TRUNCATED_WITH = {
     "core_pull_open_snapshot": ("core_pull_open_person",),
     "pull_record": ("pull_finding", "task_todo_item", "core_review"),
-    "release_approval": ("release_exception",),
 }
 """An append-only table others reference: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger runs,
 so the TRUNCATE names the referencing tables too, after it - the table's own truncate guard fires first."""

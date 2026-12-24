@@ -1202,7 +1202,22 @@
         "telegram.link",
         "model.check",
         "model.login",
-        "program.login"
+        "program.login",
+        "github.release_review"
+      ]
+    },
+    "release_review_outcome": {
+      "description": "what came of a github.release_review (ADR-1821 section 7): given - the approving review of exactly the released commit was made; else why the central executor reports none (review_facts_missing: the hub had no fresh facts of the pull request in time)",
+      "type": "string",
+      "enum": [
+        "given",
+        "review_not_connected",
+        "review_no_access",
+        "review_refused",
+        "review_stale",
+        "review_invalid",
+        "review_unreachable",
+        "review_facts_missing"
       ]
     },
     "stored_request_kind": {
@@ -1221,6 +1236,7 @@
         "model.check",
         "model.login",
         "program.login",
+        "github.release_review",
         "github.pull_status"
       ]
     },
@@ -1855,7 +1871,6 @@
                 "changes_requested",
                 "migrations",
                 "release_blocked",
-                "review_missing",
                 "github_unclear",
                 "github_blocked",
                 "github_behind",
@@ -1866,7 +1881,6 @@
                 "separate_duties_unread",
                 "facts_unread",
                 "checks_not_green",
-                "approvals_missing",
                 "org_owned",
                 "human_only",
                 "org_rotate_first",

@@ -7,7 +7,7 @@ section 12).
   `main` does not have (GitHub's comparison, `PAGES` pages at most), the file names of the two migration series
   (`SERIES`) and the feature switches (`FEATURES`) at both commits. Only numbers and names are kept
   (`hub.release_overview`), never a file's text (E-67); a failed read keeps its code and is asked again after `RETRY`.
-  Every pass also reads which checks and how many approving reviews GitHub itself requires on `main` (`release.rules`).
+  Every pass also reads which checks GitHub itself requires on `main` (`release.rules`).
 - **Answered** (`view`, `GET /v1/workgroups/{wg}/release-overview?repo=&number=`): the kept read only when it is of
   exactly the current head and the current head of `main`, else nulls - facts of another head are never shown as
   current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
@@ -17,7 +17,8 @@ section 12).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
   passkey's signature, so nothing the page locks passes the hub. Both ask the merge constraints of the workgroup that
   releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
-  approval is offered that the executor then refuses for them.
+  approval is offered that the executor then refuses for them. The missing approving review is no reason here
+  (`exception.refusal`): the approval gives it, and the executor waits for it (`release.review`).
 """
 
 from __future__ import annotations

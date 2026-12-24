@@ -20,6 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub import github_access
+from agent_hub.automerge import release_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging.policy import Pinned
@@ -62,13 +63,18 @@ def found(checkpoints: Checkpoints) -> dict[str, Any]:
     return dict(body)
 
 
-def refused(checkpoints: Checkpoints) -> str:
-    """The reason the approval route refuses a fresh proposal of the current head with."""
+def given(checkpoints: Checkpoints) -> tuple[int, Any]:
+    """The approval route's answer to a fresh proposal of the current head."""
     writer = checkpoints.scene.writer
     grant(checkpoints, writer.id, base="main", release=True)
     _mailbox, device = configure_mailbox(checkpoints)
     release = release_text(checkpoints.outbox.hub.clock())
-    status, body = approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
+    return approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
+
+
+def refused(checkpoints: Checkpoints) -> str:
+    """The reason the approval route refuses a fresh proposal of the current head with."""
+    status, body = given(checkpoints)
     assert status == 409, body
     return str(body["detail"]["reason"])
 
@@ -143,7 +149,6 @@ LOCKS: dict[str, Any] = {
     constraints.VERDICTS: lambda c: keep(c, merge_criteria={"passed_verdicts": 1}),
     constraints.DUTIES: lambda c: keep(c, separate_duties=True),
     constraints.NOT_GREEN: lambda c: keep(c, merge_criteria={"checks_green": True}),  # the head has no check at all
-    constraints.APPROVALS: lambda c: keep(c, merge_criteria={"github_approvals": 9}),
 }
 
 
@@ -153,6 +158,19 @@ def test_the_page_and_the_route_name_the_same_reason(checkpoints: Checkpoints, r
     LOCKS[reason](checkpoints)
     assert found(checkpoints)["lock"] == reason
     assert refused(checkpoints) == reason
+
+
+def test_the_missing_review_locks_neither_the_page_nor_the_route(checkpoints: Checkpoints) -> None:
+    """The approval gives it: neither the review `main` asks for nor the workgroup's own criterion on approvals holds
+    the click. Red without the change: `review_missing` or `approvals_missing`, so no release could ever be clicked."""
+    scene_release(checkpoints)
+    keep(checkpoints, merge_criteria={"github_approvals": 1})
+    assert found(checkpoints)["lock"] is None
+    for hold in sorted(release_hold.OWN):
+        pull_facts(checkpoints, github=(True, "blocked"), approvals=0, hold=hold)
+        assert found(checkpoints)["lock"] is None
+    status, body = given(checkpoints)
+    assert (status, body["state"]) == (200, "ordered"), body
 
 
 @pytest.mark.parametrize("change", ["none kept", "disputed"])
@@ -443,7 +461,7 @@ def test_the_job_reads_only_what_the_installation_permits(checkpoints: Checkpoin
     assert process.app.paths == [rules.RULES_PATH, rules.BRANCH_PATH]
     with hub.pool.connection() as connection:
         kept = rules.kept(connection, UUID(str(org)), NUMBER, hub.clock())
-    assert kept == rules.Rules((), 0, hub.clock())  # GitHub requires nothing on main: a fact read, no assumption
+    assert kept == rules.Rules((), hub.clock())  # GitHub requires nothing on main: a fact read, no assumption
     assert overview.collect(context) == 0  # the pair is read already, the rules are read again every pass
     assert len(process.app.paths) == 4
     with hub.pool.connection() as other, hub.pool.connection():

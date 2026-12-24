@@ -12,6 +12,8 @@ checks as long as GitHub itself does not require them.
   where nothing else explains why the head did not pass (`unpassed`). With `wg` also why that workgroup's own merge
   constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`, the executor's own judgement).
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
+  The missing approving review is none (`merge_word.REVIEW`, the workgroup's `constraints.APPROVALS`): the approval
+  itself gives it (`release.review`), and the merge waits for it.
   The page's overview (`overview.view`) and the approval route (`admit`) ask the same function, so the page is never
   the only guard.
 - **Withheld** (`withheld`): why this person can give no exception: not registered as an admin of the organization on
@@ -31,12 +33,16 @@ checks as long as GitHub itself does not require them.
   write. It lets the assessment pass only for a request of origin `release` of the governed base, only when nothing but
   the checks (`EXCEPTED`) and GitHub's word on the merge failed and that word names no reason of its own
   (`release.merge_word`: `unstable` only says that a check GitHub does not require did not pass). Checks that did not
-  all pass need the exception of every stored approval for exactly its head, only while every approver is still an admin
-  and GitHub's rules, read freshly, require none of the open checks, and only while every open check is an excepted one
-  in no worse state: any other one or a new head voids it. The workgroup's criteria are asked again, without the
-  checks only where checks are excepted (`constraints.hold_but_checks`), and the executor's own checks
-  (`gate.check_merge`, the lease, the freeze) follow as for every request. No rule of GitHub is bypassed. A refusal
-  names GitHub's true reason instead of `not_mergeable`.
+  all pass need the exception of the approval that ordered the merge for exactly its head: an exception belongs to the
+  approval it was given with, and the newest approval of a key counts, so one given again after a refusal
+  (`release.review`) brings its own or none; with a threshold of several keys that is asked of each. It holds only while
+  every approver is still an admin and GitHub's rules, read freshly, require none of the open checks, and only while
+  every open check is an excepted one in no worse state: any other one or a new head voids it. The workgroup's criteria
+  are asked again, without the checks only where checks are excepted (`constraints.hold_but_checks`), and the executor's
+  own checks (`gate.check_merge`, the lease, the freeze) follow as for every request. No rule of GitHub is bypassed. A
+  missing review is never lifted: it is all that is left of the assessment then, and the executor waits for it
+  (`merging.executor._review_wait`) and asks the exception anew at the next look. A refusal names GitHub's true reason
+  instead of `not_mergeable`.
 """
 
 from __future__ import annotations
@@ -62,6 +68,7 @@ from agent_hub.mergepolicy.inputs import KEY, declared
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
 from agent_hub.pulls.derive import FAILURE
+from agent_hub.release import gate as release_gate
 from agent_hub.release import merge_word
 from agent_hub.release import rules as github
 from agent_hub.release.text import BRANCH, ORIGIN, REPO, governs
@@ -84,19 +91,22 @@ EXCEPTED = frozenset({constraints.NOT_GREEN, "checks", "release_gate"})
 assessment, whose `release_gate` is the commit status that sums the same checks up. Never another one."""
 UNMERGEABLE = "not_mergeable"
 """The assessment's one rule for GitHub's word on the merge; `merge_word.reasons` says what that word means."""
+LIFTABLE = EXCEPTED | {UNMERGEABLE, constraints.APPROVALS}
+"""What may fail beside each other where an exception is judged: the checks, GitHub's word on the merge and the missing
+approval, which the executor waits for."""
 NAMED = frozenset(
     {
         "draft",
         UNMERGEABLE,
         "changes_requested",
         "migrations",
-        merge_word.REVIEW,
         merge_word.UNCLEAR,
         merge_word.BLOCKED,
         merge_word.BEHIND,
     }
 )
-"""The other blockers with a reason of their own; every further one is `BLOCKED`."""
+"""The other blockers with a reason of their own; every further one is `BLOCKED`. `merge_word.REVIEW` refuses no
+approval (`refusal`)."""
 BLOCKED = "release_blocked"
 _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
 CHECKS = (
@@ -107,12 +117,16 @@ CHECKS = (
 """The kept checks of the head and of the merge commit the facts of exactly that head name: a range of the unique key
 `(repo_id, head_sha, kind, workflow, name)` for each."""
 _STORED = (
-    "SELECT r.head, r.number, (SELECT count(*) FROM hub.release_approval a WHERE a.release_id = r.id),"
-    " (SELECT COALESCE(jsonb_agg(jsonb_build_object('person', e.person_id, 'checks', e.checks)), '[]'::jsonb)"
-    " FROM hub.release_exception e WHERE e.release_id = r.id AND e.head = r.head)"
-    " FROM hub.release_request r WHERE r.merge_request_id = %s AND r.org_id = %s AND r.state = 'ordered'"
+    "SELECT r.head, r.number, g.person_id, e.checks FROM hub.release_request r CROSS JOIN LATERAL ("
+    "SELECT k.id, k.person_id FROM (SELECT DISTINCT ON (u.fingerprint) u.id, u.person_id, u.at FROM ("
+    "SELECT a.id, a.fingerprint, a.person_id, a.at FROM hub.release_approval a WHERE a.release_id = r.id UNION ALL"
+    " SELECT n.id, n.fingerprint, n.person_id, n.at FROM hub.release_approval_again n WHERE n.release_id = r.id) u"
+    " ORDER BY u.fingerprint, u.at DESC, u.id DESC) k ORDER BY k.at DESC, k.id DESC LIMIT %(keys)s) g"
+    " LEFT JOIN hub.release_exception e ON e.approval_id = g.id AND e.head = r.head"
+    " WHERE r.merge_request_id = %(id)s AND r.org_id = %(org)s AND r.state = 'ordered'"
 )
-"""The ordered release of a merge request with the number of its approvals and their exceptions."""
+"""The ordered release of a merge request: the newest approval of each of its last `gate.REQUIRED` keys, also one given
+again, with its own exception (the few approvals of one release by their indexes, the exception by its unique key)."""
 _GIVEN = "SELECT checks FROM hub.release_exception WHERE release_id = %s"
 
 
@@ -349,7 +363,7 @@ def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID
     others = tuple(code for code in failing if code not in EXCEPTED and code != UNMERGEABLE)
     merge: tuple[str, ...] = ()
     if UNMERGEABLE in failing:
-        merge = merge_word.reasons(kept, others=others, checks=bool(needed(items, known)), rules=known)
+        merge = merge_word.reasons(kept, others=others, checks=bool(needed(items, known)))
     method = found.provenance.get("merge_method")
     held = None if wg is None else constraints.hold_before_order(connection, wg, pinned, now, green=state == GREEN)
     return Found(
@@ -367,14 +381,16 @@ def read(connection: Connection, org: UUID, number: int, now: datetime, wg: UUID
 
 def refusal(found: Found | None) -> str | None:
     """The one reason why the head takes no approval without an exception, None when nothing holds it: what no exception
-    lifts first - the head's own blockers, then the workgroup's constraints -, the checks last."""
+    lifts first - the head's own blockers, then the workgroup's constraints -, the checks last. The missing approving
+    review is no reason: the approval gives it (module docstring)."""
     if found is None:
         return "not_open"
     if found.state == UNREAD:
         return "checks_unread"
-    if found.blockers:
-        return next((code for code in found.blockers if code in NAMED), BLOCKED)
-    if found.workgroup is not None:
+    blockers = [code for code in found.blockers if code != merge_word.REVIEW]
+    if blockers:
+        return next((code for code in blockers if code in NAMED), BLOCKED)
+    if found.workgroup not in (None, constraints.APPROVALS):
         return found.workgroup
     return None if found.state == GREEN else f"checks_{found.state}"
 
@@ -437,7 +453,8 @@ def _states(checks: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
 
 def same(connection: Connection, release: UUID, given: int, found: Excepted | None) -> None:
-    """Every earlier approval of the request must have excepted the checks this one does: one release, one exception."""
+    """Every earlier approval of the open request must have excepted the checks this one does: one release, one
+    exception. One that renews a refused request is not compared (`given` 0): its own exception counts (`_STORED`)."""
     if found is None or not given:
         return
     lists = [_states(row[0]) for row in connection.execute(_GIVEN, (release,)).fetchall()]
@@ -524,13 +541,13 @@ def store(
 
 
 def _given(connection: Connection, request: Pinned) -> list[tuple[UUID, dict[str, str]]]:
-    """The person and the excepted checks with their states of every stored approval of the ordered release of
-    `request`, for exactly its head; none when one of them carries no exception."""
-    row = connection.execute(_STORED, (request.id, request.org)).fetchone()
-    if row is None or (row[0], int(row[1])) != (request.head_sha, request.number):
+    """The person and the excepted checks with their states of every approval that counts for the ordered release of
+    `request` (`_STORED`), for exactly its head; none when one of them carries no exception."""
+    named = {"keys": release_gate.REQUIRED, "id": request.id, "org": request.org}
+    rows = connection.execute(_STORED, named).fetchall()
+    if any((row[0], int(row[1])) != (request.head_sha, request.number) or row[3] is None for row in rows):
         return []
-    kept = cast(list[dict[str, Any]], row[3])
-    return [(UUID(item["person"]), _states(item["checks"])) for item in kept] if len(kept) == int(row[2]) else []
+    return [(cast(UUID, row[2]), _states(row[3])) for row in rows]
 
 
 def _voided(connection: Connection, org: UUID, found: Found, given: list[tuple[UUID, dict[str, str]]]) -> str | None:
@@ -557,12 +574,13 @@ def _named(failed: Sequence[str], found: Found) -> tuple[str, ...]:
 
 def excepted(connection: Connection, request: Pinned, assessment: Assessment, now: datetime) -> Assessment:
     """The assessment the executor goes on with (module docstring, "Used"): a passing one with the method of the facts
-    when nothing but excepted checks failed; `FACTS_PENDING` alone when the head's facts are not fresh right now, so the
-    request waits for them; else the failed one with GitHub's true reasons (`_named`), and before them the reason why
-    its exceptions no longer hold. Unchanged for every request but a release's."""
+    when nothing but excepted checks failed; one that fails on the missing review alone when that is left;
+    `FACTS_PENDING` alone when the head's facts are not fresh right now, so the request waits for them; else the failed
+    one with GitHub's true reasons (`_named`), and before them the reason why its exceptions no longer hold. Unchanged
+    for every request but a release's, and where nothing but the workgroup's approvals are missing."""
     failed = tuple(assessment.blockers or assessment.reasons)
     release = request.origin == ORIGIN and governs(request.repo, request.base)
-    excepting = (EXCEPTED | {UNMERGEABLE}).issuperset(failed)
+    excepting = LIFTABLE.issuperset(failed) and set(failed) != {constraints.APPROVALS}
     if assessment.passes or not release or not failed or not (excepting or UNMERGEABLE in failed):
         return assessment
     found = read(connection, UUID(request.org), request.number, now)
@@ -573,23 +591,23 @@ def excepted(connection: Connection, request: Pinned, assessment: Assessment, no
     named = _named(failed, found)
     refused = replace(assessment, reasons=_named(assessment.reasons, found), blockers=named)
     green = found.state == GREEN
-    liftable = excepting and found.method is not None
-    if not liftable or constraints.hold_but_checks(connection, request, now, green=green) is not None:
+    if not excepting or found.method is None:
         return refused
-    void = None
-    if not green:
-        given = _given(connection, request)
-        if not given:
-            return refused
-        void = _voided(connection, UUID(request.org), found, given)
-    return _lifted(request, refused, found, void)
+    held = constraints.hold_but_checks(connection, request, now, green=green)
+    given = [] if green else _given(connection, request)
+    if held not in {None, constraints.APPROVALS} or not (green or given):
+        return refused
+    void = None if green else _voided(connection, UUID(request.org), found, given)
+    return _lifted(request, refused, found, void, held)
 
 
-def _lifted(request: Pinned, assessment: Assessment, found: Found, void: str | None) -> Assessment:
+def _lifted(request: Pinned, assessment: Assessment, found: Found, void: str | None, held: str | None) -> Assessment:
     """The assessment without its checks (`excepted`), or the failed one with `void`, why the exceptions no longer
-    hold, or with what else holds the merge."""
+    hold, or with what else holds the merge: the approvals the workgroup misses (`held`) and the head's own blockers,
+    of which the executor waits for the missing review."""
     if void is not None:
         return replace(assessment, blockers=(void, *(assessment.blockers or assessment.reasons)))
-    if found.blockers:
-        return replace(assessment, reasons=found.blockers[:1], blockers=found.blockers)
+    left = found.blockers if held is None else (held, *found.blockers)
+    if left:
+        return replace(assessment, reasons=left[:1], blockers=left)
     return replace(assessment, passes=True, head_sha=request.head_sha, method=found.method, reasons=(), blockers=())

@@ -14,12 +14,13 @@ import { createI18n } from '../../src/core/i18n';
 import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { releaseOverview, TargetsHub } from '../core/deploy/targets-hub';
 import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf } from '../core/deploy/world';
-import { T0 } from '../core/log/world';
+import { actor, T0 } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 
@@ -96,6 +97,7 @@ async function setup(options: { keys?: number } = {}) {
   pull();
   const propose = async (text = releaseText()) =>
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] })); // no central executor
   setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
   return { t, hub, by, target, auth, keys, keyList, pull, propose };
 }
@@ -199,6 +201,243 @@ describe('the release action', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.approve.merge')).toHaveTextContent('Merge: the hub is starting it.'),
     );
+  });
+
+  it('hands the sealed GitHub approval in with the approval and shows its state', async () => {
+    const made = await setup({ keys: 2 });
+    const giver = await actor('dev-central');
+    await made.t.world.admitDevice(made.t.me, giver, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    const row = { device_id: giver.id, kind: 'platform', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    const central = [giver.id];
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+      central,
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const other = { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` };
+    const ordered = (github: unknown, merge: unknown = null) => ({
+      ...answer(requestId, [print, other], 'ordered', merge),
+      github_approval: github,
+    });
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return ordered({ state: 'waiting', reason: null, at: null });
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    expect(screen.queryByTestId('release.approve.github')).toBeNull();
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'waiting'));
+    expect((bodies[0]!.review as { header: unknown }).header).toMatchObject({
+      kind: 'github.release_review',
+      device: giver.id,
+    });
+    expect(screen.queryByTestId('release.approve.github.open')).toBeNull();
+    // the central executor gave it, with the time
+    const at = '2026-12-19T10:01:00.000Z';
+    made.hub.approvals.push(ordered({ state: 'given', reason: null, at }));
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'given'));
+    expect(screen.getByTestId('release.approve.github.at')).toBeVisible();
+    // refused: one sentence says what the person does once
+    made.hub.approvals[0] = ordered({ state: 'refused', reason: 'review_not_connected', at });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'refused'));
+    expect(screen.getByTestId('release.approve.github.reason')).toHaveTextContent('Connect your own GitHub account');
+    expect(screen.getByTestId('release.approve.github.open')).toHaveAttribute(
+      'href',
+      'https://github.com/DFXswiss/agent/pull/2274',
+    );
+    // the central executor could not take it: the person approves at GitHub
+    made.hub.approvals[0] = ordered(null);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
+  });
+
+  it('approves without the GitHub approval when no central executor is there, and says what is left to do', async () => {
+    const made = await setup({ keys: 2 });
+    const device = await actor('dev-own');
+    await made.t.world.admitDevice(made.t.me, device, [made.t.wg]);
+    setLog(made.t.store, made.t.org, made.t.world.log!);
+    // an own device of the person, online and able: it is no central executor, so nothing is sealed to it
+    const row = { device_id: device.id, kind: 'own', org_id: made.t.org, wg_ids: [made.t.wg], online: true };
+    made.t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...row, last_seen_at: null, features: ['github.release_review'] }],
+    }));
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const print = { fingerprint: `SHA256:${'A'.repeat(43)}`, person_id: made.t.me.id };
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      const both = [print, { ...print, fingerprint: `SHA256:${'B'.repeat(43)}` }];
+      return { ...answer(requestId, both, 'ordered'), github_approval: null };
+    };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    const github = () => screen.getByTestId('release.approve.github');
+    await waitFor(() => expect(github()).toHaveAttribute('data-state', 'none'));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty('review');
+    expect(github()).toHaveTextContent('approve this pull request at GitHub yourself; the hub then merges');
+    expect(screen.getByTestId('release.approve.github.open')).toBeVisible();
+  });
+
+  /** A release both keys ordered whose merge request ended refused; `end` changes the hub's record of it. */
+  async function refusedMerge(reason: string) {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const prints: { fingerprint: string; person_id: string }[] = [];
+    for (const key of made.keys)
+      prints.push({ fingerprint: await fingerprint(skKeyBlob(b64uDecode(key.point), RP)), person_id: made.t.me.id });
+    const end = (state: string, why: string | null, github: unknown = null) => ({
+      ...answer(requestId, prints, 'ordered', {
+        id: '0193002d-0000-7000-8000-0000000000c1',
+        repo: 'dfxswiss/agent',
+        number: 2274,
+        base: 'main',
+        head_sha: '2'.repeat(40),
+        actor_kind: 'user',
+        actor_id: made.t.me.id,
+        origin: 'release',
+        grant_id: '0193002d-0000-7000-8000-000000000081',
+        order_id: null,
+        policy_version: null,
+        idempotency_key: `release-${'a'.repeat(48)}`,
+        attempts: 0,
+        ended_at: state === 'refused' ? '2026-12-19T10:00:00.000Z' : null,
+        state,
+        reason: why,
+        created_at: '2026-12-19T10:00:00.000Z',
+        updated_at: '2026-12-19T10:00:00.000Z',
+      }),
+      reason: state === 'refused' ? why : null,
+      github_approval: github,
+    });
+    made.hub.approvals.push(end('refused', reason));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    return { ...made, end };
+  }
+  const again = () => screen.queryByTestId('release.approve.again');
+  const noticeKind = (kind: string) =>
+    waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', kind));
+
+  it('offers the same request again after the facts came too late', async () => {
+    await refusedMerge('review_facts_missing');
+    expect(again()).not.toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('approve this release again');
+  });
+
+  it('names a protection rule the hub does not know and offers nothing', async () => {
+    await refusedMerge('rule_required_signatures');
+    expect(again()).toBeNull();
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('(required_signatures)');
+  });
+
+  it('offers the same request again after a merge refused for want of the GitHub approval', async () => {
+    const made = await refusedMerge('review_not_connected');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('this request can be approved again');
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('then approve this release again');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // the reply is lost before the hub took it: the key's first approval does not count as this one
+    made.hub.approve = () => {
+      throw new HubError('unavailable', 502);
+    };
+    fireEvent.click(again()!);
+    await noticeKind('unclear');
+    expect(again()).toBeNull();
+    // the hub takes the kept approval; the device list does not read, and the page says what is left to do
+    made.t.client.on('GET /v1/me/devices', () => {
+      throw new HubError('unavailable', 503);
+    });
+    made.hub.approve = () => made.end('queued', null);
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await noticeKind('unsealed');
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Approve this pull request at GitHub');
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the hub merges this pull request now');
+    expect(again()).toBeNull();
+    expect(made.auth.state.gestures).toBe(1);
+  });
+
+  it('approves again after failed checks under the same locks, with the exception of this approval', async () => {
+    const made = await refusedMerge('assessment_failed');
+    expect(again()).toBeEnabled(); // the checks passed since
+    const check = { name: 'platform / unit', state: 'failed' };
+    const red = { checks: [{ ...check, run: 12 }], checks_state: 'red', open: [check.name], lock: 'checks_red' };
+    made.hub.overview = () => releaseOverview({ ...red, exception: { reason: null, checks: [] } });
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() => expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'checks_red'));
+    expect(again()).toBeNull();
+    const bodies: Record<string, unknown>[] = [];
+    made.hub.approve = (body) => {
+      bodies.push(body);
+      return made.end('queued', null);
+    };
+    fireEvent.click(screen.getByTestId('release.exception.tick'));
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+    fireEvent.click(again()!);
+    await waitFor(() => expect(again()).toBeNull());
+    await waitFor(() => expect(bodies.map((body) => body.exception)).toEqual([[check]]));
+    expect(screen.queryByTestId('release.exception')).toBeNull();
+  });
+
+  it('takes a renewal whose reply was lost as given once the hub ordered the merge again', async () => {
+    const made = await refusedMerge('approvals_missing');
+    made.hub.approve = () => {
+      made.hub.approvals[0] = made.end('queued', null);
+      throw new HubError('unavailable', 504);
+    };
+    fireEvent.click(again()!);
+    await noticeKind('done');
+    expect(again()).toBeNull();
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+  });
+
+  it('offers the other key to approve again once the target no longer allowlists the first', async () => {
+    const made = await refusedMerge('review_no_access');
+    made.hub.approve = () => {
+      throw new HubError('forbidden', 403, { reason: 'key_not_allowlisted' });
+    };
+    for (const [offered, next] of [
+      [0, 1],
+      [1, 0],
+    ] as const) {
+      expect(again()).toHaveAttribute('data-credential', made.keys[offered]!.id);
+      fireEvent.click(again()!);
+      await waitFor(() => expect(again()).toHaveAttribute('data-credential', made.keys[next]!.id));
+      await waitFor(() => expect(again()).toBeEnabled());
+    }
+  });
+
+  it('offers nothing again for another refusal, a closed pull request or an expired request', async () => {
+    const made = await refusedMerge('branch_protected');
+    expect(again()).toBeNull();
+    expect(screen.queryByTestId('release.approve.withheld')).toBeNull();
+    made.hub.approvals[0] = made.end('refused', 'review_unanswered');
+    made.t.clock.now = Date.UTC(2026, 11, 20, 10);
+    fireEvent.click(screen.getByTestId('release.approve.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'expired'),
+    );
+    expect(again()).toBeNull();
+    cleanup();
+    made.t.clock.now = NOW;
+    made.pull({ state: 'closed' });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'not_open'),
+    );
+    expect(again()).toBeNull();
   });
 
   it('shows a request the hub voided in the background with its reason, and the next proposal without an approval', async () => {
@@ -1027,7 +1266,6 @@ describe('what the release brings and what locks the click', () => {
       [{ lock: 'not_mergeable' }, 'not_mergeable', 'conflict'],
       [{ lock: 'github_unclear' }, 'github_unclear', 'has not said yet'],
       [{ lock: 'github_behind' }, 'github_behind', 'up to date with main'],
-      [{ lock: 'review_missing' }, 'review_missing', 'approving review of this commit'],
       [{ lock: 'github_blocked' }, 'github_blocked', 'A rule of GitHub blocks the merge'],
       [{ lock: 'frozen' }, 'frozen', 'Merges are frozen in this organization.'],
       [{ lock: 'facts_missing' }, 'facts_missing', 'has not read'],
@@ -1038,7 +1276,6 @@ describe('what the release brings and what locks the click', () => {
       [{ lock: 'separate_duties_unread' }, 'separate_duties_unread', 'asks for separate duties'],
       [{ lock: 'facts_unread' }, 'facts_unread', 'has not read the checks and approvals yet'],
       [{ lock: 'checks_not_green' }, 'checks_not_green', 'asks for green checks'],
-      [{ lock: 'approvals_missing' }, 'approvals_missing', 'lacks approving reviews on GitHub'],
       [{ head: '9'.repeat(40) }, 'stale_head', 'new head'],
       [{ base: '9'.repeat(40) }, 'stale_base', 'new commit'],
     ];

@@ -254,6 +254,7 @@ POST /v1/device/renewal-handovers,0,0
 POST /v1/device/renewal-handovers/confirm,0,0
 GET /v1/device/requests/{id},0,0
 POST /v1/device/requests/{id}/picture,0,0
+POST /v1/device/requests/{id}/release-review,1.9,2026-12-24T19:19:21.482Z
 POST /v1/device/requests/{id}/responses,0,0
 POST /v1/device/run-placements/cancel,0,0
 POST /v1/device/run-placements/report,0,0
@@ -690,9 +691,9 @@ GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag},0,0
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee,0,0
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,0,0
 GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,0,0
-GET /v1/workgroups/{wg}/release-approvals,1.6,2026-12-24T18:11:24.717Z
-POST /v1/workgroups/{wg}/release-approvals,4.6,2026-12-24T18:11:32.162Z
-GET /v1/workgroups/{wg}/release-overview,5.5,2026-12-24T18:11:28.381Z
+GET /v1/workgroups/{wg}/release-approvals,1.7,2026-12-24T19:19:23.649Z
+POST /v1/workgroups/{wg}/release-approvals,6.6,2026-12-24T19:19:23.390Z
+GET /v1/workgroups/{wg}/release-overview,5.4,2026-12-24T19:19:11.019Z
 GET /v1/workgroups/{wg}/tasks,56.4,2026-12-24T08:57:10.732Z
 POST /v1/workgroups/{wg}/vms/{vm}/switch,0,0
 GET /v1/wraps,48.7,2026-12-24T08:58:08.009Z

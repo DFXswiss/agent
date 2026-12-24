@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -40,3 +40,5 @@ class ApprovalBody(BaseModel):
     exception: list[ExceptedCheck] | None = Field(default=None, min_length=1, max_length=50)
     """The checks of the head that did not pass and that the person excepts, as the overview names them (ADR-1821
     section 12)."""
+    review: dict[str, Any] | None = None
+    """The device request envelope of kind `github.release_review` (form checked by `requests.store`)."""

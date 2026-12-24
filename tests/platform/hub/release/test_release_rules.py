@@ -38,11 +38,11 @@ def branch(*contexts: str, level: str = "everyone", protected: bool = True, enab
 OPEN = branch(level="off", protected=False, enabled=False)
 
 
-def ruleset(*contexts: str, approvals: object = 0) -> list[dict[str, Any]]:
-    """GitHub's answer of the rules of the branch: a ruleset that requires `contexts` and `approvals` reviews."""
+def ruleset(*contexts: str) -> list[dict[str, Any]]:
+    """GitHub's answer of the rules of the branch: a ruleset that requires `contexts` and one review."""
     listed = [{"context": name, "integration_id": 1} for name in contexts]
     return [
-        {"type": "pull_request", "parameters": {"required_approving_review_count": approvals}},
+        {"type": "pull_request", "parameters": {"required_approving_review_count": 1}},
         {"type": "required_status_checks", "parameters": {"required_status_checks": listed}},
     ]
 
@@ -85,7 +85,7 @@ def test_the_required_checks_come_from_rulesets_and_classic_protection(
     listed: Any, found: Any, required: tuple[str, ...]
 ) -> None:
     """`non_admins` requires them of the hub's App, which is no administrator."""
-    assert asyncio.run(rules.read(GitHub(listed, found))) == (required, 0)
+    assert asyncio.run(rules.read(GitHub(listed, found))) == required
 
 
 @pytest.mark.parametrize(
@@ -133,22 +133,6 @@ def test_rules_out_of_form_are_no_answer() -> None:
     assert raised.value.code == rules.INVALID
 
 
-def test_the_most_approving_reviews_a_ruleset_asks_for_count() -> None:
-    listed = [*ruleset(approvals=1), *ruleset(approvals=2), {"type": "deletion"}]
-    assert asyncio.run(rules.read(GitHub(listed, OPEN))) == ((), 2)
-
-
-@pytest.mark.parametrize(
-    "rule",
-    [*ruleset(approvals=None)[:1], *ruleset(approvals=-1)[:1], *ruleset(approvals=True)[:1], {"type": "pull_request"}],
-    ids=["no number", "a negative number", "no integer", "no parameters"],
-)
-def test_a_review_rule_that_does_not_name_its_number_is_no_answer(rule: dict[str, Any]) -> None:
-    with pytest.raises(GitHubAppError) as raised:
-        asyncio.run(rules.read(GitHub([rule], OPEN)))
-    assert raised.value.code == rules.INVALID
-
-
 def once(checkpoints: Checkpoints, github: GitHub, guard: str = "ok") -> int:
     hub, org = checkpoints.outbox.hub, UUID(str(checkpoints.outbox.desk.org))
     state = SimpleNamespace(state=lambda _now: guard)
@@ -166,8 +150,8 @@ def test_a_pass_keeps_the_names_until_they_are_too_old(checkpoints: Checkpoints)
     hub = checkpoints.outbox.hub
     assert kept(checkpoints) is None
     read_at = hub.clock()
-    assert once(checkpoints, GitHub(ruleset("a", approvals=1), branch("b"))) == 1
-    assert kept(checkpoints) == rules.Rules(("a", "b"), 1, read_at)
+    assert once(checkpoints, GitHub(ruleset("a"), branch("b"))) == 1
+    assert kept(checkpoints) == rules.Rules(("a", "b"), read_at)
     hub.clock.advance(facts.MAX_AGE.total_seconds())
     assert kept(checkpoints) is not None
     hub.clock.advance(1)
@@ -208,8 +192,6 @@ def test_what_github_requires_takes_no_exception(checkpoints: Checkpoints, answe
 
 def test_an_unreadable_protection_takes_no_exception_once_the_last_read_is_old(checkpoints: Checkpoints) -> None:
     release = Release(checkpoints)
-    checkpoints.outbox.desk.execute(
-        "UPDATE hub.release_overview SET required = NULL, approvals_required = NULL, rules_read_at = NULL"
-    )
+    checkpoints.outbox.desk.execute("UPDATE hub.release_overview SET required = NULL, rules_read_at = NULL")
     assert once(checkpoints, GitHub([], {"name": "main", "protected": True})) == 0
     assert release.reason(release.give(exception=list(RED))) == exception.RULES_UNREAD

@@ -17,6 +17,7 @@
   "append_only": true,
   "append_only_sample": {
     "id": {"uuid": "new"},
+    "approval_id": {"uuid": "new"},
     "org_id": {"uuid": "new"},
     "wg_id": {"uuid": "new"},
     "person_id": {"uuid": "new"},
