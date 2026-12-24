@@ -74,8 +74,8 @@ Members of the organization read the records on the page of the pull request; a 
 The review stays a comment, with the shape of [docs/a38.md](docs/a38.md#review-completion), in two cases.
 A repository that is no listed, coordinated core repository keeps its review comments until the switch `pull_records_all_repositories` (`src/agent_hub/features.json`) is on, and a repository whose own workflows still read review comments keeps them after that as well.
 A verdict whose result names `review_record` `not_core` (no listed, coordinated core repository) stored no record, and the review of that pull request is posted as a comment.
-A verdict whose result names `not_kept` (a pull request the hub has not read yet) stored no record either, but while `records_decide` is on no review comment counts there: once the hub has read the pull request, a new review subagent gives the verdict again with its record ([pull request records](docs/platform/pull-request-records.md)).
 In both cases the classes below hold for the comment as well: `defects` counts the merge blockers, and a Review 2 block names that count as `merge_blockers` in the place of `blocks_merge`.
+A verdict whose result names `not_kept` (a pull request the hub has not read yet) stored no record either, but while `records_decide` is on no review comment counts there: once the hub has read the pull request, a new review subagent gives the verdict again with its record ([pull request records](docs/platform/pull-request-records.md)).
 
 ## Three classes of finding
 
