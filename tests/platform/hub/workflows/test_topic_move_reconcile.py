@@ -34,6 +34,7 @@ from tests.platform.hub.workflows.test_topic_move import (
     _held,
     _read,
     _row,
+    _statements,
     _tasks,
     _unannounced,
 )
@@ -138,6 +139,32 @@ def test_a_status_no_move_names_is_found_by_the_reconciliation_and_moved(desk: D
     # nothing is left: the next round records nothing
     assert _round(desk) == 0
     assert _unannounced(desk) == []
+
+
+def test_the_reconciliation_reads_a_topic_one_status_at_a_time(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reconciliation reads the statuses a topic's tasks hold without a skip scan (ADR-1191: every statement of the
+    hub within 100 ms): a skip scan steps in one statement over the dead index entries of every status the topic's tasks
+    left - a move of the previous hub code during the rollout leaves them until vacuum, and its first read of 90,000 of
+    them took 130.3 ms with a cold cache (inventory M-PR2190). It probes each status of the organization that is no live
+    one of the topic's workflow, one statement per status (`moves.PROBE_SQL`), and records what it found."""
+    flow, (a1, a2) = _flow(desk)
+    _other, (b1, b2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    _tasks(desk, subject, a1, 2)
+    _archive(desk, a1, a2)
+    sent = _statements(monkeypatch)
+    assert moves.reconcile(_context(desk)) == 1
+    monkeypatch.undo()
+    assert not [query for query in sent if "WITH RECURSIVE" in query]
+    probes = [query for query in sent if query == moves.PROBE_SQL]
+    # one each for the archived a1 and the other workflow's b1 and b2, at least
+    assert len(probes) >= 3, sent
+    assert _moves(desk) == [(subject, "running", [a1])]
+    _drain(desk)
+    assert _round(desk) == 0
+    held = {row[0] for row in desk.rows("SELECT status_id::text FROM hub.task WHERE topic_id = %s", subject)}
+    assert held == {a2}
 
 
 def test_the_reconciliation_goes_round_in_bounded_passes_and_starts_again(
