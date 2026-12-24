@@ -15,7 +15,8 @@ The new route shows the state of that job and of each workgroup; it belongs to n
 
 - `api/orgs-tasks-counts-status.request.json`: no parameters.
 - `api/orgs-tasks-counts-status.response.json`: `{job, workgroups}`, `job` `{attempts, failed_at, error, marked}` (the job's health and the marked tasks of the caller's workgroups only, Review 2 of #2196), each workgroup `{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at, catch_rounds}`.
-  `catch_rounds`: the rounds of the catch-up of its count that ended without it becoming ready (part 2 of #2239, Review 2 at 609154f).
+  `catch_rounds`: the rounds of the catch-up of its count that ended without it becoming ready, because a round found more marked tasks than one step takes (part 2 of #2239, Review 2 at 609154f).
+  It keeps rising while the workgroup's writes mark more tasks per round than one step takes, or while a long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the writes stopped (Review 2 at b4948d6, finding 4).
 
 ## Audit
 

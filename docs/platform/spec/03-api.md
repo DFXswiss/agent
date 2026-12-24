@@ -1180,7 +1180,9 @@ Since #2196 (ADR-108 section 1b, inventory V67) a counter request without `assig
 `GET /v1/orgs/{org}/tasks/counts/status` (org:member, audit read `read.org.tasks.counts.status`; contracts/changes/KEPT-COUNTS.md) → `{job: {attempts, failed_at, error, marked}, workgroups: [{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at, catch_rounds}]}`.
 It is the state of the job `tasks.counts` and of the kept counts of each workgroup of the organization the caller reads (at most 1,000, in the order of their IDs), `building` or `ready`; `marked` counts the tasks of those workgroups written since the job's last round, up to 1,001.
 The job's part names only its health (its failed steps in a row, the time and the class of the last failure), never a figure other tenants' writes move.
-`catch_rounds` (#2239) counts the rounds of a workgroup's catch-up - the tasks written while its count ran - that ended without it becoming `ready`; one that keeps rising while it is `building` says that its writes outpace the catch-up, and its counters read every task until they ease.
+`catch_rounds` (#2239) counts the rounds of a workgroup's catch-up - the tasks written while its count ran - that ended without it becoming `ready`, because the round found more marked tasks than one step takes.
+One that keeps rising while it is `building` has one of two causes: its writes mark more tasks per round than one step takes, or a long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the writes stopped.
+The workgroup becomes `ready` with the first round after the writes ease and the transaction ended.
 `GET /v1/me/tasks/counts` (user, audit read `read.me.tasks.counts`; HOME-TOTALS, rule E-58) takes the same filters
 and gives the same answer over the readable workgroups of every organization the caller is an active member of except
 the ones `exclude_org` names (repeated, 1-100 IDs, `400 request_invalid` `/exclude_org` otherwise; the organizations

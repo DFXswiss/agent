@@ -142,7 +142,7 @@
         "catch_rounds": {
           "type": "integer",
           "minimum": 0,
-          "description": "the rounds of this generation's catch-up (the tasks written while its count ran) that ended without the workgroup becoming ready; a number that keeps rising while it is building means its writes outpace the catch-up, and its counters read every task until they ease"
+          "description": "the rounds of this generation's catch-up (the tasks written while its count ran) that ended without the workgroup becoming ready, because the round found more marked tasks than one step takes; a number that keeps rising while it is building has one of two causes: its writes mark more tasks per round than one step takes, or a long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the writes stopped; it becomes ready with the first round after the writes ease and the transaction ended"
         }
       },
       "required": [

@@ -1446,8 +1446,12 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/tasks/counts/status`: the job's state and that of the counts of `wgs` (the workgroups of
     the organization the reader reads), each with its `generation`, the tasks its backfill counted so far, when it
     started and became ready, its last check, how often a check found a difference, and the rounds of the catch-up of
-    this generation that ended without it becoming ready (`catch_rounds`, `_catch_up`: a number that keeps rising while
-    it is `building` means its writes outpace the catch-up). `marked`: the tasks of `wgs`
+    this generation that ended without it becoming ready (`catch_rounds`, `_catch_up`). A round ends without `ready`
+    when it found more marks than one step takes, so a number that keeps rising while it is `building` has one of two
+    causes (Review 2 of #2239 at b4948d6, finding 4): its writes mark more tasks per round than one step takes, or a
+    long transaction holds the oldest snapshot back, so every round takes the marks since then again, also after the
+    writes stopped; it ends with the first round after the writes ease and the transaction ended. `marked`: the tasks of
+    `wgs`
     marked since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present read).
 
     The job's part names its health only - its failed steps in a row, the time and the class of the last failure, a
