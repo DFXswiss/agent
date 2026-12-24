@@ -120,11 +120,22 @@ const STALE_DELETE: ReadonlySet<string> = new Set(['version_conflict', KAS_TAKEO
 interface DeleteFailure {
   readonly code: string;
   readonly until: string | null;
+  /** A conflict whose read after it showed no record (none, or a failed read): its text claims nothing of the card. */
+  readonly unread?: boolean;
 }
 
 /** The state of a card a note is bound to (`useCardNote`): its status and the record and version it shows or names. */
 const cardState = (status: string, named: ShownKas | null): string =>
   `${status}:${named === null ? '' : `${named.recordId}:${named.version}`}`;
+
+/** The state the first read after an event must show for its note (`useCardNote`): one exact `cardState`, a test of
+ *  it, or any (null). */
+type Expect = string | ((card: string) => boolean) | null;
+const matches = (expect: Expect, card: string): boolean =>
+  expect === null || (typeof expect === 'string' ? expect === card : expect(card));
+/** The card shows a record (stored, or one that does not open here): the state the conflict note of a refused delete
+ *  speaks of ("the card now shows the stored KAS login"). */
+const showsRecord = (card: string): boolean => card.startsWith('stored:') || card.startsWith('unverifiable:');
 
 /** `seq`: the number of the read of the card that answered (every read of a card counts up from 1). */
 type Load =
@@ -136,24 +147,33 @@ type Load =
  *  the card the first read after it shows (`card`, read `after` the read number `started` held then): the note shows from
  *  that read on, as long as the card still shows that record, version and state, and ends once the card shows another
  *  one (a replacement or deletion read by the section's refresh), so its present-tense text never outlives the state it
- *  describes. `expect` (of `set`) names the one state of the card the first read must show for the note to show at all
- *  (the stored login: the record and version just written); a first read of any other state - none, a failed read,
- *  another record or version - drops the note unshown. */
+ *  describes. `expect` (of `set`) names the state of the card the first read must show for the note to show at all (the
+ *  stored login: the record and version just written; or a test of the state, such as "a record"); a first read of any
+ *  other state - none, a failed read, another record or version - shows `otherwise` instead (a text true for every
+ *  state), or drops the note unshown when there is none. */
 function useCardNote<T>(card: string, read: number, started: { readonly current: number }) {
   const [bound, setBound] = useState<{
     readonly value: T;
     readonly after: number;
     readonly at: string | null;
-    readonly expect: string | null;
+    readonly expect: Expect;
+    readonly otherwise: T | null;
   } | null>(null);
   // the state follows the card during the render (React's adjustment of state to a prop, no effect): bound to the first
-  // read after the event (or dropped when that read shows another state than the expected one), ended by another state
-  // of the card
+  // read after the event (its `otherwise`, or dropped, when that read shows another state than the expected one), ended
+  // by another state of the card
   if (bound !== null && bound.at === null && read > bound.after)
-    setBound(bound.expect !== null && bound.expect !== card ? null : { ...bound, at: card });
+    setBound(
+      matches(bound.expect, card)
+        ? { ...bound, at: card }
+        : bound.otherwise === null
+          ? null
+          : { ...bound, value: bound.otherwise, at: card },
+    );
   else if (bound !== null && bound.at !== null && bound.at !== card) setBound(null);
   const set = useCallback(
-    (value: T, expect: string | null = null) => setBound({ value, after: started.current, at: null, expect }),
+    (value: T, expect: Expect = null, otherwise: T | null = null) =>
+      setBound({ value, after: started.current, at: null, expect, otherwise }),
     [started],
   );
   const clear = useCallback(() => setBound(null), []);
@@ -324,8 +344,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     if (outcome === 'failed') reload();
   };
   // the delete names the record the card shows: one stored meanwhile is `version_conflict`, and one a takeover of the
-  // agent tool holds is refused with the time the takeover ends at the latest (its renewals and its release write new
-  // versions); after either the dialog's record is no longer the one to delete, so the card reads the record again,
+  // agent tool holds is refused with the reservation's current expiry, which a running takeover extends (its renewals
+  // and its release write new versions); after either the dialog's record is no longer the one to delete, so the card reads the record again,
   // the dialog closes and the card says why, from the read after the refusal on and only while the card shows that read's
   // state (`refused`): "Delete" opened anew names the record then shown, never the old one
   const confirmDelete = async (record: ShownKas) => {
@@ -340,7 +360,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       const code = requestErrorCode(error);
       const failed = { code, until: error instanceof KasTakeoverRunning ? error.until : null };
       if (STALE_DELETE.has(code)) {
-        refused.set(failed);
+        // the conflict's text names the record the card shows: only after a read that shows one, else words true for
+        // every state; the takeover's text claims nothing of the card
+        if (code === 'version_conflict') refused.set(failed, showsRecord, { ...failed, unread: true });
+        else refused.set(failed);
         reload();
         setDeleting(null);
       } else setDeleteFailure(failed);
@@ -353,8 +376,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     setDeleteFailure(null);
   };
   // the text of a failed delete: in the open dialog (`deleteFailure`), or on the card after a refusal (`refusal`); the
-  // takeover's text says what held the login when "Delete" was chosen and when that run ends at the latest, and shows
-  // only before that time (`refusal`)
+  // takeover's text says what held the login when "Delete" was chosen and the reservation's current expiry (a running
+  // takeover extends it), and shows only before that time (`refusal`)
   const deleteNote = (shown: DeleteFailure | null) =>
     shown !== null && (
       <p role="alert" className="text-sm text-red-800" data-testid="orgkas.delete.failed" data-code={shown.code}>
@@ -366,7 +389,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
             testId="orgkas.delete.running"
           />
         ) : shown.code === 'version_conflict' ? (
-          t('credentials.orgkas.delete.conflict')
+          t(shown.unread === true ? 'credentials.orgkas.delete.conflict-unread' : 'credentials.orgkas.delete.conflict')
         ) : (
           t('credentials.delete.failed', { reason: failure(shown.code) })
         )}
@@ -751,26 +774,58 @@ function useMoveTargets(): KasMoveTargets {
   return useMemo(() => JSON.parse(joined) as KasMoveTargets, [joined]);
 }
 
-/** The notice of an own KAS login from before: it must move; a record that does not open here cannot (the move opens it
- *  with the user's key), so it is deleted and an admin stores the organization's; without an organization to move it to,
- *  an admin of one moves it. */
-const notice = (opens: boolean, admin: boolean): string =>
+/** The notice of an own KAS login from before: it must move. A record that does not open here cannot move from here (the
+ *  move opens it with the user's key): one a replaced agent of the user wrote (`author_not_writer`) is signed again first
+ *  (`credentials rotate --force`, the error catalog's repair and the tool's `kas_resign_first`) and then moved; any other
+ *  moves with the agent tool on a computer where it opens, and only otherwise is it deleted - never deletion as the only
+ *  step. Without an organization to move it to, an admin of one moves it. */
+const notice = (opens: boolean, code: string | null, admin: boolean): string =>
   !opens
-    ? 'credentials.list.kas.unopened'
+    ? code === 'author_not_writer'
+      ? 'credentials.list.kas.resign-first'
+      : 'credentials.list.kas.unopened'
     : admin
       ? 'credentials.list.kas.move-needed'
       : 'credentials.list.kas.no-admin';
 
+/** The organization the move goes to, named beside "Move" (with the private mark): also while a search of the choice
+ *  hides its radio, so "Move" never goes to an organization the page does not show. */
+function MoveTarget({ org, own }: { readonly org: string; readonly own: boolean }) {
+  const { t } = useI18n();
+  const label = useOrgLabel(org, own);
+  return (
+    <span className="text-sm" id="kas-move-target" data-testid="credentials.item.kas.move.target" data-org={org}>
+      {t('credentials.list.kas.move.target', { org: label })}
+    </span>
+  );
+}
+
 /** The notice and the move of the user's own KAS login from before (module comment), in its row of the list. The
  *  target follows the agent tool's rule (`kasMoveTargets`): the only team organization is preselected; among several,
- *  and for a private organization, the user chooses explicitly, and "Move" waits for that choice. */
-export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly onMoved: () => void }) {
+ *  and for a private organization, the user chooses explicitly, and "Move" waits for that choice. The target is named
+ *  beside "Move" at all times (`MoveTarget`); a preselected target that was shown and then changes or disappears (a
+ *  refresh of the memberships) is never replaced silently: "Move" waits for an explicit choice. `code` is the code of a
+ *  record that does not open here (`opens` false), for its repair. */
+export function KasMove({
+  opens,
+  code = null,
+  onMoved,
+}: {
+  readonly opens: boolean;
+  readonly code?: string | null;
+  readonly onMoved: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const failure = useFailure();
   const targets = useMoveTargets();
   const orgs = [...targets.team, ...targets.private];
   const [chosen, setChosen] = useState<string | null>(null);
+  // the preselected organization the user was shown first; another one later (or none) needs an explicit choice
+  const [shownAuto, setShownAuto] = useState<string | null>(null);
+  const autoChanged = chosen === null && shownAuto !== null && targets.preselected !== shownAuto;
+  // (recorded during the render, as `failed` below, and only while the move is shown: `opens`)
+  if (opens && chosen === null && shownAuto === null && targets.preselected !== null) setShownAuto(targets.preselected);
   const [busy, setBusy] = useState(false);
   // a failed move with the organization it was tried for: its text and its rotation command belong to that organization
   const [failed, setFailed] = useState<{ readonly org: string; readonly code: string } | null>(null);
@@ -778,18 +833,20 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
   // that role meanwhile) is never replaced by another organization: "Move" waits for a new choice, so the login never
   // goes to an organization the user did not choose
   const lost = chosen !== null && !orgs.includes(chosen);
-  const org = chosen === null ? targets.preselected : lost ? null : chosen;
+  const org = chosen === null ? (autoChanged ? null : targets.preselected) : lost ? null : chosen;
   // the failure follows the target during the render (no effect): another target - chosen, or preselected after a
   // refresh of the memberships - ends it, so no committed render shows it or offers its command beside another
-  // organization; without any target (the user lost the role it was tried with) its words stay, its command does not
-  if (failed !== null && org !== null && failed.org !== org) setFailed(null);
+  // organization; a preselected organization that changed (`autoChanged`, the move waits for a choice) ends it alike;
+  // without any target (the user lost the role it was tried with) its words stay, its command does not
+  if (failed !== null && failed.org !== org && (org !== null || (autoChanged && orgs.length > 0))) setFailed(null);
   // the target of the newest render, for an answer that arrives after the target changed (`move`)
   const target = useRef(org);
   useEffect(() => {
     target.current = org;
   }, [org]);
-  // a choice is shown unless the only target is the one team organization and nothing was chosen that is gone
-  const choice = lost || !(orgs.length === 1 && targets.preselected !== null);
+  // a choice is shown unless the only target is the one team organization, nothing was chosen that is gone and the
+  // preselected organization is the one shown before
+  const choice = lost || autoChanged || !(orgs.length === 1 && targets.preselected !== null);
   const names = useOrgNames(orgs);
   const own = useMemo(() => new Set(targets.private), [targets]);
   const items = useMemo(
@@ -829,8 +886,13 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
   return (
     <div className="flex flex-col gap-2" data-testid="credentials.item.kas.move-needed">
       <span role="note" className="text-sm font-semibold text-red-800" data-opens={opens}>
-        {t(notice(opens, orgs.length > 0))}
+        {t(notice(opens, code, orgs.length > 0))}
       </span>
+      {opens && orgs.length > 0 && autoChanged && (
+        <p role="status" className="text-sm" data-testid="credentials.item.kas.move.changed">
+          {t('credentials.list.kas.move.changed')}
+        </p>
+      )}
       {opens && orgs.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {choice && (
@@ -856,10 +918,12 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
             className={PRIMARY}
             disabled={busy || org === null}
             onClick={() => void move(org!)}
+            aria-describedby={org === null ? undefined : 'kas-move-target'}
             data-testid="credentials.item.kas.move"
           >
             {t('credentials.list.kas.move')}
           </button>
+          {org !== null && <MoveTarget org={org} own={own.has(org)} />}
         </div>
       )}
       {/* never beside another organization (`failed.org`, the target of this render or none); its rotation command only

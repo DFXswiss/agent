@@ -250,7 +250,11 @@ export function CredentialList({
                 // every own KAS login from before must move (also one that does not open here, which then cannot):
                 // a block of its own below the row and its "Delete" (ADR-796 C13)
                 <div className="basis-full border-t border-gray-200 pt-2">
-                  <KasMove opens={entry.status === 'verified'} onMoved={onMoved} />
+                  <KasMove
+                    opens={entry.status === 'verified'}
+                    code={entry.status === 'unverifiable' ? String(entry.code) : null}
+                    onMoved={onMoved}
+                  />
                 </div>
               )}
             </li>

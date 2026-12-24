@@ -30,7 +30,7 @@ import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { seed } from '../core/credentials/world';
-import { idOf, World } from '../core/log/world';
+import { actor, idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
 
 const consoleText: string[] = [];
@@ -677,7 +677,7 @@ describe('every state of the card and the move', () => {
     const failed = await screen.findByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'version_conflict');
     expect(failed).toHaveTextContent('Another admin changed the KAS login meanwhile, so it was not deleted.');
-    expect(failed).toHaveTextContent('use “Delete” again');
+    expect(failed).toHaveTextContent('The card now shows the stored KAS login; use “Delete” again');
     expect(screen.queryByTestId('orgkas.delete.confirm')).toBeNull();
     expect(w.kas.deletes).toEqual([]);
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
@@ -688,6 +688,50 @@ describe('every state of the card and the move', () => {
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     await waitFor(() => expect(w.kas.deletes).toEqual([2]));
     expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+  });
+
+  /** A delete refused as `version_conflict` (another admin replaced the login while the dialog was open), after which
+   *  `reread` prepares the card's next read; the dialog is confirmed and has closed. */
+  async function conflictThen(w: KasWorld, reread: () => Promise<void> | void): Promise<HTMLElement> {
+    await seedOrgKas(w);
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 1');
+    fireEvent.click(await menuAction('delete'));
+    w.t.client.on(`DELETE /v1/orgs/${w.t.org}/kas`, async () => {
+      await reread();
+      throw new HubError('version_conflict', 409);
+    });
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
+    return screen.findByTestId('orgkas.delete.failed');
+  }
+
+  it('claims no stored login after a conflict whose read again finds none', async () => {
+    const w = await kasWorld();
+    // another admin deleted the login meanwhile: the read after the refusal finds none
+    const failed = await conflictThen(w, () => {
+      w.kas.stored = null;
+    });
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+    expect(failed).toHaveAttribute('data-code', 'version_conflict');
+    expect(failed).toHaveTextContent('Another admin changed the KAS login meanwhile, so it was not deleted.');
+    expect(failed).toHaveTextContent('Check what the card shows before you delete it again.');
+    expect(failed).not.toHaveTextContent('The card now shows the stored KAS login');
+    expect(failed).not.toHaveTextContent('use “Delete” again');
+  });
+
+  it('claims no stored login after a conflict whose read again fails', async () => {
+    const w = await kasWorld();
+    const failed = await conflictThen(w, () => {
+      w.t.client.on(`GET /v1/orgs/${w.t.org}/kas`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    });
+    expect(await screen.findByTestId('orgkas.load-failed')).toBeInTheDocument();
+    expect(failed).toHaveTextContent('Another admin changed the KAS login meanwhile, so it was not deleted.');
+    expect(failed).toHaveTextContent('Check what the card shows before you delete it again.');
+    expect(failed).not.toHaveTextContent('The card now shows the stored KAS login');
+    expect(w.kas.deletes).toEqual([]);
   });
 
   /** A login a takeover of the agent tool holds for ten minutes, the page's clock at the hub world's time; `until`. */
@@ -711,8 +755,11 @@ describe('every state of the card and the move', () => {
     expect(failed).toHaveTextContent(
       'The KAS login was not deleted: when you chose “Delete”, the agent tool was taking subscription mailboxes over with it.',
     );
-    expect(failed).toHaveTextContent('That run ends at the latest');
-    expect(failed).toHaveTextContent('then use “Delete” again for the KAS login the card shows');
+    // `until` is the reservation's current expiry, which a running takeover extends (`Reservation.renew`)
+    expect(failed).toHaveTextContent('Its reservation currently runs until');
+    expect(failed).toHaveTextContent('and a running takeover extends it');
+    expect(failed).toHaveTextContent('once the run has ended, delete the KAS login again if it is still stored.');
+    expect(failed).not.toHaveTextContent('at the latest');
     expect(screen.getByTestId('orgkas.delete.running')).toBeInTheDocument();
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
     expect(w.kas.stored).not.toBeNull();
@@ -977,8 +1024,11 @@ describe('every state of the card and the move', () => {
     fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
     await waitFor(() => expect(answered).toBe(true));
     await act(() => new Promise((resolve) => setTimeout(resolve, 50))); // the answer rendered
-    // the move ended, and "Move" now names the organization preselected meanwhile
-    expect(screen.getByTestId('credentials.item.kas.move')).not.toBeDisabled();
+    // the move ended; the organization preselected meanwhile is no silent substitute: "Move" waits for an explicit
+    // choice, and the page says that the organization changed
+    expect(screen.getByTestId('credentials.item.kas.move')).toBeDisabled();
+    expect(screen.getByTestId('credentials.item.kas.move.changed')).toBeInTheDocument();
+    expect(screen.queryByTestId('credentials.item.kas.move.target')).toBeNull();
     expect(moveFailure()).toBeNull();
     expect(moveRotation()).toBeNull();
     expect(page()).not.toContain(`org-rotate --org ${added.org!}`);
@@ -1019,7 +1069,7 @@ describe('the calm rules of the card and the move (ADR-796)', () => {
     );
   });
 
-  it('says that an own KAS login that does not open must move but cannot, and offers only delete', async () => {
+  it('says that an own KAS login that does not open cannot move from here, and where it can, before any delete', async () => {
     const w = await kasWorld();
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID, key: Secret.random() });
     show(w);
@@ -1027,9 +1077,38 @@ describe('the calm rules of the card and the move (ADR-796)', () => {
     expect(row).toHaveAttribute('data-status', 'unverifiable');
     const note = within(row).getByRole('note');
     expect(note).toHaveAttribute('data-opens', 'false');
-    expect(note).toHaveTextContent('it does not open here, so it cannot be moved');
+    expect(note).toHaveTextContent('it does not open here, so it cannot be moved from here');
+    // deleting it is never the only step: first the move on a computer where it opens
+    expect(note).toHaveTextContent(
+      'If it opens on another computer of yours, move it there with agent-platform credentials move-kas; only otherwise delete it',
+    );
     expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
     expect(within(row).getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
+  });
+
+  it('names the repair first for an own KAS login a replaced agent wrote, in the row and in its notice alike', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID, author: await actor('replaced agent') });
+    show(w);
+    const row = await screen.findByTestId('credentials.item.kas');
+    expect(row).toHaveAttribute('data-status', 'unverifiable');
+    // the row's code: the error catalog's repair
+    const code = within(row).getByTestId('credentials.item.kas.code');
+    expect(code).toHaveTextContent('author_not_writer');
+    expect(code).toHaveTextContent('credentials rotate --force');
+    // the notice: the same repair first, then the move; deleting only when no agent of the user wrote it
+    const note = within(row).getByRole('note');
+    expect(note).toHaveTextContent(
+      'First run agent-platform credentials rotate --force, which signs it again under your name; then move it to the organization here.',
+    );
+    expect(note).toHaveTextContent('Only if no agent of yours wrote it, delete it');
+    expect(note).not.toHaveTextContent('so it cannot be moved');
+    // the rendered instructions together: the repair is named before any delete, and nothing says to delete it alone
+    const text = row.textContent!;
+    expect(text.indexOf('rotate --force')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('rotate --force')).toBeLessThan(text.indexOf('delete it'));
+    expect(text).not.toMatch(/Delete it, and let an admin/);
+    expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
   });
 });
 
@@ -1205,6 +1284,105 @@ describe('the organizations of the KAS login: the shared overview and its full l
     fireEvent.click(await target(last));
     expect(screen.getByTestId('credentials.item.kas.move.org')).toHaveAttribute('data-chosen', last);
     expect(within(choice).getAllByRole('radio')).toHaveLength(1);
+  });
+});
+
+/** The line beside "Move" that names the target (`MoveTarget`), or null. */
+const moveTarget = (): HTMLElement | null => screen.queryByTestId('credentials.item.kas.move.target');
+
+describe('the move names its target beside "Move" at all times, and never substitutes another one silently', () => {
+  it('moves to the chosen organization, named beside "Move", also while a search hides its radio', async () => {
+    const w = await kasWorld();
+    const further = await manyOrgs(w, 21);
+    const mine = await addOrg(w, true, 'mine');
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    await screen.findByTestId('credentials.item.kas.move.org');
+    const orgs = [w.t.org, ...further].sort();
+    orgs.forEach((org, index) => nameOrg(w, org, `Company ${String(index).padStart(2, '0')}`));
+    nameOrg(w, mine.org, 'Mine');
+    // nothing chosen among several: no target named, "Move" waits
+    expect(moveTarget()).toBeNull();
+    const search = screen.getByTestId('credentials.item.kas.move.targets.search');
+    fireEvent.change(search, { target: { value: 'private' } });
+    fireEvent.click(await target(mine.org));
+    await waitFor(() => expect(moveTarget()).toHaveAttribute('data-org', mine.org));
+    expect(moveTarget()).toHaveTextContent('Moves to: Mine (private)');
+    // a search that hides the chosen radio, and one no row matches: the target stays named beside "Move"
+    fireEvent.change(search, { target: { value: 'company 01' } });
+    await waitFor(() => expect(screen.queryByTestId(`credentials.item.kas.move.org.${mine.org}`)).toBeNull());
+    expect(moveTarget()).toHaveTextContent('Moves to: Mine (private)');
+    fireEvent.change(search, { target: { value: 'no such organization' } });
+    await waitFor(() => expect(screen.queryAllByRole('radio')).toHaveLength(0));
+    expect(moveTarget()).toHaveTextContent('Moves to: Mine (private)');
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toHaveAttribute('aria-describedby', moveTarget()!.id);
+    // the real move request goes to the organization named
+    fireEvent.click(move);
+    await waitFor(() => expect(mine.moves).toHaveLength(1));
+    expect((mine.moves[0] as { record: { header: { owner: string } } }).record.header.owner).toBe(mine.org);
+    expect(w.kas.stored).toBeNull();
+  });
+
+  it('asks for a choice when the preselected organization disappears with a refresh of the memberships', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    nameOrg(w, w.t.org, 'First');
+    await waitFor(() => expect(moveTarget()).toHaveTextContent('Moves to: First'));
+    expect(moveTarget()).toHaveAttribute('data-org', w.t.org);
+    // the refresh: a second team organization, so none is preselected any more
+    const added: { value?: Awaited<ReturnType<typeof addOrg>> } = {};
+    await act(async () => {
+      added.value = await addOrg(w, false);
+    });
+    const second = added.value!;
+    expect(await screen.findByTestId('credentials.item.kas.move.changed')).toHaveTextContent(
+      'The organization the login would move to changed when your memberships were read again.',
+    );
+    expect(moveTarget()).toBeNull();
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toBeDisabled();
+    fireEvent.click(move);
+    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
+    // an explicit choice moves it there, named beside "Move"
+    fireEvent.click(await target(second.org));
+    expect(moveTarget()).toHaveAttribute('data-org', second.org);
+    expect(screen.queryByTestId('credentials.item.kas.move.changed')).toBeNull();
+    fireEvent.click(move);
+    await waitFor(() => expect(second.moves).toHaveLength(1));
+    expect(w.kas.stored).toBeNull();
+  });
+
+  it('asks for a choice when a refresh of the memberships preselects another organization', async () => {
+    const w = await kasWorld();
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    await waitFor(() => expect(moveTarget()).toHaveAttribute('data-org', w.t.org));
+    // the refresh: the user left the shown organization and became the admin of another team organization, which is
+    // now the only one and would be preselected
+    const added: { value?: Awaited<ReturnType<typeof addOrg>> } = {};
+    await act(async () => {
+      added.value = await addOrg(w, false, 'other');
+      const profile = w.t.store.getState().me.profile!;
+      setProfile(w.t.store, { ...profile, orgs: meOrgs(profile).filter((item) => item.org_id !== w.t.org) });
+    });
+    const other = added.value!;
+    expect(await screen.findByTestId('credentials.item.kas.move.changed')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId(`credentials.item.kas.move.org.${w.t.org}`)).toBeNull());
+    expect(await target(other.org)).not.toBeChecked();
+    expect(moveTarget()).toBeNull();
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toBeDisabled();
+    fireEvent.click(move);
+    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
+    // confirmed explicitly: the real move goes to it
+    fireEvent.click(await target(other.org));
+    expect(moveTarget()).toHaveAttribute('data-org', other.org);
+    fireEvent.click(move);
+    await waitFor(() => expect(other.moves).toHaveLength(1));
+    expect((other.moves[0] as { record: { header: { owner: string } } }).record.header.owner).toBe(other.org);
+    expect(w.kas.stored).toBeNull();
   });
 });
 
