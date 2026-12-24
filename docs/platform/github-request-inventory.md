@@ -948,7 +948,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; th
   The load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
 
   0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
-     This step needs no new change; only its review facts end with the records, B-033 and B-035 ([runner-background.md](github-request-inventory/runner-background.md)).
+     This step needs no new change; only its review facts end with the records, B-033 and B-035 wholly and B-034 in part ([runner-background.md](github-request-inventory/runner-background.md)).
   1. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
      The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
      Planned switch: `keeper_event_scope`; this is the largest remaining load.

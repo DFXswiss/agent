@@ -272,7 +272,7 @@ Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan'
 
 The plan's section 8 names the code of each step; the load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
 
-0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only its review facts end with the records (B-033 and B-035).
+0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only its review facts end with the records (B-033 and B-035, B-034 in part).
 1. A round of the keeper's conflict watch woken by a `push` or `pull_request` event reads only the links of the repositories the events named, while the tick of 120 seconds still reads every uncovered link.
    Planned switch: `keeper_event_scope`; this is the largest remaining load.
 2. `github.push` skips the comparison R-090 when the head read R-089 equals the parent that the task's own `github.commit` recorded; R-089 and the write R-091 with `force` false stay.

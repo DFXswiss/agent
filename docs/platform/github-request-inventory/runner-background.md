@@ -673,12 +673,12 @@ A row that ends gets no new work in any package (ADR-2032 section 9, amendment o
 
 Rows where only a part ends, so they carry no note:
 
+- B-034: the approval gate's call (`judge_repo`) stays for whether the base asks A38 reviews; only its call for the review facts of a merged pull request (B-033, `review_rule.py:344`) ends.
 - B-043: the review threads and the owner's Review 2 waiver stay GitHub facts; only the review comments of the review rule end.
 - B-044: the guard's live assessment keeps its other facts; only its selection of the review comments and of the local CI report ends.
 
 Rows that touch comments and carry no note:
 
-- B-034: nothing of it ends; whether the base asks A38 reviews stays for the approval gate, which then takes the review facts from the records.
 - B-056, B-057: they end with the comments as a whole, replaced by the platform action of `ci_start_action`, not by a record.
 
 ### Counts
