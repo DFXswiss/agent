@@ -135,6 +135,8 @@ class FakeLink:
         """The reason `review` names for a hub answer the runner could not read (with `records`)."""
         self.record = "missing"
         """What `review` names of a head's record that does not count (with `records`; `area.record_of`)."""
+        self.action: bool | None = None
+        """What `starts` relays as `action` (the hub offers the start of checks); None: an answer without it."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -180,7 +182,8 @@ class FakeLink:
             self.audits.append(body)
         if op == "report" and TIME.fullmatch(str(body.get("queued_at"))) is None:
             raise LinkRefused("request_invalid")  # as the runner's area refuses it (`area.TIME`)
-        return {}
+        # `starts` relays `action` only where a test names it; otherwise an answer without it, as an older runner's
+        return {"starts": [], "action": self.action} if op == "starts" and self.action is not None else {}
 
     def ops(self, name: str) -> list[dict[str, Any]]:
         return [body for op, body in self.calls if op == name]
