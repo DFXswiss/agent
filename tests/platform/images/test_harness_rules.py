@@ -1006,10 +1006,7 @@ SWITCHED = {
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
-TOGETHER = {
-    sentence: ("pull_records", "pull_records_all_repositories")
-    for sentence in SWITCHED["pull_records_all_repositories"]
-}
+TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
 """Sentences that hold only while every one of their switches is on: the records outside the core repositories
 (`agent_hub.records.outside.on`) need `pull_records` as well."""
 CASES = {
