@@ -611,14 +611,15 @@ TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
         " (task_id,)).fetchone()",
     ): "`clear_stale`: `try_audit_lock` first",
     ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
-        "`_task_free`: the report holds the audit lock before (`_lock`); the sweep of `autofix.wake` takes it before"
-        " or only tries it (`audit_tried`)"
+        "`_task_free`: `TRY_AUDIT_LOCK` right before (the report holds it from `_lock`; the open-pull guard and the"
+        " coordinator's wake leave a held one to the next pass), or the sweep of `autofix.wake` tries it later"
+        " (`audit_tried`)"
     ),
     ("failover/sweep.py", _SKIPPED): "`_task`: `handle` and `resume` take the audit lock first",
     ("failover/watchdog.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
     ("sessions/overflow.py", _SKIPPED): "`_locked`: `handle` takes the audit lock first",
     ("supervision/store.py", 'tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"'): (
-        "`step`: `WAIT_AUDIT_LOCK` right before"
+        "`step`: `TRY_AUDIT_LOCK` right before - the job never waits, a held audit lock is the next pass's"
     ),
     (
         "workflows/moves.py",

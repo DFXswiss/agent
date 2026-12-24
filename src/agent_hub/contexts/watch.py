@@ -197,7 +197,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held, hold
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, AuditRow, append_audit, held, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import reads
 from agent_hub.automerge import store as automerge
@@ -1020,14 +1020,22 @@ def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetim
     )
 
 
-def _task_free(connection: Connection, task_id: UUID, *, write: bool) -> bool:
+def _task_free(connection: Connection, task_id: UUID, *, write: bool, audit_tried: bool = False) -> bool:
     """Lock the task row without waiting - `write`: a writer's lock (`taskstate.ROW_LOCK`, `FOR NO KEY UPDATE`, the
     lock a start or another write needs), else `FOR KEY SHARE` (what a kept notice needs) -: False when another
-    transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, and
-    the hub's writers that lock a task row first and audit afterwards (a session's transition,
-    `POST /v1/device/pr-outcomes`) would otherwise wait for it while the report waits for their row (a deadlock); the
-    device reports the conflict again with its next tick. A writer's lock (`taskstate.ROW_LOCK`) and a key share do not
-    conflict, so a kept notice never waits for a writer and a start never waits for an insert that names the task."""
+    transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, so a holder of
+    a conflicting lock can only be a job that only tried the audit lock (`lock_task(..., audit_tried=True)`), and the
+    report never waits for it; the device reports the conflict again with its next tick. A writer's lock (`taskstate.ROW_LOCK`) and a key share do not
+    conflict, so a kept notice never waits for a writer and a start never waits for an insert that names the task.
+
+    The global audit lock comes before the row, only tried (`TRY_AUDIT_LOCK`; False while another transaction holds
+    it): the one lock order of `agent_hub.sessions.taskstate`, so a caller that goes on to `lock_task` and its audit
+    rows never waits for the audit lock while it holds the row - the report holds the lock already (`_lock`, taken again
+    at once), and the jobs that only try the task (`agent_hub.openpulls.store.step`, `agent_hub.coordinator.store.wake`)
+    leave it to their next pass, as for a held row. `audit_tried`: the caller tries the audit lock itself, later, and
+    never waits for it (the sweep of `agent_hub.autofix.wake`, `lock_task(..., audit_tried=True)`)."""
+    if not audit_tried and not cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]:
+        return False
     strength = "NO KEY UPDATE" if write else "KEY SHARE"  # `ROW_LOCK` or a key share; `test_row_locks` keeps it so
     found = connection.execute(
         f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)
