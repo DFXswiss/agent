@@ -891,6 +891,9 @@ class Remote:
         if mark is None:
             mark = inbox.started
             self.ends[key] = (seen, mark)
+            # the pull that settles it begins now: the hub hints only kinds a device consumes (ADR-1191), so no hint
+            # of another kind may be what starts it
+            inbox.request()
         return inbox.drained.get(wg_id, 0) > mark
 
     async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
@@ -1103,6 +1106,8 @@ class Remote:
         now = self.env.clock()
         sighted = self.sighted.setdefault(key, now)
         inbox = inbox_for(self.env.context)
+        if key not in self.first_pull and inbox is not None:
+            inbox.request()  # the pull whose drain starts the clock begins now, not with a hint of another kind
         first = self.first_pull.setdefault(key, -1 if inbox is None else inbox.started)
         if now - sighted >= PARAMS_CEILING_S:
             waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait

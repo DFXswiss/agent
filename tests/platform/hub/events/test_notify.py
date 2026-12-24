@@ -8,9 +8,11 @@ import uuid
 
 import pytest
 
-from agent_hub.events import notify
+from agent_hub.device import pull
+from agent_hub.events import notify, watched
 from agent_hub.events.store import StoredEvent
-from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_runner.inbox.dispatch import consumers
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -97,3 +99,47 @@ def test_signal_ids_leave_out_text_that_is_no_identifier() -> None:
 def test_replays_announce_nothing(emitted: list[object], published: MemoryPublisher) -> None:
     notify.announce([_stored(replayed=True)])
     assert (emitted, published.items()) == ([], [])
+
+
+def test_every_kind_a_runner_consumes_is_hinted() -> None:
+    """ADR-1191: the hub hints only the kinds a device consumes, so a consumer of the runner (discovered from
+    `agent_runner/<area>/consumers.py` as the inbox discovers them) whose kind is not in `HINTED_KINDS` would wait for
+    the runner's period instead of its hint. A new consumer kind fails here until the hub's list names it."""
+    consumed = frozenset().union(*(consumer.kinds for consumer in consumers()))
+    assert consumed, "no consumer discovered"
+    assert sorted(consumed - notify.HINTED_KINDS) == []
+
+
+def test_every_hinted_kind_is_one_a_device_pull_returns() -> None:
+    """A hint for a kind the pull never returns would wake a pull for nothing: every hinted kind is served to devices
+    by its scope's pull, and none is watched (browsers only, ADR-085)."""
+    assert notify.HINTED_KINDS <= pull.WG_KINDS | pull.ORG_KINDS
+    assert not notify.HINTED_KINDS & watched.KINDS
+
+
+@pytest.mark.parametrize(
+    ("kind", "hinted"),
+    [
+        ("session.output", True),
+        ("prompt", True),
+        ("settings.skills", True),
+        ("session.tool", False),
+        ("session.hook", False),
+        ("workvm.run", False),
+        ("session.file", False),
+        ("browser.action", False),
+    ],
+)
+def test_the_events_hint_goes_only_with_a_consumed_kind(
+    kind: str, hinted: bool, emitted: list[tuple[str, object]], published: MemoryPublisher
+) -> None:
+    """The device hint follows `HINTED_KINDS`; the browser frame and the signal `event.appended` go with every kind."""
+    devices = sorted([new_id(), new_id()])
+    stored = _stored(kind=kind, devices=frozenset(devices))
+    notify.announce([stored])
+    hints = [(item.audience, dict(item.data)) for item in published.items() if item.frame == "events"]
+    expected = [(Audience("device", uuid.UUID(d)), {"scope_id": stored.scope_id, "scope_seq": 3}) for d in devices]
+    assert hints == (expected if hinted else [])
+    frames = [item.frame for item in published.items() if item.audience.kind == "org"]
+    assert frames == [watched.frame_of(kind)]
+    assert [name for name, _ids in emitted] == [notify.SIGNAL]

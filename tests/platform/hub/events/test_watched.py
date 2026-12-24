@@ -54,20 +54,23 @@ def test_the_announcement_follows_the_list(
     scene: Scene, published: MemoryPublisher, emitted: list[tuple[str, dict[str, Any]]]
 ) -> None:
     _task, session = scene.start_session()
-    action, state = scene.append(
+    action, state, output = scene.append(
         scene.device,
         scene.session_event(scene.device, session, "browser.action"),
         scene.session_event(scene.device, session, "browser.state"),
+        scene.session_event(scene.device, session, "session.output"),
     )
-    notify.announce([action, state])  # what the outbox and the events route do after their commit
+    notify.announce([action, state, output])  # what the outbox and the events route do after their commit
     items = published.items()
     org = Audience("org", uuid.UUID(scene.org))
     assert [(item.audience, item.frame, item.data["scope_seq"]) for item in items if item.audience == org] == [
         (org, "browser_action", action.scope_seq),
         (org, "event", state.scope_seq),
+        (org, "event", output.scope_seq),
     ]
     hinted = {item.data["scope_seq"] for item in items if item.audience.kind == "device"}
-    assert hinted == {state.scope_seq}  # no device hint for a watched kind
-    assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state"]
+    # no device hint for a watched kind, nor for `browser.state`, which no device consumes (`notify.HINTED_KINDS`)
+    assert hinted == {output.scope_seq}
+    assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state", "session.output"]
     parsed = notify.parse(notify.payload(action))
     assert (parsed.kind, parsed.session_id) == ("browser.action", uuid.UUID(session))

@@ -20,6 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner import taskkeys, taskseal
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
+from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import orders, retry
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
@@ -519,8 +520,13 @@ def test_a_remote_turn_closes_once_its_end_settled_with_the_turns_last_message(r
         await remote_.tick()
         found.env.clock.now += remote_.settle_s - 0.5
         await remote_.tick()
+        inbox = inbox_for(found.env.context)
+        assert inbox is not None
+        inbox.trigger.clear()
         found.env.clock.now += 0.5
         await remote_.tick()
+        # the settling pull is asked for at once (ADR-1191: the hub hints no kind a device does not consume)
+        assert inbox.trigger.is_set()
         assert found.pinged == []
         assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
         await events.output(child, "The change looks good.", "msg_b")
@@ -1830,8 +1836,13 @@ def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: R
         child, request = uuid7(), uuid7()
         prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
         wanted = placed_state(found, child, prompts)
+        inbox = inbox_for(found.env.context)
+        assert inbox is not None
+        inbox.trigger.clear()
         await found.controller.reconcile(wanted, Book())
         await asyncio.wait([found.controller.remote.placing[child]])
+        # the pull whose drain starts the clock is asked for at first sight (ADR-1191: no other kind's hint starts it)
+        assert inbox.trigger.is_set()
         # the inbox has not pulled since the child was listed: the event may still come, the clock does not run
         found.env.clock.now += remote.PARAMS_WAIT_S + 1
         await found.controller.reconcile(wanted, Book())
