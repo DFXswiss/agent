@@ -426,6 +426,24 @@ def test_agent_checks_use_the_budget_once_even_with_a_retry_candidate() -> None:
     assert other.order.kind == "rerun"
 
 
+def test_where_the_platform_runs_the_light_checks_no_github_run_is_re_run() -> None:
+    """DFXswiss/backend (`light.PLATFORM`): its light checks are the platform's own and no runner takes its GitHub jobs,
+    so a red check gives the fix job at once, never the job `rerun`, and neither job tells the session to re-run a
+    GitHub run - also a `rerun` job ordered before the hub knew the repository."""
+    repo = "DFXswiss/Backend"
+    red = facts(repo=repo, ci="failure", rerun=((5, 1),), review1=clean(1), review2=clean(2))
+    fix = step(red, State())
+    assert fix.order is not None
+    assert (fix.order.kind, fix.reran) == ("fix_checks", ())
+    prompt = texts.text(fix.order, repo, 7)
+    assert "github.get_job_logs" in prompt
+    assert texts.PLATFORM_FIX_STEP in prompt
+    assert "github.rerun" not in prompt
+    queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
+    assert texts.PLATFORM_RERUN_STEP in queued
+    assert "github.rerun" not in queued
+
+
 def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     """ADR-1467 section 2: the job `rerun` once per head and without a round; the same attempts still red wait up to
     `RERUN_WAIT` after its delivery, then `fix_checks`; a re-run that failed again (a higher attempt) gives
@@ -2017,8 +2035,11 @@ def test_the_review_prompts_name_the_classes_of_finding_only_with_the_switch(run
     if run == 2:  # the count of merge blockers takes the place of `blocks_merge` with the switch on
         assert (block_off.get("blocks_merge"), "merge_blockers" in block_off) == (False, False)
         assert (block_on.get("merge_blockers"), "blocks_merge" in block_on) == (0, False)
-        assert a38_reviews.read_comment(record_on) is None  # off, the guard copy refuses the unknown key
-        assert a38_reviews.read_comment(record_off, classes=True) is None  # on, it refuses `blocks_merge`
+        # off, the guard copy refuses the unknown key; on, it refuses `blocks_merge`: an invalid review, never none
+        for body, classes in ((record_on, False), (record_off, True)):
+            refused = a38_reviews.read_comment(body, classes=classes)
+            assert refused is not None
+            assert (refused.run, refused.head, refused.result, refused.defects) == (run, HEAD, "invalid", None)
     else:  # Review 1 names neither
         assert not {"blocks_merge", "merge_blockers"} & (set(block_off) | set(block_on))
 

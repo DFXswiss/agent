@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.coordinator import light
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
@@ -87,6 +88,31 @@ def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> No
     assert kinds(current, missing, done=lost) == ["ask", "status"]
     assert kinds(current, assessment(light="failed")) == ["fix_checks", "status"]
     assert kinds(current, assessment(light="pending")) == ["status"]
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/backend", "dfxswiss/BACKEND"])
+def test_where_the_platform_runs_the_light_checks_no_workflow_is_started_recovered_or_re_run(repo: str) -> None:
+    """#7172 of DFXswiss/backend: the platform runs its light checks itself (`light.PLATFORM`; the CI controller starts
+    them on the clean Review 1 record) and no runner takes its GitHub workflows. The planner plans no dispatch, no
+    recovery and no `ci_lost` for missing light checks, also while the records decide, and a red one is fixed, never
+    re-run on GitHub."""
+    current = view(repo=repo)
+    missing = assessment(light="missing", review2="missing")
+    assert kinds(current, missing) == ["status"]
+    assert kinds(current, missing, done=Done(records=True)) == ["status"]
+    dispatched = Done(dispatched_at=NOW - timedelta(hours=1), records=True)  # a start recorded before this change
+    assert kinds(current, missing, done=dispatched) == ["status"]
+    assert kinds(current, missing, done=replace(dispatched, recovered=True)) == ["status"]
+    assert kinds(current, assessment(light="failed", light_rerunnable=True)) == ["fix_checks", "status"]
+    assert kinds(current, assessment(light="pending")) == ["status"]
+    assert kinds(current, assessment(light="unreadable")) == ["ask", "status"]
+    assert kinds(view(), assessment(light="failed", light_rerunnable=True)) == ["ci_rerun", "status"]  # elsewhere
+
+
+def test_the_platform_runs_the_light_checks_only_of_the_listed_repositories() -> None:
+    assert light.platform_runs("DFXswiss/Backend")
+    assert not light.platform_runs("DFXswiss/agent")  # its light workflows run on GitHub's runners
+    assert not light.platform_runs(REPO)
 
 
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:

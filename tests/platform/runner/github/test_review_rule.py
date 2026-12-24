@@ -388,8 +388,9 @@ def test_a_review_2_of_the_fallback_model_counts_only_where_the_hub_named_it(mon
     assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred).review2 == "model"
     assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred, fallback=FABLE).review2 == "clean"
     assert review_rule.read_sync(object(), REPO, 1, HEAD, model=preferred, fallback="other-1").review2 == "model"
-    assert review_rule.models_named(second(), preferred, FABLE)
-    assert not review_rule.models_named(second(), preferred)
+    payload = a38_review.parse_review_block(second()["body"])  # the block, as `_counted` reads it
+    assert review_rule.models_named(payload, preferred, FABLE)
+    assert not review_rule.models_named(payload, preferred)
 
 
 def test_a_policy_that_does_not_load_names_no_model_and_refuses_the_merge(
@@ -435,7 +436,7 @@ def test_the_refusal_reads_the_facts_of_the_head_and_no_waiver(tmp_path: Path, m
         await review_rule.refusal(client, REPO, 1, head=HEAD, base_ref="topic", failure=Refused)  # no rule
 
     asyncio.run(body())
-    assert asked == [(REPO, 1, HEAD, {"model": FABLE})]
+    assert asked == [(REPO, 1, HEAD, {"model": FABLE, "fallback": None})]  # no fallback the hub named (ADR-1882)
 
 
 def test_a_trusted_file_out_of_form_changes_nothing_and_a_transient_failure_is_githubs(

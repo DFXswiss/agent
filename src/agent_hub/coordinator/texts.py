@@ -292,6 +292,17 @@ RERUN_STEPS = (
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
+PLATFORM_FIX_STEP = (
+    "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
+    " re-run a GitHub run. For a failure the change did not cause, report the cause and ask a person to start the"
+    " check again with human.question and the reason reserved_approval."
+)
+"""The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
+PLATFORM_RERUN_STEP = (
+    "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
+    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+)
+"""The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
     "2. {title} of this head may still be running in your review subagent: let it run to its end - when it answers with"
     ' its review comment, post that text unchanged with github.comment and "a38_review": true, and when it posted the'
@@ -521,7 +532,9 @@ def _red(order: Order, repo: str) -> list[str]:
     the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
-        if light.manual_retry(repo):
+        if light.platform_runs(repo):
+            steps[-1] = PLATFORM_FIX_STEP
+        elif light.manual_retry(repo):
             steps[-1] = (
                 "3. Never re-run CI automatically. For an unrelated failure, report the cause and ask a person"
                 " to retry the failed check manually with human.question and the reason reserved_approval (the"
@@ -532,6 +545,8 @@ def _red(order: Order, repo: str) -> list[str]:
         elif order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
+    if light.platform_runs(repo):
+        return [PLATFORM_RERUN_STEP]  # a re-run job ordered before the hub knew `light.PLATFORM`
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.
         return [

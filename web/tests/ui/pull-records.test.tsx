@@ -59,8 +59,9 @@ const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
   ({ org: t.org, link: { taskId: TASK, wg: t.wg }, writer }) as unknown as DeepLinkHit;
 
 function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
-  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-  t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+  // both scopes answer as one hub: an ascending page (`next_after`) of one would mark the client's hub as an old one
+  // (`net/pages.ts`), and the read of the other's events, a review's summary among them, would fail
+  for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
   mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
 }
 
@@ -345,19 +346,27 @@ describe('the stored decision', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
-  it('names every blocker in the words of the merge requests, its code on request, and when it was assessed', async () => {
+  it('names every blocker in words as a plain list, and when it was assessed', async () => {
     const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green', 'review2_missing']) }),
-    );
+    const codes = ['draft', 'changes_requested', 'merge_blockers', 'brand_new_rule'];
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('wait', codes) }));
     features(t, { pull_records: true });
     show(t);
-    const blockers = await screen.findAllByTestId('records.decision.blocker');
-    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['checks_not_green', 'review2_missing']);
-    expect(blockers[0]).toHaveTextContent('The checks of this head are not green, as the workgroup asks.');
-    expect(blockers[0]).toHaveTextContent('Code: checks_not_green');
-    // a code the merge requests have no words for is "another reason", never a bare code
-    expect(blockers[1]).toHaveTextContent('Another reason');
+    const list = await screen.findByRole('list', { name: 'Still missing' });
+    expect(screen.getByRole('heading', { name: 'Still missing' })).toBeVisible();
+    const blockers = within(list).getAllByRole('listitem');
+    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(codes);
+    expect(blockers.map((item) => item.textContent)).toEqual([
+      // the words of auto-merge for the same condition, which claim nothing the hub could not read
+      'the pull request is a draft',
+      'a review requests changes, or the hub could not read the reviews at GitHub',
+      // a code of the decision alone
+      'a review of this head names an open merge blocker, or no review is recorded yet',
+      // a code the page has no words for is named, never only "another reason"
+      'a reason this page does not know yet: brand_new_rule',
+    ]);
+    // nothing to unfold: the line says all there is
+    expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
@@ -365,16 +374,14 @@ describe('the stored decision', () => {
 
   it('shows ten blockers and folds the others, which open on request', async () => {
     const t = await taskWorld();
-    const codes = Array.from({ length: 12 }, (_, index) =>
-      index % 2 === 0 ? 'checks_not_green' : 'approvals_missing',
-    );
+    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     features(t, { pull_records: true });
     show(t);
     const table = await screen.findByTestId('records.decision.blockers');
     expect(within(table).getAllByTestId('records.decision.blocker')).toHaveLength(10);
     const rest = screen.getByTestId('records.decision.blockers.rest');
-    expect(rest).toHaveTextContent('The other 2 blockers');
+    expect(rest).toHaveTextContent('The other 2 reasons');
     expect(screen.queryByTestId('records.decision.blockers.more')).toBeNull();
     fireEvent.click(within(rest).getByTestId('records.decision.blockers.rest.toggle'));
     const more = await screen.findByTestId('records.decision.blockers.more');

@@ -57,6 +57,10 @@ them:
   (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
   Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
   `light_unreadable`).
+- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
+  platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
+  `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
+  the platform is fixed (`fix_checks`), never re-run on GitHub.
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
   revalidates everything at execution. A release step goes there too, flagged `needs_person`: only a person's approval
@@ -174,8 +178,9 @@ class Done:
     `dispatched_at` is its time; a recorded recovery that was not carried out yet leaves it False, and its key in
     `keys` keeps the planner from recording it again."""
     light_seen: bool = False
-    """A light check run of the head exists (any state). The planner does not read it for the recovery: the
-    assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
+    """A run of a light check of the head exists: a check run of a light workflow that was not skipped, in any other
+    state (`store.read_pull`; a skipped run of the canceller is none). The planner does not read it for the recovery:
+    the assessment's `light` decides, and a run that was seen and is gone is recovered like one that never came."""
     rerun_at: datetime | None = None
     """When the executor carried out the `ci_rerun` of the view's head; None while it was not carried out."""
     transitions: int = 0
@@ -302,8 +307,9 @@ def record_dispatch(
 
     It plans a dispatch only when all of this holds: the view is open, untied, of exactly `head_sha` and without a
     conflict; the head is the repository's own (a fork's or an unknown head is not: its workflow files would run with
-    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no check run
-    of the head was seen (`light_seen`: the light checks run already); there is an assessment of exactly that head
+    this repository's secrets); its route is ordinary and its branch is no long-lived branch of the chain; no run of a
+    light check of the head was seen (`light_seen`: the light checks run already; a skipped run or one of another
+    workflow, such as the canceller's, is none, `store.read_pull`); there is an assessment of exactly that head
     (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
     assessment holds the pull request or its light checks are anything but `missing`. Otherwise None."""
     if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
@@ -387,8 +393,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if assessment.light == "failed":
         _red(view, assessment, done, now, want)
         return
-    if assessment.light != "missing":
-        return
+    if assessment.light != "missing" or light.platform_runs(view.repo):
+        return  # the platform's own light checks start on the record (`light.PLATFORM`): no workflow to dispatch
     # while the records decide, a key and a mark of their own (module docstring); off, exactly the intents before
     attempt = f"{cycle_attempt(view)}{RECORDS if done.records else ''}"
     marked = {RECORDS: "true"} if done.records else {}
@@ -403,8 +409,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
     """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2)."""
-    if light.manual_retry(view.repo):
-        want("fix_checks")
+    if light.manual_retry(view.repo) or light.platform_runs(view.repo):
+        want("fix_checks")  # a check of the platform is no GitHub run to re-run (`light.PLATFORM`)
         return
     rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")
     if rerun not in done.keys:
