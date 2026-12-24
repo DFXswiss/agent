@@ -354,6 +354,9 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                 stored += 1
     if stored:
         run.sync.pusher.notify()
+        from agent_runner.inbox.pull import keys_stored  # noqa: PLC0415 - the inbox imports this step
+
+        keys_stored(run.context)
     return stored
 
 

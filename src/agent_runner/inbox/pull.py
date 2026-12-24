@@ -48,6 +48,18 @@ What lies below the position and is not of `BEGIN_KINDS` - a prompt, an operatio
 task - is fetched only as something names it (`fetch`): the same checks, the same consumers, the cursor untouched; a
 fetch that cannot be done raises `FetchFailed`, so the start or read that needed it fails loudly instead of going on
 without it. An event this daemon handled already is skipped, never refused as a replay.
+
+**The pull does not wait for a hint** (ADR-1191): the hub sends the `events` hint only for the kinds a device consumes
+to a runner that announces `wait.self_pull` (`subagents.remote.FEATURE`), so whatever waited for "the next pull" asks
+for it itself. A key a wraps run stored wakes the loop (`keys_stored`, called by `reconcile.wraps.sync_wraps`), so a
+scope held for it goes on at once. A scope that became pullable - a workgroup the device got during a pull, or one a
+reconcile run's verified logs added or gave back (`scopes_added`, called by `reconcile.engine.Engine.run_once`) - wakes
+it too. A pull that raised, or that left a scope blocked by a failing consumer or begin, is tried again after
+`RETRY_FIRST_S`, then after twice the wait before, up to `PERIOD_S`; a pull without either forgets the wait. A held
+scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key or a reconcile run wakes
+them. So a failure that lasts is asked about at most once a second at first and then ever more rarely, never faster
+than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the added wait after the
+cause ended is less than the time the failure lasted plus one second and never more than `PERIOD_S`.
 """
 
 from __future__ import annotations
@@ -79,6 +91,10 @@ from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/pull"
 PERIOD_S = 30.0
+RETRY_FIRST_S = 1.0
+"""The wait of the loop after a pull that failed or left a scope blocked by a failing consumer or begin, doubled after
+every further such pull up to `PERIOD_S` and forgotten after a pull without either (module docstring, "The pull does not
+wait for a hint")."""
 PAGE_LIMIT = 200
 MAX_ROUNDS = 1000
 MAX_SEEN = 100_000
@@ -209,6 +225,12 @@ class Inbox:
         end at least once (a start reads settings only once they came, `skills.session_request`). A pull begun after a
         moment that drained a scope has every event of the scope up to that moment (`subagents.remote`: a child waits
         for its request only then)."""
+        self.failing = False
+        """The newest pull raised or left a scope blocked by a failing consumer or begin (`loop`, module docstring)."""
+        self.wait_s: float | None = None
+        """The loop's wait after the newest of a series of such pulls; None after a pull without either."""
+        self.pulled: frozenset[str] = frozenset()
+        """The scopes the newest pull covered (`scopes_added`)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.inbox {text}\n")
@@ -249,6 +271,7 @@ class Inbox:
             handled = 0
             keys_refreshed = [False]
             blocked: set[str] = set()
+            failed: set[str] = set()  # the blocked scopes whose consumer or begin failed (module docstring)
             workgroups = [scope_id for scope_id, (_org, kind) in book.pull_scopes().items() if kind == WG]
             present = set(workgroups)
             for scope_id in sorted(await unpulled(conn, workgroups)):
@@ -260,6 +283,7 @@ class Inbox:
                     # per scope, then counted (`logrepeat`)
                     self.repeats.say(failing, f"begin_failed scope={scope_id} error={describe(exc)}")
                     blocked.add(scope_id)
+                    failed.add(scope_id)
                 else:
                     self.repeats.end(failing, f"begin_failed_ended scope={scope_id}")
             for _ in range(MAX_ROUNDS):
@@ -277,7 +301,7 @@ class Inbox:
                 query = "&".join(f"cursor={scope_id}:{cursors[scope_id]}" for scope_id in sorted(scopes))
                 items, more = parse_page(await sync.client.request("GET", f"{TARGET}?{query}&limit={PAGE_LIMIT}"))
                 advanced = await self._page(
-                    run, conn, items, cursors=cursors, refreshed=keys_refreshed, blocked=blocked
+                    run, conn, items, cursors=cursors, refreshed=keys_refreshed, blocked=blocked, failed=failed
                 )
                 handled += advanced
                 if not more:
@@ -287,6 +311,13 @@ class Inbox:
                 if advanced == 0:
                     break
             self.pulls += 1
+            self.failing = bool(failed)
+            now = book.pull_scopes()
+            # a workgroup the device got during this pull is begun by the next one, which starts at once (docstring)
+            added = {scope_id for scope_id, (_org, kind) in now.items() if kind == WG and scope_id not in present}
+            self.pulled = frozenset(now) - added
+            if added:
+                self.request()
             return handled
 
     async def _page(
@@ -298,6 +329,7 @@ class Inbox:
         cursors: dict[str, int],
         refreshed: list[bool],
         blocked: set[str],
+        failed: set[str] | None = None,
     ) -> int:
         advanced = 0
         for item in items:
@@ -318,6 +350,8 @@ class Inbox:
             except Exception as exc:
                 self.line(f"consumer_failed scope={item.scope_id} seq={item.scope_seq} error={describe(exc)}")
                 blocked.add(item.scope_id)
+                if failed is not None:
+                    failed.add(item.scope_id)
                 continue
             cursors[item.scope_id] = item.scope_seq
             advanced += 1
@@ -663,15 +697,43 @@ class Inbox:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
 
+    def _wait_after(self) -> float:
+        """The loop's wait after a pull (module docstring): `PERIOD_S` after a pull that neither raised nor left a scope
+        blocked by a failing consumer or begin; else `RETRY_FIRST_S` after the first such pull of a series and twice the
+        wait before after each further one, at most `PERIOD_S`."""
+        if not self.failing:
+            self.wait_s = None
+            return PERIOD_S
+        self.wait_s = RETRY_FIRST_S if self.wait_s is None else min(self.wait_s * 2, PERIOD_S)
+        return self.wait_s
+
     async def loop(self, stopping: asyncio.Event) -> None:
-        """Pull every `PERIOD_S` and on request until `stopping`; a failed pull is logged and retried."""
+        """Pull every `PERIOD_S` and on request until `stopping`; a failed pull is logged and tried again after a wait
+        that starts at `RETRY_FIRST_S` and doubles up to `PERIOD_S` (`_wait_after`)."""
         while not stopping.is_set():
             self.trigger.clear()
             try:
                 await self.pull_all()
             except Exception as exc:
+                self.failing = True
                 self.line(f"pull_failed error={describe(exc)}")
-            await self.wait(PERIOD_S, stopping)
+            await self.wait(self._wait_after(), stopping)
+
+
+def keys_stored(context: Any) -> None:
+    """A wraps run stored at least one key (`reconcile.wraps.sync_wraps`): the inbox of this daemon, if it has one,
+    pulls at once (module docstring)."""
+    inbox = getattr(context, ATTRIBUTE, None)
+    if isinstance(inbox, Inbox):
+        inbox.request()
+
+
+def scopes_added(context: Any, book: OrgBook) -> None:
+    """A reconcile run ended (`reconcile.engine.Engine.run_once`): the inbox of this daemon, if it has one, pulls at
+    once when the verified logs now give the device a scope its newest pull did not cover (module docstring)."""
+    inbox = getattr(context, ATTRIBUTE, None)
+    if isinstance(inbox, Inbox) and inbox.pulls and not set(book.pull_scopes()) <= inbox.pulled:
+        inbox.request()
 
 
 def inbox_for(context: Any) -> Inbox | None:
