@@ -1589,7 +1589,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   older release has none) the field is not shown and the task takes the default.
 - **To-dos** (`ui/composer/OrderTodos.tsx`, `core/tasks/orderTodos.ts`, [pull request records](../pull-request-records.md) "How the to-do list is built"; only while `features.task_todos` of `GET /v1/config` is true, off the composer shows nothing of it and sends no `todos`): the field "To-dos" below the prompt, for "To-do only" (§8.6) and for a start alike.
   A text is added with "Add" or with Enter in its field (Enter there never sends the task) and removed with "Remove"; an empty text is not added, and a text has at most 300 characters ("A to-do has at most 300 characters.").
-  At 20 to-dos the field gives way to the sentence "A new task takes at most 20 to-dos. Add more on the task's page once it is created." / "Ein neuer Task nimmt höchstens 20 To-dos mit. Weitere fügst du auf der Seite des Tasks hinzu, sobald er angelegt ist.".
+  At 20 to-dos the field gives way to the sentence "A new task takes at most 20 to-dos.
+  Add more on the task's page once it is created." / "Ein neuer Task nimmt höchstens 20 To-dos mit.
+  Weitere fügst du auf der Seite des Tasks hinzu, sobald er angelegt ist.".
   On send each text is sealed in the browser as the event `task.todo` of the new task under a new UUIDv7 `ref`, the to-do's ID, and the events go as `todos` in the same `POST /v1/tasks`; the answer's `todos` give their positions, with which they enter the event reader.
   A request repeated after a lost answer keeps its list; another list makes a new request.
 
