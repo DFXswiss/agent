@@ -23,6 +23,7 @@ import {
   PERSON,
 } from '../../../src/core/tasks/people';
 import { setPage } from '../../../src/core/store/slices/pages';
+import { countingOfError } from '../../../src/core/tasks/counts';
 import { actor } from '../log/world';
 
 const person = (id: string) => ({ kind: 'person', person: id });
@@ -100,6 +101,12 @@ describe('the hub figures per person', () => {
       const context = { client: { request: async () => body } };
       await expect(loadPeopleCounts(context as never, ['o'], null)).rejects.toBeInstanceOf(HubError);
     }
+  });
+
+  it('names a counting answer as such and never as figures per person (KEPT-COUNTS)', async () => {
+    const context = { client: { request: async () => ({ counting: { reason: 'marked' } }) } };
+    const failed = await loadPeopleCounts(context as never, ['o'], null).catch((error) => error);
+    expect(countingOfError(failed)).toBe('marked');
   });
 
   it('reads the task states of DFX Work per person, none from an older hub (DFX-WORK-STATES)', () => {

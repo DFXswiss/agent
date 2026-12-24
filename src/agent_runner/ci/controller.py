@@ -1567,7 +1567,9 @@ class Controller:
         gate. Whether the head is reviewed now is `_review1`, the one rule a queued check asks as well, with the
         runner's fresh answer of `review` alone naming the rule: the comment rule (GitHub read at most once per
         `poll_seconds` per head, a counted comment kept) or the hub's record, and with a clean record the gate starts
-        nothing, since the hub dispatches the light checks of the record (`ci_dispatch`). A followed head with a held
+        nothing: the hub dispatches the light workflows of the record (`ci_dispatch`), or, in a repository whose light
+        checks the platform runs itself (the hub's `light.PLATFORM`), none, and the record releases this controller's
+        own held checks (`_advance`). A followed head with a held
         check is the tick's to read in the same round (poll, then advance), as before; every other head is read here,
         also an unreviewed one whose checks all started."""
         key = (repository.key, pull.number, pull.head_sha)
@@ -1586,7 +1588,7 @@ class Controller:
         self.gate_read_at[key] = now
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
         if source in (None, BY_RECORD):
-            return  # held (`_review1` named why), or the hub dispatches the light checks of the clean record
+            return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
         outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return

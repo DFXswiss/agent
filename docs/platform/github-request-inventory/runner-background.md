@@ -660,6 +660,18 @@ Notes on the verdicts:
 - B-085 and B-086: facts of the central builds, not transfers, so they take the mirror with the build heads of S8.
 - B-090: the branch tip alone would be `a`, but the read also proves that the task owner's own connection reads the commit, so it stays as an identity read, `c-token`.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- B-035: ends; `review_rule.facts` takes the hub's records first.
+- B-028, B-029: end for a pull request in the records' scope; the hub orders no start of the CI gate there (`automerge.store`, `_facts`).
+- B-060 to B-071: end; the CI controller returns before them on a Review 1 record (`BY_RECORD`), and the hub's job `ci_dispatch` starts the light checks.
+- B-043, B-044: end in part; only the selection of the review comments and of the local CI report ends.
+- B-056, B-057: continue in S10; the controller reads the comments and the permissions of their authors before it discards a command while `ci_start_action` is on (`ci/controller.py`, `_orders`).
+  They end only on the condition that the controller stops reading the commands.
+
 ### Counts
 
 - `a`: 21 rows.

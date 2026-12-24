@@ -606,7 +606,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # `pr_link_watch`) and holds task_id, kind, covered, left_reason, the hub's and the booked outcome with their times,
     # hub_since, kind_since and changed_at - no repository, number, branch, title or URL; `pr_link_outcome_compare_day`
     # holds counts per UTC day and kind, `pr_link_outcome_compare_cycle` the job's name and the start and end of its
-    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`);
+    # newest complete cycle (ADR-1316 P8, migration `20261223040233_pr_outcome_compare`); `pr_link_outcome_booking`
+    # holds a link's workgroup, epoch and tag (a foreign key to `pr_link`) with the outcome the hub booked and its
+    # times, `pr_link_outcome_report_day` counts per UTC day and kind - no repository, number, branch or URL (ADR-1316
+    # P8, second slice, migration `20261223171153_pr_outcome_booking`);
     # `pr_link_pull` the repository and number of a tag in the clear (ADR-1316 D-2, `NAMED_PULLS`, ADR-014 amendment)
     allowed = [
         ("milestone_pr",),
@@ -617,9 +620,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
+        ("pr_link_outcome_booking",),
         ("pr_link_outcome_compare",),
         ("pr_link_outcome_compare_cycle",),
         ("pr_link_outcome_compare_day",),
+        ("pr_link_outcome_report_day",),
         ("pr_link_pull",),
         ("pr_link_watch",),
         # the records of a core pull request and their findings in the clear facts of

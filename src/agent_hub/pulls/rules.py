@@ -5,8 +5,6 @@ by `agent_hub.pulls.derive`, the one module the reader and the webhook routing s
 facts the reader reads for it:
 
 - `reviews`: per run the count of A38 review comments and the newest one's result and head;
-- `one_review`: the one-review waiver - the author is listed in `one_review_authors` of the repository's
-  `.github/pr-guard.json` on its default branch (matched without case, as the guard does);
 - `ci_of`: GitHub's own `statusCheckRollup.state` as a CI state, which the reconciliation compares with the stored
   one to find a head whose checks changed (the stored state is `derive.rollup` of its checks).
 """
@@ -64,9 +62,3 @@ def reviews(comments: Sequence[ReviewComment]) -> tuple[RunState, RunState]:
         newest = max(found, key=lambda comment: (comment.at, comment.comment_id))
         states.append(RunState(len(found), newest.result, newest.head))
     return states[0], states[1]
-
-
-def one_review(author: str, one_review_authors: Sequence[str]) -> bool:
-    """The author is listed in `one_review_authors` of the repository's default branch (without case)."""
-    folded = author.casefold()
-    return any(name.casefold() == folded for name in one_review_authors)

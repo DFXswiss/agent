@@ -39,7 +39,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
       read of the reviews (`pulls/device_reviews.py`) and the reader's columns (`recorded_runs`, `pulls/records.py`),
       and by the review columns of the decisions (`automerge/review_columns.py`), each only while its switch of the
-      review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`).
+      review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`); the due facts builds take a
+      head with a review record by `review_columns.RECORDED` only while `records_decide` is on (`automerge/hubfacts.py`,
+      `due`; `tests/platform/hub/automerge/test_hubfacts_recorded_due.py`).
     - The local CI records are read by the registration's duplicate check (`operations/local_ci_records.py`) and the
       device read (`records/device_local_ci.py`), each only while `pull_records` and `pull_records_local_ci` are on
       (`tests/platform/hub/operations/test_local_ci_records.py`,

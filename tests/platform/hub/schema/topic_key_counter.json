@@ -7,5 +7,12 @@
     ["started_by", "uuid"],
     ["started_at", "timestamp with time zone"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "primary_key": ["org_id", "topic_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "the counter of a topic's keys: a topic ref is unique only within its organization (ADR-906 section 1,",
+      "migration 20261223193552_topic_per_org)"
+    ]
+  }
 }

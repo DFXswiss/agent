@@ -1,0 +1,128 @@
+{
+ "after_expiry": "2026-12-23T12:05:00.123Z",
+ "comment": "orders signed by agent_hub.launcher.orders.wire with a test key (tests/platform/launcher/test_order_vectors.py)",
+ "device_id": "0193002d-0000-7000-8000-000000000001",
+ "hub_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+ "hub_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "now": "2026-12-23T12:01:00.123Z",
+ "orders": [
+  {
+   "name": "start",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000100",
+    "key_id": "hub-test-1",
+    "kind": "start",
+    "params": {
+     "boot": "I2Nsb3VkLWNvbmZpZwp3cml0ZV9maWxlczoKLSBwYXRoOiAvZXRjL2FnZW50L2NvZGUKICBjb250ZW50OiAieFxceSIK",
+     "cpus": 2,
+     "disk_gib": 40,
+     "image": {
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "size_bytes": 1048576
+     },
+     "memory_mib": 4096,
+     "network": "platform",
+     "reserve_gib": 8,
+     "vm_id": "vm-0000abcd"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "pWAZOv-n_1rXx7kNRA1dxYXIQR6tazMN-JVYDL5tKj1yTH79FXN2_Qsgua_7u16hlv2jBZT8pbPp9nRBINx8Aw"
+   }
+  },
+  {
+   "name": "stop",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000101",
+    "key_id": "hub-test-1",
+    "kind": "stop",
+    "params": {
+     "vm_id": "vm-0000abcd"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "dEUJHx7D5zkJolNbqI4beLS6gSW17YHMbdMel_4Q2RlzDfZx4Pr-uqZXHKa4bvA2zu0XiwUvYVc_or2xyaQRCA"
+   }
+  },
+  {
+   "name": "delete_vm",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000102",
+    "key_id": "hub-test-1",
+    "kind": "delete",
+    "params": {
+     "vm_id": "vm-0000abcd"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "KmpG6bWVnAV9ntu3ZfStQbtqETLkssLbXkzhYIA3QAYTzxdl_8_GFEo7U81LkmfFG1mQvLOn95VLTdeaT2a2BQ"
+   }
+  },
+  {
+   "name": "delete_image",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000103",
+    "key_id": "hub-test-1",
+    "kind": "delete",
+    "params": {
+     "image_sha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "zOUlgYdY91bp7co1_7U26uETkDyOHrk9Nv5UudZ0OJssDSIUcVHnb6hXAZ5EB5eoqPYXRaeoGcUDuc5ZY145Cw"
+   }
+  },
+  {
+   "name": "unknown_kind",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000104",
+    "key_id": "hub-test-1",
+    "kind": "reboot",
+    "params": {
+     "vm_id": "vm-0000abcd"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "FYPOBej3D_gDkrJ5Xa3XpbFG3C_zlcyEYiO-0YAF11okk7f6nkAQmyXjoYkMTOIDswCX7QEGdr1xhL4zTFuXDQ"
+   }
+  },
+  {
+   "name": "start_with_address",
+   "order": {
+    "created_at": "2026-12-23T12:00:00.123Z",
+    "device_id": "0193002d-0000-7000-8000-000000000001",
+    "expires_at": "2026-12-23T12:05:00.123Z",
+    "id": "0193002d-0000-7000-8000-000000000105",
+    "key_id": "hub-test-1",
+    "kind": "start",
+    "params": {
+     "boot": "AP_-CiJcgAFhbnkgYnl0ZXM",
+     "cpus": 2,
+     "disk_gib": 40,
+     "image": {
+      "address": "https://executor.example/archive/v1/images/abababababababababababababababababababababababababababababababab",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "size_bytes": 1048576
+     },
+     "memory_mib": 4096,
+     "network": "platform",
+     "reserve_gib": 8,
+     "vm_id": "vm-0000abce"
+    },
+    "schema": "launcher-order/v1",
+    "sig": "PjubbFExROBpRMqFvkl8kmF8boMLeSEtj38tlE3ppKcrXWgtz82GvJxmAniqVoL6FVLjGmozdACQe89xvwPcCw"
+   }
+  }
+ ],
+ "signed_prefix": "agent-launcher-order/v1\n"
+}
