@@ -976,6 +976,36 @@ def _reopen_done(connection: Any, org: UUID, task: UUID, todos: list[UUID], now:
         raise _refuse("conflict", "todo_state")
 
 
+def _open_todos(
+    connection: Any, new: NewRecord, *, task: UUID, wg: Any, record: UUID, opening: list[int]
+) -> dict[int, UUID]:
+    """The new to-dos of the findings at the indexes `opening` of the record `record` of `new`, at the end of the open
+    to-dos of the task `task` (`NEXT_POSITION`, `INSERT_TODOS`, in the transaction of `insert_record`): each finding's
+    index with the ID of its to-do; nothing and no statement without such a finding."""
+    if not opening:
+        return {}
+    start = int(connection.execute(NEXT_POSITION, (task,)).fetchone()[0])
+    ids = sorted(_new_id(new.at) for _ in opening)
+    connection.execute(
+        INSERT_TODOS,
+        {
+            "org": new.org,
+            "wg": wg,
+            "task": task,
+            "record": record,
+            "repo": None if new.outside else new.repo,
+            "pull": new.repo if new.outside else None,
+            "number": new.number,
+            "session": new.session,
+            "now": new.at,
+            "ids": ids,
+            "positions": [start + 1 + n for n in range(len(opening))],
+            "record_positions": [i + 1 for i in opening],
+        },
+    )
+    return dict(zip(opening, ids, strict=True))
+
+
 def insert_record(
     connection: Any, new: NewRecord, *, todo_task: UUID | None = None, count_contained: bool = False
 ) -> Stored:
@@ -1019,27 +1049,7 @@ def insert_record(
         if todo_task is not None and todo_findings:
             if reopened:
                 _reopen_done(connection, new.org, todo_task, reopened, new.at)
-            if opening:
-                start = int(connection.execute(NEXT_POSITION, (todo_task,)).fetchone()[0])
-                ids = sorted(_new_id(new.at) for _ in opening)
-                todo_of.update(zip(opening, ids, strict=True))
-                connection.execute(
-                    INSERT_TODOS,
-                    {
-                        "org": new.org,
-                        "wg": wg,
-                        "task": todo_task,
-                        "record": record_id,
-                        "repo": None if new.outside else new.repo,
-                        "pull": new.repo if new.outside else None,
-                        "number": new.number,
-                        "session": new.session,
-                        "now": new.at,
-                        "ids": ids,
-                        "positions": [start + 1 + n for n in range(len(opening))],
-                        "record_positions": [i + 1 for i in opening],
-                    },
-                )
+            todo_of.update(_open_todos(connection, new, task=todo_task, wg=wg, record=record_id, opening=opening))
         findings = [
             FindingRow(record_id, i + 1, finding.cls, finding.harm, todo_of.get(i))
             for i, finding in enumerate(new.findings)
