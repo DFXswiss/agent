@@ -411,7 +411,8 @@ def test_a_result_or_a_chat_below_the_position_is_asked_for_by_name(rig: Rig) ->
 def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> None:
     """A workgroup scope the device gets while a pull runs (an org event at a newer `lh` makes the pull's log refresh
     verify its `device_assign`) is left out of that pull's rounds and begun by the next pull at its present position:
-    never pulled from 0."""
+    never pulled from 0. That next pull starts at once (ADR-1191: no hint of another kind starts it), and the scope is
+    not counted as covered by the pull that met it (`Inbox.pulled`)."""
 
     async def body() -> None:
         world, spec, _head = history(3)
@@ -428,8 +429,12 @@ def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> 
                 world.add_event(spec.org, seq, profile)
             for seq in range(1, 41):
                 world.add_event(one, seq, prompt(spec, label=f"one{seq}", scope_id=one))
+            inbox.trigger.clear()
             await inbox.pull_all()
             assert one in env.context.org_book.pull_scopes()
+            assert inbox.trigger.is_set()  # the loop starts the next pull at once
+            assert one not in inbox.pulled
+            assert spec.default_wg in inbox.pulled
             assert one not in await cursors(env)
             assert not [e for e in recorder.seen if e.scope_id == one]
             assert one not in inbox.drained
@@ -440,6 +445,70 @@ def test_a_workgroup_given_during_a_pull_is_begun_by_the_next_pull(rig: Rig) -> 
             assert [
                 t for t in env.hub.targets("/v1/device/pull") if f"cursor={one}:0&kinds=" in t and "heads=true" in t
             ]
+
+    asyncio.run(body())
+
+
+def test_a_workgroup_the_verified_logs_add_wakes_the_inbox_and_is_begun(rig: Rig) -> None:
+    """ADR-1191: a reconcile run whose verified logs give the device a workgroup its newest pull did not cover (a new
+    `device_assign`) wakes the inbox (`pull.scopes_added`), and the pull that follows begins it at its present position;
+    a run that adds nothing wakes nothing."""
+
+    async def body() -> None:
+        world, spec, _head = history(3)
+        one = pid("a/wg/one")
+        async with rig.env(world) as env:
+            inbox, _recorder = await begun(env)
+            assert one not in env.context.org_book.pull_scopes()
+            spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=one, platform_seq=CERT_SEQ)
+            # no wrap for it: the begin reads no state event of it, and no stored key may be what wakes the inbox
+            for seq in range(1, 4):
+                world.add_event(one, seq, prompt(spec, label=f"one{seq}", scope_id=one))
+            inbox.trigger.clear()
+            run = await env.context.reconcile_engine.run_once()
+            assert run is not None
+            assert run.halted is None
+            assert one in env.context.org_book.pull_scopes()
+            assert inbox.trigger.is_set()  # the loop starts the pull at once
+            await inbox.pull_all()
+            assert (await cursors(env))[one] == 3
+            assert (await start_rows(env))[one] == 3
+            assert one in inbox.pulled
+            inbox.trigger.clear()
+            await env.context.reconcile_engine.run_once()
+            assert not inbox.trigger.is_set()
+
+    asyncio.run(body())
+
+
+def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_it(rig: Rig) -> None:
+    """ADR-1191: a begin that meets a state event of an epoch whose key the device is entitled to but does not hold
+    waits like a held scope of the pull (`_Held`): no `begin_failed`, no retry series (`Inbox.failing`), the loop's wait
+    stays `PERIOD_S`; the reconcile run that stores the key wakes the inbox, and the next pull begins the scope."""
+
+    async def body() -> None:
+        world = standard_world("a")
+        world.heads = True
+        spec = next(iter(world.orgs.values()))
+        wg = spec.default_wg
+        spec.log.add("rotate", "alice", scope="wg", scope_id=wg, epoch=2)
+        world.add_event(wg, 1, seal(spec, "alice", "settings.workgroup", label="s2", epoch=2, body=SETTINGS))
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            await inbox.pull_all()
+            assert wg not in await cursors(env)  # nothing moved
+            assert f"runner.inbox key_waiting scope={wg} seq=1 epoch=2" in env.log()
+            assert "runner.inbox begin_failed" not in env.log()
+            assert not inbox.failing
+            assert inbox._wait_after() == pull.PERIOD_S
+            world.wraps.append(wrap_for("alice", "wg", wg, 2))
+            inbox.trigger.clear()
+            await env.context.reconcile_engine.run_once()
+            assert inbox.trigger.is_set()  # `pull.keys_stored`
+            await inbox.pull_all()
+            assert (await cursors(env))[wg] == 1
+            assert [e.kind for e in recorder.seen] == ["settings.workgroup"]
 
     asyncio.run(body())
 

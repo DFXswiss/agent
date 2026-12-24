@@ -278,6 +278,10 @@ class Inbox:
                 failing = ("begin_failed", scope_id)
                 try:
                     handled += await self._begin(run, conn, scope_id, refreshed=keys_refreshed)
+                except (_Stopped, _Held):
+                    # nothing moved: the scope waits for its key or its org as in `_page` (`key_waiting` said by
+                    # `_verify`); no failure - a stored key or a reconcile run wakes it (module docstring)
+                    blocked.add(scope_id)
                 except Exception as exc:
                     # nothing moved: the scope waits and the next pull begins it again (module docstring); said once
                     # per scope, then counted (`logrepeat`)
