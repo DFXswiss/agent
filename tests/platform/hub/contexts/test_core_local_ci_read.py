@@ -24,11 +24,14 @@ from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
 BASE = "e" * 40
+DIGESTS = ["a" * 64, "b" * 64]
+"""The digests of the definitions of the two jobs of `record`."""
 RECORD = """
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, base_sha,
-  ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms, ci_timeouts_ms)
+  ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms, ci_timeouts_ms,
+  ci_digests)
 VALUES (gen_random_uuid(), %s, %s, %s, 7, 'local_ci', %s, gen_random_uuid(), gen_random_uuid(), %s, %s, %s, 47, true,
-  %s, %s, %s, %s, %s, %s)
+  %s, %s, %s, %s, %s, %s, %s)
 """
 """One local CI record of #7 of a session the test does not need."""
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
@@ -63,6 +66,7 @@ def record(ops: Ops, repo_id: str, *, head: str = SHA, minutes: int = 0, omitted
         [0, 1][: len(jobs)],
         [4200, 91_000][: len(jobs)],
         [600_000, 1_800_000][: len(jobs)],
+        DIGESTS[: len(jobs)],
     )
 
 
@@ -91,8 +95,22 @@ def test_the_records_of_a_head_are_answered_while_they_decide(ops: Ops, core_org
         "private": True,
         "omitted": None,
         "jobs": [
-            {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000},
-            {"id": "pytest-unit", "result": "fail", "exit_code": 1, "duration_ms": 91_000, "timeout_ms": 1_800_000},
+            {
+                "id": "ruff",
+                "result": "pass",
+                "exit_code": 0,
+                "duration_ms": 4200,
+                "timeout_ms": 600_000,
+                "digest": DIGESTS[0],
+            },
+            {
+                "id": "pytest-unit",
+                "result": "fail",
+                "exit_code": 1,
+                "duration_ms": 91_000,
+                "timeout_ms": 1_800_000,
+                "digest": DIGESTS[1],
+            },
         ],
     }
     assert newest["ran_at"] > older["ran_at"]

@@ -2,7 +2,8 @@
 storage of `agent_hub.records.store` on the migrated schema - the closed lists equal the checks, every check and limit
 (the 51st finding, the 201st open to-do, a merge blocker without its harm, a second review record of the same run and
 head), the to-do transitions with the counts of the task and the pull request, every read by key or one index range
-(the plans, ADR-1191), and that nothing outside the storage names the new tables while the switches are off."""
+(the plans, ADR-1191); that nothing outside the storage names the new tables while the switches are off is checked by
+`tests/platform/hub/records/test_record_readers.py`."""
 
 from __future__ import annotations
 
@@ -13,14 +14,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import psycopg
 import pytest
 
-import agent_hub
 from agent_hub.errors import HubError
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord, Visual
@@ -90,7 +89,7 @@ def review(scene: Scene, *findings: Finding, run: int = 1, head: str = HEAD, at:
 
 def ci_facts(at: datetime) -> store.CiFacts:
     """The facts of a local CI run of one passed job that recorded its report at `at` (a record of kind `local_ci`)."""
-    job = store.CiJob(job="pytest", outcome="pass", exit=0, duration_ms=1000, timeout_ms=600_000)
+    job = store.CiJob(job="pytest", outcome="pass", exit=0, duration_ms=1000, timeout_ms=600_000, digest="d" * 64)
     return store.CiFacts(base="e" * 40, ran_at=at, runner_version=None, private=True, omitted=None, jobs=(job,))
 
 
@@ -107,6 +106,7 @@ def other(scene: Scene, kind: str, at: datetime, head: str = HEAD) -> NewRecord:
         task=None if hub else scene.task,
         at=at,
         ci=ci_facts(at) if kind == "local_ci" else None,
+        release=store.Release("release_review", "pass", 0, "main") if kind == "release" else None,
     )
 
 
@@ -146,7 +146,7 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
         ("task_todo_item_origin_check", lists.TODO_ORIGINS),
-        ("task_todo_item_state_check", lists.TODO_STATES),
+        ("task_todo_item_state_check", get_args(lists.TodoState)),
     ],
 )
 def test_the_closed_lists_equal_the_checks(owner: psycopg.Connection[Any], constraint: str, values: tuple[str]) -> None:
@@ -516,9 +516,15 @@ def test_done_dropped_and_open_again_keep_the_count(writer: psycopg.Connection[A
         store.finish_todo(
             writer, scene.org, scene.task, uuid7(), repo=scene.repo, number=8, head=DONE, now=later, by=person
         )
-    for origin, extra in (("review", {}), ("person", {}), ("session", {}), ("other", {"by": person})):
+    refused: tuple[tuple[str, UUID | None], ...] = (
+        ("review", None),
+        ("person", None),
+        ("session", None),
+        ("other", person),
+    )
+    for origin, by in refused:
         with raises("params_invalid", "origin"):
-            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, **extra)
+            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, by=by)
     with raises("params_invalid", "done"):
         store.finish_todo(writer, scene.org, scene.task, third.id, repo=scene.repo, number=8, head=DONE, now=later)
     with raises("not_found"):
@@ -802,6 +808,64 @@ def test_a_todo_under_the_id_its_caller_names(writer: psycopg.Connection[Any], s
     assert store.open_todos(writer, scene.org, uuid7()) is None
 
 
+def test_the_todos_of_an_order_of_a_new_task(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """The to-dos a task's creation carries (`add_order_todos`) take positions 1 to n in their order, origin `order`,
+    the signing author as `created_by`, the ID of each text's event as `text_event_id` and the task's count;
+    `order_todos` reads the pairs back by position. An empty list or one above `MAX_ORDER_TODOS` is refused before
+    anything is written, an ID that exists already is `conflict` (`todo_exists`) and nothing of the call stays, a task
+    of another organization is `not_found`."""
+    signer, foreign = uuid7(), make_scene(writer)
+    pairs = [(uuid7(), uuid7()) for _ in range(3)]
+    store.add_order_todos(writer, scene.org, scene.task, pairs, by=signer, now=NOW)
+    rows_found = store.todos_of_task(writer, scene.org, scene.task).rows
+    assert [(row.id, row.position, row.origin, row.created_by, row.state) for row in rows_found] == [
+        (todo, position, "order", signer, "open") for position, (todo, _) in enumerate(pairs, start=1)
+    ]
+    assert (store.order_todos(writer, scene.task), counts(writer, scene)[0]) == (pairs, 3)
+    for refused in ([], [(uuid7(), uuid7()) for _ in range(lists.MAX_ORDER_TODOS + 1)]):
+        with raises("params_invalid", "order_todos_limit"):
+            store.add_order_todos(writer, foreign.org, foreign.task, refused, by=signer, now=NOW)
+    with raises("conflict", "todo_exists"):
+        store.add_order_todos(writer, foreign.org, foreign.task, [(uuid7(), uuid7()), pairs[1]], by=signer, now=NOW)
+    with raises("not_found"):
+        store.add_order_todos(writer, scene.org, foreign.task, [(uuid7(), uuid7())], by=signer, now=NOW)
+    assert (store.order_todos(writer, foreign.task), counts(writer, foreign)[0], rows(writer, "task_todo_item")) == (
+        [],
+        0,
+        3,
+    )
+    many = [(uuid7(), uuid7()) for _ in range(lists.MAX_ORDER_TODOS)]
+    store.add_order_todos(writer, foreign.org, foreign.task, many, by=signer, now=NOW)
+    assert store.order_todos(writer, foreign.task) == many
+
+
+def test_every_answer_of_a_todo_names_the_text_event_of_an_order(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """`text_event_id`, a column of the to-do's row (`TODO_COLUMNS`), is the event an order's creation stored for a
+    to-do of origin `order` - in the list, by key and in the answer of a write - and null for a person's, a session's
+    and a review's to-do."""
+    person = uuid7()
+    order, event = uuid7(), uuid7()
+    store.add_order_todos(writer, scene.org, scene.task, [(order, event)], by=person, now=NOW)
+    written = [
+        store.add_todo(writer, scene.org, scene.task, origin="person", by=person, now=NOW),
+        store.add_todo(writer, scene.org, scene.task, origin="session", session=scene.session, now=NOW),
+    ]
+    store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
+    listed = store.todos_of_task(writer, scene.org, scene.task).rows
+    assert [(todo.origin, todo.api()["text_event_id"]) for todo in listed] == [
+        ("order", str(event)),
+        ("person", None),
+        ("session", None),
+        ("review", None),
+    ]
+    assert [todo.api()["text_event_id"] for todo in written] == [None, None]
+    found = store.todo(writer, scene.org, order)
+    assert found is not None
+    assert found.text_event == event
+    dropped = store.drop_todo(writer, scene.org, scene.task, order, by=person, now=NOW)
+    assert dropped.api()["text_event_id"] == str(event)
+
+
 # ------------------------------------------------------------------------------------------------------- reads
 
 
@@ -964,8 +1028,10 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.todos_of_pull(explaining, scene.org, scene.repo, NUMBER, before=todo)
         store.todo(explaining, scene.org, todo)
         store.open_todos(explaining, scene.org, scene.task)
+        store.order_todos(explaining, scene.task)
     statements = {query for query, _ in explaining.plans}
     assert statements == {
+        store.ORDER_TODOS,
         store.COUNT_OPEN,
         store.NEXT_POSITION,
         store.PULL_COUNTS,
@@ -1001,6 +1067,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.HEAD_RECORDS: "pull_record_head",
         store.FINDINGS: "pull_finding_pkey",
         store.TODOS_OF_TASK: "task_todo_item_position",
+        store.ORDER_TODOS: "task_todo_item_position",
         store.TODOS_OF_PULL: "task_todo_item_pull",
         store.TODOS_OF_PULL_BEFORE: "task_todo_item_pull",
         store.TODOS_OWNED: "task_todo_item_pkey",
@@ -1019,44 +1086,6 @@ def test_every_statement_reads_by_key_or_one_index_range(
         if query in expected:
             assert expected[query] in plan, plan
     assert "pull_record_review" in dict(explaining.plans)[store.PULL_COUNTS]
-
-
-# ------------------------------------------------------------------------------------------- the switches off
-
-
-def test_nothing_but_the_storage_names_the_new_tables() -> None:
-    """With the switches off nothing reads or writes the records: no module of the hub but the storage and the parts
-    of the switch `task_todos` names the new tables or columns, so every existing path behaves as before. The parts of
-    `task_todos` name `open_todos` as a field of their answers (`records/operations.py`, `records/routes.py`,
-    `records/todos.py`) and the booking reads the kept count only while the switch is on (`tasks/completion.py`,
-    `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
-    come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
-    `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
-    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`). The hub's closing
-    and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of their kind are on
-    (`tests/platform/hub/records/test_hub_records.py`)."""
-    root = Path(agent_hub.__file__).parent
-    names = re.compile(
-        r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
-        r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
-    )
-    found = sorted(
-        str(path.relative_to(root))
-        for path in root.rglob("*.py")
-        if names.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
-    )
-    assert found == [
-        "evaluation/decide.py",
-        "mergepolicy/assess.py",
-        "mergepolicy/engine.py",
-        "records/hub_records.py",
-        "records/operations.py",
-        "records/outside.py",
-        "records/routes.py",
-        "records/store.py",
-        "records/todos.py",
-        "tasks/completion.py",
-    ]
 
 
 def test_a_review_row_comes_from_a_comment_or_a_record(writer: psycopg.Connection[Any], scene: Scene) -> None:

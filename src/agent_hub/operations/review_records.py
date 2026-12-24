@@ -435,11 +435,10 @@ def _decide_visual(
         session=session,
         task=task,
         at=now,
+        visual=facts.visual(),
     )
-    visual = facts.visual()
     try:
-        store.check(new)
-        store.check_visual(facts.head_sha, visual)
+        store.check(new)  # the complete record, its visual facts with it (`store._check`, `check_visual`)
     except HubError as error:
         return Decision(reason=str((error.detail or {}).get("reason", "visual_facts")))
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
@@ -450,7 +449,7 @@ def _decide_visual(
         return Decision(reason="stale_head")
     if not pull[1]:
         return Decision(reason="not_reviewer")
-    return Decision(record=replace(new, visual=visual), accepted_as=DECIDES if decides else ACCEPTED)
+    return Decision(record=new, accepted_as=DECIDES if decides else ACCEPTED)
 
 
 def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:

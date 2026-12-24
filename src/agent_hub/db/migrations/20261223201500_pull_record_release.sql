@@ -14,6 +14,9 @@
 -- - `release_base`: the base branch of the release pull request as the hub kept it when the record was stored.
 --
 -- All four are set exactly for the kind `release` and NULL for every other kind, so every existing row holds the CHECK.
+-- Each CHECK names only the value literals of its own columns: `pull_record_release_facts` ties the count and the base
+-- to the kind, `pull_record_release_pair` ties the type and the outcome to the count, and `pull_record_release_pass`
+-- gives a `pass` no findings.
 -- Unique on repository, number, head and type where the kind is `release`: one release record of each type per head,
 -- a second one is refused (`release_recorded`), a newer head needs its own. The append-only trigger of the table, its
 -- history, its backup rule and its bound stay as they are: the columns are part of the same row, written once.
@@ -28,10 +31,12 @@ ALTER TABLE hub.pull_record
   ADD COLUMN release_base text NULL CONSTRAINT pull_record_release_base
     CHECK (octet_length(release_base) BETWEEN 1 AND 255),
   ADD CONSTRAINT pull_record_release_facts CHECK (
-    (kind = 'release') = (release_type IS NOT NULL) AND (kind = 'release') = (release_outcome IS NOT NULL)
-    AND (kind = 'release') = (release_findings IS NOT NULL) AND (kind = 'release') = (release_base IS NOT NULL)
-    AND (release_outcome IS DISTINCT FROM 'pass' OR release_findings = 0)
-  );
+    (kind = 'release') = (release_findings IS NOT NULL) AND (kind = 'release') = (release_base IS NOT NULL)
+  ),
+  ADD CONSTRAINT pull_record_release_pair CHECK (
+    (release_findings IS NULL) = (release_type IS NULL) AND (release_findings IS NULL) = (release_outcome IS NULL)
+  ),
+  ADD CONSTRAINT pull_record_release_pass CHECK (release_outcome IS DISTINCT FROM 'pass' OR release_findings = 0);
 
 CREATE UNIQUE INDEX pull_record_release ON hub.pull_record (repo_id, number, head_sha, release_type)
   WHERE kind = 'release';

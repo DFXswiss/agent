@@ -28,6 +28,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
+from agent_hub.records import store as record_store
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
@@ -173,16 +174,40 @@ def _review(
     at: datetime,
     head: str = HEAD,
     number: int = NUMBER,
+    record: tuple[str, str] | None = None,
 ) -> None:
+    """The review row of a run at `head` as the reader keeps it: of the review comment `comment`, or, with `record`
+    (the giver's task and session), of a review record of the run stored for it (`comment` None), as
+    `store.decide_review` writes it."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    record_id = None
+    if record is not None:
+        record_id = str(uuid7())
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s,"
+            " 1, ARRAY['model-one'], %s, 0, 0)",
+            record_id,
+            ops.desk.org,
+            ops.desk.wg,
+            repo,
+            number,
+            head,
+            record[1],
+            record[0],
+            at,
+            run,
+            defects or 0,
+        )
     ops.desk.execute(
-        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
+        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
         comment,
+        record_id,
         run,
         head,
         result,
@@ -530,18 +555,24 @@ def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
 def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
     """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
     review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment
-    `None`, the hub records no closing comment, and it stores its closing record of the head."""
+    `None`, the hub records no closing comment, and it stores its closing record of the head.
+
+    The whole accepting path of the kind `closing`: the sweep's facts (`store.facts`, `records_decide` of
+    `kinds.decides`), the machine's recorded closing (`machine._checks`), the insert in the transaction that keeps the
+    job (`store._closing_records`, `hub_records.closing`, `INSERT_BY_NAME`), the job's text (`texts.RECORDED_CLOSING`),
+    once per head (`pull_record_closing_once`: a later sweep adds none), and the page's reads: the records of the pull
+    request (`GET .../records`, `records_of_pull`) and the records of its head (`pull_extension`, `head_records`)."""
     task, session, repo, now, job = _first_job(ops)
     _post(ops, job["id"], session)
     _turn(ops, session)
-    _review(ops, repo, 1, "no_defect", comment=None, at=now)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = cast(machine.Order, _state(ops, task).order)
     assert (review2.kind, review2.comments, review2.records) == ("review_2", (None,), True)
     assert "None" not in texts.text(review2, REPO, NUMBER)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
-    _review(ops, repo, 2, "no_defect", comment=None, at=now)
+    _review(ops, repo, 2, "no_defect", comment=None, at=now, record=(task, session))
     _set(ops, repo, ci="success", labels=["ci"])
     _checks(ops, repo, "success", built=now + timedelta(minutes=15))
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
@@ -555,6 +586,17 @@ def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_re
     assert "None" not in text
     found = ops.desk.rows("SELECT head_sha, codes FROM hub.pull_record WHERE kind = 'closing'")
     assert found == [(HEAD, ["finished"])]
+    _sweep(ops, now + timedelta(minutes=15))  # the same closing job of the head: no second record
+    assert len(ops.desk.rows("SELECT id FROM hub.pull_record WHERE kind = 'closing'")) == 1
+    # the page's reads through the Agent API (`PullRecords.tsx`): the history of the pull request and its head
+    response = ops.scene.writer.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/records")
+    assert response.status_code == 200, response.text
+    shown = [item for item in response.json()["records"] if item["kind"] == "closing"]
+    expected = {"head_sha": HEAD, "codes": ["finished"], "login": None, "session_id": None, "task_id": task}
+    assert [{key: item[key] for key in expected} for item in shown] == [expected]
+    with ops.hub.pool.connection() as connection:
+        head = record_store.pull_extension(connection, UUID(str(ops.desk.org)), REPO, NUMBER, head=HEAD)["head_records"]
+    assert [item["id"] for item in head if item["kind"] == "closing"] == [shown[0]["id"]]
 
 
 def _ended(ops: Ops, session: str, state: str, at: datetime) -> None:

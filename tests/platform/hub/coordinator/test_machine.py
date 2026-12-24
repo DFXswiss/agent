@@ -594,7 +594,7 @@ def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_re
     (`hub.core_review.comment_id` null), so the fix job of a red light check names the record's findings by
     `Order.findings`, once per head, and a fix job given before those findings arrived is replaced by one that names
     them; off, nothing of this applies."""
-    record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
+    record = Review(machine.DEFECTS, None, NOW)  # the row of a record: no comment ID
     plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
     red = replace(plain, review1=record)
     fixing = step(red, State())
@@ -676,7 +676,7 @@ def test_review_rows_of_records_close_without_a_comment_and_name_no_comment() ->
     `records_decide` and `pull_records_closing` on (`Facts.records_decide`) the closing job names no closing comment and
     the hub records none; with the kind's switch off the closing comment names the hub's review records, never a
     comment `None`, and restates no review result."""
-    record = cast(int, None)  # the review row of a record: no comment
+    record: int | None = None  # the review row of a record: no comment (`Review.comment_id`)
     reviewed = {"review1": Review(machine.NO_DEFECT, record, NOW), "review2": Review(machine.NO_DEFECT, record, NOW)}
     deciding = step(facts(**reviewed, ci="success", records=True, records_decide=True, hub_writes=True), State())
     order = cast(Order, deciding.order)

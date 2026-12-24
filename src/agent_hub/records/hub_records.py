@@ -57,11 +57,12 @@ INSERT_BY_NAME: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, codes,"
     " login) SELECT %(id)s, p.org_id, t.wg_id, p.repo_id, p.number, 'closing', %(head)s, NULL, t.id, %(at)s,"
     " %(codes)s, NULL FROM hub.task t JOIN hub.core_repo r ON r.org_id = t.org_id AND r.full_name = lower(%(repo)s)"
-    " AND r.unlisted_at IS NULL JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " AND r.unlisted_at IS NULL AND r.coordinated JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " WHERE t.id = %(task)s ON CONFLICT DO NOTHING RETURNING id"
 )
 """The closing record of the coordinator, which names the pull request by `owner/name` (`core_repo_listed_name`, then
-`core_pull_repo_id_number_key`; the task by its primary key)."""
+`core_pull_repo_id_number_key`; the task by its primary key): only of a listed coordinated repository (ADR-1516
+section 2), the condition read on the row the unique index found."""
 
 
 def check(kind: str, *, session: bool, codes: Sequence[str], login: str | None) -> str | None:
@@ -73,7 +74,7 @@ def check(kind: str, *, session: bool, codes: Sequence[str], login: str | None) 
         return "kind"
     if kind == "closing" and session:
         return "giver"
-    allowed = lists.CLOSING_CODES if kind == "closing" else lists.SESSION_NOTICE_CODES
+    allowed: tuple[str, ...] = lists.CLOSING_CODES if kind == "closing" else lists.SESSION_NOTICE_CODES
     if kind == "notice" and not session:
         allowed = lists.HUB_NOTICE_CODES
     first = kind != "closing" or (bool(codes) and codes[0] == "finished")

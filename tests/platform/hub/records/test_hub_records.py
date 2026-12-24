@@ -5,8 +5,9 @@ of a session, the checks of the database beside the storage, and the plans of bo
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -122,16 +123,48 @@ def test_the_closing_is_recorded_once_per_head(writer: psycopg.Connection[Any], 
         )
         is None
     )
+    # a listed repository the hub reads only for the overview is not coordinated: no closing record (ADR-1516)
+    writer.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (scene.repo,))
+    third = "d" * 40
+    assert (
+        hub_records.closing(
+            writer, task=scene.task, repo="dfxswiss/agent", number=NUMBER, head=third, carried=(None, None), at=again
+        )
+        is None
+    )
     assert len(kept(writer)) == 2
 
 
+def notice_of(
+    writer: psycopg.Connection[Any],
+    scene: Scene,
+    codes: tuple[str, ...],
+    *,
+    at: datetime,
+    task: UUID | None = None,
+    session: UUID | None = None,
+    login: str | None = None,
+) -> UUID | None:
+    """`hub_records.notice` of the scene's pull request at `HEAD`, by the scene's task unless `task` names another."""
+    return hub_records.notice(
+        writer,
+        task=scene.task if task is None else task,
+        repo=scene.repo,
+        number=NUMBER,
+        head=HEAD,
+        codes=codes,
+        at=at,
+        session=session,
+        login=login,
+    )
+
+
 def test_the_notices_of_the_hub_and_of_a_session(writer: psycopg.Connection[Any], scene: Scene) -> None:
-    common = {"task": scene.task, "repo": scene.repo, "number": NUMBER, "head": HEAD}
-    assert hub_records.notice(writer, **common, codes=("told", "review2_model"), at=NOW) is not None
+    assert notice_of(writer, scene, ("told", "review2_model"), at=NOW) is not None
     # one record per order: the same codes at the same head again are a new notice
-    assert hub_records.notice(writer, **common, codes=("told",), at=NOW + timedelta(seconds=1)) is not None
+    assert notice_of(writer, scene, ("told",), at=NOW + timedelta(seconds=1)) is not None
     later = NOW + timedelta(seconds=2)
-    assert hub_records.notice(writer, **common, codes=("waits_for_person",), login="dev-one", at=later) is not None
+    assert notice_of(writer, scene, ("waits_for_person",), login="dev-one", at=later) is not None
     notice = hub_records.SessionNotice(
         task=scene.task,
         repo=scene.repo,
@@ -150,11 +183,11 @@ def test_the_notices_of_the_hub_and_of_a_session(writer: psycopg.Connection[Any]
         ("notice", HEAD, True, ["closed", "waits_for"], "dev-two"),
     ]
     with pytest.raises(ValueError, match="codes"):
-        hub_records.notice(writer, **common, codes=("closed",), at=NOW)
+        notice_of(writer, scene, ("closed",), at=NOW)
     with pytest.raises(ValueError, match="login"):
-        hub_records.notice(writer, **common, codes=("waits_for",), session=scene.session, at=NOW)
+        notice_of(writer, scene, ("waits_for",), session=scene.session, at=NOW)
     stranger = make_scene(writer)
-    assert hub_records.notice(writer, **{**common, "task": stranger.task}, codes=("told",), at=NOW) is None
+    assert notice_of(writer, scene, ("told",), task=stranger.task, at=NOW) is None
     assert len(kept(writer)) == 4
 
 
@@ -198,7 +231,8 @@ def test_the_database_refuses_codes_out_of_the_catalog(
 
 
 def test_the_codes_are_the_closed_lists() -> None:
-    assert lists.RECORD_CODES == (*lists.CLOSING_CODES, *lists.HUB_NOTICE_CODES, *lists.SESSION_NOTICE_CODES)
+    combined = (*lists.CLOSING_CODES, *lists.HUB_NOTICE_CODES, *lists.SESSION_NOTICE_CODES)
+    assert combined == lists.RECORD_CODES
     assert len(set(lists.RECORD_CODES)) == len(lists.RECORD_CODES)
     assert set(lists.HUB_KINDS) == {"closing", "notice"}
 

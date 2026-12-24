@@ -26,6 +26,7 @@
     ["ci_exits", "ARRAY"],
     ["ci_durations_ms", "ARRAY"],
     ["ci_timeouts_ms", "ARRAY"],
+    ["ci_digests", "ARRAY"],
     ["codes", "ARRAY"],
     ["login", "text"],
     ["release_type", "text"],
@@ -41,7 +42,7 @@
   ],
   "unique": [
     "repo_id, number, head_sha, run",
-    "repo_id, number, head_sha, session_id, ran_at",
+    "repo_id, number, head_sha, ran_at, session_id",
     "repo_id, number, head_sha",
     "repo_id, number, head_sha, release_type",
     "pull_id, head_sha, run"
@@ -51,7 +52,7 @@
     "(repo_id, number, head_sha) WHERE ((kind = 'closing'::text) AND (codes IS NOT NULL))",
     "(repo_id, number, head_sha, kind, at, id)",
     "(repo_id, number, at, id)",
-    "(repo_id, number, head_sha, session_id, ran_at) WHERE (kind = 'local_ci'::text)",
+    "(repo_id, number, head_sha, ran_at, session_id) WHERE (kind = 'local_ci'::text)",
     "(repo_id, number, head_sha, release_type) WHERE (kind = 'release'::text)",
     "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
     "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
@@ -95,6 +96,7 @@
     "ci_exits": null,
     "ci_durations_ms": null,
     "ci_timeouts_ms": null,
+    "ci_digests": null,
     "codes": null,
     "login": null,
     "release_type": null,
@@ -115,7 +117,8 @@
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
       "20261223134000_pull_records)",
       "the facts of a local CI record (base, time of the run, the device's runner version, private, the reason of an",
-      "omission and per job its ID, result, exit code, duration and limit) only on a `local_ci` record (migration",
+      "omission and per job its ID, result, exit code, duration, limit and the digest of its definition) only on a",
+      "`local_ci` record (migration",
       "20261223200500_pull_record_local_ci); the codes of a closing or notice record and the login of a person-wait",
       "(migration 20261223201000_pull_record_codes, \"Closing and notice records\")",
       "the facts of a release record (type, outcome, count of findings, base branch) only on a release record (migration",
@@ -125,7 +128,12 @@
       "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
     ],
     "unique": [
-      "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)"
+      "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)",
+      "pull_record_local_ci names `ran_at` before the session, so it also reads a head's local CI records newest first"
+    ],
+    "closed": [
+      "a CHECK that ties facts to the kind names only the kind's values: the closed columns of a release and a visual",
+      "record are tied to a count instead (pull_record_release_pair, pull_record_visual_pair), so each list is exact"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

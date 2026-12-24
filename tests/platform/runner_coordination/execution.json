@@ -199,6 +199,9 @@
       "/v1/device/light-starts": "execution:session",
       "/v1/device/light-starts/{}": "execution:session"
     },
+    "agent_runner.github.review_records": {
+      "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
+    },
     "agent_runner.hostbridge.executors": {
       "/v1/device/host/request": "execution:session"
     },
@@ -329,6 +332,7 @@
   },
   "github": {
     "agent_cli.a38_review": "execution:session",
+    "agent_cli.a38_visual": "execution:session",
     "agent_cli.readme_only": "execution:session",
     "agent_runner.central.buildrun": "credential",
     "agent_runner.ci.repos": "execution:CI",

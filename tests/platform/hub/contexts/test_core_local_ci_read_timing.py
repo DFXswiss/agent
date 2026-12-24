@@ -37,10 +37,12 @@ from tests.platform.hub.quiet import quiet
 CALLS, WARM = 200, 20
 RECORDS = """
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, base_sha,
-  ran_at, runner_version, ci_private, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms, ci_timeouts_ms)
+  ran_at, runner_version, ci_private, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms, ci_timeouts_ms,
+  ci_digests)
 SELECT gen_random_uuid(), %(org)s, %(wg)s, %(repo)s, 7, 'local_ci', repeat('a', 40), gen_random_uuid(),
   gen_random_uuid(), %(now)s - make_interval(mins => k), repeat('e', 40), %(now)s - make_interval(mins => k), 47, true,
-  ARRAY['job-1'], ARRAY['pass'], ARRAY[0], ARRAY[1000], ARRAY[600000]
+  ARRAY['job-1'], ARRAY['pass'], ARRAY[0], ARRAY[1000], ARRAY[600000],
+  ARRAY[repeat('d', 64)]
   FROM generate_series(1, %(runs)s) k
 """
 """One more local CI record on the head the hub keeps than an answer names (`MAX_RUNS`)."""

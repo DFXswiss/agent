@@ -61,7 +61,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
-        # pull-request-records.md: the other switches of the session rules (every feature on)
+        # pull-request-records.md: the other switches of the session rules, `records_decide` also the device's reads
+        # of the review records (every feature on)
         "pull_records": True,
         "task_todos": True,
         "records_decide": True,
@@ -145,7 +146,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
-    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
+    "default_models": {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"},
     "model_guest_changes": {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",

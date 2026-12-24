@@ -17,7 +17,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_cli import local_ci
+from agent_cli import local_ci, local_ci_gate
 from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import local_ci_records, review_records
@@ -33,10 +33,18 @@ BASE = "e" * 40
 RAN_AT = "2026-12-23T19:58:00Z"
 RUNNER_VERSION = 47
 """The runner version the hub keeps for the registering device in these tests."""
-JOBS: list[dict[str, Any]] = [
+DIGESTS = [
+    local_ci_gate.job_digest("ruff", "Ruff lint", "ruff check .", 600.0),
+    local_ci_gate.job_digest("pytest-unit", "Unit tests", "pytest -q", 1800.0),
+]
+"""The digests of the definitions of the two jobs of `body_of`, the only trace of their names and commands."""
+SHOWN: list[dict[str, Any]] = [
     {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000},
     {"id": "pytest-unit", "result": "fail", "exit_code": 1, "duration_ms": 91_000, "timeout_ms": 1_800_000},
 ]
+"""The jobs as a page shows them: without the digest."""
+JOBS: list[dict[str, Any]] = [{**job, "digest": digest} for job, digest in zip(SHOWN, DIGESTS, strict=True)]
+"""The jobs as the runner registers them."""
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-operations.response.json"
 STORED = ("accepted", None, {"accepted": True}, False)
 PLAIN = ("accepted", None, None, False)
@@ -104,7 +112,7 @@ def records(ops: Ops) -> list[tuple[Any, ...]]:
         list[tuple[Any, ...]],
         ops.desk.rows(
             "SELECT kind, head_sha, base_sha, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits,"
-            " ci_durations_ms, ci_timeouts_ms, run FROM hub.pull_record ORDER BY at, id"
+            " ci_durations_ms, ci_timeouts_ms, ci_digests, run FROM hub.pull_record ORDER BY at, id"
         ),
     )
 
@@ -136,6 +144,7 @@ ROW = (
     [0, 1],
     [4200, 91_000],
     [600_000, 1_800_000],
+    DIGESTS,
     None,
 )
 
@@ -174,7 +183,7 @@ def test_the_record_is_served_with_the_records_of_the_head(ops: Ops) -> None:
         "omitted": None,
         "passed": False,
         "counts": {"pass": 1, "fail": 1, "error": 0, "timeout": 0, "not_applicable": 0},
-        "jobs": JOBS,
+        "jobs": SHOWN,
     }
 
 
@@ -379,13 +388,15 @@ def test_the_field_belongs_to_a_comment_alone(ops: Ops, op_type: str) -> None:
         {"jobs": [{**JOBS[0], "command": "ruff check ."}]},
         {"jobs": [{**JOBS[0], "id": f"job-{index}"} for index in range(lists.MAX_JOBS + 1)]},
         {"jobs": [{**JOBS[0], "result": "skipped"}]},
+        {"jobs": [{**JOBS[0], "digest": "D" * 64}]},
+        {"jobs": [SHOWN[0]]},
         {"ran_at": "2026-12-23T19:58:00.000Z"},
         {"omitted": "docs"},
     ],
 )
 def test_facts_out_of_the_form_are_a_malformed_registration(ops: Ops, change: dict[str, Any]) -> None:
     """The form of `contracts/api/device-operations.request.json`: no command or name of a job, at most 32 jobs, the
-    closed lists, the report's time in whole seconds."""
+    closed lists, the digest of each job's definition in lower-case hex, the report's time in whole seconds."""
     _task, session = ops.session()
     response = ops.register(report(ops, session, **change), extensions=NOT_CONTRACT)
     assert response.status_code == 400, response.text
@@ -531,18 +542,35 @@ def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> No
     assert runner_ci.MAX_JOBS == lists.MAX_JOBS
     assert runner_ci.MILLIS_MAX == lists.MAX_JOB_MS
     assert tuple(runner_ci.OMITTED.values()) == lists.CI_OMITTED
-    assert local_ci.OMITTED_REASONS == frozenset(runner_ci.OMITTED)
-    assert local_ci.RESULTS == frozenset(lists.CI_OUTCOMES)
+    assert frozenset(runner_ci.OMITTED) == local_ci.OMITTED_REASONS
+    assert frozenset(lists.CI_OUTCOMES) == local_ci.RESULTS
 
 
 @pytest.mark.parametrize(
     ("constraint", "values"),
     [("pull_record_ci_outcomes", lists.CI_OUTCOMES), ("pull_record_ci_omitted", lists.CI_OMITTED)],
 )
-def test_the_closed_lists_equal_the_checks(owner: psycopg.Connection[Any], constraint: str, values: tuple[str]) -> None:
+def test_the_closed_lists_equal_the_checks(
+    owner: psycopg.Connection[Any], constraint: str, values: tuple[str, ...]
+) -> None:
     found = owner.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s", (constraint,))
     (definition,) = found.fetchone() or ("",)
     assert tuple(re.findall(r"'([^']*)'::text", definition)) == values
+
+
+def test_the_digests_are_checked_per_job(owner: psycopg.Connection[Any]) -> None:
+    """`pull_record_ci_digests` holds 64 lower-case hex digits per element, and the facts' check holds one digest per
+    job (migration `20261223200500_pull_record_local_ci`)."""
+    found = owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'pull_record_ci_digests'"
+    )
+    (definition,) = found.fetchone() or ("",)
+    assert "[0-9a-f]{64}" in definition
+    found = owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'pull_record_local_ci_facts'"
+    )
+    (facts_check,) = found.fetchone() or ("",)
+    assert "cardinality(ci_digests) = cardinality(ci_jobs)" in facts_check
 
 
 def test_the_job_limit_equals_the_check(owner: psycopg.Connection[Any]) -> None:

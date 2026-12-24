@@ -15,12 +15,13 @@ import pytest
 
 from agent_cli import local_ci_gate
 from agent_runner.github import a38_local_ci
-from agent_runner.operations import record_kinds
+from agent_runner.operations import local_ci_record, record_kinds
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 REPO = "example-org/example-repo"
 HEAD = "a" * 40
-JOB = {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000}
+DIGEST = local_ci_gate.job_digest("ruff", "Ruff lint", "ruff check .", 600.0)
+JOB = {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000, "digest": DIGEST}
 RUN = {"ran_at": "2026-12-23T19:58:00.000Z", "base_sha": "e" * 40, "private": True, "omitted": None, "jobs": [JOB]}
 DECIDING = {"records": True, "head_sha": HEAD, "pull": {"number": 7, "head_sha": HEAD}, "local_ci": [RUN]}
 ON = {"limits": {"api": 13, "local_ci_record": True, "local_ci_decides": True}}
@@ -55,7 +56,7 @@ def test_nothing_is_asked_while_the_flag_of_the_kind_is_off(monkeypatch: pytest.
     """The flag off (a switch off, an older hub without it, no device state yet): the comments decide without a hub
     call, and a repository whose records decided before is forgotten."""
     assert read(monkeypatch, Hub(DECIDING)) is not None
-    assert a38_local_ci.DECIDING == {REPO}
+    assert sorted(a38_local_ci.DECIDING) == [REPO]
     states: list[dict[str, Any]] = [
         {},
         {"limits": {"api": 13}},
@@ -102,12 +103,12 @@ def test_the_records_of_the_head_while_they_decide(monkeypatch: pytest.MonkeyPat
                 "e" * 40,
                 True,
                 None,
-                (local_ci_gate.Job("ruff", "pass", 0, 4200, 600_000),),
+                (local_ci_gate.Job("ruff", "pass", 0, 4200, 600_000, DIGEST),),
             ),
         )
     )
     assert found.unread is None
-    assert a38_local_ci.DECIDING == {REPO}
+    assert sorted(a38_local_ci.DECIDING) == [REPO]
     none = read(monkeypatch, Hub({**DECIDING, "pull": None, "local_ci": []}))
     assert none == local_ci_gate.Records(records=())
 
@@ -133,6 +134,22 @@ def test_a_failed_read_fails_closed_once_the_records_decided(monkeypatch: pytest
         {**DECIDING, "pull": {"number": "7"}},
         {**DECIDING, "local_ci": None},
         [],
+        # the asked pull request and the bounds of the contract
+        {**DECIDING, "pull": {"number": 8, "head_sha": HEAD}},
+        {**DECIDING, "pull": None},
+        {**DECIDING, "local_ci": [RUN] * (a38_local_ci.MAX_RUNS + 1)},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [JOB] * (local_ci_record.MAX_JOBS + 1)}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "exit_code": 2**40}]}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "timeout_ms": 1.5}]}]},
+        # a time of the contract's form that is no date, unhashable values where a closed list is asked
+        {**DECIDING, "local_ci": [{**RUN, "ran_at": "2026-02-31T19:58:00.000Z"}]},
+        {**DECIDING, "local_ci": [{**RUN, "omitted": ["markdown"]}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "result": ["pass"]}]}]},
+        {"records": False, "reason": ["switch"]},
+        # the digest of a job's definition: 64 lower-case hex digits, always named
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{**JOB, "digest": DIGEST.upper()}]}]},
+        {**DECIDING, "local_ci": [{**RUN, "jobs": [{k: v for k, v in JOB.items() if k != "digest"}]}]},
+        {**DECIDING, "extra": True},
     ]
     for answer in broken:
         assert read(monkeypatch, Hub(answer)).unread == a38_local_ci.BROKEN, answer
