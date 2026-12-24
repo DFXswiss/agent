@@ -4107,7 +4107,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule
   - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57)
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period.
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint, a reconnect or a stored key (`keys_stored` -> `Inbox.key_arrived` -> `request`) asks for, and that a failed pull is tried again only after that period.
   - Package: -
 - ID: CR-35
   - Risk: low
@@ -5712,7 +5712,7 @@ covers that.
 - Module: `src/agent_runner/inbox/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/inbox/connect.py`
-  - Items: none - connect hook only
+  - Items: none - connect hook only; lets the inbox ask for the wraps again
 - Module: `src/agent_runner/inbox/dispatch.py`
   - Items: none - consumer registry only
 - Module: `src/agent_runner/inbox/hints.py`
@@ -6240,7 +6240,7 @@ covers that.
 - Module: `src/agent_runner/reconcile/engine.py`
   - Items: SE-63
 - Module: `src/agent_runner/reconcile/hints.py`
-  - Items: none - wakes engine only
+  - Items: none - wakes the engine and lets the inbox ask for the wraps again
 - Module: `src/agent_runner/reconcile/logs.py`
   - Items: SE-62
 - Module: `src/agent_runner/reconcile/reconcile.py`

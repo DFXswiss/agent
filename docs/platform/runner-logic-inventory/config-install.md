@@ -13,7 +13,7 @@
 - `src/agent_runner/logstamp.py` | none - log transport (`MAX_PENDING`, `CLOSE_S` only protect memory and exit)
 - `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
 - `src/agent_runner/inbox/__init__.py` | none - empty file
-- `src/agent_runner/inbox/connect.py` | none - connect hook only
+- `src/agent_runner/inbox/connect.py` | none - connect hook only; lets the inbox ask for the wraps again
 - `src/agent_runner/inbox/dispatch.py` | none - consumer registry only
 - `src/agent_runner/inbox/hints.py` | none - wakes pull loop
 - `src/agent_runner/inbox/tasks.py` | none - starts pull loop

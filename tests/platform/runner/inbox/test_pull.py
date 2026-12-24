@@ -909,6 +909,41 @@ def test_a_head_the_refresh_advances_itself_reopens_the_slot(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def test_a_kept_slot_is_asked_for_again_once_the_platform_head_advanced(rig: Rig) -> None:
+    """Review 1 of #2462 at c1b4b0d: a wrap's check also depends on the verified platform log (decertified devices,
+    `reconcile.wraps._position`). Once only the device's verified platform head advanced - no hint, no stored key, no
+    org head moved - the next pull asks for the wraps of a kept slot again, and the pull after it does not."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        slot = ("wg", spec.default_wg, 2)
+        async with rig.env(world) as env:
+            inbox = await ready(env, Recorder())
+            book = env.context.org_book
+            before = asked(env)
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1
+            assert generations(inbox) == {slot: 0}
+            platform, org = book.platform_head, book.head(spec.org)
+            assert platform is not None
+            assert org is not None
+            world.platform.add("user_certify", user=pid("sam"), pub=v.pub("sam"))
+            await env.context.reconcile_engine.run_once()  # its platform log step; no wrap is new, no key stored
+            advanced, same = book.platform_head, book.head(spec.org)
+            assert advanced is not None
+            assert advanced.seq == platform.seq + 1
+            assert same is not None
+            assert same.seq == org.seq
+            assert inbox.generation == 0
+            before = asked(env)  # after the reconcile run's own wraps request
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1, "the next pull did not ask for the wraps again"
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1
+
+    asyncio.run(body())
+
+
 def state_unavailable(env: Env) -> None:
     """`GET /v1/device/state` answers 503: a reconcile run ends in its first step, before the step `wraps`."""
 
