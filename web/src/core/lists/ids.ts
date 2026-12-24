@@ -60,6 +60,10 @@ export const LIST_IDS = [
   // (work management, WM-20; ADR-796 C4)
   'topic.board.cards',
   'topic.board.lanes',
+  // every task of one sprint, and of the backlog proper, of a topic's board in the order of the hub (work management,
+  // WM-21; ADR-796 C4)
+  'topic.backlog.sprint',
+  'topic.backlog.tasks',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
   // ADR-796 C4)
   'work.types',

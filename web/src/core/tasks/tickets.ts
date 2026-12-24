@@ -183,6 +183,10 @@ export interface WorkFields extends HubFields {
   /** The write-only move of the task before or after another task (ADR-906 section 3; WM-05): a drop on a board's
    *  column sends it with the status in one request (WM-20). */
   readonly rank?: { readonly before_task_id: string } | { readonly after_task_id: string };
+  /** The sprint of the task, null for the backlog, and its story points, null for none (ADR-906 section 4; WM-07, the
+   *  pages WM-21). */
+  readonly sprint_id?: string | null;
+  readonly points?: number | null;
 }
 
 /** A captured task ready to send; keep it to retry with the same IDs. */

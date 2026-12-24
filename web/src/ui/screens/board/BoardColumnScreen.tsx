@@ -10,7 +10,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { CARDS_PAGE, loadColumnCards } from '../../../core/work/board';
+import { CARDS_PAGE, loadColumnCards, scrumBoard } from '../../../core/work/board';
+import { isSprintId } from '../../../core/work/sprints';
 import { selectRowsOf } from '../../../core/work/children';
 import { taskWords } from '../../../core/work/label';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -112,6 +113,9 @@ function ColumnList({ column }: { readonly column: string }) {
   // a lane only of a board with a swimlane, as the board reads it (the hub refuses `lane` for a board without one)
   const asked = params.get('lane');
   const lane = board !== null && board.swimlane !== 'none' && asked !== null && asked !== '' ? asked : null;
+  // a sprint only of a stored Scrum board, as the board reads it (WM-21)
+  const askedSprint = params.get('sprint');
+  const sprint = board !== null && scrumBoard(board) && isSprintId(askedSprint) ? askedSprint : null;
   const columnOf = board?.columns.find((item) => item.id === column) ?? null;
   const nameOf = useColumnName(org, profile);
   const boardId = board?.id ?? null;
@@ -142,6 +146,7 @@ function ColumnList({ column }: { readonly column: string }) {
     loadColumnCards(app.tasks, org, boardId, column, {
       lane: lane === '' ? null : lane,
       query,
+      sprint,
       cursor: cursor.at,
       limit: CARDS_PAGE,
     }).then(
@@ -162,7 +167,7 @@ function ColumnList({ column }: { readonly column: string }) {
     return () => {
       live = false;
     };
-  }, [app, org, boardId, column, lane, query, cursor, boardsFailed, readOf]);
+  }, [app, org, boardId, column, lane, sprint, query, cursor, boardsFailed, readOf]);
   const readOn = () => {
     if (boardsFailed !== null) boards.reload();
     setRead((was) => ({ ...was, status: 'loading' }));

@@ -40,7 +40,14 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useWorkOn } from '../../work/hooks';
-import { CaptureWork, captureDatesProblem, EMPTY_WORK, type WorkValues } from './CaptureWork';
+import {
+  CaptureWork,
+  captureDatesProblem,
+  capturePoints,
+  captureSprint,
+  EMPTY_WORK,
+  type WorkValues,
+} from './CaptureWork';
 import { FieldInput, FieldLabel, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
 import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
@@ -287,7 +294,9 @@ export function CaptureForm({
   const workUnchecked = workOn && !workWritten && !workChecked;
   // the dates go only in an order the hub takes (WM-22, `CaptureWork.tsx`): no capture while the start is after the due
   const datesBad = workOn && !workWritten && captureDatesProblem(work) !== null;
-  const workBlocked = parentMissing || datesBad;
+  // the story points go only as a whole number from 0 to 999 (WM-21, `CaptureWork.tsx`)
+  const pointsBad = workOn && !workWritten && capturePoints(work) === undefined;
+  const workBlocked = parentMissing || datesBad || pointsBad;
   const defs = useFieldDefs(org, shown.topic === '' ? null : shown.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
@@ -463,10 +472,18 @@ export function CaptureForm({
       let workDone = workWritten;
       const hubFields =
         workOn && !workWritten
-          ? captureFields(workSent.type, workSent.parent?.task_id ?? null, {
-              start: workSent.start ? workSent.start : null,
-              due: workSent.due ? workSent.due : null,
-            })
+          ? captureFields(
+              workSent.type,
+              workSent.parent?.task_id ?? null,
+              {
+                start: workSent.start ? workSent.start : null,
+                due: workSent.due ? workSent.due : null,
+              },
+              {
+                sprint: captureSprint(workSent, offeredLevel(workSent.type, ownTypes)),
+                points: capturePoints(workSent) ?? null,
+              },
+            )
           : {};
       // the owner holds the captured task while its writes are on their way (`writing`), never its request again
       if (Object.keys(hubFields).length > 0 || !sameSet(set, EMPTY_SET)) {
@@ -775,7 +792,9 @@ export function CaptureForm({
                     ? 'worknav.capture.blocked-parent'
                     : datesBad
                       ? 'timeline.dates.problem.blocked'
-                      : 'worknav.capture.blocked-types',
+                      : pointsBad
+                        ? 'backlog.field.points.blocked'
+                        : 'worknav.capture.blocked-types',
                 )}
               </p>
             )}
