@@ -13,7 +13,10 @@ sample. What the rows do not hold is the same function, read by a probe of the s
 - a step after the step of a subscription's newest sample, which has no row: that newest sample, found by the same
   probe (nothing is newer before the probe's time), its figure at each step's end;
 - a step without a row after one with a row (a gap, which the write path leaves only where a record changed owners):
-  the sample of the row before it (`GAP_*`, by its time).
+  the sample of the row before it (`GAP_RECORD`, by its time). A token file has no owners: the write path writes a
+  device's steps of a file without a gap, in the transaction of the sample, up to the step of its newest sample, the
+  sample its probe gives (`steps.write_file`; the backfill is done before the read runs), so its rows leave no step to a
+  gap's sample.
 
 Which samples count is develop's (`history.own_rows`, `history.shared_rows`, `history.operator_rows`):
 
@@ -148,11 +151,6 @@ GAP_RECORD = (
     " JOIN hub.subscription_sample s ON s.credential_id = m.id AND s.bucket = m.b AND s.at = m.at"
 )
 """The samples a row before a gap holds, by the primary key."""
-GAP_FILE = (
-    "SELECT m.i, o.at, o.entry FROM unnest(%(devices)s::uuid[], %(labels)s::text[], %(buckets)s::timestamptz[],"
-    " %(ats)s::timestamptz[]) WITH ORDINALITY AS m(device, label, b, at, i)"
-    " JOIN hub.operator_sample o ON o.device_id = m.device AND o.label = m.label AND o.bucket = m.b AND o.at = m.at"
-)
 CURRENT_FILES = f"SELECT DISTINCT c.device_id, c.label FROM ({history.CURRENT_FILES}) c ORDER BY c.label, c.device_id"
 """The token files of an organization's devices' current snapshots (the files the page lists)."""
 
@@ -240,11 +238,10 @@ class RecordPart:
 
 @dataclass
 class FilePart:
-    """The same of one device's token file (`probe`: `(at, entry)`)."""
+    """The same of one device's token file (`probe`: `(at, entry)`), whose rows leave no gap (module docstring)."""
 
     run: Run | None
     probe: tuple[Any, ...] | None
-    gaps: dict[int, tuple[Any, ...]] = field(default_factory=dict)
 
 
 @dataclass
@@ -376,7 +373,6 @@ def read(
             int(row[0]): (row[1], row[2]) for row in connection.execute(PROBE_FILE, file_params) if row[1] is not None
         }
         parts = {pair: FilePart(file_runs.get(index), probes.get(index)) for index, pair in enumerate(pairs, start=1)}
-        _file_gaps(connection, parts, found)
     labels: dict[str, list[FilePart]] = {}
     order: list[str] = []
     for found_in_org in listed:
@@ -398,22 +394,6 @@ def _record_gaps(connection: Connection, records: dict[str, RecordPart], found: 
     for row in connection.execute(GAP_RECORD, params):
         key, at = wanted[int(row[0]) - 1]
         records[key].gaps[summary.ms_of(at)] = tuple(row[1:])
-
-
-def _file_gaps(connection: Connection, parts: dict[tuple[UUID, str], FilePart], found: Grid) -> None:
-    wanted = [(pair, at) for pair, part in parts.items() for at in _gaps(part.run, part.probe, found)]
-    if not wanted:
-        return
-    times = [at for _pair, at in wanted]
-    params = {
-        "devices": [pair[0] for pair, _at in wanted],
-        "labels": [pair[1] for pair, _at in wanted],
-        "ats": times,
-        "buckets": [bucket_start(at) for at in times],
-    }
-    for row in connection.execute(GAP_FILE, params):
-        pair, at = wanted[int(row[0]) - 1]
-        parts[pair].gaps[summary.ms_of(at)] = (row[1], row[2])
 
 
 # --- the computation, outside the transaction ---
@@ -440,8 +420,8 @@ def _empty(count: int, file: bool = False) -> Cells:
 
 
 def _placed(run: Run | None, found: Grid, *, file: bool = False) -> Cells:
-    """The rows of a run in their steps: slices where the run is contiguous, which it is but after a change of
-    owners."""
+    """The rows of a run in their steps: slices where the run is contiguous, which it is but after a change of a
+    record's owners (a token file's run always is, module docstring)."""
     cells = _empty(found.count, file)
     if run is None:
         return cells
@@ -455,14 +435,12 @@ def _placed(run: Run | None, found: Grid, *, file: bool = False) -> Cells:
         if file and cells.read is not None and run.read is not None:
             cells.read[first : first + size] = run.read
         return cells
-    # a run with a gap comes with its positions and times together (`RECORD_ROWS`)
+    # a record's run with a gap comes with its positions and times together (`RECORD_ROWS`)
     for position, index in enumerate(run.idx):
         cells.at[index] = None if times is None else times[position]
         cells.general[index] = run.general[position]
         cells.fable[index] = run.fable[position]
         cells.fresh[index] = run.fresh[position]
-        if cells.read is not None and run.read is not None:
-            cells.read[index] = run.read[position]
     return cells
 
 
@@ -554,7 +532,7 @@ def file_cells(parts: Sequence[FilePart], found: Grid, until: datetime) -> Cells
     for part in parts:
         cells = _placed(part.run, found, file=True)
         newest = None if part.probe is None else _file(part.probe, until)
-        _filled(cells, newest, {at: _file(raw, until) for at, raw in part.gaps.items()}, found)
+        _filled(cells, newest, {}, found)
         each.append(cells)
     if len(each) == 1:
         return each[0]
