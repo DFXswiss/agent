@@ -8,11 +8,10 @@ per pass, each in its own transaction with a pause after it (the job runs in the
 then the rows of the newest samples kept before, until its cursor is done - after that a pass reads only the cursor's
 row, and until then the course says it is not complete (`history_page.prepared`, ADR-2721);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records right after the hub's
-start and every hour after
-(`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision finds them made). It is no job `at_start`: it
-only fills the kept checks, which every verdict makes itself when they are missing, so it never holds the start up or
-stops it (`agent_hub.jobs.runner.JobRunner.prepare`). Neither is `subscriptions.fill_steps`, which begins right after
-the start as well: the hub serves meanwhile."""
+start and every hour after (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision finds them made). It
+is no job `at_start`: it only fills the kept checks, which every verdict makes itself when they are missing, so it never
+holds the start up or stops it (`agent_hub.jobs.runner.JobRunner.prepare`). Neither is `subscriptions.fill_steps`, which
+begins right after the start as well: the hub serves meanwhile."""
 
 from __future__ import annotations
 
@@ -64,8 +63,7 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
     """One pass of the backfill (module docstring): its cursor, which the migration seeds (entered again here only if
     the row is missing), then steps until nothing is left or `FILL_STEPS`, each followed by `sleep` of the pause; the
     number of rows written. Reading the cursor (`steps.FILLED`) takes no lock, so a finished backfill never holds up the
-    deletion that locks
-    the cursor (`auth.jobs.USER_ROWS`)."""
+    deletion that locks the cursor (`auth.jobs.USER_ROWS`)."""
     with transaction(context.pool) as connection:
         state = connection.execute(steps.FILLED).fetchone()
         if state is None:

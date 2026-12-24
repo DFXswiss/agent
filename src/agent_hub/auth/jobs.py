@@ -47,8 +47,8 @@ USER_ROWS = (
     # its rows; later steps skip while the deletion holds the row and find no samples of the user afterwards
     "SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE",
     # the steps and the newest rows of the user's samples (the user's own records lose theirs with the record): found
-    # through the
-    # samples' owner index, as the steps' only index leads with the record (20261224091001_subscription_step)
+    # through the samples' owner index, as the steps' only index leads with the record
+    # (20261224091001_subscription_step)
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_newest WHERE owner_id = %(user)s AND credential_id IN"

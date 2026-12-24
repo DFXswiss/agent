@@ -8,7 +8,7 @@ own statements, each a transaction of its own and as small as a request's:
 
 1. per person with a live browser session, the newest session first: the session's key, the nonces of the key, the
    verified platform state, the holds of the urgency rule and the rows of the summary (`summary.read` without a span);
-2. the head of the audit chain, which the record of a read extends;
+2. the head of the audit chain, which the record of a read extends, and the state of the backfill of the prepared rows;
 3. the prepared rows of the course of every subscription and every token file, in the four step lengths the tables keep
    (`stepcourse.record_parts`, `stepcourse.file_parts`), `PAGE` of them per statement.
 
@@ -81,6 +81,7 @@ class Rehearsal:
         with connection.transaction():
             sessions = connection.execute(LIVE, (now, SESSIONS)).fetchall()
             connection.execute(AUDIT_HEAD).fetchone()
+            connection.execute(steps.FILLED).fetchone()
         seen: set[UUID] = set()
         for key, user in sessions:
             if not left():

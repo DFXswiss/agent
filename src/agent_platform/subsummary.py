@@ -40,9 +40,10 @@ tool's.
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
   measurement; `since`, `until` and `step` are those of the hub's course; with `note` while the hub still prepares the
-  course (SUB-COURSE-PREPARED, ADR-2721: a step may miss its value); with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
-  (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
-  `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
+  course (SUB-COURSE-PREPARED, ADR-2721: a step may miss its value); with `--preview` also the next 7 days without
+  further use and when each line is 50, 75 and 100 % free (ADR-091 section 3d), with the subscriptions that do not
+  recover without an action per reason (`held`, named as `not_recovering` of `summary` names them;
+  in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
   with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
