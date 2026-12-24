@@ -985,6 +985,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `label` of a token file for an active member of the session's organization while the platform log grants it the operator's subscriptions (as `GET /v1/orgs/{org}/quotas`) - and is listed without one otherwise; never an owner or a sealed name;
     `agent_hub.models.explain`): every Claude subscription record that served the session from `hub.subscription_usage`, the latest use first (times exact to five minutes, `token_share` of the session's tokens), `current` the one of the latest use while `access` (the session's `model_access`) is `subscription` and the session has not ended, else null,
     `unattributed_tokens` the session's tokens no subscription row holds; record IDs and figures only, never a name or a token
+    Each entry of `served` also carries `address` (ADR-1892 §6c, `subscription_address`): the record's e-mail address sealed for the members of the session's organization, which only they open, or `missing` with the reason, exactly one of the two; never a plain address.
 - Endpoint: `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)**
   - Right: task:read
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete log** of the task (output of a `test.run` or a long work VM job, ADR-080 §3, `04-crypto.md` §4.12); read log `read.task.log` / `read.task.log.chunk`; a context object, an upload in progress, another task's log or a missing chunk is `404 not_found`
@@ -3103,6 +3104,8 @@ one answer carries up to 5000 within the 8 MiB of the signed clients, a caller a
 `mine` per running window (as `five_hour`/`week` of the usage overview) `{since,until,measured,requests,tokens,sessions,token_share,estimated_percent}` of the caller alone (zero without use); `tasks` the caller's tasks with their sessions on it in the running week, newest use first (`last_used_at` the end of the newest five-minute slot, as `last_at` of `by_session`;
 only tasks whose workgroup the caller reads, as `readable` of `by_session`; `tasks_truncated` true when the bound of 100 sessions left some out) (at most 100 sessions).
 The subscriptions the sessions of an admin's private organization may use through the organizations its owner is an active admin of (ADR-1907, while the switch `admin_private_accesses` is on) are in this list already, through those organizations, since the owner is an active member of each: nothing is added.
+Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_address`): the e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or `missing` with the reason (`admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent`), exactly one of the two; never a plain address.
+`own_addresses:[{id,kind,version,sealed,due}]` names the addresses stored for each of the caller's own records, the record version they belong to and the organizations where one is due (`own_subscription_address`).
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
 | `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead]][&variant=general\|fable]` → `{at,general,fable}`,
 with `variant` the other one null (SUB-VARIANT),
@@ -3203,7 +3206,7 @@ Read log `read.subscription.limits` |
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/claude_subscription`); at most 200 records per user, the primary one included (`size_exceeded`; 40 until 2026-12-04).
 While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a subscription of the organization the same way, sealed under the organization's current credential epoch, and creates one with `org_id` |
 | `DELETE /v1/subscriptions/{id}` | user | → `{}`: deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66) |
-| `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{version,sig,addresses:[{org_id,epoch,sealed}]}` (1-50) → `{written}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
+| `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{version,sig,addresses:[{org_id,epoch,sealed}]}` (1-50) → `{written,unchanged}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
 The record is a `claude_subscription` or a login of the second program; the newest row of a record and organization is its current address.
 The owner writes a person's own record for organizations the owner is an active member of; an active admin writes a record its organization owns for that organization; every other caller, an unknown or a malformed ID `404 not_found`.
 An organization that is no target, named twice, an epoch other than the organization's current one or a sealed text of another length `400 request_invalid` naming the item (`/addresses/<n>/...`).
@@ -3212,9 +3215,14 @@ A login stored through `PUT /v1/device/credentials/{owner}/{kind}` of a subscrip
 `version` is the version in the signed header of the record the writer opened, never `version` of its entry in `own_addresses` or `addresses` (the version the hub observed, for information only; read in another statement, it may be newer); `sig` is that record's signature.
 A `version` or `sig` other than the stored record's - also the same version of a record deleted and created again under its ID - is `409 version_conflict` with `detail.expected`, and the writer loads again; deleting a record (`DELETE /v1/subscriptions/{id}`, `DELETE /v1/me/credentials/{kind}`) ends its stored addresses.
 Creating a record under an ID that has stored addresses ends them in the transaction of the creation.
+Both also end an address ended as `absent`, so the address of a record created again under the same ID and version is due again.
+An item whose organization already holds the same sealed text of the same record version under its current epoch, or the end of that version, is left and counted in `unchanged`; a new sealing of the same version and epoch is written, so a writer repairs a stored text that does not open.
 The hub takes the write under share locks of the named organizations' rows and of the record's row, so it never interleaves with a login, an upload or a change of an organization's members or epochs.
 `sealed` null ends the stored address of an organization (a cleared row, as a login stores): the writer's verified record names no address.
 The owner's upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears them the same way when it names another account than the stored version, or none.
+A cleared row of `sealed` null names the reason `absent` and the record version it ends.
+An address the request names exactly as stored is not appended again: `written` counts the appended rows, `unchanged` the others.
+A login clears only when it stored a new version; a repeat clears nothing.
 The owner's upload of a new version of the second program's primary record (`PUT /v1/me/credentials/openai_subscription`), which names no account, clears them every time; a repeat of the stored bytes keeps them |
 | `GET /v1/orgs/{org}/subscriptions` **(ADR-1892, switch `org_subscriptions`)** | org:admin | → `{subscriptions:[subscription_row],program_records:[{kind,record}],rotation_due,owner_requests}`: its subscriptions as the own list has them, for every admin; `rotation_due`: a holder of the current epoch reads no more;
 `owner_requests {count,subscriptions}`: the ones waiting for an admin (the tile's rule).
@@ -4725,6 +4733,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
 - Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_records`; histogram label `records`)
   - Answer: `{records:[pull_record], next}` the records of the pull request, newest first, 50 a page; three rows by key and one range of `pull_record_by_pull`.
+    The `review` of a review record names `automerge_class`, the auto-merge class the review confirms, null for none (absent from a hub before `limits.api` 14).
   - `before` is the `next` of the page before: `<time>,<id>` of its last record, any other form `400 request_invalid` at `/before`.
     The time has microseconds (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), the exact stored time the range compares, so a record of the same millisecond is never skipped.
   - An unknown pull request, or one of another organization, is `404 not_found`.
@@ -5436,6 +5445,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background, fair?}, following:{read, background, fair?}, low}], valid_for, next}`:
     the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), the limit and remaining of its word with the most used (its lowest remaining while the limit stays), the sessions of all -
     with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    Each budget of the answer is the view of the window the executor's own scheduler goes by (ADR-1051 addendum of 2026-12-24).
+    When the executor's word of the report has a limit above 0, its window has not ended and it shows more used than the newest window's view, or as much used with a limit at least as high, that is the view of its own window: the most used of that window with the executor's word counted, its sessions, its floors and the floors after its reset.
+    Otherwise it is the newest word's window, which `GET /v1/platform/github-budgets` always goes by.
     `fair` (ADR-1051 addendum of 2026-12-23) is the remaining below which the fair share holds a session over its even part: the read floor plus the reads' demand until the reset at their measured rate times 1.25; optional, an older executor ignores it and an executor without it holds as before.
     Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
@@ -5785,6 +5797,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The review facts of the head `head` as the hub counts them from the review records (`agent_hub.pulls.device_reviews`), the one read of every place of a device that waits for Review 1 or Review 2 (docs/platform/pull-request-records.md).
     `records` false with `reason` `switch` while `records_decide` is off, `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository: the comments decide as before.
     Without `number` the answer is for the one pull request whose current head is `head`; `pull` null when there is none or more than one.
+    While `pull_records_all_repositories` is on as well (with `pull_records`), a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization (#2433).
+    The route names no task, so that is only a device of exactly one organization; a device of several, or an organization that lists the repository, answers `not_core`.
+    No row of the pull request, or without `number` no row at the head, stays `not_core`, so the comments decide as before.
+    One row answers `records` true with its number and head and the review records of exactly the row's head, null at another head; every Review 2 record counts there, because no approval policy names a model without a base.
+    Two rows at one head, read without `number`, answer `pull` null.
+    So the hold of the full suite and the facts of the label `ci` follow the Review 1 record there; with the switch off the answer stays as before.
     A device reads it while its device state names `limits.records_decide` true and before it read its first device state since its start, and holds what waits for the review when the read fails; once the state names the switch off it reads the comments without this call.
     A malformed owner, name or head is `404 not_found`, a malformed `number` `400 request_invalid`.
     Read audit `read.device.core_reviews`
@@ -6475,9 +6493,12 @@ The decision is one statement per registration, reused for the refusal and the a
 H3f, the review record of a `review.verdict` (docs/platform/pull-request-records.md, "How a review is recorded";
 `agent_hub.operations.review_records`; only while the switch `pull_records` is on, else the field is ignored and the
 registration is decided and answered as before): a runner names
-`review_record:{repo,number,head_sha,run,passes,models,findings:[{class,harm?,reopens?}]}` for a `review.verdict` that
-passed and whose parameters name `record`, sent only to a hub with `limits.api` 12; on any other type or a
-registration that did not pass the local checks it is `400 request_invalid`.
+`review_record:{repo,number,head_sha,run,passes,models,findings:[{class,harm?,reopens?}],automerge_class?}` for a
+`review.verdict` that passed and whose parameters name `record`, sent only to a hub with `limits.api` 12; on any other
+type or a registration that did not pass the local checks it is `400 request_invalid`.
+`automerge_class` is the auto-merge class the review confirms (`bugfix`, `feature_off`, `tests`; absent or null for
+none), sent only to a hub with `limits.api` 14 (the device state's `limits.api` is 14 since that change); another value
+is `400 request_invalid`, and the hub stores it with the record (`hub.pull_record.automerge_class`).
 The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core
 repository of the task's organization (else `not_core`), the closed lists and limits of `agent_hub.records.lists`
 (`review_facts`, `findings_limit` above 50, `harm_missing`, `finding`), a row of the pull request (else `not_kept`, held
@@ -6488,6 +6509,17 @@ comment, after `not_kept` the session rules say what follows; the verdict is dec
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.
 Every other reason is `rejected` with `params_invalid` and answers `review_record:{refused}` (`open_todos_limit` belongs
 to the to-dos from findings, a part of its own); nothing is stored.
+While `pull_records_all_repositories` is on as well, a repository the organization does not list at all is checked
+against the pull request's row of `hub.pull_record_pull`: without a row, and for a session of another task than the
+row's, the verdict is accepted and answers `review_record:{refused:"not_core"}`, storing nothing (the review stays a
+comment); another head than the row's is `stale_head`, and the session rules bound how often it is given again.
+While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
+row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
+task, as for a core repository; a row that names another task when it is held is `503 unavailable` with `Retry-After`.
+With `pull_records_all_repositories` off H3f sends exactly the statements of before, in the same order.
+On, it reads the repository's listing in the place of each statement that read the repository before
+(`agent_hub.records.review.RESPONSIBLE_LISTED`, `agent_hub.operations.review_records.REPO_LISTED`) and the row's task
+only when the listing names no repository, so a listed repository sends as many statements in the same order.
 H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the
@@ -7044,14 +7076,15 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a commit without checks yet is waited for), `timed_out` or `restart`): `failure` when a finished run (conclusion other than `success`, `neutral`, `skipped`) or a status (`failure`, `error`) failed, else `pending` while one is not finished, `none` without any; every page of the check runs is read (up to 1000;
     a commit with more is refused as an invalid GitHub answer instead of judged on a part, ADR-692)
 - Type: `review.verdict`
-  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}]},visual?:{base_sha,defects,files:[{status,path,sha,previous?}]}}`
+  - Params: `{repo,number,head_sha,outcome:"passed"|"rejected",summary,evidence?:[{kind:"operation"|"test_run"|"security_report"|"url"|"note",ref}],record?:{run,passes,models,findings:[{class,harm?,reopens?}],automerge_class?},visual?:{base_sha,defects,files:[{status,path,sha,previous?}]}}`
     `visual`, never beside `record`, is the visual review of the head's changed screenshot baselines as a record (pull request records, H3f (visual) in section 8.3).
   - Formal checks (runner): summary 1–4000, evidence ≤ 50 (ref 1–1000); with `separate_duties` a session that made, pushed or rebased `head_sha` is `rights_denied` (KOR-51, ADR-094 §§4, 6); no GitHub request; target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals `summary` and `evidence` under the session key and the party open decision D-538-3 names checks and writes them
   - Formal checks of `record` (runner, `contracts/ops/objects.json#/$defs/review_record`, pull request records):
     - `run` 1 or 2, `passes` 1–5, `models` 1–8 model IDs (one per lane, in lane order), `findings` at most 100.
     - Each finding has `class` of the closed list `merge_blocker`, `task_todo`, `hint`, and no key but `class`, `harm` and `reopens`.
     - `harm` is of the closed list `build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`; `reopens` is a UUIDv7.
-    - The runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12).
+    - `automerge_class`, absent when the review confirms none, is the auto-merge class it confirms, of the closed list `bugfix`, `feature_off`, `tests`.
+    - The runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12; `automerge_class` only to a hub with `limits.api` 14).
     - The hub decides the rest with the reasons of H3f (section 8.3): more than 50 findings `findings_limit`, a merge blocker without a harm `harm_missing`, and a model ID out of the hub's form `review_facts`.
     - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer` and `review_recorded`.
   - Dedupe fields: repo, number, head_sha, session

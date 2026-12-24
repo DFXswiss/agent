@@ -44,6 +44,18 @@ KINDS: tuple[Kind, ...] = (
         refused=lambda decision: decision.record_refused,
         message=review_record.message,
     ),
+    # the auto-merge class a review record confirms: no record of its own, but the review's facts with the class,
+    # towards a hub that takes it (`review_record.hub_takes_class`); its field replaces the review's (`fields` takes
+    # the later entry of the same key), and the review's line above keeps and words the hub's answer
+    Kind(
+        name="review_class",
+        types=frozenset({review_record.TYPE}),
+        hub_takes=review_record.hub_takes_class,
+        field=lambda op_type, params: review_record.field(op_type, params, enabled=True, classes=True),
+        kept=lambda decision: {},
+        refused=lambda decision: None,
+        message=review_record.message,
+    ),
     Kind(
         name="local_ci",
         types=frozenset({local_ci_record.TYPE}),

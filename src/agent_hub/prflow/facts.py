@@ -161,10 +161,12 @@ class FactsAssessor:
         if row is None:
             return None
         now = cast(datetime, row[11])
-        if not hubfacts.fresh(row[:10], now) or row[12] != pull.view.base:
+        # with the records, facts of a build without the switch that may carry what a comment decided wait
+        recorded = records and row[_IN_SCOPE] is True
+        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != pull.view.base:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
-        if records and row[_IN_SCOPE] is True:
+        if recorded:
             facts = from_records(facts, row)
         return assessment_of(facts, now, kept.facts)

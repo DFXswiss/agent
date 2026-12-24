@@ -3,10 +3,13 @@ Review 2 (docs/platform/pull-request-records.md, "What follows a record instead 
 `agent_hub.pulls.device_reviews`, switch `records_decide`).
 
 While the hub's switch `records_decide` is on, the review records decide for the listed coordinated core repositories
-and a review comment without a record counts for nothing. The places of the device that wait for a review - the hold of
-the full suite (`agent_runner.workvm.full_suite`), the facts of the label `ci` (`label_ci`) and, in later steps, the
-merge pre-check, the obligation after a merge, the approval gate and the CI controller - then take the review facts
-from the hub here instead of reading the comments. The hub decides; the device applies its answer (KONZEPT E-76):
+and a review comment without a record counts for nothing; while its switch `pull_records_all_repositories` is on as
+well, they also decide for a pull request outside the core list the hub keeps a row of (the hub answers `records` true
+for it, so this module reads it as for a core repository and the device asks no comment there). The places of the
+device that wait for a review - the hold of the full suite (`agent_runner.workvm.full_suite`), the facts of the label
+`ci` (`label_ci`) and, in later steps, the merge pre-check, the obligation after a merge, the approval gate and the CI
+controller - then take the review facts from the hub here instead of reading the comments. The hub decides; the device
+applies its answer (KONZEPT E-76):
 
 - `published()`: the switch as the hub's device state names it (`limits.records_decide`, taken at every fetch of the
   state, `reconcile.state.fetch_state`, as `pull_page.publish`). False - also an older hub that names none -: the

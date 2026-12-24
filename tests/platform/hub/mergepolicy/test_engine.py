@@ -49,13 +49,15 @@ def fail_closed() -> Iterator[None]:
 
 
 def stored(facts: Any, gate: str | None = None, config: Any = ...) -> dict[str, Any]:
-    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment, built as a hub of
+    the switch `records_decide` builds them (`review_columns.BUILT`, which only the switch's decision reads)."""
     data = dataclasses.asdict(facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()) if config is ... else config, "release_gate": gate}
+    data[review_columns.BUILT] = True
     return data
 
 
@@ -293,10 +295,11 @@ def test_inputs_of_names_why_facts_are_missing() -> None:
     assert failed.unread == "moved"
 
 
-NO_RECORD = (None, None, None, None)
+NO_RECORD = (None, None, None, None, None, None, None)
 """The review columns of a pull request without a review record (`review_columns.COLUMNS`)."""
-RECORDED = ("no_defect", True, "no_defect", True)
-"""The review columns of a clean Review 1 and Review 2 record of the head."""
+RECORDED = ("no_defect", True, "no_defect", True, None, None, None)
+"""The review columns of a clean Review 1 and Review 2 record of the head that confirm no class (and no time of
+Review 1: no hold to end)."""
 
 
 @pytest.mark.parametrize("records", [False, True])
