@@ -3,12 +3,15 @@ of its area. A state may send requests of its own; the measurement takes the new
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.centralbuilds import store as build_store
+from agent_hub.community import crypto as community_format
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.loki import client as loki_client
@@ -17,6 +20,7 @@ from tests.platform.hub.attachments.test_attachments import put, seal, upload
 from tests.platform.hub.auth import test_approval_passkeys as passkeys
 from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite
 from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
+from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.calls.stage import Stage
 from tests.platform.hub.capacity import test_moves as moves
 from tests.platform.hub.central import test_central as central
@@ -24,12 +28,14 @@ from tests.platform.hub.central import test_minted as minted_tokens
 from tests.platform.hub.central import test_renewals as renewals
 from tests.platform.hub.centralbuilds import test_routes as builds
 from tests.platform.hub.ciplace import test_routes as ciplace
+from tests.platform.hub.community.conftest import Community
 from tests.platform.hub.contexts import test_pr_links as pr_links
 from tests.platform.hub.contexts.test_core_local_ci_read import record as local_ci
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_task import SHA, repo
 from tests.platform.hub.contexts.test_core_reviews_read import record as review
 from tests.platform.hub.contexts.test_pr_involvement import REPO
+from tests.platform.hub.costs.support import OPUS, Costs
 from tests.platform.hub.credentials.support import Desk as CredentialDesk
 from tests.platform.hub.deploy.support import Bench as DeployBench
 from tests.platform.hub.github.support import Studio
@@ -39,6 +45,7 @@ from tests.platform.hub.launcher.support import Bench as LauncherBench
 from tests.platform.hub.launcher.support import start_params
 from tests.platform.hub.loki import support as loki
 from tests.platform.hub.loki.support import LogStore
+from tests.platform.hub.macbooking import test_booking as mac
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging.test_merge_conditions import NUMBER, check, decided, facts, rules
 from tests.platform.hub.milestones.support import Board
@@ -49,6 +56,7 @@ from tests.platform.hub.repos.test_repos import SEALED as SEALED_WATCH
 from tests.platform.hub.sprints import support as sprints
 from tests.platform.hub.sprints.support import scrum
 from tests.platform.hub.subscriptions import test_org_kas as org_kas
+from tests.platform.hub.usage.support import Meter
 
 
 def community(stage: Stage) -> None:
@@ -56,13 +64,28 @@ def community(stage: Stage) -> None:
     assert answer.status_code == 200, answer.text
 
 
+def community_empty(stage: Stage) -> None:
+    """A member of a community without a key, and the first key it makes."""
+    found, key = Community(stage.hub).member(), secrets.token_bytes(32)
+    stage.clients["member"] = found.client
+    stage.values["body"] = {**found.self_wrap(key), "key_check": b64u_encode(community_format.key_check(key, 1))}
+
+
 def pull(stage: Stage) -> None:
-    """A pull request of a core repository as the hub's reader keeps it, with its records."""
+    """A pull request of a core repository as the hub's reader keeps it, with its records and one change."""
     repo_id = repo(stage.ops, REPO.lower())
     stage.core_org()
     kept(stage.ops, repo_id)
     for run in (1, 2):
         review(stage.ops, repo_id, SHA, run)
+    stage.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'ci', 'success', 'reconcile')",
+        new_id(),
+        stage.scene.org,
+        repo_id,
+        stage.hub.clock(),
+    )
     owner, name = REPO.split("/")
     stage.values.update(owner=owner, name=name, number="7", head=SHA, repo=repo_id)
 
@@ -96,11 +119,15 @@ def attachment(stage: Stage) -> None:
 
 
 def samples(stage: Stage) -> None:
-    """The use and a monitoring sample of the session."""
+    """A session of five minutes ago with its use, an operation, an audit row and a monitoring sample."""
     reads = Reads(stage.scene, stage.fleet)
-    session = stage.values["session"]
-    reads.usage(session, 3, 1000, 1500)
     at = reads.ago(minutes=5)
+    task = reads.task(at)
+    session = reads.session(task, at)
+    reads.usage(session, 3, 1000, 1500)
+    reads.operation(session, at)
+    reads.audit("operation.accepted", at, task=task, session=session)
+    stage.values["session"] = session
     insert_sample(stage.hub, "session", session, at, stage.scene.device.id, cpu_ratio=0.25)
 
 
@@ -116,9 +143,11 @@ def launcher(stage: Stage) -> None:
     stage.clients["platform"] = bench.client
 
 
-def images(stage: Stage) -> None:
+def images_built(stage: Stage) -> None:
+    """A published image and a build of the next one, placed on the device."""
     bench = ImageBench.build(stage.world, stage.fleet)
-    bench.order()
+    bench.publish()
+    bench.place(bench.order(commit="b" * 40)["build"]["id"])
     stage.clients["platform"] = bench.client
 
 
@@ -292,6 +321,35 @@ def kas(stage: Stage) -> None:
     stage.values["body"] = {"record": record, "expected_version": 1}
 
 
+def kas_stored(stage: Stage) -> None:
+    """The organization's login, stored by the admin."""
+    studio = Studio(credentials(stage))
+    org_kas._first_key(studio)
+    stage.values["record"] = org_kas._stored(studio)
+
+
+def costs(stage: Stage) -> None:
+    """A task of the writer whose session used tokens of a model."""
+    found = Costs(Bill(Meter(stage.ops)))
+    found.bill.platform()
+    found.bill.add_prices()
+    _task, session = found.session(model=OPUS)
+    found.usage(session, OPUS, input_tokens=1000, output_tokens=500, cost_micro_usd=5000)
+    found.hub.clock.advance(1)  # the period ends at the clock: the use lies before it
+
+
+def mac_booked(stage: Stage) -> None:
+    """A Mac the workgroup booked, its minimum period over."""
+    bill = Bill(Meter(stage.ops))
+    mac.scene(bill)
+    operation, asked = mac.ask(stage.ops, bill.meter.session()[1])
+    stage.ops.finish(operation)
+    booking = asked["mac_booking"]["booking_id"]
+    passed = stage.hub.clock() - timedelta(seconds=1)
+    bill.execute("UPDATE hub.mac_booking SET minimum_until = %s WHERE id = %s", passed, booking)
+    stage.values["booking"] = booking
+
+
 def pair(stage: Stage, desk: CredentialDesk, function: str) -> tuple[Actor, Actor]:
     """A device of the platform and a central executor that takes `function`."""
     runner, executor = desk.fleet.platform_device()[0], desk.fleet.platform_device()[0]
@@ -406,19 +464,23 @@ STATES: dict[str, Callable[[Stage], None]] = {
         building,
         checked,
         community,
+        community_empty,
+        costs,
         deploy,
         guest,
         guest_waiting,
         ignored,
         image_placed,
         image_task,
-        images,
+        images_built,
         judged,
         kanban,
         kas,
+        kas_stored,
         launcher,
         link,
         logs,
+        mac_booked,
         member,
         merge,
         merge_open,

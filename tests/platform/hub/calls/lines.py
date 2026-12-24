@@ -9,7 +9,9 @@ here and no test of its own.
 - `state`: the function of `states.py` that prepares the hub, none for the stage as it is.
 - `path`, `query`, `body`: `{name}` in a text stands for the stage's value of that name. A path parameter the line does
   not name takes the stage's value of its own name.
-- `status`: the answer of the call when it did its work; any other answer fails and is no measurement.
+- `status`, `answer`: the answer of the call when it did its work; any other answer fails and is no measurement.
+  `answer` names the fields that tell that work from a refusal, an endpoint that is switched off or an empty list
+  with the same status: the value each has, `...` for any value that is not empty.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from typing import Any, NamedTuple
 
 from agent_hub.static_routes import SPA_ROUTES
 
-NONE: Mapping[str, str] = {}
+NONE: Mapping[str, Any] = {}
 
 
 class Call(NamedTuple):
@@ -29,17 +31,24 @@ class Call(NamedTuple):
     query: Mapping[str, str] = NONE
     body: Any = None
     status: int = 200
+    answer: Mapping[str, Any] = NONE
 
 
 CALLS: dict[str, Call] = {
     "GET /v1/community": Call("writer", "community"),
-    "GET /v1/device/core-local-ci/{owner}/{name}/{number}": Call("device", "checked", query={"head": "{head}"}),
-    "GET /v1/device/core-pulls/{owner}/{name}/{number}": Call("device", "pull", query={"session": "{session}"}),
-    "GET /v1/device/core-reviews/{owner}/{name}/{head}": Call("device", "pull", query={"number": "{number}"}),
-    "GET /v1/device/guest-links": Call("platform", "guest"),
-    "GET /v1/device/images": Call("platform", "images"),
-    "GET /v1/device/launcher/orders": Call("platform", "launcher"),
-    "GET /v1/device/workgroups/{wg}/audit": Call("device", "samples"),
+    "GET /v1/device/core-local-ci/{owner}/{name}/{number}": Call(
+        "device", "checked", query={"head": "{head}"}, answer={"records": True, "local_ci": ...}
+    ),
+    "GET /v1/device/core-pulls/{owner}/{name}/{number}": Call(
+        "device", "pull", query={"session": "{session}"}, answer={"kept": True, "pull": ...}
+    ),
+    "GET /v1/device/core-reviews/{owner}/{name}/{head}": Call(
+        "device", "pull", query={"number": "{number}"}, answer={"records": True, "review1": ..., "review2": ...}
+    ),
+    "GET /v1/device/guest-links": Call("platform", "guest", answer={"links": ...}),
+    "GET /v1/device/images": Call("platform", "images_built", answer={"images": ..., "builds": ...}),
+    "GET /v1/device/launcher/orders": Call("platform", "launcher", answer={"orders": ...}),
+    "GET /v1/device/workgroups/{wg}/audit": Call("device", "samples", answer={"rows": ...}),
     "GET /v1/device/workgroups/{wg}/metrics": Call(
         "device",
         "samples",
@@ -50,16 +59,19 @@ CALLS: dict[str, Call] = {
             "since": "{since}",
             "step": "60",
         },
+        answer={"points": ...},
     ),
-    "GET /v1/device/workgroups/{wg}/operations": Call("device", "samples"),
-    "GET /v1/device/workgroups/{wg}/usage": Call("device", "samples", query={"since": "{since}"}),
-    "GET /v1/orgs/{org}/costs/people/{user}": Call("writer"),
-    "GET /v1/orgs/{org}/pulls/changes": Call("writer", "pull"),
-    "GET /v1/orgs/{org}/pulls/ignores": Call("writer", "ignored"),
-    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": Call("writer", "pull"),
-    "GET /v1/platform/images": Call("root", "images"),
+    "GET /v1/device/workgroups/{wg}/operations": Call("device", "samples", answer={"operations": ...}),
+    "GET /v1/device/workgroups/{wg}/usage": Call("device", "samples", query={"since": "{since}"}, answer={"rows": ...}),
+    "GET /v1/orgs/{org}/costs/people/{user}": Call("writer", "costs", answer={"tasks": ..., "models": ...}),
+    "GET /v1/orgs/{org}/pulls/changes": Call("writer", "pull", answer={"changes": ...}),
+    "GET /v1/orgs/{org}/pulls/ignores": Call("writer", "ignored", answer={"ignores": ...}),
+    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": Call("writer", "pull", answer={"records": ...}),
+    "GET /v1/platform/images": Call("root", "images_built", answer={"images": ..., "builds": ...}),
     "GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}": Call("writer", "attachment"),
-    "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": Call("writer", "merge"),
+    "GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": Call(
+        "writer", "merge", answer={"judged": True, "points": ...}
+    ),
     # the page of an address no other route names: a deep link of a pull request with its closing slash
     "GET /{rest:path}": Call(path={"rest": "github/example-org/example-repo/pull/7/"}),
     # what only a person's or a device's write needs
@@ -67,22 +79,36 @@ CALLS: dict[str, Call] = {
     "DELETE /v1/tasks/{task}/pin": Call("writer", "pinned"),
     "POST /v1/community/join": Call("writer", body={}),
     "POST /v1/device/central-builds/reports": Call(
-        "platform", "building", body={"build_id": "{build}", "outcome": "started"}
+        "platform",
+        "building",
+        body={"build_id": "{build}", "outcome": "built", "size": 3, "sha256": "c" * 64},
+        answer={"state": "upload"},
     ),
     "POST /v1/device/central-builds/steps": Call(
-        "executor", "judged", body={"build_id": "{build}", "step": "judge", "outcome": "build"}
+        "executor",
+        "judged",
+        body={"build_id": "{build}", "step": "judge", "outcome": "build"},
+        answer={"state": "fetch"},
     ),
     "POST /v1/device/ci-placements/cancel": Call("device", "placement", body={"id": "{id}", "reason": "stopped"}),
-    "POST /v1/device/ci-placements/poll": Call("device", "placement", body={"ids": ["{id}"]}),
-    "POST /v1/device/ci-placements/report": Call("target", "placement", body={"id": "{id}", "state": "running"}),
-    "POST /v1/device/ci-placements/room": Call("device", "placement", body={"session_id": "{session}", "cpus": 1}),
+    "POST /v1/device/ci-placements/poll": Call(
+        "device", "placement", body={"ids": ["{id}"]}, answer={"placements": ...}
+    ),
+    "POST /v1/device/ci-placements/report": Call(
+        "target", "placement", body={"id": "{id}", "state": "running"}, answer={"state": "running"}
+    ),
+    "POST /v1/device/ci-placements/room": Call(
+        "device", "placement", body={"session_id": "{session}", "cpus": 1}, answer={"room": True}
+    ),
     "POST /v1/device/contexts/{object}/commit": Call(
         "device", "upload_begun", path={"object": "{checkpoint}"}, body={"manifest": "{manifest}", "sig": "{sig}"}
     ),
     "POST /v1/device/guest-links": Call("platform", "guest_waiting", body={"vm_kind": "work", "vm_id": "wvm-0a1b2c3f"}),
-    "POST /v1/device/guest-links/end": Call("platform", "guest_waiting", body={"vm_id": "wvm-0a1b2c3e"}),
+    "POST /v1/device/guest-links/end": Call(
+        "platform", "guest_waiting", body={"vm_id": "wvm-0a1b2c3e"}, answer={"ended": 1}
+    ),
     "POST /v1/device/image-builds/{id}/report": Call(
-        "platform", "image_placed", body={"event": "started", "placements": 1}
+        "platform", "image_placed", body={"event": "started", "placements": 1}, answer={"state": "started"}
     ),
     "POST /v1/device/loki/query": Call(
         "device",
@@ -93,6 +119,7 @@ CALLS: dict[str, Call] = {
             "attempt": 1,
             "params": {"query": '{app="api"}', "since_minutes": 30, "limit": 50},
         },
+        answer={"outcome": "ok", "result": ...},
     ),
     "POST /v1/device/minted-handovers/confirm": Call(
         "executor", "minted", body={"handover_id": "{handover}", "outcome": "kept"}
@@ -114,15 +141,22 @@ CALLS: dict[str, Call] = {
     "POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end": Call(
         "admin", "milestone", path={"link": "{pull_link}"}, body={}
     ),
-    "POST /v1/orgs/{org}/milestones/{milestone}/tasks": Call("admin", "milestone", body={"task_id": "{task}"}),
+    "POST /v1/orgs/{org}/milestones/{milestone}/tasks": Call(
+        "admin", "milestone", body={"task_id": "{task}"}, answer={"created": True}
+    ),
     "POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end": Call(
         "admin", "milestone", path={"link": "{task_link}"}, body={}
     ),
-    "POST /v1/orgs/{org}/pulls/ignores": Call("writer", "pull", body={"repo": "{owner}/{name}", "number": 7}),
+    "POST /v1/orgs/{org}/pulls/ignores": Call(
+        "writer", "pull", body={"repo": "{owner}/{name}", "number": 7}, answer={"added": True}
+    ),
     "POST /v1/orgs/{org}/pulls/ignores/{id}/remove": Call("writer", "ignored", body={}),
     "POST /v1/orgs/{org}/repo-watches/{id}/remove": Call("admin", "watched", body={}),
     "POST /v1/platform/image-builds": Call(
-        "root", "image_task", body={"kind": "golden", "source_commit": "a" * 40, "task_id": "{task}"}
+        "root",
+        "image_task",
+        body={"kind": "golden", "source_commit": "a" * 40, "task_id": "{task}"},
+        answer={"result": "ordered"},
     ),
     "POST /v1/workgroups/{wg}/attachments/{object}/commit": Call("writer", "upload_begun", body="{file}"),
     "POST /v1/workgroups/{wg}/merge-orders/{order}/end": Call("admin", "merge_open", body={}),
@@ -140,23 +174,30 @@ CALLS: dict[str, Call] = {
     ),
     "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee": Call("writer", "link", body={"assignee_id": "{user}"}),
     # what a test calls only with the feature off or to see it refused
-    "GET /v1/orgs/{org}/boards/{board}/backlog": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards": Call("reader", "kanban"),
-    "GET /v1/orgs/{org}/boards/{board}/lanes": Call("reader", "kanban"),
+    "GET /v1/orgs/{org}/boards/{board}/backlog": Call(
+        "reader", "sprint_running", answer={"sprints": ..., "backlog": ...}
+    ),
+    "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards": Call("reader", "kanban", answer={"tasks": ...}),
+    "GET /v1/orgs/{org}/boards/{board}/lanes": Call("reader", "kanban", answer={"lanes": ...}),
     "GET /v1/orgs/{org}/boards/{board}/reports/velocity": Call("reader", "sprint_running"),
-    "GET /v1/orgs/{org}/milestones": Call("admin", "milestone"),
+    "DELETE /v1/orgs/{org}/kas": Call("admin", "kas_stored", query={"record_id": "{record}", "version": "1"}),
+    "GET /v1/orgs/{org}/kas": Call("admin", "kas_stored", answer={"record": ...}),
+    "GET /v1/orgs/{org}/milestones": Call("admin", "milestone", answer={"items": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call("reader", "sprint_running"),
     "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call("reader", "sprint_running"),
+    "POST /v1/community/epochs": Call("member", "community_empty", body="{body}"),
+    "POST /v1/orgs/{org}/kas/reveal": Call("admin", "kas_stored", body={"record_id": "{record}", "version": 1}),
     "POST /v1/orgs/{org}/sprints/{sprint}/archive": Call("writer", "sprint_planned", body={}),
     "POST /v1/orgs/{org}/sprints/{sprint}/complete": Call("writer", "sprint_running", body={}),
     "POST /v1/orgs/{org}/sprints/{sprint}/start": Call(
         "writer", "sprint_planned", body={"start_date": "2026-11-16", "end_date": "2026-11-29"}
     ),
     "POST /v1/orgs/{org}/sprints/{sprint}/unarchive": Call("writer", "sprint_archived", body={}),
+    "POST /v1/workgroups/{wg}/mac-booking/end": Call("writer", "mac_booked", body={"booking_id": "{booking}"}),
 }
 PAGES = tuple(f"GET {route}" for route in SPA_ROUTES)
 """The pages of the web client: one handler answers them all, for anyone and whatever the path values are."""

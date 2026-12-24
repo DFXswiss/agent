@@ -272,6 +272,18 @@ def test_every_line_belongs_to_an_endpoint_of_the_hub() -> None:
     assert {measure.line_of(endpoint) for endpoint in lines.PAGES} == {f"{measure.CALLS}test_the_pages_are_answered"}
 
 
+def test_without_the_packages_of_the_tests_the_run_names_what_to_install(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def loaded(file: Path) -> ModuleType:
+        raise ModuleNotFoundError("No module named 'agent_hub'")
+
+    monkeypatch.setattr(measure, "loaded", loaded)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--dry-run"]) == 2
+    assert "pip install -e '.[platform,platform-test]'" in capsys.readouterr().err
+
+
 @contextlib.contextmanager
 def no_server() -> Iterator[str]:
     yield "postgresql://none"
@@ -359,7 +371,7 @@ def test_what_was_not_measured_is_said_and_writes_nothing(
     assert measure.main(["GET /a", "--dry-run"]) == 0
     assert capsys.readouterr().out == "first\n"
     assert measure.main(["GET /a", "--file", str(file)]) == 2
-    assert "no successful answer in the 1 tests that name it" in capsys.readouterr().err
+    assert f"no successful answer in the 1 tests that name it: add a line to {measure.LINES}" in capsys.readouterr().err
     assert not file.exists()
 
 

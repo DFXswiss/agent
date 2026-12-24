@@ -134,7 +134,12 @@ def tests_of(source: str) -> dict[str, tuple[set[str], set[str]]]:
 def line_of(endpoint: str, root: Path = ROOT) -> str | None:
     """The pytest ID of the call of the endpoint's line (`LINES`), None without one."""
     file = root / LINES
-    test = loaded(file).test_of(endpoint) if file.exists() else None
+    if not file.exists():
+        return None
+    try:
+        test = loaded(file).test_of(endpoint)
+    except ImportError as error:
+        raise Unmeasured(f"{error}: pip install -e '.[platform,platform-test]'") from error
     return None if test is None else CALLS + test
 
 
@@ -248,7 +253,7 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
             return failed
-    raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it")
+    raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it: add a line to {LINES}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
