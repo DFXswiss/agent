@@ -4816,6 +4816,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_change_yet",
                         "merge_unknown",
                         "review_running",
+                        "quick_running",
+                        "work_running",
+                        "fix_running",
+                        "other_job",
+                        "person_asked",
+                        "person_wait",
+                        "ready_pending",
+                        "merge_pending",
+                        "change_unread",
+                        "carry_pending",
+                        "review2_unread",
+                        "silent",
                     ],
                 }
             ],
@@ -4844,6 +4856,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "enum": [
+                        "quick_checks",
                         "review_1",
                         "review_2",
                         "fix_review",
@@ -4880,7 +4893,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "version": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
-            "way": [{"type": "string", "enum": ["web", "tool", "sentence", "inherited"]}],
+            "way": [{"type": "string", "enum": ["web", "tool", "sentence", "inherited", "hub"]}],
             "chosen_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
