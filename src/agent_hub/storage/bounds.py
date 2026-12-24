@@ -663,6 +663,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
         ),
+        "pr_link_outcome_booking": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_report_day": (
+            "record",
+            "the device's items for links the hub booked per UTC day and kind, at most two rows a day (ADR-1316 P8)",
+        ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),

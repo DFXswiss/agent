@@ -423,6 +423,15 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+PR_OUTCOMES_BOOK = "pr_outcomes_book"
+"""The outcomes of covered links booked from the hub's own state (ADR-1316 P8, second slice,
+`agent_hub.tasks.hub_booking`): on, the pass of `contexts.pr_outcomes_compare` runs (also while `pr_outcomes_compare`
+is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
+/v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
+differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
+the device's report takes it again, except over a merge the hub booked). Off, nothing is booked from the hub's state
+and every device report books as before; the bookings kept while it was on stay, and the device's report takes those
+links again."""
 HUB_PULL_FACTS = "hub_pull_facts"
 """The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
@@ -634,6 +643,7 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    PR_OUTCOMES_BOOK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
