@@ -714,6 +714,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "replaced": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
         },
         "required": [],
     },
