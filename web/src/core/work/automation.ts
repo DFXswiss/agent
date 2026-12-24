@@ -485,9 +485,16 @@ export class AccessLost extends Error {
   }
 }
 
-/** Refuses the next request of a save once `allowed` says the access is gone (`AccessLost`). */
-function stillAllowed(allowed: () => boolean): void {
-  if (!allowed()) throw new AccessLost();
+/** `client`, asking `allowed` right as each request is handed to it and refusing it once the access is gone
+ *  (`AccessLost`): nothing awaited lies between the check and the send, also not the sealing of an event. */
+function guardedClient(client: TasksContext['client'], allowed: () => boolean): TasksContext['client'] {
+  return {
+    // the check runs as the request is handed over, before anything is awaited
+    request: async (method, target, options) => {
+      if (!allowed()) throw new AccessLost();
+      return client.request(method, target, options);
+    },
+  };
 }
 
 /**
@@ -496,7 +503,8 @@ function stillAllowed(allowed: () => boolean): void {
  * sent only for an ID the organization holds no rule of (`404`). Nobody else knows that ID before the hub stored it, so
  * the `PUT` replaces nothing. The rule found is `stored` only when it is exactly `spec` (`recheckRule`); one another
  * admin changed or archived since is `changed`. A stored rule is never sent whole: the switch follows with the version
- * of a rule (#2277). `allowed` is asked before the `PUT`: once false, nothing is stored (`AccessLost`).
+ * of a rule (#2277). `allowed` is asked as each request is sent (`guardedClient`): once false, nothing more is read or
+ * stored (`AccessLost`).
  */
 export async function createRule(
   context: Pick<TasksContext, 'client'>,
@@ -505,13 +513,13 @@ export async function createRule(
   spec: RuleSpec,
   allowed: () => boolean = () => true,
 ): Promise<Creation> {
+  const client = guardedClient(context.client, allowed);
   try {
-    return await recheckRule(context, org, id, spec);
+    return await recheckRule({ client }, org, id, spec);
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
-  stillAllowed(allowed);
-  const body = await context.client.request('PUT', `/v1/orgs/${seg(org)}/rules/${seg(id)}`, { body: spec });
+  const body = await client.request('PUT', `/v1/orgs/${seg(org)}/rules/${seg(id)}`, { body: spec });
   const rule = isRecord(body) ? parseRule(body.rule) : null;
   return rule !== null && rule.id === id ? { outcome: 'stored', rule } : out();
 }
@@ -574,8 +582,8 @@ export function readRuleNames(context: TasksContext, org: string): Promise<numbe
 }
 
 /** Seals the name and description of the rule `ref` (`changeOrgEvent`: the newest event read first, refused while it is
- *  locked); an empty description is left out. `allowed` is asked before that read and again before the event is sent:
- *  once false, nothing more is sent (`AccessLost`). */
+ *  locked); an empty description is left out. `allowed` is asked as each request is sent - the read and the event, after
+ *  its sealing (`guardedClient`): once false, nothing more is sent (`AccessLost`). */
 export async function writeRuleProfile(
   context: TasksContext,
   org: string,
@@ -584,11 +592,21 @@ export async function writeRuleProfile(
   description: string,
   allowed: () => boolean = () => true,
 ): Promise<void> {
-  stillAllowed(allowed);
-  await changeOrgEvent(context, org, RULE_KIND, ref, () => {
-    stillAllowed(allowed);
-    return { name, ...(description !== '' && { description }) };
-  });
+  // the shared writer as it is, with a client that refuses each request once the access is gone
+  const guarded: TasksContext = {
+    store: context.store,
+    client: guardedClient(context.client, allowed),
+    refreshLog: (owner) => context.refreshLog(owner),
+    ingest: (owner, scopeId, items) => context.ingest(owner, scopeId, items),
+    now: () => context.now(),
+  };
+  try {
+    await changeOrgEvent(guarded, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
+  } catch (error) {
+    // the writer's own checks (membership) refuse before any request once the scope is gone: that is the lost access
+    if (!allowed()) throw new AccessLost();
+    throw error;
+  }
 }
 
 /** One row per rule of reads made one after another (the live rules and the archived ones, side by side): a rule

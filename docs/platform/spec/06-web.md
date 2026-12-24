@@ -5824,8 +5824,8 @@ a condition `web/src/core/work/rule-text.ts`.
   and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted, nothing in it can be
   changed, and it sends no further request - no creation, no read of the stored rule, no name - while the reader lacks
   the scope or the admin right.
-  The access is checked before each request of a save, also of the dialog of a rule's name: a request already on its
-  way cannot be recalled, and the hub refuses what the reader may no longer do.
+  The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
+  name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
 
 ### 12.2 Performance budget
 

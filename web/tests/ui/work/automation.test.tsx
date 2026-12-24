@@ -2579,10 +2579,19 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     it(`starts no name event of a new rule once the ${what} is lost while the event is sealed`, async () => {
       const t = await world();
       hub(t);
+      // the hub answers the rule its `PUT` stored, also to the read before the name is tried again
+      let stored: Record<string, unknown> | null = null;
       const original = t.client.request.bind(t.client);
-      vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) =>
-        method === 'PUT' ? { rule: rule(t, target.split('/').at(-1)!) } : original(method, target, init),
-      );
+      vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+        const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+        if (method === 'PUT' && own) {
+          const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+          stored = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+          return { rule: stored };
+        }
+        if (method === 'GET' && own && stored !== null) return { rule: stored };
+        return original(method, target, init);
+      });
       mount(t, org(t));
       await ready('automation.org');
       fireEvent.click(screen.getByTestId('automation.new.open'));

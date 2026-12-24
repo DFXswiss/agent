@@ -341,7 +341,7 @@ export function NewRuleDialog({
       setHeld(null);
       setStoredSpec(submitted.spec);
       rowStored = true;
-      // the access is asked before the name's read and before its event (`writeRuleProfile`)
+      // the access is asked as the name's read and its event are sent, after the sealing (`writeRuleProfile`)
       await writeRuleProfile(app.tasks, org, id, submitted.name, submitted.description, allowed);
       onSaved(submitted.name);
     } catch (error) {
