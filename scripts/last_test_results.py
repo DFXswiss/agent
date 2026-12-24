@@ -43,6 +43,8 @@ RESULTS = ROOT / "docs" / "platform" / "test-results.csv"
 HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
+PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")
+"""The test directories of the Playwright configurations of the repository."""
 GO_TEST = re.compile(r"(?:Test|Fuzz|Example)\w*")
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
@@ -142,9 +144,15 @@ def junit(text: str, cores: str, root: Path) -> Cases:
 
 
 def playwright(report: Mapping[str, Any], cores: str) -> Cases:
+    """The files of a report are relative to the test directory of its configuration."""
+    tests_of = report["config"]["rootDir"]
+    top = next((start for start in PLAYWRIGHT_ROOTS if tests_of.endswith(f"/{start}")), None)
+    if top is None:
+        raise ReportError(f"{tests_of}: no Playwright suite of the repository")
+
     def walk(suite: Mapping[str, Any], titles: tuple[str, ...]) -> Iterator[tuple[str, str, Run]]:
         for spec in suite.get("specs", ()):
-            row = " > ".join((f"web/e2e/{spec['file']}", *titles, spec["title"]))
+            row = " > ".join((f"{top}/{spec['file']}", *titles, spec["title"]))
             for test in spec["tests"]:
                 attempts = test.get("results") or ()
                 if not attempts:
@@ -170,10 +178,16 @@ def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
 
 
 def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
-    """The test functions: the seconds and the result of one hold those of its subtests."""
+    """The test functions: the seconds and the result of one hold those of its subtests.
+
+    A report with a package that did not build, failed outside of its tests or was cut off is refused: its tests would
+    keep their old results. A package that a panic of a test ended is not: that test is entered as failed, and the tests
+    that never started because of it keep their last result."""
     module = (root / "launcher" / "go.mod").read_text(encoding="utf-8").split(maxsplit=2)[1]
     cases: Cases = {}
     started: dict[str, str] = {}
+    failed: set[str] = set()
+    broken: set[str] = set()
     for line in lines:
         event = json.loads(line)
         package = "launcher" + event.get("Package", "").removeprefix(module)
@@ -182,6 +196,10 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
             listed = event.get("Output", "").strip()
             if action == "output" and GO_TEST.fullmatch(listed):
                 cases.setdefault((f"{package}::{listed}", ""), NEVER)
+            if action == "start" or (action == "fail" and package not in failed):
+                broken.add(package)
+            elif action in ("pass", "fail", "skip"):
+                broken.discard(package)
         elif "/" in test:
             continue
         elif action == "run":
@@ -189,6 +207,11 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
         elif action in ("pass", "fail", "skip"):
             name = f"{package}::{test}"
             cases[name, ""] = ran(started[name], event["Elapsed"], cores, "" if action == "skip" else action)
+            if action == "fail":
+                failed.add(package)
+    broken |= started.keys() - {row for row, _ in cases}
+    if broken:
+        raise ReportError(f"{min(broken)}: did not run to its end, so the report is incomplete")
     return cases
 
 
