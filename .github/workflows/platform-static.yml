@@ -81,7 +81,7 @@ jobs:
     # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
     permissions:
       actions: read
-      checks: write
+      checks: read
       contents: read
       statuses: write
     # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
@@ -195,26 +195,6 @@ jobs:
           fi
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
-      # TRIAL for one dispatch by a person, removed by the next commit of pull request #2526: does GitHub list a check
-      # run the dispatched run creates itself through the Checks API in the pull request's checks?
-      - name: Trial - open a check run of the dispatched run
-        if: github.event_name == 'workflow_dispatch'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_INPUT: ${{ inputs.head }}
-        run: |
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          answer=$(gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" -f name="static (dispatched trial)" -f head_sha="$HEAD_INPUT" \
-            -f status=in_progress -f started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" -f details_url="$url" \
-            -f external_id="$GITHUB_RUN_ID" --jq '[.id, .check_suite.id, .app.slug, .html_url] | @tsv')
-          echo "check run, suite, app, link: $answer"
-          echo "TRIAL_CHECK_RUN=$(echo "$answer" | cut -f1)" >> "$GITHUB_ENV"
-          suite=$(echo "$answer" | cut -f2)
-          gh api "repos/$GITHUB_REPOSITORY/check-suites/$suite" \
-            --jq '{id, head_branch, head_sha, app: .app.slug, pull_requests: [.pull_requests[].number]}' || true
-          gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_INPUT/check-suites" \
-            --jq '.check_suites[] | {id, app: .app.slug, head_branch, pull_requests: [.pull_requests[].number]}' || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -228,16 +208,6 @@ jobs:
       # The same light checks on every event (ADR-1998): no web or E2E part, so no setup-node and no `npm ci`.
       - name: Static checks for this branch
         run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
-      - name: Trial - complete the check run of the dispatched run
-        if: always() && github.event_name == 'workflow_dispatch' && env.TRIAL_CHECK_RUN != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ job.status }}
-        run: |
-          case "$RESULT" in success) c=success ;; failure) c=failure ;; *) c=cancelled ;; esac
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$TRIAL_CHECK_RUN" -f status=completed -f conclusion="$c" \
-            -f completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --jq '{id, status, conclusion, started_at, completed_at}'
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
         env:
