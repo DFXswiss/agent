@@ -63,11 +63,12 @@ change of this code records its move in the transaction of the change (`record`)
 keeps every other write of a task to a live status; the topic's read (`GET /v1/orgs/{org}/topics/{topic}/work`,
 `move_state`) and the move's own read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `read`) say so.
 
-**Statuses no move names** (`reconcile`). A task may still hold a status that is no live one of its topic's workflow
-and that no move names: a change of the previous hub code during a rolling deploy, which knows no `hub.topic_move`, or
-a task it wrote that committed after the migration recorded the moves. The job finds them: it goes round every topic of
-every organization for good, `SCAN_TOPICS` per pass, each in a transaction of its own, and records the move of every
-such status as a change does (`RECONCILE_SQL`); its place is kept in `hub.topic_move_scan`, so a restart or a failed
+**Statuses no move names** (`reconcile`). A task may still hold a status that is no live one of its topic's workflow and
+that no move names: a change of the previous hub code during a rolling deploy, which knows no `hub.topic_move`, or a
+task it wrote that committed after the migration recorded the moves. The job finds them: it goes round every topic of
+every organization for good, `SCAN_TOPICS` per pass, reads each topic's statuses outside every lock (`held`) and records
+the move of every such status as a change does, in a transaction of its own that holds the topic's configuration rows as
+a step does (`_hold_reconciled`, `RECONCILE_SQL`); its place is kept in `hub.topic_move_scan`, so a restart or a failed
 pass loses no topic. A change of a topic's workflow does not wait for it and does not look for it: it probes only the
 live statuses of its old workflow and the statuses of the topic's move (`held_of`), never a skip scan over the topic's
 tasks, whose dead index entries a request cannot bound. It carries the successor of every status the old mapping names
@@ -817,17 +818,37 @@ hub of `n` topics takes `n / SCAN_TOPICS` passes, one per `INTERVAL_SECONDS`."""
 RECONCILE_SQL = (
     "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
     " moved, generation) SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, %(now)s, 'running', 0, %(now)s, 0, 1"
-    " FROM hub.topic_workflow w CROSS JOIN LATERAL (SELECT ARRAY("
-    + _HELD.format(topic="w.topic_id", org="w.org_id")
-    + " WHERE (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
+    " FROM hub.topic_workflow w CROSS JOIN LATERAL (SELECT ARRAY(SELECT s.id FROM hub.workflow_status s"
+    " WHERE s.id = ANY(%(candidates)s::uuid[]) AND s.org_id = w.org_id"
+    " AND (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.topic_move m WHERE m.org_id = w.org_id AND m.topic_id = w.topic_id"
     " AND m.state <> 'done' AND (s.id = ANY(m.statuses) OR m.cursor_status = s.id))"
+    " AND (SELECT 1 FROM hub.task t WHERE t.org_id = w.org_id AND t.topic_id = w.topic_id AND t.status_id = s.id"
+    " LIMIT 1) IS NOT NULL"
     " ORDER BY s.id) AS statuses) g"
     " WHERE w.org_id = %(org)s AND w.topic_id = %(topic)s AND cardinality(g.statuses) > 0" + _UPSERT
 )
-"""The move of one topic's statuses that its organization's tasks hold (`_HELD`), that are no live status of the
-topic's workflow and that no running or failed move of the topic names, joined into the topic's move as a change does
-(`_UPSERT`), under the person who last changed the topic's workflow. No row when there is none."""
+"""The move of one topic's statuses among `candidates` (what `held` read before, outside every lock) that its
+organization's tasks still hold - one probe per status -, that are no live status of the topic's workflow and that no
+running or failed move of the topic names, joined into the topic's move as a change does (`_UPSERT`), under the person
+who last changed the topic's workflow. No row when there is none. It runs with the topic's configuration rows held
+(`_hold_reconciled`), so it decides by the configuration as committed and no write of it commits beside it."""
+
+
+def _hold_reconciled(connection: Connection, org: UUID, topic: UUID) -> None:
+    """Hold the configuration a pass of the reconciliation decides by for `topic` of `org` - the rows a step holds
+    (`_hold_configuration`): the topic's row of `hub.topic_workflow` and the row of its workflow, `FOR SHARE` until
+    the topic's commit. Every write that changes where a task of the topic goes holds one of them `FOR UPDATE` first,
+    so none commits beside the pass's upsert, which therefore reads the configuration as committed rather than as its
+    snapshot saw it before such a write. A row a write holds longer than the transaction's `lock_timeout`
+    (`ROW_LOCK_WAIT_MS`) ends the pass before the topic, which the next pass looks at again."""
+    found = connection.execute(
+        "SELECT workflow_id FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s FOR SHARE", (org, topic)
+    ).fetchone()
+    if found is not None and found[0] is not None:
+        connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE", (found[0],))
+
+
 _SCAN_PLACE = (
     "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at, round_at, settled_at)"
     " VALUES (1, %(org)s, %(topic)s, %(at)s, %(round_at)s, %(settled_at)s)"
@@ -879,12 +900,13 @@ def _next_topics(connection: Connection) -> Round:
 
 def reconcile(context: Any) -> int:
     """One pass of the round over every topic (module docstring, "Statuses no move names"): the next `SCAN_TOPICS`
-    topics after its place, each in a transaction of its own that waits for no lock longer than `ROW_LOCK_WAIT_MS`
-    (`RECONCILE_SQL`), and then the place of the last topic it looked at - none once it reached the last topic, so the
-    next pass starts again at the first. A topic whose transaction failed ends the pass before it: the place stays at
-    the topic before, and the next pass looks at it again, so no topic is lost; a pass a crash ended looks at its
-    topics again, which records nothing twice. The round never ends: a status no move names may come up at any time
-    while the previous code runs. The moves it recorded."""
+    topics after its place, each read outside every lock (`held`) and, when it holds a status, recorded in a
+    transaction of its own that holds the topic's configuration rows and waits for no lock longer than
+    `ROW_LOCK_WAIT_MS` (`_hold_reconciled`, `RECONCILE_SQL`), and then the place of the last topic it looked at - none
+    once it reached the last topic, so the next pass starts again at the first. A topic whose read or transaction
+    failed ends the pass before it: the place stays at the topic before, and the next pass looks at it again, so no
+    topic is lost; a pass a crash ended looks at its topics again, which records nothing twice. The round never ends: a
+    status no move names may come up at any time while the previous code runs. The moves it recorded."""
     with context.pool.connection() as connection:
         current = _next_topics(connection)
     topics = current.topics
@@ -892,12 +914,20 @@ def reconcile(context: Any) -> int:
     reached: tuple[UUID | None, UUID | None] | None = None
     for org, topic in topics:
         try:
-            with transaction(context.pool) as connection:
-                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
-                found = connection.execute(
-                    RECONCILE_SQL + " RETURNING 1", {"org": org, "topic": topic, "now": context.clock()}
-                )
-                recorded += len(found.fetchall())
+            # the skip scan over the topic's tasks outside every lock: it may step over many dead index entries
+            with context.pool.connection() as connection:
+                candidates = held(connection, org, topic)
+            if candidates:
+                with transaction(context.pool) as connection:
+                    connection.execute(
+                        "SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",)
+                    )
+                    _hold_reconciled(connection, org, topic)
+                    found = connection.execute(
+                        RECONCILE_SQL + " RETURNING 1",
+                        {"org": org, "topic": topic, "now": context.clock(), "candidates": candidates},
+                    )
+                    recorded += len(found.fetchall())
         except Exception as error:
             if not isinstance(error, _TRANSIENT):
                 LOG.error("workflows.moves: the reconciliation of a topic failed with %s", type(error).__name__)

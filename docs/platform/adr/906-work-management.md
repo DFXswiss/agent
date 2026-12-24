@@ -378,10 +378,13 @@ the contract changes `contracts/changes/WM-02.md`).
      The global scan of the job before (every task of every topic in one pass) is gone: the job reads the recorded
      moves and, a few topics per pass, the distinct statuses each topic's tasks hold (below).
      The job's reconciliation keeps what develop's scan gave for free (invariant 6): it goes round every topic of every
-     organization for good, 20 per pass (`moves.reconcile`, `SCAN_TOPICS`), each in a transaction of its own that waits
-     at most 50 ms for a lock, and records the move of every status the topic's tasks hold that is no live status of
-     its workflow and that no running or failed move names; its place is kept in `hub.topic_move_scan` and moves on only
-     past a topic it looked at, so a failed pass or a restart loses no topic, and after the last topic it starts again.
+     organization for good, 20 per pass (`moves.reconcile`, `SCAN_TOPICS`), reads the statuses each topic's tasks hold
+     outside every lock (`moves.held`), and records, in a transaction of its own that holds the topic's configuration
+     rows `FOR SHARE` as a step does and waits at most 50 ms for a lock, the move of every one of them the tasks still
+     hold that is no live status of its workflow and that no running or failed move names - so it decides by the
+     configuration as committed, and no write of it commits beside the record; its place is kept in
+     `hub.topic_move_scan` and moves on only past a topic it looked at, so a failed pass or a restart loses no topic,
+     and after the last topic it starts again.
      So the job finds a change the previous hub code makes during a rolling deploy (it writes no move), a task written
      under the previous trigger that committed after the backfill of `20261223205700_topic_move`, and tasks the
      previous code moved back into a status below a move's cursor, which the move passed and which the next round
