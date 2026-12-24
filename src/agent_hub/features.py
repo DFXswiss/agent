@@ -326,8 +326,8 @@ CHILD_ANYWHERE = "child_anywhere"
 to the first usable eligible device with room in the one order of every candidate, its parent's device judged like any
 other with no preference and no fallback, and with none it waits without a device until the sweep places it
 (`agent_hub.scheduler.reschedule`) or its request is denied `workvm_unavailable` where no device could ever start it.
-Off, the parent's device keeps the child while it has room and is as little occupied as the best other, else another
-device with room takes it, else the parent's device, as before; no new child waits without a device, no read of the
+Off, the decision of before places it (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
+section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
 the background job reads at most a batch of them per pass from where its last pass stopped
 (`agent_hub.scheduler.reschedule.end_leftovers`, `agent_hub.sessions.child_retry.leftovers`: one statement that reads at

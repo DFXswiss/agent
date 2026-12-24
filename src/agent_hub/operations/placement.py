@@ -62,7 +62,7 @@ answers `Waits`:
 - else the first other candidate with room whose runner announced `capacity.move`; with none, the parent's device -
   also a full one - except below the minimum runner version or for a child with its own program (None);
 - a bound child (`_bound`) and a parent without `capacity.move` stay with the parent's device, under the same two
-  exceptions.
+  exceptions; before all of it the denials of `_beside_parent` (the task's model, `model.access_order`).
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
@@ -418,8 +418,8 @@ def _beside_parent(
 ) -> UUID | None:
     """`device_for` while the switch `child_anywhere` is off (module docstring, "The switch"): the decision before
     ML-17, unchanged, with the bookings of every eligible candidate read at once (`with_room`) instead of once per
-    candidate - the parent's device keeps the child while it has room, is not strained and is as little
-    occupied as the best other candidate with room, else the first other candidate with room, else the parent's
+    candidate - a bound task or a parent without `capacity.move` keeps the child beside its parent, else the order
+    of the module docstring's section "The switch" and of `docs/platform/spec/03-api.md` section 4.6.2 decides the
     device; None whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child
     that takes the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the
     request is refused. `runtime`: the child runs another program than its task (a review subagent of the second

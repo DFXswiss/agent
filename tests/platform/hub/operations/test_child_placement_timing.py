@@ -25,9 +25,9 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   (`child_retry.waiting`, then `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off
   (`child_retry.leftovers`, one batch of the oldest waiting first children), the parent's `remote_children`
   (`remote.listing`, whose statement then reads the reason of a waiting child), the parent's `GET /v1/device/state`
-  and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and
-  then rolled off (the read of the waiting sessions leaves the children out in its SQL, `reschedule.FIRSTS_OUT`) -
-  every one held to the bound.
+  and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while
+  `TRIES` children wait, with the switch on and then rolled off (the read of the waiting sessions leaves the children
+  out in its SQL, `reschedule.FIRSTS_OUT`) - every one held to the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former

@@ -3,8 +3,7 @@ decides how the child of a `subagent.request` is placed (`agent_hub.operations.p
 
 On, the child goes to the first usable device with room in the one order of every candidate, its parent's device one
 candidate like any other, and with none it waits or is denied (`placement.Waits`). Off, the decision before ML-17
-(`placement._beside_parent`): the parent's device keeps the child while it has room and is as little occupied as the
-best other, else another device with room, else the parent's device - never `Waits`. The scenes are those of
+(`placement._beside_parent`, `docs/platform/spec/03-api.md` section 4.6.2), never `Waits`. The scenes are those of
 `test_child_independent_placement.py`, without a database (the fixture `placed` of this directory's `conftest.py`).
 """
 

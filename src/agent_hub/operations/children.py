@@ -39,8 +39,8 @@ there until that device reports its start. While the hub switch `child_anywhere`
 the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule
 E-92); with none the child is created without a device and waits with its typed reason on its first transition, as a
 child on another device (`placement.Waits`; the sweep places it), or the registration denies the request
-(`register.CHILD_CAPACITY_REFUSAL`). While it is off: the parent's device while it has room and is not strained, else
-the least strained device with room. A child
+(`register.CHILD_CAPACITY_REFUSAL`). While it is off: the decision of before (`placement._beside_parent`,
+`docs/platform/spec/03-api.md` section 4.6.2). A child
 placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
