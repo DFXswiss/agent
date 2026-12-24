@@ -4,13 +4,13 @@ the failures and their retries."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_runner.contexts import involvement
+from agent_runner.contexts import involvement, store
 from agent_runner.crypto import context as crypto
 from agent_runner.sync.http import HubRefusal
 
@@ -468,6 +468,119 @@ def test_a_reused_branch_keeps_the_newest_pull_request_but_outside_while_the_hub
         older, pushed, newer = tags(core)
         assert pushed == newer != older
         assert ck.store.involved[core[1]]["pull"] == {"repo": "Owner/Core", "number": 622}
+
+    run(rig, body)
+
+
+CREATE = "github.create_pull_request"
+
+
+def test_a_branch_used_again_after_its_pull_request_was_closed_gives_the_new_one_its_head(rig: Rig) -> None:
+    """The task opened #n on a branch, closed it (`github.update_issue`) and pushed to the branch again. Outside the
+    core repositories while the hub asks (`all_repositories`), the push names no closed pull request: it waits while
+    only #n is there and, once the task opened #n + 1 on the branch, names that one with the push's head
+    (`store.pull_of_branch` with `open_only`). With the switch off (an older hub as well) and for a listed core
+    repository with it on, the push names #n as before."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, ["owner/core"]
+        sha = "f" * 40
+
+        async def closed_then_pushed(repo: str, branch: str, number: int) -> str:
+            await op(ck, CREATE, {"repo": repo, "head": branch}, {"number": number})
+            await op(ck, "github.update_issue", {"repo": repo, "number": number, "state": "closed"})
+            return await op(ck, "github.push", {"repo": repo, "branch": branch, "commit_sha": sha}, {"sha": sha})
+
+        off = await closed_then_pushed(REPO, "again/off", 701)
+        assert await involvement.round(ck.contexts) == 2
+        assert ck.store.involved[off]["tag"] == tag(701)
+        ck.store.all_repositories = True
+        core = await closed_then_pushed("Owner/Core", "again/core", 721)
+        outside = await closed_then_pushed(REPO, "again/on", 711)
+        await involvement.round(ck.contexts)
+        assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 721}
+        assert outside not in ck.store.involved
+        assert (await states(ck))[outside] == "pending"
+        opened = await op(ck, CREATE, {"repo": REPO, "head": "again/on"}, {"number": 712})
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")  # the wait has passed
+        await involvement.round(ck.contexts)
+        assert ck.store.involved[outside]["pull"] == {"repo": REPO, "number": 712, "head_sha": sha}
+        assert ck.store.involved[outside]["tag"] == tag(712)
+        assert ck.store.involved[opened]["pull"] == {"repo": REPO, "number": 712, "head_sha": sha}
+
+    run(rig, body)
+
+
+def test_the_store_knows_a_closed_pull_request_from_its_own_facts(rig: Rig) -> None:
+    """`store.OPEN_NOW`, without a read of GitHub: a pull request read closed (`github.get_pull_request`) or with
+    the outcome `closed` of this device's creation (`runner.pr_outcome`) at or before the push counts for none; one
+    closed and reopened before it, or closed only after it, still counts. Without `open_only` every one counts, as
+    before."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        now = ck.contexts.now()
+
+        async def named(branch: str, *, open_only: bool = True) -> int | None:
+            async with ck.contexts.sessions.transaction() as conn:
+                return await store.pull_of_branch(
+                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=open_only
+                )
+
+        async def outcome(operation: str, at: datetime) -> None:
+            async with ck.contexts.sessions.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                    " VALUES (%s, 'closed', %s, %s)",
+                    (operation, at, at),
+                )
+
+        await op(ck, CREATE, {"repo": REPO, "head": "read"}, {"number": 731})
+        await op(ck, "github.get_pull_request", pull(731), {"state": "closed", "head": {"ref": "read"}})
+        assert await named("read") is None
+        assert await named("read", open_only=False) == 731
+        await op(ck, CREATE, {"repo": REPO, "head": "reopened"}, {"number": 732})
+        await op(ck, "github.update_issue", pull(732, state="closed"))
+        await op(ck, "github.update_issue", pull(732, state="open"))
+        assert await named("reopened") == 732
+        await outcome(await op(ck, CREATE, {"repo": REPO, "head": "mine"}, {"number": 733}), now - timedelta(seconds=5))
+        assert await named("mine") is None
+        await outcome(
+            await op(ck, CREATE, {"repo": REPO, "head": "later"}, {"number": 734}), now + timedelta(minutes=1)
+        )
+        assert await named("later") == 734
+
+    run(rig, body)
+
+
+def test_a_read_issue_and_a_pull_request_found_open_are_observations_too(rig: Rig) -> None:
+    """Review 2 of 1198d773: a `github.get_issue` that read the pull request closed, the only observation of its
+    closure, makes the push name none (an issue that is no pull request observes nothing); a later
+    `github.create_pull_request` that found the same pull request open (`existing`) supersedes the older closure, so the
+    push names it again."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        now = ck.contexts.now()
+
+        async def named(branch: str) -> int | None:
+            async with ck.contexts.sessions.transaction() as conn:
+                return await store.pull_of_branch(
+                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=True
+                )
+
+        await op(ck, CREATE, {"repo": REPO, "head": "issue"}, {"number": 741})
+        await op(ck, "github.get_issue", pull(741), {"state": "closed", "pull_request": True})
+        assert await named("issue") is None
+        await op(ck, "github.get_issue", pull(741), {"state": "open", "pull_request": False})
+        assert await named("issue") is None
+        await op(ck, CREATE, {"repo": REPO, "head": "found"}, {"number": 742})
+        await op(ck, "github.update_issue", pull(742, state="closed"))
+        assert await named("found") is None
+        await op(ck, CREATE, {"repo": REPO, "head": "found"}, {"number": 742, "existing": True})
+        assert await named("found") == 742
 
     run(rig, body)
 
