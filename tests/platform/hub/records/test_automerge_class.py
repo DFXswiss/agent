@@ -27,7 +27,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
 from agent_hub.operations.device_state import API
-from agent_hub.records import lists, store
+from agent_hub.records import lists, outside, store
 from agent_runner.operations import checks, record_fields, review_record
 from tests.platform.hub.records.test_record_paths import connected
 
@@ -124,10 +124,17 @@ def test_the_hub_form_check_refuses_an_unknown_class(value: object) -> None:
 @pytest.mark.parametrize("cls", [*lists.AUTOMERGE_CLASSES, None])
 def test_an_accepted_review_is_the_record_with_its_class(cls: str | None) -> None:
     """The decision of H3f builds the record with the class (None without one), the store's one check passes, and
-    the insert writes it in its own column; the decision reads the same statements as without a class."""
+    the insert writes it in its own column; the decision reads the same statements as without a class. Every switch but
+    `records_decide` is on, `pull_records_all_repositories` with it, so the listing is `REPO_LISTED` of a coordinated
+    core repository in the place of `REPO` (DFXswiss/agent#2434)."""
+    assert outside.on(IN_ADDITION)
     given = params() if cls is None else params(automerge_class=cls)
     facts = review_records.RecordFacts.model_validate(sent(given, CLASS_HUB))
-    rows = {review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
+    rows = {
+        review_records.REPO_LISTED: (REPO_ID, True),
+        review_records.PULL_HELD: (HEAD, True),
+        store.REVIEW_RECORDED: None,
+    }
     answers, connection = connected(rows)
     decision = review_records.decide(
         connection, TYPE, facts, switches=IN_ADDITION, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
@@ -136,7 +143,7 @@ def test_an_accepted_review_is_the_record_with_its_class(cls: str | None) -> Non
     assert decision.record is not None
     assert (decision.reason, decision.record.automerge_class) == (None, cls)
     store.check(decision.record)
-    assert answers.statements() == [review_records.REPO, review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert answers.statements() == [review_records.REPO_LISTED, review_records.PULL_HELD, store.REVIEW_RECORDED]
     written = store._record_params(decision.record, RECORD_ID, {"merge_blocker": 0, "task_todo": 0, "hint": 1})
     assert written[review_record.CLASS] == cls
 
