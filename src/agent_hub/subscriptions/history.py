@@ -72,6 +72,7 @@ from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.models.quotas import OPERATOR_DEVICES, further_usage, operator_entry, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
+from agent_hub.subscriptions import steps
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, reading_of
 
 Connection = psycopg.Connection[Any]
@@ -88,7 +89,17 @@ UPSERT_SAMPLE = (
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary = %(primary)s"
     " ON CONFLICT (credential_id, bucket) DO UPDATE SET at = EXCLUDED.at, reading = EXCLUDED.reading,"
     " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state WHERE hub.subscription_sample.at <= EXCLUDED.at"
+    " RETURNING owner_id"
 )
+"""The sample of a record of the owner; a newer measurement of a bucket replaces the stored one and keeps the stored
+row's owner (a bucket the former owner of a transferred record measured stays that owner's), whose sample the course
+reads (`OWN_SAMPLES`): the steps are written under that owner (`store_sample`)."""
+STORED_FILE = (
+    "SELECT at, (entry->>'fetched_at') IS NOT NULL FROM hub.operator_sample"
+    " WHERE device_id = %s AND label = %s AND bucket = %s FOR UPDATE"
+)
+"""The sample a device's token file holds in a bucket (one row of the primary key, locked until the upsert replaces
+it): a sample never read that replaces a read one leaves steps that held the read one (`steps.write_file`)."""
 UPSERT_OPERATOR = (
     "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (device_id, label, bucket) DO UPDATE SET at = EXCLUDED.at, entry = EXCLUDED.entry"
@@ -205,12 +216,40 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
         # stored with - no limit held then, so both rules give it the same state
         limit = limits.of(connection, str(subscription), at)
         state, fable = further_usage(windows, at, limit), further_usage(windows, at, limit, fable=True)
-    connection.execute(
+    store_sample(
+        connection,
+        subscription,
+        owner,
+        kind=SUBSCRIPTION,
+        primary=primary,
+        at=at,
+        reading=reading,
+        state=state,
+        fable=fable,
+    )
+
+
+def store_sample(
+    connection: Connection,
+    record: UUID,
+    owner: UUID,
+    *,
+    kind: str,
+    primary: bool,
+    at: datetime,
+    reading: dict[str, Any],
+    state: dict[str, Any],
+    fable: dict[str, Any],
+) -> bool:
+    """Keep the sample of a record of the owner (`UPSERT_SAMPLE`: nothing for a record of another owner or kind, nor
+    for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction under the
+    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
+    stored = connection.execute(
         UPSERT_SAMPLE,
         {
-            "id": subscription,
+            "id": record,
             "owner": owner,
-            "kind": SUBSCRIPTION,
+            "kind": kind,
             "primary": primary,
             "bucket": bucket_start(at),
             "at": at,
@@ -218,7 +257,10 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
             "state": Jsonb(state),
             "fable": Jsonb(fable),
         },
-    )
+    ).fetchone()
+    if stored is not None:
+        steps.write_record(connection, record, UUID(str(stored[0])), at, (reading, state, fable))
+    return stored is not None
 
 
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
@@ -235,19 +277,16 @@ def record_family_reading(connection: Connection, owner: UUID, family: str) -> N
     at = parse_time(reading["fetched_at"])
     windows = reading["windows"]
     limit = limits.of(connection, limits.own_key(owner, family), at)
-    connection.execute(
-        UPSERT_SAMPLE,
-        {
-            "id": found.identity.id,
-            "owner": owner,
-            "kind": FAMILY_KINDS[family],
-            "primary": True,
-            "bucket": bucket_start(at),
-            "at": at,
-            "reading": Jsonb(reading),
-            "state": Jsonb(further_usage(windows, at, limit)),
-            "fable": Jsonb(further_usage(windows, at, limit, fable=True)),
-        },
+    store_sample(
+        connection,
+        UUID(str(found.identity.id)),
+        owner,
+        kind=FAMILY_KINDS[family],
+        primary=True,
+        at=at,
+        reading=reading,
+        state=further_usage(windows, at, limit),
+        fable=further_usage(windows, at, limit, fable=True),
     )
 
 
@@ -259,7 +298,23 @@ def record_operator(connection: Connection, device: UUID, snapshot: list[dict[st
     """The samples of the token files of a device's snapshot (module docstring)."""
     for entry in snapshot:
         measured = at if entry["fetched_at"] is None else parse_time(entry["fetched_at"])
-        connection.execute(UPSERT_OPERATOR, (device, entry["name"], bucket_start(measured), measured, Jsonb(entry)))
+        store_file_sample(connection, device, entry["name"], measured, entry)
+
+
+def store_file_sample(connection: Connection, device: UUID, label: str, at: datetime, entry: dict[str, Any]) -> bool:
+    """Keep the sample of a device's token file (`UPSERT_OPERATOR`: nothing for an older measurement of its bucket) and,
+    when it was kept, write its steps in the same transaction (`agent_hub.subscriptions.steps.write_file`); whether it
+    was kept. A sample never read that replaces a read one of its bucket names it, so its steps follow the stored
+    samples (`STORED_FILE`)."""
+    bucket = bucket_start(at)
+    replaced = None
+    if entry["fetched_at"] is None:
+        held = connection.execute(STORED_FILE, (device, label, bucket)).fetchone()
+        replaced = held[0] if held is not None and held[1] and held[0] <= at else None
+    stored = connection.execute(UPSERT_OPERATOR, (device, label, bucket, at, Jsonb(entry))).rowcount
+    if stored:
+        steps.write_file(connection, device, label, at, entry, replaced=replaced)
+    return bool(stored)
 
 
 def file_sample(at: datetime, entry: dict[str, Any], until: datetime) -> dict[str, Any]:
