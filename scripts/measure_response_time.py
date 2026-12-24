@@ -7,9 +7,11 @@ One run measures one endpoint and depends on no other run:
 - It starts a PostgreSQL server of its own on a free port in a temporary directory and removes it at the end. It needs
   the server's programs (`apt-get install -y postgresql`) and the packages of the tests
   (`pip install -e ".[platform,platform-test]"`), and nothing that another run made.
-- It runs one test of `tests/platform/hub` that calls the endpoint, alone. The test starts its own hub on a database of
-  its own and fills it itself. The tests that hold a time bound come first, because they fill the database like
-  production's; then the others.
+- An endpoint with a line in `tests/platform/hub/calls/lines.py` (role, path values, query, body) is measured by the
+  call of that line, sent alone to a hub on a database of its own; only the answer the line names counts.
+- For every other endpoint it runs one test of `tests/platform/hub` that calls the endpoint, alone. The test starts its
+  own hub on a database of its own and fills it itself. The tests that hold a time bound come first, because they fill
+  the database like production's; then the others.
 - The first test in which the hub answers the endpoint with success decides. The value is the hub's own figure of its
   newest such answer (`scripts/response_times_recorder.py`).
 - It changes only the row of this endpoint. Two runs may go at the same time, also in one checkout: writing the file
@@ -42,6 +44,8 @@ from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests", "platform", "hub")
+LINES = TESTS / "calls" / "lines.py"
+CALLS = f"{TESTS / 'calls' / 'test_calls.py'}::"
 POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
 BOUND_MS = 100.0
@@ -54,9 +58,8 @@ class Unmeasured(Exception):
     """The endpoint was not measured; the message says why."""
 
 
-def beside(name: str) -> ModuleType:
-    """Another script of this directory (`scripts/` is no package)."""
-    spec = importlib.util.spec_from_file_location(f"measure_{name}", Path(__file__).with_name(f"{name}.py"))
+def loaded(file: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"measure_{file.stem}", file)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -64,7 +67,7 @@ def beside(name: str) -> ModuleType:
     return module
 
 
-times = beside("response_times")
+times = loaded(Path(__file__).with_name("response_times.py"))
 
 
 def pattern(path: str) -> re.Pattern[str]:
@@ -128,9 +131,20 @@ def tests_of(source: str) -> dict[str, tuple[set[str], set[str]]]:
     return answer
 
 
+def line_of(endpoint: str, root: Path = ROOT) -> str | None:
+    """The pytest ID of the call of the endpoint's line (`LINES`), None without one."""
+    file = root / LINES
+    test = loaded(file).test_of(endpoint) if file.exists() else None
+    return None if test is None else CALLS + test
+
+
 def candidates(endpoint: str, root: Path = ROOT) -> list[str]:
-    """The pytest IDs of the tests that name an address and the method of the endpoint: those with a time bound first,
-    then the ones with the fewest addresses, which do the least besides."""
+    """The pytest IDs that measure the endpoint: the call of its line alone, or else the tests that name an address and
+    the method of the endpoint, those with a time bound first, then the ones with the fewest addresses, which do the
+    least besides."""
+    line = line_of(endpoint, root)
+    if line is not None:
+        return [line]
     method, _, path = endpoint.partition(" ")
     wanted = pattern(path)
     start = path.partition("{")[0]
@@ -221,6 +235,8 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             if code:
                 print(f"the test failed: {test}", file=sys.stderr)
                 failed = 1
+                if test.startswith(CALLS):  # an answer of its preparation is none of the call
+                    raise Unmeasured(f"the call of its line in {LINES} was not answered as the line says")
             lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
             found, _ = times.newest(lines)
             if endpoint not in found:
@@ -246,7 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise Unmeasured("no endpoint of the hub (docs/platform/hub-call-inventory/routes/)")
         tests = candidates(args.endpoint)
         if not tests:
-            raise Unmeasured(f"no test of {TESTS} calls it: add one")
+            raise Unmeasured(f"no test of {TESTS} calls it: add a line to {LINES}")
         if args.dry_run:
             print("\n".join(tests))
             return 0
