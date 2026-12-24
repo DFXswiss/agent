@@ -991,6 +991,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
+        "task_count_by": (
+            "3c",
+            "the kept counts per dimension, value and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "3c",
+            "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
+            "tasks.counts (20261223162335_task_counts_by)",
+        ),
         "vm_image_executor": (
             "3c",
             "the central executors the job images.loop last verified as keepers of VM images, with the time of that"

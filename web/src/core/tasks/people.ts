@@ -15,14 +15,15 @@
 //   the client counts nothing). The rows below a group header are the loaded ones. A hub of DFX-WORK-STATES also
 //   names those open tasks per task state of the design DFX Work (`byWorkState`, "Members": Open, Waiting, Running).
 // - An answer of another form, also an entry without a person, is `unavailable`: the screen shows that the counts
-//   failed instead of guessing a group.
+//   failed instead of guessing a group. While the hub is counting them (`counting`, KEPT-COUNTS) it answers no figure,
+//   and the screen says so calmly and asks again (`usePeopleCounts`).
 import { AGENT, DEVICE, USER } from '../log/state';
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
 import { orgEntry } from '../store/slices/orgs';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { countsTarget } from './counts';
+import { throwIfCounting, countsTarget } from './counts';
 import { selectMetaAuthors, selectOwner, selectTitle, TITLE_KIND } from './directory';
 import { titleList } from './list';
 import { pagesKey } from './paged-list';
@@ -98,7 +99,8 @@ function personWorkStates(value: unknown, open: number): Record<WorkState, numbe
 }
 
 /** The open tasks per responsible person of the shown organizations (and chosen workgroups) for the list key `filter`,
- *  as the hub counts them; `unavailable` for an answer of another form. */
+ *  as the hub counts them; `COUNTING` while the hub is counting them (`throwIfCounting`, KEPT-COUNTS), `unavailable`
+ *  for an answer of another form. */
 export async function loadPeopleCounts(
   context: Pick<TasksContext, 'client'>,
   orgs: readonly string[],
@@ -106,7 +108,9 @@ export async function loadPeopleCounts(
   wgs: readonly string[] = [],
   excluded: readonly string[] = [],
 ): Promise<PeopleCounts> {
-  const found = parsePeople(await context.client.request('GET', peopleTarget(orgs, filter, wgs, excluded)));
+  const body = await context.client.request('GET', peopleTarget(orgs, filter, wgs, excluded));
+  throwIfCounting(body);
+  const found = parsePeople(body);
   if (found === null) throw new HubError('unavailable', 200);
   return found;
 }

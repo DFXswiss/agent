@@ -74,6 +74,7 @@
   "dashboard.by-status": "Tasks by status",
   "dashboard.by-urgency": "Tasks by urgency",
   "dashboard.counts-failed": "The counts could not be loaded.",
+  "dashboard.counting": "The tasks are being counted. The figures appear shortly.",
   "filter.situation": "Situation",
   "filter.situation.all": "All tasks",
   "situation.empty.mine": "No task of yours waits for your decision.",

@@ -57,7 +57,8 @@
     "(wg_id, due_date) WHERE (due_date IS NOT NULL)",
     "(wg_id, start_date) WHERE (start_date IS NOT NULL)",
     "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))",
-    "(count_xid) WHERE (count_xid IS NOT NULL)"
+    "(count_xid) WHERE (count_xid IS NOT NULL)",
+    "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)"
   ],
   "checks": [
     ["task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"]
@@ -123,7 +124,9 @@
       "KOR-77, migration 0044 (ADR-107)",
       "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
       "the open tasks of a due day for the job, the due days in the order a rule reads them",
-      "(count_xid): the tasks marked since the watermark of the kept counts (20261223094946_task_counts_kept_index)"
+      "(count_xid): the tasks marked since the watermark of the kept counts (20261223094946_task_counts_kept_index)",
+      "(wg_id, (count_xid + 0)), here and on hub.task_attention: the marks of the workgroups a counter request reads,",
+      "bounded before they are de-duplicated, by a key only that read names (20261224093005_task_counts_wg_xid_index)"
     ],
     "checks": [
       "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",

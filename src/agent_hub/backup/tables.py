@@ -903,6 +903,16 @@ EXCLUDED: Mapping[str, str] = {
         "the one row of the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept),"
         " which the job enters at its first pass: a restored hub's job starts it again"
     ),
+    "task_count_by": (
+        "the kept counts per workgroup, dimension (person, topic, owner, pair, responsible person), value and key,"
+        " derived from hub.task and hub.task_attention (ADR-108 section 1b part 2, migration"
+        " 20261223162335_task_counts_by): the job tasks.counts counts a restored hub's workgroups again"
+    ),
+    "task_count_by_closed": (
+        "the kept counts of the closed tasks per dimension, value and quarter hour, derived from hub.task and"
+        " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
+        " tasks.counts counts them again"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
