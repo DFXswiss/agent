@@ -705,17 +705,23 @@ def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(t
 
 
 def _e2e_jobs(workflow: dict[str, Any]) -> list[str]:
-    """The job names of a run of platform-web-e2e.yml as GitHub gives them: each matrix entry of `shard` expanded."""
+    """The job names of a run of platform-web-e2e.yml as GitHub gives them: each matrix entry of `shard` expanded. The
+    job `cancelled` only posts the suite's status after a cancelled run (ADR-2111, amendment of 2026-12-23) and tests
+    nothing: it is no required job, though it must succeed like every job of the run."""
     names = []
-    for job in workflow["jobs"].values():
+    for job_id, job in workflow["jobs"].items():
+        if job_id == dispatch_status.CANCELLED_JOB:
+            continue
         shards = (job.get("strategy") or {}).get("matrix", {}).get("shard")
         names += [job["name"].replace("${{ matrix.shard }}", shard) for shard in shards] if shards else [job["name"]]
     return names
 
 
 def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
-    """REQUIRED_JOBS of the gate names exactly the jobs of platform-web-e2e.yml: the Vitest job, every shard of its
-    matrix and the job `merge` (and the fake runs of these tests have the same jobs)."""
+    """REQUIRED_JOBS of the gate names exactly the test jobs of platform-web-e2e.yml: the Vitest job, every shard of its
+    matrix and the job `merge` (and the fake runs of these tests have the same jobs). The job `cancelled` is left out:
+    it only posts the suite's status (ADR-2111, amendment of 2026-12-23), but it must succeed like every job of the
+    run."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web-e2e.yml").read_text(encoding="utf-8"))
     script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
     required = re.search(r'REQUIRED_JOBS = \{\s*"platform-web-e2e": \(([^)]*)\)', script)
@@ -727,13 +733,17 @@ def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
 MOVED_STATIC = {
     "web": ("npm ci", "npm run build:check", "npm run lint", "npm run typecheck"),
     "vitest": ("npm run test:coverage",),
-    "e2e static": ("make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",),
+    "e2e static": (
+        "make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",
+        "make launcher-check",
+    ),
 }
 """ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the job of
 platform-web.yml that runs them on the release head - the release build check of the web client (`npm ci` and
 `npm run build:check`, the commands of `make platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc
-(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in `npm run test:coverage`)
-and the E2E static checks."""
+(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in
+`npm run test:coverage`), the E2E static checks and, since the amendment of 2026-12-24, the check of the launcher
+(`make launcher-check`, the command of the step the push run of platform-pr-check ran)."""
 
 
 def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
@@ -762,10 +772,14 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         # the only steps with a condition post the commit status of a dispatched run, exactly as pinned (ADR-2111)
         context = dispatch_status.HEAVY_STEPS["platform-web.yml"][key_of[name]][0]
         pinned = [
-            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job))
+            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job), called=True)
             for kind in ("start", "final")
         ]
-        assert [step for step in job["steps"] if "if" in step] == pinned, name
+        conditional = [step for step in job["steps"] if "if" in step]
+        if name == "vitest":
+            # and the upload of its report, also after a failure (`heavy-results.yml`), which decides nothing
+            assert str(conditional.pop(1)["uses"]).startswith("actions/upload-artifact@")
+        assert conditional == pinned, name
         assert all("continue-on-error" not in step for step in job["steps"]), name
     # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
     assert jobs["web"]["defaults"] == {"run": {"working-directory": "web"}}
@@ -785,6 +799,48 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         "permissions": dispatch_status.PERMISSIONS,
         "uses": "./.github/workflows/platform-web.yml",
     }
+
+
+def _launcher_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The steps of a job that run the check of the launcher."""
+    return [step for step in job["steps"] if "launcher-check" in str(step.get("run"))]
+
+
+def test_the_release_head_gets_the_launcher_check_in_a_job_the_gate_requires() -> None:
+    """ADR-1998, amendment of 2026-12-24: no push runs the check of the launcher any more
+    (tests/platform/test_ci_start_rule.py), so the release head gets it in the release suites: one step of the job
+    `e2e static` of platform-web.yml, the plain command with no condition, no directory of its own and no
+    `continue-on-error`, in a job the gate requires by name; no other job of the suite runs it. The suite starts by
+    hand only, so the step costs no second of a push."""
+    workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the key `on` as True
+    assert set(workflow[True]) == {"workflow_dispatch", "workflow_call"}
+    jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
+    assert {name: _launcher_steps(job) for name, job in jobs.items()} == {
+        "web": [],
+        "vitest": [],
+        "e2e static": [{"run": "make launcher-check"}],
+    }
+    job = jobs["e2e static"]
+    assert "defaults" not in job
+    # after the checkout, before the step that posts the job's result
+    steps = job["steps"]
+    position = steps.index({"run": "make launcher-check"})
+    assert any(str(step.get("uses", "")).startswith("actions/checkout@") for step in steps[:position])
+    assert position == len(steps) - 2
+    script = yaml.safe_load(GATE.read_text(encoding="utf-8"))["jobs"]["gate"]["steps"][0]["run"]
+    assert '"platform-web": ("web", "e2e static"),' in script
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    assert recipe == "\tscripts/launcher/check.sh"
+
+
+def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
+    """Mutation: the helper finds no step in a job that lost the check, and one that runs it under a condition is no
+    plain step, which the test above refuses."""
+    without = {"steps": [{"run": "make -j2 platform-static-e2e-js"}, {"uses": "actions/checkout@x"}]}
+    assert _launcher_steps(without) == []
+    conditional = {"if": "github.event_name == 'push'", "run": "make launcher-check"}
+    assert _launcher_steps({"steps": [conditional]}) != [{"run": "make launcher-check"}]
 
 
 @pytest.mark.parametrize("dropped", ["e2e static", "web"])
@@ -2058,13 +2114,12 @@ def script_constant(name: str) -> Any:
 
 
 def test_the_gate_covers_every_heavy_suite_and_names_it_as_its_workflow() -> None:
-    """Every heavy suite (by hand or called; platform-guest-linux is part of platform-runner) is one the gate judges and
-    one the release suites call, as the job named by the suite's workflow name."""
+    """Every heavy suite (by hand or called; platform-guest-linux is part of platform-runner, and platform-hub-volume is
+    called by `heavy-results.yml` alone) is one the gate judges and one the release suites call, as the job named by the
+    suite's workflow name."""
     manual = {
-        name
-        for name, data in workflows().items()
-        if set(triggers(data)) == {"workflow_dispatch", "workflow_call"} and name != "platform-guest-linux.yml"
-    }
+        name for name, data in workflows().items() if set(triggers(data)) == {"workflow_dispatch", "workflow_call"}
+    } - {"platform-guest-linux.yml", "platform-hub-volume.yml"}
     heavy = script_constant("HEAVY")
     assert set(heavy) == manual
     suites = workflows()[SUITES]
@@ -2175,6 +2230,7 @@ def test_the_gate_starts_no_workflow_and_checks_out_nothing() -> None:
 
 STATUS_JOBS = (
     set(dispatch_status.LIGHT_CONTEXTS)
+    | {("heavy-results.yml", Path(name).stem) for name in HEAVY}
     | {(name, job) for name, jobs in dispatch_status.HEAVY_STEPS.items() for job in jobs}
     | set(dispatch_status.CALLERS)
     | {("platform-release-suites.yml", Path(target).stem) for target in dispatch_status.HEAVY_STEPS}
@@ -2202,7 +2258,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
                     continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
-                assert scope == dispatch_status.PERMISSIONS, (name, job_name)
+                # a light job also reads its own run for the description of its status (ADR-2111, amendment)
+                light = (name, job_name) in dispatch_status.LIGHT_CONTEXTS
+                wanted = dispatch_status.LIGHT_PERMISSIONS if light else dispatch_status.PERMISSIONS
+                assert scope == wanted, (name, job_name)
 
 
 def job_name_breaches(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:

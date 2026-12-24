@@ -87,15 +87,18 @@ def audit_step(
     duplicate_of: UUID | None = None,
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
-    review_record: str | None = None,
+    record: tuple[str, str] | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
+    review_ended: bool = False,
 ) -> None:
-    """The audit row `operation.<state>` (module docstring); `review_record` is what check H3f decided for a
-    registration of `review.verdict` (`agent_hub.operations.review_records.outcome`), in the detail only when it
-    decided something; `task_todo`, the digest of an accepted to-do registration's clear field
-    (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work of that registration was
-    refused (`agent_hub.records.operations.refused`), each only where it is given."""
+    """The audit row `operation.<state>` (module docstring); for a registration that names a record `record` is the
+    record's field and what its check (H3f, H3g or H3h) decided (`agent_hub.operations.review_records.outcome`), kept
+    under that field in the detail only when it decided something; `task_todo`, the digest of an accepted to-do
+    registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
+    of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given;
+    `review_ended`, check H3b ended a review comment (`agent_hub.operations.reviews.ended`), in the detail only when
+    true."""
     append_audit(
         connection,
         AuditRow(
@@ -117,9 +120,10 @@ def audit_step(
                 "duplicate_of": None if duplicate_of is None else str(duplicate_of),
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
-                **({} if review_record is None else {"review_record": review_record}),
+                **({} if record is None else {record[0]: record[1]}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
+                **({"review_ended": True} if review_ended else {}),
             },
             on_behalf_of=on_behalf_of,
         ),

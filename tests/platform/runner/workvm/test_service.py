@@ -311,6 +311,40 @@ def test_boundary_raises_the_alarm_once_and_logs_the_recovery() -> None:
     ]
 
 
+def test_a_load_during_the_check_keeps_the_work_vms_and_a_real_mismatch_is_named() -> None:
+    """2026-12-24: the watcher's load cut the runner's listing off and the guard deleted every work VM of the device,
+    for the `BOUNDARY_TTL` until the next check (red before: not held, `anchor_mismatch`). A filter that really
+    deviates ends them at once, and the alarm says how."""
+    anchor = (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr")
+    whole = healthy()[anchor][1]
+    assert whole is not None
+    half = "\n".join(line for line in whole.splitlines() if line.startswith(("pass", "block")))[:400]
+    half = half.rpartition("\n")[0] + "\n"
+    reads = [(half, "pfctl: DIOCGETRULE: Resource busy\n"), (whole, ""), (half, "")]
+    fake = FakeRun(healthy())
+    lines: list[str] = []
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        done = fake(argv, timeout)
+        if tuple(argv) == anchor:
+            done.stdout, done.stderr = reads.pop(0)
+        return done
+
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching(), log=lines.append)
+
+    async def rounds() -> list[bool]:
+        first = await boundary.holds()
+        assert (lines, len(reads)) == ([], 1)
+        boundary.checked_at -= service.BOUNDARY_TTL
+        return [first, await boundary.holds()]
+
+    assert asyncio.run(rounds()) == [True, False]
+    assert len(lines) == 1
+    assert lines[0].startswith("runner.alert workvm_boundary problems=anchor_mismatch missing=")
+    assert lines[0].endswith(" additional=-")
+    assert "601" not in lines[0]
+
+
 def test_a_missing_watcher_is_checked_again_soon() -> None:
     """While only the watcher is missing the check is repeated after `WATCHER_RECHECK`, not after the full TTL: a
     device whose watcher is back offers work VMs within seconds."""
@@ -689,6 +723,7 @@ def test_bases_log_nothing_by_default(tmp_path: Path) -> None:
 def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
+        "tmp_dir": home / "tmp",
         "memory_reserve_mib": 4096,
         "vm_pool_memory_mib": 8192,
         "cpu_load_max_percent": 85,
@@ -696,6 +731,7 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "vm_prefix": "agent",
         "workvm_slots_self": False,
         "workvm_max_cpus": 8,
+        "workvm_run_limit": None,
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
@@ -740,6 +776,32 @@ def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
     overcommit of the admission: two accounts."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+
+
+@pytest.mark.parametrize(
+    ("device", "limit", "largest"),
+    [
+        (("M6", 12, 32), None, 12),  # above the default of 8: only the hardware bounds a test VM
+        (("M5", 18, 64), None, 16),
+        (("M6", 10, 32), None, 8),  # fewer cores than the largest size
+        (("M6", 12, 16), None, 4),  # the RAM of 8 cores does not fit beside the host's base need
+        (("M6", 12, 32), 4, 4),  # a limit a person set for the device
+        (("M6", 4, 32), 8, 4),  # never more than the hardware
+        (("M6", 1, 4), None, 1),
+    ],
+)
+def test_the_largest_test_vm_is_what_the_device_physically_has(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    device: tuple[str, int, int],
+    limit: int | None,
+    largest: int,
+) -> None:
+    vm_class, cores, memory_gib = device
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: memory_gib * 1024)
+    assert service.run_max_cpus(config(tmp_path, vm_class=vm_class, workvm_run_limit=limit)) == largest
 
 
 def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
@@ -829,6 +891,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.settings == Settings(
         slots=2,
         max_cpus=8,
+        run_max_cpus=4,  # 8500 MiB above the reserve hold the 8192 MiB of 4 cores with their host share of 208
         idle_seconds=14400,
         queue_seconds=900,
         ssh_port_base=47200,

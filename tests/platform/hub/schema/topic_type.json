@@ -8,5 +8,14 @@
     ["position", "integer"],
     ["hidden_at", "timestamp with time zone"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["topic_type_list_version", "O", ["row", "insert", "update"], "topic_type_list_version"]
+  ],
+  "notes": {
+    "triggers": [
+      "the version of a topic's list (`hub.topic_type_list`): counted after every insert and update of an entry, once per",
+      "transaction, also of the previous hub code (migration 20261223132236_topic_type_list_version)"
+    ]
+  }
 }

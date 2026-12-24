@@ -226,7 +226,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - A session is bound to its model for its life (`hub.session.bound_model_id`, `access.py:106-113`), and the hub decides for that model as a required model (`DECIDED_MODEL`, `access.py:1213-1220`), never for another.
 - The release of the hub alone changes nothing for it: the hub decides a live session again only on an occasion.
   Every order comes from `decide` (`access.py:1979`), which only `decide_placed` (`:2689-2715`, call at `:2706`) and `decide_again` (`:2729-2783`, call at `:2766`) call; their callers are the complete set of occasions:
-  - writes that leave a row of `hub.access_pending`, decided by `pending.decide` (`src/agent_hub/models/pending.py:275-318`, call at `:293`): `src/agent_hub/me/routes.py:434`, `src/agent_hub/models/routes.py:68` and `:117`, `src/agent_hub/credentials/routes.py:287`, `:310` and `:467`, `src/agent_hub/subscriptions/routes.py:162`;
+  - writes that leave a row of `hub.access_pending`, decided by `pending.decide` (`src/agent_hub/models/pending.py:275-318`, call at `:293`): `src/agent_hub/me/routes.py:434`, `src/agent_hub/models/routes.py:68` and `:117`, `src/agent_hub/credentials/routes.py:296`, `:323` and `:484`, `src/agent_hub/subscriptions/routes.py:166`;
   - a device's reports: `_again` and `_serve` in `src/agent_hub/models/outbox.py` (`:158-162`, `:187-194`), called at `:183`, `:248`, `:346`, `:364`, `:383` and at `:184`, `:384`, which leave rows of the same table;
   - the periodic job `review` (`src/agent_hub/models/occasions.py:290-336`, call at `:308`);
   - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2794-2803`, from `src/agent_hub/stream/presence.py:149-153`);

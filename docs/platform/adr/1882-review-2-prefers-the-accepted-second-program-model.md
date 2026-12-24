@@ -8,7 +8,9 @@ Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no 
 Amended on 2026-12-23 by the owner's decision on the stored subscription of the second program (section "Amendment of 2026-12-23: held exactly like the first-program subscriptions"): the organization's record takes the one release and access rule of the organization's first-program subscriptions, at any time, and a person's own login of it moves to the organization without a new login.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
+Amended a second time on 2026-12-23 by the owner's decision on a missing model (section "Amendment of 2026-12-23: a task that cannot start the preferred model"): for a pull request whose task cannot start the preferred model at all, the hub's one decision is the base's model before any reviewer is asked for.
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
+Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them and the hub chooses among them.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -186,6 +188,41 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 - A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.
 - The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
 
+## Amendment of 2026-12-23: a task that cannot start the preferred model
+
+### Owner decision (verbatim)
+
+"den Hub auf Fable zurückfallen lassen, wenn das Modell fehlt"
+
+### Defect
+
+- The amendment above decides a fallback only when a reviewer of the preferred model is asked for, and its gates count the base's model only after such a request was recorded.
+- Until then the hub named `gpt-6.3-astra` for every pull request into `develop`: in `github.get_pull_request` (`review2_model`), in the device state and in the coordinator's `review_2` job.
+- The DFX organization holds no record of the program's family, and no owner of its tasks holds one (`agent-platform models` names `gpt-6.3-astra` `available: false` on every access), so a session of such a task was told to request a reviewer that cannot start.
+- When the request was not decided as a fallback (an older hub, an older parent runner, a refused start), the pull request had no Review 2 that counts: agent#2204 failed three times on 2026-12-23 (`combination_unavailable`, `agent_start_failed`, `model_access_unavailable`).
+
+### Decision
+
+1. **The hub decides per pull request before any reviewer is asked for.**
+   While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
+   Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
+   It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
+2. **Every gate counts it.**
+   `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
+3. **Every reader names it.**
+   - The device state names such tasks of the device's sessions with the model (`review2_task_models`: task to `{preferred: model}`, `review2_fallback.task_models`).
+   - `github.get_pull_request` of a session of such a task names the base's model as `review2_model` (`agent_runner.github.review2_decision.for_task`).
+     An older runner reads past the field and names the preferred model, so this amendment raises `RUNNER_VERSION` by the raise file `runner_raises/PR-2340.json` of the kind `rule`.
+     The hub's `MINIMUM` stays: the registration still starts the reviewer on the base's model with the reason `credential` as in the amendment above, and the gates count it.
+   - The coordinator's `review_2` job names the base's model for such a pull request (`coordinator.store.unstartable_model`, `Order.review2`).
+4. **The base's decision is unchanged.**
+   `policy.decide` and `review2_models` stay the decision of a base, and a pull request whose tasks can all start the preferred model still needs a Review 2 of it, also when a reviewer of it fails later (the amendment above decides that case at the request).
+
+### Not covered
+
+- `github.get_pull_request` names the decision of the session's own task; a session that reviews a pull request of another task gets the decision of its own task, while the gates read the pull request's tasks.
+- A task pinned to the second program, or a hub whose switch `multi_agent` is off, is judged by the records alone.
+
 ## Amendment of 2026-12-21: the organization's subscription
 
 ### Defect
@@ -207,6 +244,7 @@ This amendment follows that rule for the organization's record of the second pro
 1. **The record.**
    An organization holds at most one `openai_subscription` record, its primary record of the kind (`records.ORG_PRIMARY_KINDS`), sealed under its credential key `OCK` like its first-program subscriptions; the migration `20261221215857_org_program_subscription` widens `credential_org_check` for it, and the unique index `credential_owner_primary` keeps it to one.
    One record per organization, not a list: the body is the program's device-code login, and the organization needs one login of the family; a further subscription of the family would need the use mirror and the pool of ADR-788, which the family does not have.
+   Superseded by the amendment of 2026-12-24 below: an organization may hold several, and neither the use mirror nor the pool is needed for it.
 2. **Login.**
    An admin of the organization runs `agent-platform program login --org <org_id>`.
    The request `program.login` names the organization (`owner` in the sealed body, `org_id` in plaintext, `ORG_SUBSCRIPTION_KINDS` behind the switch `org_subscriptions`) and goes only to a valid central executor that holds `OCK` (E-95; `agent_hub.requests.store.ORG_CENTRAL_KINDS`, `org_device`; `GET /v1/me/devices?purpose=program_login&org=` lists only those).
@@ -217,6 +255,8 @@ This amendment follows that rule for the organization's record of the second pro
    The record is released to the session by the rule of ADR-1892 section 6 as amended (E-95, `access.org_relayed`): the session's device takes the relay form (`relay.runs_relay`) and a central executor that serves the relay online holds the current epoch of `OCK`; the session's own device holding `OCK` releases nothing.
    The release of the organization's first-program subscriptions still reads the session's device until gate 3 of central-executor.md section 13.1 is built; this record, new with this amendment, takes the amended rule at once.
    It takes the task owner's own record of the same family and model only when the organization holds none, no such relay serves the session, or the organization's record is used up or refused.
+   Amended by [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md), behind the switch `admin_private_accesses`.
+   There a session of an admin's private organization takes, after its own organization's record and before its owner's own, the record of each organization its owner is an active admin of in which its device acts, the first free one, each released by the same rule (`access.org_program_steps`).
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
@@ -293,7 +333,7 @@ It must work in production as it is now, without the relay.
    The stamp names the record as well (`model.access.Stamp.record`, the own path and the organization's), taken from the header of the very record its secret opened from (`credentials.cache.opened_header`): another record of the same owner at the same version is a new provisioning.
    The device's cache takes a verified record of another ID in the place of the cached one, also at a lower version (`credentials.cache.fetch` for `cache.ORG_KINDS`); its reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`).
    A change of owner, record or pool entry whose credential the guest refuses or does not confirm withdraws the access at once (`model.gateways._renew`, `changes_holder`, `credential_undelivered`), also the first program's switch between the own subscription and the organization's; the former login never stays live.
-   Without a stamp in the daemon (after its restart) the holder the session's row keeps decides (`model.gateways._same_holder_kept`, `runner.session.held_holder`, never a secret): the order (`_ordered_entry`), the renewal (`owner_target`) and a purge (`gateways._holds`) read the installed owner from it (`gateways.installed_owner`, `access.owner_held`).
+   Without a stamp in the daemon (after its restart) the holder the session's row keeps decides (`model.gateways._same_holder_kept`, `runner.session.held_holder`, never a secret): the order (`_ordered_entry`), the renewal (`owner_target`) and a purge (`gateways._holds`) read the installed owner from it (`gateways.Holding.owner`, `access.owner_held`).
    Every delivery that can change the holder - start, resume, renewal and the delivery after `credential_missing` - writes ahead before the attempt (`access.before_delivery`): an empty holder becomes the holder it brings, another holder becomes unknown (NULL), and the daemon's stamp of another holder is dropped; a confirmed delivery keeps its holder (`access.keep_held`).
    Only a refusal that provably comes before the guest's hand-off (`guestlink.errors.credential_not_taken`: `404 not_found`, `400 request_invalid`) restores the former holder (`access.after_refusal`); every other failure - a lost answer, a 5xx, a refusal after the hand-off - counts as taken.
    `credential_missing` never empties the holder: a later report must not hide the holder of a change the guest took (`model.gateways.reprovision`).
@@ -301,14 +341,52 @@ It must work in production as it is now, without the relay.
    An unknown holder decides conservatively: the order provisions anew, the renewal keeps what is installed without an order, and a purge of the session's owner or organization withdraws it.
    A further-program session provisioned before this change keeps its credential without an order until its next delivery, a one-time limit of the roll-out.
    A resume delivers only while the record it opened is still the cached one, checked under the session's lock (`access.record_present`, `prompts.resume`), so a purge between the opening and the delivery fails the resume.
-   A purge withdraws the credential from the sessions whose gateway holds it (`model.gateways.holder_of`, the owner the installed provisioning names): a member's session on the organization's record keeps it when the member's own login is deleted, and a purge of the organization's record withdraws it.
+   A first-program provisioning of the owner's own record names no record ID, so its stamp keeps the ID of the record it opened from (`Stamp.opened`, not compared and not part of the holder), and the check reads that exactly this record is still cached (Review 2 of #2349 and of #2365).
+   A purge the listener skips, because the gateway still holds a pool entry, nothing or another kind, fails the resume as well, also when another record of that kind was cached after the purge at any version.
+   A purge withdraws the credential from the sessions whose gateway holds it (`model.gateways.Holding.owner`, the owner the installed provisioning names): a member's session on the organization's record keeps it when the member's own login is deleted, and a purge of the organization's record withdraws it.
    Each session is decided under its own lock, on the owner and access kind of the provisioning installed then; a purge listener that runs inside one session's renewal takes no other session's lock and leaves the others to a task each (`gateways.on_purge`).
+   Installed and proposed stay apart (the reviews of #2334): a start or resume only proposes the stamp it resolved (`access.Provisions.proposed`), installs it once its guest confirmed the delivery, drops it on every other exit, and sends nothing without one (`sessions.start.Starter._provision`).
+   The row keeps the access kind with the holder (`runner.session.held_access`, written in one statement with `held_holder`); a subagent's in-place switch of the kind of the same holder writes no known kind ahead, and a purge decides such a subagent on both kinds of its gateway until one is confirmed (`gateways._kinds_now`).
+   A binding to the organization's pool is no installed holder, since an order writes it before its delivery.
+   Without an order the renewal renews only the entry installed or kept on the row (`gateways.Holding.entry`), and the pool's refresh opens the shared record a row keeps as its holder whatever the binding says (`operator.refresh_shared`, Review 2 of #2349).
+   A bound session without an order whose holder is unknown is withdrawn only for an ended release or a revoked approval of the bound entry, with that cause, and otherwise keeps what it holds: only an order or a verified end of a release takes an access away (owner decision on #2371).
+   A subagent whose order waits tests the entry its gateway holds, never the binding; for an unknown holder it tests the bound entry, or with only its origin the end of every release, and otherwise keeps it (`gateways._waiting`).
+   A daemon restarted without a pool makes one for the complete list, also an empty one, when a session holds or is bound to a shared entry by its persisted state, so an ended release is still seen (`gateways._pool_evidence`, Review 2 of #2371).
+   A row that holds an entry of the pool is renewed as such whatever its stored kind says, and a session of unknown holder that was bound to the pool once (`operator.used_pool`) is withdrawn once the complete list releases nothing for its organizations (`operator.Pool.releases_nothing`), since an interrupted move off the pool may have left an entry with the guest.
+   Without an order the renewal follows the access kind the gateway holds, not a stale `model_access`, keeps a known holder of unknown kind without a delivery, and withdraws it on a reprovisioning (`gateways._held_session`, `gateways._unknown_holding`).
+   An expired token of a verified shared record leaves the pool, but its verified sealed use stays, so an ended release is still seen (`operator.Pool.lapsed`).
+   An expired token is never published, a failed check takes its entry out at once, and refreshes never overlap (`operator.Pool.refreshing`); an owner's stamp is reused only for the same access kind (`gateways.owner_target`); a missing list of shared subscriptions keeps a held entry and is never read as an ended release (`gateways._subscription_target`, `gateways._not_served`).
+   What the gateway holds - holder, access kind, or unknown - is answered in one place (`gateways.holding`), and the target selection, the renewal, the reuse of the owner's stamp, the order's checks, a purge and a reprovisioning read only that answer; a holder whose evidence is missing is kept without an order, neither replaced by the owner's record nor withdrawn.
+   That holds on a running daemon that keeps its pool too: an unknown holder, bound, with only its origin on the pool or waiting, is kept unless a complete list shows a verified end of its release.
+   The runner migration `20261224013500_session_held_holder_backfill` gives a live session from before the holder was kept its holder before the first renewal - `entry:<file>` when bound, else `owner:<owner ID>` on its stored kind for the first program -, so no running session is stopped by the upgrade.
+   Such a holder is a guess, since a NULL row may be a change of the holder that was cut off, so it is marked (`held_backfilled`) until a delivery or a withdrawal the guest took confirms the row, and a failed delivery of a marked holder withdraws the access as before (`credential_undelivered`).
+   A confirmed stamp that matches an order still lets the row follow that order once - kind, label, key and the order's `seq` - without a second delivery (`gateways.taken`), and a shared token is checked for its expiry again where it is handed out (`operator.Pool.current`).
+   A renewal decides on one refresh only: it reads the session's organizations before its refresh and consumes the refreshed pool without an await in between (`gateways.bound_target`, `gateways._release_ended`).
+   A start's or resume's proposal lives only for its attempt and is gone on every exit, also a retry or a cancellation (`access.attempt`).
+   A purge withdraws a matching or unknown holder despite a binding.
+   A withdrawal or purge that waited for the session's lock reads the session's row again under it, so it reaches the VM a resume moved the session to (`gateways._current`).
+   A reprovisioning after `credential_missing` that cannot deliver while the holder is unknown withdraws the access (`holder_unknown`): a main session with an order is paused and resumes under the start protocol, any other fails `model_access_unavailable`, so the unknown state always ends.
    In the relay form nothing changes: the central executor opens it as before (`relay.resolver.ExecutorResolver._organization`).
    Every device that holds the organization's key re-reads the record on its change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`), and the hub notices every such holder, as for every record of the organization (`credentials.notices.note_change` without the former `central_kinds`).
 3. **Login, read, write and renewal.**
    An admin's `program.login` naming the organization goes to every device that holds the organization's key, as its `claude.login` (`requests.store.org_device`; `ORG_CENTRAL_KINDS` is gone, the runner's `CENTRAL_ORG_KINDS` is empty, `GET /v1/me/devices?purpose=program_login&org=` lists every key holder).
    `GET/PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the key (`holds`, `writes_for`); the renewal without a request is the elected device's (`renewal.measures_owner`), the one renewing party of the organization's first-program subscriptions.
    A request authorizes exactly one owner (`requests.store.authorizes_write`): one that names the organization writes only the organization's record while its sender is an active admin, never the sender's own; one that names none writes only the sender's own.
+   A `program.login` is bound to the record its first stored write named (`requests.store.bind_record`, `hub.request_binding`, before it `hub.device_request.credential_id`): a repeat of the write after a lost answer that names another record - the former owner's slot read empty after a move - is refused (`request_invalid`), so no second record of the login is ever created.
+   A request without a binding may have written through the previous hub code, and that code serves a bound request's repeat without checking its binding, so no move of the login takes place while its former owner has any active `program.login`.
+   The trigger `subscription_transfer_item_login_open` (migration `20261223233051_transfer_login_open_any`) refuses such an item for every writer, and the hub answers `409 conflict` with the reason `in_use`.
+   Once the request was answered, failed or expired, no hub version lets it write, so no write of a request started before a move lands after it.
+   The login's write holds the audit lock when it binds its request, and a device's response, the expiry, a new request and the job `requests.expire` lock request rows before they take the audit lock, so the write takes no lock on the request's row at all.
+   The binding is a row of its own, `hub.request_binding` (migration `20261224005232_request_binding`), keyed by the request without a foreign key, whose check would lock the request's row again.
+   Two writes of one request are serialized by the owner's lock (`records.lock_owner`), which each takes before any other lock, and the primary key refuses a second binding anyway.
+   The request is read without a lock, as before #2325; a move takes the same owner's lock (`orgowned._lock_owners`), so a write that read its request active commits before any move of that login, and a write that starts after a move finds its request ended.
+   A binding in `hub.device_request.credential_id`, written by the hub of #2325 or by the previous hub code during the roll-out or after a rollback, is copied by the migration and honoured as well; the column stays.
+   After a rollback the previous hub code reads and writes the binding in that column alone, and a person may delete the record while its request is active, so a repeat that names a new record ID would find the column NULL.
+   The trigger `device_request_binding_kept` (migration `20261224012514_request_binding_kept`) refuses a statement that sets the column of a request bound in `hub.request_binding` to another record (`check_violation`), for every writer.
+   The previous code binds in the transaction of the record's insert, so its write rolls back as a whole and the request keeps its first record ID; it maps no database error, so it answers `500`.
+   The runner does not repeat that answer (`credentials.cache._transient` repeats only `hub_unreachable`, after 1, 2 and 4 s), so the login ends as failed and the person logs in again.
+   A repeat of the same sealed write, with the same record ID, after a deletion can store that record again under the previous code, as before this change.
+   The trigger reads the table by its primary key without a lock, inside an update that holds the request's row already; the hub of this change never sets the column, and no deletion changes.
    The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
@@ -317,6 +395,7 @@ It must work in production as it is now, without the relay.
    A job towards an owner that holds a primary record of the kind already is `409 conflict` (`exists`).
    Every write of a job first locks both owners, the person and the organization, in the order of their IDs (`orgowned._lock_owners`), as every other write of a record locks its owner before the record (a renewal, a rotation), so no two of them wait for each other in a cycle.
    Each checks the caller's admin right and reads the job, the item and the record again once it holds the locks (a demotion holds the organization's row as well); so do the rotation of the organization's key and a device's write of the record: an early check before the owner's lock (a device that may not write takes none), the checks again under it.
+   The device's early check reads the organization without a lock (`writes_for` with `share` off), so two writers never both hold its row shared and then wait for each other to take it exclusively; the check under the lock is the same one.
    A deletion of a record goes only while the record still has the owner it was authorized for, so a move committed while it waited is never undone.
    A renewal of the owner's own record never changes the installed owner: a gateway that holds the organization's record changes only by an order, which refuses an own login that does not open (`model.gateways._ordered_entry`), and without an order it keeps what it holds.
    A login has at most one outstanding item: the owners of a start are locked before its records' owners are read, and a second job of a login whose item is pending is `409 conflict` (`duplicate`) naming that job (`transfer_id`); a stopped move goes on with `--job <transfer_id>`, which the tool names in every refusal once a job exists (`renewal_due_job`, `transfer_pending`).
@@ -327,6 +406,7 @@ It must work in production as it is now, without the relay.
    A start reserves every record it moves, the primary and the further ones (`orgowned.start_transfer`), and the database holds at most one pending item per record (`subscription_transfer_item_one_pending`), so the bound never counts one login twice.
    The bound reads them by their own partial index (`orgowned._PENDING_FURTHER`, the mark `further` set on insert).
    A deleted record ends its pending items (`failed`, reason `deleted`, the trigger `credential_ends_transfer_items`), so every row the count reads is outstanding.
+   The way back reads a record's last done move by its completion order (`done_seq`, numbered per record under both owners' locks by the trigger `subscription_transfer_item_done_seq`), never by the wall clock of `updated_at`, which two moves may share.
    A renewal during the move: a renewal stored before the item's write is a newer version, so the hub refuses the write `version_conflict`, and the tool opens the renewed version and seals that one.
    The tool moves no login whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` (`renewal_due` with `retry_after`), so no renewal can start between the read and the write and be lost to the former owner.
    The moved record keeps its reading (`subscription_quota` follows it); the person's sessions on the former own record are decided again after the item's write.
@@ -347,6 +427,127 @@ It must work in production as it is now, without the relay.
 - The amendment of 2026-12-21 had applied E-95 to the organization's record of the second program alone, ahead of gate 3; this amendment withdraws that early application, so the record shares the open gap of the organization's first-program subscriptions: today every device that holds the organization's key reads, opens and may renew it.
 - It widens no deviation: no other kind of record and no other device reads anything new, and no person's record is sealed to more devices.
 - When gate 3 is built and the relay activated (central-executor.md section 13), both kinds of subscriptions of the organization move to E-95 together, by the one function `access.released_owners` and the login and read rules of ADR-1892 section 6.
+
+## Amendment of 2026-12-24: several subscriptions of the second program per organization
+
+### Owner order
+
+This section paraphrases the owner's order of 2026-12-24; it quotes no words of it.
+The organization DFX can hold several subscriptions of the second program, and the platform uses all of them for everybody in the organization, exactly as it does with the organization's first-program subscriptions.
+The owner's standing rule in it, paraphrased as well: the subscriptions of both programs are treated exactly alike, with no difference in handling.
+It supersedes the sentence "one record per organization, not a list" of the amendment of 2026-12-21 (decision 1).
+
+### Defect
+
+- An organization holds one subscription of the second program; while its weekly quota is used up, every Review 2 of the preferred model falls back to the base's model with the reason `quota`.
+- A further seat of the program cannot be added: the check `credential_org_check` admits only the organization's primary record of the kind, and the unique index `credential_owner_primary` keeps that to one.
+
+### Built: the store admits further records
+
+1. The migration `20261224093007_org_program_subscriptions` widens two checks of `hub.credential`.
+   - `credential_org_check`: an organization's `openai_subscription` record may be primary or not.
+   - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
+2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
+3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program, so the bound of a start counts both; an item of a primary record stays unmarked.
+   Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
+4. No route, no command and no page creates a further record.
+   The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
+   The readers that take every record of an owner (`orgowned.rotate_org`, the addresses, `verdict._WARM`) choose none.
+
+### Built: the hub chooses among the records
+
+1. **The device feature.**
+   A runner that keeps the organization's records by ID announces `model.program_records` (`features.PROGRAM_RECORDS`); no runner announces it yet.
+   The hub orders a further record only to a session on such a device (`Facts.takes_further`), and a view or a reviewer counts one only while an active device assigned to a workgroup of the organization announced it (`shared.takes_further`).
+   On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
+   Only two reads are added there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`), and a view or a review request asks `shared.takes_further`.
+2. **The choice** (`access.org_program_steps`, `_ranked_steps`).
+   A lone primary record is judged as before (`_record_step`).
+   An organization that holds a further record has each of them judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
+   A record that needs a login is refused, as an owner's own refused login is.
+   Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest selection figure wins, then the fewest placements, then the ID (`access.order_key`).
+   A record that is deferred, on probation or refused this session lately is passed over while another one is free.
+   The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason.
+3. **The reads.**
+   The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
+   Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
+4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
+   The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
+   When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
+5. **The views.**
+   "My subscriptions" lists every record of the organization for its members, and the model picker offers the program on a further record alone once a device opens it.
+   The statements that ask whether a task can start the preferred model at all count a further record too (`review2_fallback.NO_ACCESS`).
+
+### Design
+
+These points bind the changes that build the rest; "Not built" below names what is missing.
+
+1. **The record.**
+   A further record of the organization is never primary and is addressed by its ID, like the organization's first-program subscriptions.
+   The existing record stays primary, which only means that the older endpoints address it (ADR-090); no reader takes the mark for a preference, and an organization may hold further records without a primary one.
+   A record may name `name`, `note` and `email` as the first program's does; the fields are optional, so every stored body stays valid.
+   The ownership is the release: `access.released_owners` releases every record of the organization by the one rule for both programs, so no record is sealed again and none needs a `use`.
+   An organization holds at most `records.MAX_SUBSCRIPTIONS` further records of both programs together, so the bounds of a rotation and of the addresses stay as they are.
+2. **The choice.**
+   The hub judges each record of the organization by its own limits, its own reading and its own need of a login, with a fixed number of statements however many records there are (ADR-1191).
+   Usable ones are ranked by the rule of the first program; one without a reading comes last.
+   A used-up record or one that needs a login is passed over, and the next one is taken.
+   Marks the hub keeps under the organization's family key (`limits.own_key`) count for the existing record only.
+   A session of an admin's private organization ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)) reads the records the same way, under its volume limit.
+3. **The fallback of Review 2.**
+   The preferred model stays while one record of the organization or the owner's own access is usable.
+   The reason is `quota` only when none is usable and at least one is used up, and `credential` when every one needs a login.
+   Each fallback is recorded as before.
+4. **A record that needs a login.**
+   The device that renews the records reports the need per record ID; that report reads no quota.
+5. **The runner.**
+   It keeps the organization's records by ID (`runner.subscription_cache`), and its pending renewals by record ID.
+   Today a pending renewal is kept per owner and kind, so a second record could overwrite the only copy of a refresh token the provider rotated.
+   The installed holder keeps its form `owner:<organization>` with the record in the stamp, so no running session changes its holder by the upgrade; the records do not move into `operator.Pool`.
+6. **Older versions.**
+   A runner that keeps the records by ID announces it as a device feature, and the hub orders a further record only to such a device.
+   The existing record keeps working on every runner through the older endpoint, and a `program.login` that names no record means the primary one.
+   A device's list of subscriptions names records of the second program only when the device asks for them.
+7. **The switch.**
+   The feature switch `org_program_subscriptions` guards only the creation of a further record; every reader that chooses a record handles several whatever the switch, so switching it off strands none.
+   It goes on in an environment only once every device that holds an organization's credential key announces the feature of point 6: an older device that is elected to renew would leave a further record unrenewed.
+8. **One account, one record.**
+   The hub cannot see that two records are logins of one account, which share one quota; the admin's client, which opens them, refuses such a login or move with its reason.
+
+### Decisions of the orchestrator
+
+The session that runs this task took these decisions under the owner's order; they are no owner decisions.
+
+- **The quota is read as the first program's is.**
+  The elected device that holds the key reads it per record, because the order asks for equal handling and for the quota of each subscription, and the owner decision of 2026-12-23 asks for the same measurement.
+  This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.
+  Both programs move to [KONZEPT E-95](../KONZEPT.md#e-95) together at gate 3.
+- **The precedence is the first program's.**
+  The order says to follow the first program's rule where the two differ, and they do.
+  The second program goes through the first program's walk unchanged, one code path and not a copy: with its crossing rule (`access.barred`), the person's setting `fallback_own_to_dfx` and the task's consent.
+  By that rule a member who has an own subscription of the family gets the organization's only with the setting or the consent; then the higher selection figure decides between them.
+  A member without an own one, or whose own one is refused or needs a login, gets the organization's.
+  The consequence: a member whose own login of the family is used up and who has neither the setting nor the consent is not served by the organization's records, even while one is free; a Review 2 of that member's task then falls back to the base's model.
+  `review_child._access` decides by the same function as the walk, so that fallback is recorded with its reason at the request, not only when the reviewer starts.
+  Until the change that builds the precedence, today's order stays: the organization's records come first, then the owner's own (decision 3 of the amendment of 2026-12-21).
+- **A deferred record serves when nothing else is free.**
+  The first program lets a new session wait there; an organization's only record of the second program serves while it is deferred, and an organization that holds several is not worse off.
+  Both programs meet when the second one goes through the first one's walk.
+- **The further records are read by a second statement, only for a device that opens them**, so on every other device the choice reads the primary record alone, as before.
+- **The sentence "one record per organization, not a list" is superseded** by the order itself.
+- **The web offers for both programs what it offers for the first one**: the list, the login and the mailbox actions.
+  Managing an organization's subscriptions fully in the web is separate work for both programs.
+
+### Not built
+
+- The routes by record ID - add, rename, note, log out, remove -, the list of several and the switch (points 1 and 7).
+- The runner's records and renewals by ID, the report of a needed login and the announcement of the device feature (points 4 to 6).
+- A next attempt of a refused reviewer (`agent_hub.sessions.child_retry`) does not know that it needs the feature: placed on a device without it while the primary record is used up, it gets no access before it works, and the next request falls back with `start_failed`.
+- The transfer to and from a further record, and a rotation of the organization's key with several.
+- The commands of the agent tool and the rows of the web, with the check of point 8.
+- The reading of the quota per record and the precedence of the first program.
+
+Until the runner's part runs on every device that holds the organization's key, no further record may exist, because of the pending renewal of point 5.
 
 ## What remains before the preferred model applies
 

@@ -32,6 +32,7 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       'admins_login',
       'owner_login',
       'outside',
+      'absent',
       'unopened',
       'none',
       'unverifiable',

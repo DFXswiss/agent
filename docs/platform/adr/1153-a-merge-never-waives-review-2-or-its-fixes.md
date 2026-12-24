@@ -4,6 +4,7 @@ Status: Accepted (2026-12-14, decision of the owner).
 Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
 Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the rules stand, but the hub applies them alone - the pre-check of `github.merge` on a runner no longer refuses with `review_rule=<code>` or `checks_rule=<code>`; the hub's merge executor judges the reviews, the Review 2 model and the light checks of exactly the pinned head.
+Amended on 2026-12-24 (decision of the owner): Review 2 no longer holds a merge into `develop` of DFXswiss/agent ([amendment](#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -56,6 +57,7 @@ Why they passed:
    Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): a base may also name a preferred model with its agent program, which Review 2 must name instead once the hub decides from the release's acceptance that the program is accepted; the shipped policy prefers `gpt-6.3-astra` for `develop`.
    Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: the preferred model applies only while every device the hub gives gate work also takes the decision.
    Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-23: whenever the preferred model cannot be used for a pull request's task, Review 2 runs with the base's `review2_model`, and that Review 2 counts for the pull request beside the preferred one.
+   Amended again by ADR-1882, second amendment of 2026-12-23: for a pull request one of whose tasks cannot start the preferred model at all, the hub names the base's `review2_model` before any reviewer is asked for, and every gate counts it.
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
    The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.
@@ -140,3 +142,25 @@ David May, an owner of this repository, decided on 2026-12-17 after the analysis
 - Everything else of this ADR stays strict: Review 1 and Review 2 do not run in parallel, and a Review 2 with any defect blocks the merge.
 - Decision 4 counts the record today: a merged head whose runs the hub carried owes no review; a record written while the switch was on keeps counting for its head after the switch is off.
 - Decisions 1 and 2 (`github.merge`, the device's check of auto-merge) and the Ready rule of ADR-1298 read only the review comments on GitHub and do not count the record yet; the gap and its follow-up are ADR-1468 section 6.
+
+## Amendment (2026-12-24): merges into develop of DFXswiss/agent
+
+Decision of the owner of 2026-12-24, for pull requests into `develop` of DFXswiss/agent only.
+It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-classes-of-finding-and-the-merge-condition.md) for these merges.
+
+- **The condition.**
+  Such a pull request may be merged as soon as Review 1 is clean (its record names no merge blocker) and both light checks (decision 10) are green, all at the same head.
+- **Review 2 no longer holds this merge, but it stays mandatory.**
+  It is requested for the same head after the clean Review 1 and runs on after the merge.
+  Its findings are repaired at once in one follow-up pull request.
+- **Unchanged.**
+  Merges into `staging` and `main`, and every other repository, keep their conditions.
+  A conflict and a red or missing light check hold a merge as before.
+  A pull request that changes a protected path ([ADR-695](695-auto-merge-per-task-and-pull-request.md) section 4) is still merged by a person, never by the platform on its own.
+  The 100 ms rule ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)) holds as before.
+- **The platform's own gates are stricter than this rule.**
+  The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2; at the approval gate only the owner's Review 2 waiver lifts a missing one.
+  A merge without one is therefore made outside the platform and leaves the obligation of decision 4 on the responsible task, which stays open until Review 2 exists and the fix of a defect it found is merged.
+- **Leaving draft.**
+  The pull request stays a draft until the condition above holds.
+  Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.

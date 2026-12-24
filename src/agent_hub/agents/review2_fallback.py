@@ -32,12 +32,23 @@ A fallback counts: every gate that judges the model of a Review 2 - the merge ex
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
 coordinator, the guard of open pull requests and the merge obligations - accepts a Review 2 of the base's
 `review2_model` beside the preferred one for a pull request one of whose tasks has a fallback (`for_pulls`,
-`FALLBACK_OF_PULLS`). The preferred model stays preferred: every new reviewer request is decided again, and the
-reviewer runs the preferred model whenever none of the reasons holds.
+`FALLBACK_OF_PULLS`) or cannot start the preferred model at all (below, `NO_ACCESS_OF_PULLS`). The preferred model
+stays preferred: every new reviewer request is decided again, and the reviewer runs the preferred model whenever none
+of the reasons holds.
 
 Nothing is removed (E-66): a fallback is a row, written once with the `subagent.request` it was decided for; the
 newest row of a task is its reason. The device state names the fallbacks of its tasks (`review2_fallbacks`,
 `of_tasks`).
+
+**A task that cannot start the preferred model at all** (ADR-1882, second amendment of 2026-12-23; the owner's
+decision of 2026-12-23, "den Hub auf Fable zurückfallen lassen, wenn das Modell fehlt"): while the preferred model is
+in effect and neither the task's organization nor the task owner holds a record of its program's family - the reason
+`credential` of `agent_hub.agents.review_child._access`, read live and kept nowhere (`NO_ACCESS_OF_TASKS`) -, the hub's
+one Review 2 decision for that task's pull requests is the base's `review2_model` before any reviewer is asked for:
+every gate counts it (`models_of_pulls`, `for_pulls`, `models_of_tasks`), the device state names it for the task
+(`review2_task_models`, `task_models`), so `github.get_pull_request` names it (`agent_runner.github.review2_decision.
+for_task`), and the coordinator's `review_2` job names it (`unstartable_pulls`). The moment the organization or the
+owner holds such a record, the preferred model applies again without a change of code.
 """
 
 from __future__ import annotations
@@ -75,6 +86,9 @@ def start_window() -> timedelta:
 
 FIELD = "review2_fallbacks"
 """The field of `GET /v1/device/state` that names the fallbacks of the device's tasks (`of_tasks`)."""
+TASK_MODELS = "review2_task_models"
+"""The field of `GET /v1/device/state` that names the device's tasks that cannot start the preferred model at all, with
+the model their Review 2 names instead (`task_models`)."""
 
 
 @dataclass(frozen=True)
@@ -116,14 +130,55 @@ def quota_used_up(
     from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
 
     held = [limit for found in limits.active(connection, keys, now).values() for limit in found]
-    if any(
-        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
-        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
-        for limit in held
-    ):
+    if _limited(held, model):
         return True
     reading = family_reading(connection, owner_ref, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+
+
+def _limited(held: Iterable[Any], model: str) -> bool:
+    """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
+    from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
+
+    return any(
+        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
+        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
+        for limit in held
+    )
+
+
+def judged(
+    connection: Connection,
+    records: Sequence[UUID],
+    primary: UUID | None,
+    primary_key: str,
+    *,
+    model: str,
+    now: datetime,
+) -> tuple[set[UUID], bool]:
+    """The usable ones among the records `records` of one organization that holds further ones (ADR-1882), and whether
+    another one is used up: each by `quota_used_up`'s rule over its own limits - the `primary` one also over those of
+    the family's key `primary_key` - and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is
+    neither usable nor used up. Three statements for all of them, never one per record (ADR-1191)."""
+    from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
+    from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
+
+    active = limits.active(connection, [*(str(record) for record in records), primary_key], now)
+    needing = access.needing_login(connection, records)
+    readings = readings_of(connection, records)
+    usable: set[UUID] = set()
+    used_up = False
+    for record in records:
+        if str(record) in needing:
+            continue
+        held = [*active.get(str(record), []), *(active.get(primary_key, []) if record == primary else [])]
+        reading = readings.get(record)
+        spent = reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+        if spent or _limited(held, model):
+            used_up = True
+        else:
+            usable.add(record)
+    return usable, used_up
 
 
 def record(
@@ -174,20 +229,170 @@ over the index `core_pull_task_pull` and the newest row of each linked task by `
 
 def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> dict[tuple[UUID, int], str]:
     """Per pull request of `pulls` (`(repo_id, number)`) one of whose tasks - any task linked to it, whichever reports
-    or writes for it - has a fallback (module docstring), the model a Review 2 of it may name beside the preferred one:
-    the model of the newest such fallback."""
+    or writes for it - has a fallback or cannot start the preferred model at all (module docstring), the model a
+    Review 2 of it may name beside the preferred one: the model of the newest such fallback, else the base's
+    `review2_model` of the preferred model none of the tasks' accesses can start (`unstartable_pulls`)."""
     wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
     if not wanted:
         return {}
     rows = connection.execute(
         FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted])
     ).fetchall()
-    return {(UUID(str(row[0])), int(row[1])): str(row[2]) for row in rows}
+    found = unstartable_pulls(connection, wanted)
+    found.update({(UUID(str(row[0])), int(row[1])): str(row[2]) for row in rows})
+    return found
+
+
+NO_ACCESS = (
+    " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
+    " AND c.owner_kind = 'org')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
+    " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
+)
+"""A task `t` whose organization holds no record of the family's subscription and whose owner holds no own record of
+the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of `review_child._access`, read live.
+The organization's records - its primary one or a further one - are one probe of the index `credential_owner_kinds`,
+the owner's one of the unique index `credential_owner_primary`, each stopping at its first row."""
+NO_ACCESS_OF_TASKS = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[]) AND" + NO_ACCESS
+"""The tasks of a set that cannot start a reviewer of the preferred model (`NO_ACCESS`): each task by its primary key,
+then at most three index probes."""
+NO_ACCESS_OF_PULLS = (
+    "SELECT DISTINCT ct.repo_id, ct.number FROM hub.core_pull_task ct"
+    " JOIN unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS k(repo_id, number)"
+    " ON ct.repo_id = k.repo_id AND ct.number = k.number"
+    " JOIN hub.task t ON t.id = ct.task_id WHERE" + NO_ACCESS
+)
+"""The pull requests of a set one of whose tasks cannot start a reviewer of the preferred model (`NO_ACCESS`): the
+links of each over the index `core_pull_task_pull`, each linked task by its primary key, then at most three index
+probes per task."""
+
+
+def _in_effect() -> list[tuple[str, str, str]]:
+    """`(preferred, program, model)` of every preferred Review 2 model of the shipped policy that is in effect now
+    (`agent_hub.automerge.rules.policy.in_effect`) and has a family the reviewer's access walk knows
+    (`review_child.FAMILY_OF`), with the base's `review2_model`; a fact of the release, no statement."""
+    from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    return [
+        (preferred, program, model)
+        for preferred, (program, model) in sorted(review_child.preferred_models().items())
+        if program in review_child.FAMILY_OF and policy.in_effect(program)
+    ]
+
+
+def _kinds(program: str) -> dict[str, Any]:
+    from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
+
+    org_kind, owner_kinds = review_child.record_kinds(program)
+    return {"org_kind": org_kind, "owner_kinds": list(owner_kinds)}
+
+
+def task_models(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str, dict[str, str]]:
+    """`review2_task_models` of the device state (module docstring, "A task that cannot start the preferred model at
+    all"): per task of `tasks` none of whose accesses can start a preferred model in effect, that preferred model with
+    the base's `review2_model` Review 2 names instead (`{preferred: model}`); none for every other task. One statement
+    per preferred model in effect, none while no preferred model is in effect."""
+    wanted = sorted({str(task) for task in tasks})
+    found: dict[str, dict[str, str]] = {}
+    if not wanted:
+        return found
+    for preferred, program, model in _in_effect():
+        rows = connection.execute(NO_ACCESS_OF_TASKS, {"tasks": wanted, **_kinds(program)}).fetchall()
+        for (task,) in rows:
+            found.setdefault(str(task), {})[preferred] = model
+    return found
+
+
+OF_TASKS_LIVE = (
+    "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at{flags} FROM hub.task t"
+    " LEFT JOIN LATERAL (SELECT r.reason, r.model, r.preferred, r.created_at FROM hub.review2_fallback r"
+    " WHERE r.task_id = t.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) f ON true{joins}"
+    " WHERE t.id = ANY(%(tasks)s::uuid[])"
+)
+"""`OF_TASKS` and `NO_ACCESS_OF_TASKS` of a set of tasks in one statement (`of_tasks_and_models`): per task its primary
+key (the tasks of the set by the index of `hub.task`, never a scan of the table), one probe of the index
+`review2_fallback_task` that stops at its first row, and per preferred model in effect the records of `NO_ACCESS` as
+two outer joins `{joins}` (`_access_joins`: the organization's first record of the kind and the owner's first record of
+the family, each a lateral join of at most one row) and one column `{flags}` that neither was found."""
+
+
+def _access_joins(index: int) -> tuple[str, str]:
+    """The column and the outer joins of `NO_ACCESS` for the `index`-th preferred model in effect, with its own
+    parameters (`OF_TASKS_LIVE`)."""
+    org, own = f"co{index}", f"cu{index}"
+    joins = (
+        f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
+        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' LIMIT 1) {org} ON true"
+        f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
+        f" AND c.kind = ANY(%(owner_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {own} ON true"
+    )
+    return f", ({org}.found IS NULL AND {own}.found IS NULL)", joins
+
+
+def of_tasks_and_models(
+    connection: Connection, tasks: Iterable[UUID | str]
+) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+    """`of_tasks` and `task_models` of `tasks` in one statement (`OF_TASKS_LIVE`), for the device state, whose request
+    so reads the fallbacks and the live read of its tasks with the statement it ran for the fallbacks alone (ADR-1191);
+    while no preferred model is in effect, `of_tasks` alone."""
+    wanted = sorted({str(task) for task in tasks})
+    if not wanted:
+        return {}, {}
+    effect = _in_effect()
+    if not effect:
+        return of_tasks(connection, wanted), {}
+    params: dict[str, Any] = {"tasks": wanted}
+    for index, (_preferred, program, _model) in enumerate(effect):
+        kinds = _kinds(program)
+        params[f"org_kind_{index}"], params[f"owner_kinds_{index}"] = kinds["org_kind"], kinds["owner_kinds"]
+    parts = [_access_joins(index) for index in range(len(effect))]
+    statement = OF_TASKS_LIVE.format(flags="".join(flag for flag, _ in parts), joins="".join(join for _, join in parts))
+    fallbacks: dict[str, dict[str, str]] = {}
+    models: dict[str, dict[str, str]] = {}
+    for row in connection.execute(statement, params).fetchall():
+        task = str(row[0])
+        if row[1] is not None:
+            fallbacks[task] = {
+                "reason": str(row[1]), "model": str(row[2]), "preferred": str(row[3]), "at": row[4].isoformat()
+            }  # fmt: skip
+        for index, (preferred, _program, model) in enumerate(effect):
+            if row[5 + index]:
+                models.setdefault(task, {})[preferred] = model
+    return fallbacks, models
+
+
+def unstartable_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> dict[tuple[UUID, int], str]:
+    """Per pull request of `pulls` (`(repo_id, number)`) one of whose linked tasks cannot start a preferred model in
+    effect (`NO_ACCESS_OF_PULLS`), the base's `review2_model` Review 2 of it names instead - the hub's one decision for
+    that pull request (module docstring). One statement per preferred model in effect."""
+    wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
+    found: dict[tuple[UUID, int], str] = {}
+    if not wanted:
+        return found
+    repos, numbers = [repo for repo, _ in wanted], [number for _, number in wanted]
+    for _preferred, program, model in _in_effect():
+        rows = connection.execute(NO_ACCESS_OF_PULLS, {"repos": repos, "numbers": numbers, **_kinds(program)})
+        for row in rows.fetchall():
+            found.setdefault((UUID(str(row[0])), int(row[1])), model)
+    return found
+
+
+def models_of_tasks(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str, str]:
+    """Per task of `tasks` that has a fallback (`of_tasks`, its newest model) or cannot start a preferred model in
+    effect (`task_models`), the model a Review 2 for it may name beside the preferred one."""
+    wanted = sorted({str(task) for task in tasks})
+    if not wanted:
+        return {}
+    found = {task: next(iter(models.values())) for task, models in task_models(connection, wanted).items()}
+    found.update({task: entry["model"] for task, entry in of_tasks(connection, wanted).items()})
+    return found
 
 
 def for_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> frozenset[tuple[UUID, int]]:
-    """The pull requests of `pulls` (`(repo_id, number)`) one of whose tasks has a fallback (`models_of_pulls`): a
-    Review 2 of the base's `review2_model` counts for them beside the preferred model."""
+    """The pull requests of `pulls` (`(repo_id, number)`) one of whose tasks has a fallback or cannot start the
+    preferred model at all (`models_of_pulls`): a Review 2 of the base's `review2_model` counts for them beside the
+    preferred model."""
     return frozenset(models_of_pulls(connection, pulls))
 
 

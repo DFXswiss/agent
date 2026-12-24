@@ -10,7 +10,8 @@
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
-  freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
+  freeze puts it back to `queued` without an attempt, also one only the assessment saw (`policy.FROZEN`, `_failed`,
+  ADR-2363); else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
   `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
@@ -19,8 +20,8 @@
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
   `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
-  `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
-  again over its text, each with its sealed signature entry delivered to the device's mailbox by its approving person,
+  `agent_hub.release.gate.check_merge`): origin `release`, a stored approval of an allowlisted key that verifies
+  again over its text, with its sealed signature entry delivered to the device's mailbox by its approving person,
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
@@ -50,6 +51,10 @@
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
   there and has not merged it; while that is not known it stays enqueued.
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
+- **Outside the core repositories** (switch `pull_records_outside_hub`): a request of the origin `requests.OUTSIDE`
+  takes the same claim, checks, assessment and write; only its pull request's facts are the row of
+  `hub.pull_record_pull` (`requests.OUTSIDE_PULL` in `_facts`), and the assessor judges it on the hub's own build of
+  that row (`agent_hub.records.outside_merge`).
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
 GitHub's expected head still refuses a moved head. Nothing here runs inside a request; every statement is keyed by an
@@ -252,7 +257,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
 
 def _facts(connection: Connection, row: tuple[Any, ...]) -> str | None:
     """The first difference between the pinned pull request and the hub reader's facts of it, None when they agree."""
-    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
+    outside = row[ORIGIN] == requests.OUTSIDE  # a pull request outside the core repositories: its own row
+    found = requests.pull(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER], outside=outside)
     if found is None or not found.linked:
         return "pull_unknown"
     for reason, differs in (
@@ -364,8 +370,10 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     build begun before the request went back is kept with that earlier time): it is not claimed again, so a wait of many
     passes writes one `claimed` and one `requeued` row. Anything else claims it at once, so it is assessed on the fresh
     facts, or `revalidate` ends a request whose head moved, whose pull request ended or whose authority went (Review 1
-    of #2043: it would hold the pull request's one live request)."""
-    from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the merging area
+    of #2043: it would hold the pull request's one live request). While the switch `records_decide` is on, the facts
+    are judged as the assessment judges them (`hubfacts.fresh` with `records`): facts of a build without the switch that
+    may carry what a review comment decided keep the request waiting for the next build."""
+    from agent_hub.automerge import hubfacts, review_columns  # noqa: PLC0415 - auto-merge imports the merging area
 
     if row[REASON] != policy.FACTS_PENDING or row[CANCEL]:
         return False
@@ -379,7 +387,7 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    return not hubfacts.fresh(tuple(found[1:11]), now)
+    return not hubfacts.fresh(tuple(found[1:11]), now, records=review_columns.records())
 
 
 def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
@@ -438,8 +446,12 @@ def _passes(assessment: Assessment, request: Pinned) -> bool:
 def _failed(assessment: Assessment) -> str:
     """The reason of a failed assessment: the workgroup's own criteria's refusal of exactly the head
     (`policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`, `approvals_missing`) as it is, so the request names
-    what the head lacks; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
+    what the head lacks; an assessment that found the organization frozen (`policy.FROZEN`, the stored decision's
+    gate, ADR-2363) the requeue `REQUEUED`, also when the freeze ended before the second check, since nothing of the
+    head failed; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
     first = assessment.reasons[0] if assessment.reasons and not assessment.passes else None
+    if first == policy.FROZEN:
+        return REQUEUED
     return first if first in policy.HEAD_CRITERIA else "assessment_failed"
 
 

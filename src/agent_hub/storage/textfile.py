@@ -33,6 +33,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
 | `agent_hub_pulls_read_failures_total` | counter | `code` (a failed read of the hub's pull reader, ADR-1316 P5) |
+| `agent_hub_pull_facts_waiting` | gauge | - (open heads whose facts of auto-merge are older than their change) |
+| `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
+| `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to the build of its facts) |
+| `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
@@ -54,6 +58,9 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
 | `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
 | `agent_hub_github_delivery_gaps_beyond_margin_total` | counter | `hook`, `reason` (gaps found below a walk's floor) |
+| `agent_hub_github_redeliveries_total` | counter | `hook`, `outcome` (redeliveries asked, by GitHub's answer, S1c) |
+| `agent_hub_github_redelivery_seconds_sum`, `_count` | counter | `hook` (listing to stored redelivery, S1c) |
+| `agent_hub_github_redelivery_seconds_max` | gauge | `hook` (the longest of them) |
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
@@ -67,7 +74,8 @@ deliveries per event already. The alert rule `agent-hub-github-deliveries-fill-d
 data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six hours (W4 of
 ADR-1937).
 
-The seven lines of the ledger of GitHub's deliveries (ADR-2032 package S1a, `agent_hub.deliveryledger.ledger.lines`):
+The eleven lines of the ledger of GitHub's deliveries (ADR-2032 packages S1a and S1c,
+`agent_hub.deliveryledger.ledger.lines`):
 the first three from the hooks' rows (`hub.gh_hook_health`, one statement of at most 50 rows), the counters kept in the
 hub process like those of S0. The first three show the hooks the job compares now (`hooks` of `write`), and a hook of
 those or an expected one without a row (`expected`: an App the hub is configured for while the switch is on, whose
@@ -77,7 +85,10 @@ the first increase; with the switch `github_delivery_ledger` off, or for the row
 configured for, the hook lines hold only their `HELP` and `TYPE` lines. The alert rule
 `agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one reason for 5 minutes and names the reason;
 `agent-hub-github-deliveries-lost` fires when a listed delivery is older than GitHub's three days without having
-arrived (`expired`) or an import was asked for instead (`import`) within the last hour.
+arrived (`expired`) or an import was asked for instead (`import`) within the last hour;
+`agent-hub-github-redelivery-refused` fires when GitHub refused a redelivery of the hub (`refused`, `unauthorized`,
+`forbidden`, `rate_limited`, `server_error`) within the last hour, `agent-hub-github-redelivery-failing` when one got
+no answer of GitHub (`no_answer`, `unrecorded`, `not_sent`, `error`).
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
@@ -488,7 +499,11 @@ def write(
             ),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
+            pulls_reads=[
+                *pull_metrics.READ_SECONDS.lines(),
+                *pull_metrics.READ_FAILURES.lines(),
+                *pull_metrics.FACTS.lines(),
+            ],
             timings=taken,
             holds=urgency_holds(connection),
             github_counts=[

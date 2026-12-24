@@ -12,9 +12,10 @@ executor's budgets - per identity and resource GitHub's last word to it and what
 its last report (`agent_runner.github.budgets`). An organization's device is refused `403 forbidden`: the view is the
 platform's identities', and a device of an organization schedules on its own word (until D-538-1). The hub stores the
 report (`store.record`, its own record, so the request's audit is the generic row) and answers the merged view of each
-budget of the report with the floors of its lanes (`store.views`, `view.View.answer`), how long the device goes by it
-(`valid_for`) and when it reports next (`next`). A budget the hub has no view of (only words of ended windows) is left
-out of the answer. The report may name the events of the executor's Apps (`apps`) and the open pull requests per
+budget of the report with the floors of its lanes (`store.views`, `view.View.answer`) - the view of the window the
+device's own scheduler goes by against it (`view.window_for`, from the report's own words) -, how long the device goes
+by it (`valid_for`) and when it reports next (`next`). A budget the hub has no view of (only words of ended windows) is
+left out of the answer. The report may name the events of the executor's Apps (`apps`) and the open pull requests per
 GitHub owner (`owners`, the CI controller's); the hub keeps them (`store.record_apps`, `store.record_owners`) and
 answers what each App lacks and how long each hooked owner's hooks have been silent (`view` module docstring, "Webhook
 alarms").
@@ -56,7 +57,7 @@ from agent_hub.errors import HubError
 from agent_hub.github_budgets import breakdown, capacity, store, view
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models.dfx import platform_device
+from agent_hub.models.dfx import PLATFORM
 from agent_hub.platform.fleet import require_admin
 
 router = HubRouter()
@@ -198,22 +199,32 @@ def _item(found: BudgetItem) -> store.Item:
     )
 
 
+def _word(device: str, found: store.Item, now: datetime) -> view.Word:
+    """A device's word of its report, received now (`view.window_for`)."""
+    return view.Word(device, now.timestamp(), found.limit, found.remaining, float(found.reset), float(found.seen))
+
+
 @router.post("/v1/device/github-budgets", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
     device, now = device_id(principal), context.clock()
     items = [_item(found) for found in body.budgets]
     names = {(item.identity, item.resource) for item in items}
+    # the device's own word of each budget, as its scheduler holds it: the last item of a name, as the device takes
+    # the answer by name (`agent_runner.github.budgets.take`)
+    own = {(item.identity, item.resource): _word(str(device), item, now) for item in items}
     apps = [(found.slug, tuple(found.events)) for found in body.apps]
     owners = [(found.owner, found.open) for found in body.owners]
 
+    # only platform devices report: the kind read with the key, no further statement (`keys.resolve_device`)
+    if principal.attributes.get("kind") != PLATFORM:
+        raise HubError("forbidden")
+
     def work(connection: Any) -> dict[str, Any]:
-        if not platform_device(connection, device):
-            raise HubError("forbidden")
         store.record(connection, device, items, now)
         store.record_apps(connection, device, apps, now)
         store.record_owners(connection, device, owners, now)
         return {
-            "budgets": [item.answer() for item in store.views(connection, now, names)],
+            "budgets": [item.answer() for item in store.views(connection, now, names, own)],
             "apps": [
                 {"slug": slug, "missing": missing}
                 for slug, missing in store.apps(connection, now, [a[0] for a in apps])

@@ -23,6 +23,11 @@ make a switch change a second line. Nothing of the hub's facts reads it.
 section 2 as amended on 2026-12-22, `gates_take_decision`, `GATE_WORK_MINIMUM`), else the base's `review2_model`.
 Every reader of the hub takes the decided model (`Policy.review2_model`), and the device takes it from the device
 state (`decisions`, `agent_hub.sessions.review2`; `agent_runner.github.review2_decision`).
+`decide` is the decision of a base. For a pull request one of whose tasks cannot start the decided preferred model at
+all - neither the task's organization nor its owner holds a record of its family (ADR-1882 second amendment of
+2026-12-23) - the hub's decision is the base's `review2_model` (`fallback_of`): every gate counts it
+(`agent_hub.agents.review2_fallback.models_of_pulls`), and the device state, `github.get_pull_request` and the
+coordinator's `review_2` job name it (`review2_fallback.task_models`, `unstartable_pulls`).
 
 Failures of a read: `guard_of` turns a failed read into `failure` exactly where the device's `automerge.guard_of` did,
 except the codes of `read.HOLDING`, which it re-raises (`read.is_holding`).
@@ -108,8 +113,12 @@ GUARD_REMOVED = (
     "DFXswiss/wallet-api",
     "DFXswiss/packages",
     "DFXswiss/docs",
+    "DFXswiss/wdk-protocol-fiat-dfx",
+    "DFXswiss/agent-core",
+    "DFXswiss/tools",
 )
-"""The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18)."""
+"""The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18; the
+last three since their guard workflows were retired, ADR-871 addendum of 2026-12-24)."""
 
 SHIPPED: Mapping[str, Any] = {
     "schema": "approval-policy/v1",

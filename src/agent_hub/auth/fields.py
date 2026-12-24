@@ -44,6 +44,16 @@ class Empty(Strict):
     """The empty request body `{}`."""
 
 
+def not_null(value: object) -> object:
+    """The value of an optional field a body names, for a `mode="before"` field validator: a field left out keeps its
+    default without the validator running, and one named as `null` is refused (`400 request_invalid` at its pointer),
+    as a contract that takes the field's type whenever the field is there asks - e.g. `expected_version` of
+    `org-rule-put.request.json` and `org-topic-types-put.request.json`, where the field left out means no check."""
+    if value is None:
+        raise ValueError("an integer when given, never null")
+    return value
+
+
 def decode(text: str) -> bytes:
     """The bytes of canonical b64u text (`request_invalid` for anything else)."""
     raw = b64url_decode(text)

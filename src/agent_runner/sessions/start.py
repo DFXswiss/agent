@@ -76,11 +76,11 @@ from agent_runner.guestlink.errors import (
     GuestUnreachable,
     credential_not_taken,
 )
-from agent_runner.model import access, ordered, provision, relay, selection
+from agent_runner.model import access, ordered, orders, provision, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
 from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -190,13 +190,6 @@ def _unknown_model(model: str, change: str) -> StartFailed:
     """The visible failure of a start whose model the agent program of the VM's golden does not know, with the
     details of `failure.model_details` (each text within the contract's bound)."""
     return StartFailed(UNEXPECTED, failure.model_details(model, change))
-
-
-def unknown_model(exc: StartFailed) -> bool:
-    """`exc` is the failure of `known_model` for a required model the VM's golden does not know: a start set up again
-    on another VM of the same golden cannot help it, so `Starter.restart` raises it like `FINAL_REASONS` and the
-    session ends with it and its details, never as a retry (decisions/CLI-355.md decision 9, amendment)."""
-    return exc.details is not None and failure.MODEL_GUEST_CHANGE in exc.details
 
 
 async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> selection.Choice:
@@ -479,15 +472,18 @@ class Starter:
             await self._step(sid, "vm_ready", fields={"vm_id": row.id})
             self.observe(sid, "vm_ready")
             env.watch(row)
-            choice, credential = await self._model(desired)
-            # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
-            choice = await known_model(env, desired, choice, row.id)
-            await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-            self.observe(sid, "model")
-            request = await self._request(desired, choice)
-            guest_made[0] = True
-            reported = await self._create(guest, request, row.id)
-            await self._provision(guest, sid, credential, reported)
+            # the proposal the resolution makes lives only for this attempt (`access.attempt`), also when a step
+            # fails, the steps run again or the start is cancelled before the delivery
+            with access.attempt(env.context, sid):
+                choice, credential = await self._model(desired)
+                # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
+                choice = await known_model(env, desired, choice, row.id)
+                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
+                self.observe(sid, "model")
+                request = await self._request(desired, choice)
+                guest_made[0] = True
+                reported = await self._create(guest, request, row.id)
+                await self._provision(guest, sid, credential, reported)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -505,10 +501,12 @@ class Starter:
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
-        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and a required model the new VM's golden
-        does not know, `unknown_model`) raises its `StartFailed`, so the caller ends the session with that reason and
-        its details instead of a retry; so does a claim of an access outside the permitted provider families the hub did
-        not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and every failure decided at the step
+        `model`, `failure.model_step`: a required model the new VM's golden does not know, or a decision of the hub the
+        model needs that it did not name, `decision_missing`) raises its `StartFailed`, so the caller ends the session
+        with that reason and its details instead of a retry; so does a claim of an access outside the permitted provider
+        families the hub did not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable`
+        (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or desired.vm_dedicated or await self._dedicated(old):
@@ -531,21 +529,13 @@ class Starter:
         # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
         await self._set(sid, boot_key=None)
         try:
-            async with await self._client(row) as guest:
-                await self._check_guest(guest, desired)
-                env.watch(row)
-                choice, credential = await self._model(desired)
-                choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
-                # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
-                # as a first start does, so the next transition names the access the session runs on
-                await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-                reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-                await self._provision(guest, sid, credential, reported)
+            with access.attempt(env.context, sid):  # the proposal lives only for this attempt, as in `_steps`
+                await self._restarted(row, desired)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
                 raise _final(exc) from exc
-            if exc.reason in FINAL_REASONS or unknown_model(exc):
+            if exc.reason in FINAL_REASONS or failure.model_step(exc.details):
                 raise
             return False
         except RunnerError as exc:
@@ -554,6 +544,21 @@ class Starter:
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
         return True
+
+    async def _restarted(self, row: VmRow, desired: Desired) -> None:
+        """Steps 2-4 of `restart` on the new VM `row`, inside the attempt that owns their proposal."""
+        env = self.env
+        sid = desired.session_id
+        async with await self._client(row) as guest:
+            await self._check_guest(guest, desired)
+            env.watch(row)
+            choice, credential = await self._model(desired)
+            choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
+            # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists, as
+            # a first start does, so the next transition names the access the session runs on
+            await self._set(sid, model_access=choice.access, model_id=choice.model_id)
+            reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
+            await self._provision(guest, sid, credential, reported)
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
         """The hub did not answer the claim of a start outside the permitted provider families
@@ -739,6 +744,8 @@ class Starter:
             # limits replace these (`subagents.controller`)
             "limits": await lifetime.limits(env, desired.session_id, desired.depth, session.vm_id),
             **program_fields(desired),
+            # the task's open pull requests the hub knows, so a new VM's guest knows them (`pull_repos`)
+            **await pull_repos.fields(env, desired.session_id, desired.depth, session.vm_id),
         }
         if prompt is not None:
             request["initial_prompt"] = prompt.body()
@@ -774,35 +781,49 @@ class Starter:
     ) -> None:
         """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
         hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
-        `model_access_unavailable` without one."""
-        if "relay" in credential:
-            try:
-                credential = await relay.ready(self.env, session_id, credential, reported)
-            except relay.NoGrant:
-                raise StartFailed(access.UNAVAILABLE) from None
-        # the stamp `model.ordered._resolved` stored: only a withdrawal drops it (`model.gateways._withdraw`), which
-        # never reaches a start (`on_purge` skips the sessions whose start runs), and a resume delivers only under the
-        # session's lock while its session was not withdrawn (`prompts.resume.Resumer._withdrawn`)
-        stamp = access.provisions(self.env.context).stamps.get(session_id)
-        holder = None if stamp is None else access.holder_of(stamp)
-        # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder the
-        # session's row keeps is true whatever the outcome - also when the guest takes it and the daemon stops before
-        # its record, or the record fails; a renewal whose stamp a restart lost compares with it
-        # (`model.gateways._same_holder_kept`)
-        before = None if holder is None else await access.before_delivery(self.env, session_id, holder)
-        try:
-            answer = await guest.put_credential(session_id, credential)
-        except GuestUnreachable:
-            raise StartFailed("guest_unreachable") from None
-        except GuestError as error:
-            if holder is not None and credential_not_taken(error):
-                await access.after_refusal(self.env, session_id, before, holder)
-            raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
-        if "relay" in credential and not await relay.answered(self.env, session_id, answer):
-            # the guest's control process started again between the answer and the provisioning: a new key, a new grant
+        `model_access_unavailable` without one.
+
+        The stamp `model.ordered._resolved` proposed (`access.Provisions.proposed`) is taken here: without one nothing
+        is sent and the start fails `model_access_unavailable` (no delivery without a holder to write ahead). It is
+        published as installed (`Provisions.stamps`) only once the guest confirmed the delivery and its holder was
+        kept; every other exit - a refusal, a lost answer, a failed record, a cancellation - leaves no stamp, so a
+        renewal, a purge or a reprovisioning decides on the holder the session's row keeps (`access.held`), which the
+        write-ahead made true for every outcome."""
+        found = access.provisions(self.env.context)
+        stamp = found.proposed.pop(session_id, None)
+        found.stamps.pop(session_id, None)
+        if stamp is None:
             raise StartFailed(access.UNAVAILABLE)
-        assert holder is not None
-        await access.keep_held(self.env, session_id, holder)
+        holder = access.holder_of(stamp)
+        try:
+            if "relay" in credential:
+                try:
+                    credential = await relay.ready(self.env, session_id, credential, reported)
+                except relay.NoGrant:
+                    raise StartFailed(access.UNAVAILABLE) from None
+            # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder and
+            # access kind the session's row keeps are true whatever the outcome - also when the guest takes it and the
+            # daemon stops before its record, or the record fails; a renewal without a stamp compares with them
+            # (`model.gateways._same_holder_kept`)
+            before = await access.before_delivery(self.env, session_id, holder, stamp.access)
+            try:
+                answer = await guest.put_credential(session_id, credential)
+            except GuestUnreachable:
+                raise StartFailed("guest_unreachable") from None
+            except GuestError as error:
+                if credential_not_taken(error):
+                    await access.after_refusal(self.env, session_id, before, holder, stamp.access)
+                raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
+            if "relay" in credential and not await relay.answered(self.env, session_id, answer):
+                # the guest's control process started again between the answer and the provisioning: a new key, a new
+                # grant
+                raise StartFailed(access.UNAVAILABLE)
+            await access.keep_held(self.env, session_id, holder, stamp.access)
+        except BaseException:
+            found.stamps.pop(session_id, None)  # nothing confirmed is installed: the row's holder decides
+            raise
+        found.stamps[session_id] = stamp
+        orders.provisioned(self.env.context, session_id, stamp.operator, self.env.wall())
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

@@ -9,7 +9,12 @@ obligation, which facts are read and who is instructed (E-76: this device measur
   item is never reported without them, so the hub never takes a fact that was not read for clean reviews. The facts
   are read as every merge reads them (`agent_runner.github.review_rule`): the pull request's head and base, the rule of
   its base in the approval policy, then Review 1 and Review 2 of that head - two words, never a comment. A base whose
-  rule asks no A38 reviews is reported as it is (both words `none`); the hub decides what that means.
+  rule asks no A38 reviews is reported as it is (both words `none`); the hub decides what that means. The head, the
+  base and its rule are read once per merged head (`merged_of`, `Kept.merged`; a policy that did not load is read
+  again): a repeated `read_reviews` reads only Review 1 and Review 2 again, which the hub asks for while an obligation
+  waits for them. For a link whose outcome the hub covers (ADR-2032), the head and base are those the hub named
+  (`agent_runner.github.watch.covered_pull`), so its pull request is not read at GitHub; with the review records
+  deciding, the two words come from the hub as well, and only the rule of the base is read at GitHub, once per head.
 - **Instruction** (`instruct`): while the hub answers `instruct` with a session (`session_id`), the device hands that
   session the platform's instruction (`text`, sender line `speaker.PLATFORM_OBLIGATION`) as a notice of the platform
   (`notify`, the former branch keeper's way: a suspended session is resumed, a person's waiting prompt goes first), with
@@ -24,6 +29,12 @@ obligation, which facts are read and who is instructed (E-76: this device measur
 
 What the device keeps is the hub's newest answer per pull request and the facts it read, in memory (`kept`): after a
 restart its first report carries `unread` facts and the hub asks again for what it still needs.
+
+**Review records** (docs/platform/pull-request-records.md, switch `records_decide`): `read` hands the hub's review
+facts of a head (`review_records.read` with the runner's context) to `facts_of`, so while the hub answers that the
+review records decide for the repository the two words are the hub's count of the records of the merged head
+(`review_rule.from_records`) and no comment is read; a read of the hub that failed is `unread`. The instruction then
+asks for `review.verdict` at the merged head instead of review comments (`TEXT_RECORDS`, `Kept.recorded`).
 """
 
 from __future__ import annotations
@@ -38,7 +49,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import approval_policy, ops, review_rule
+from agent_runner.github import approval_policy, ops, review_records, review_rule
 from agent_runner.github.client import GitHubClient
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.prompts import queue, speaker
@@ -65,6 +76,14 @@ TEXT = (
     " the merged pull request #{number}; fix every defect Review 2 names in a follow-up pull request of this task into"
     " {base}. This task is not done until the reviews are posted and every fix is merged."
 )
+TEXT_RECORDS = (
+    "A merge never waives Review 2 or its fixes (ADR-1153). Pull request {repo}#{number} of this task was merged at"
+    " head {head} into {base} without complete and clean review records of that head (Review 1: {review1}, Review 2:"
+    " {review2}). Run the missing review(s) at exactly the merged head {head} and give each with review.verdict for"
+    " the merged pull request #{number}; fix every defect Review 2 names in a follow-up pull request of this task into"
+    " {base}. This task is not done until the review records are given and every fix is merged."
+)
+"""The instruction while the review records decide for the repository (module docstring, "Review records")."""
 
 
 @dataclass
@@ -95,6 +114,23 @@ class Kept:
     owed: dict[str, Owed] = field(default_factory=dict)
     facts: dict[str, dict[str, str]] = field(default_factory=dict)
     core: frozenset[str] = frozenset()
+    recorded: set[str] = field(default_factory=set)
+    """The pull requests (by operation ID) whose facts the hub's review records gave (module docstring, "Review
+    records"): their instruction asks for `review.verdict`."""
+    merged: dict[str, Merged] = field(default_factory=dict)
+    """The merged head and base of each pull request (by operation ID) and the rule of that base, read once per merged
+    head (module docstring, "Facts", `merged_of`)."""
+
+
+@dataclass(frozen=True)
+class Merged:
+    """The merged head and base of a pull request and the rule of its base (`review_rule.requirement`): `need` None for
+    a base whose rule asks no A38 reviews; `loaded` False for a policy that did not load, which is read again."""
+
+    head: str
+    base: str
+    need: review_rule.Requirement | None
+    loaded: bool = True
 
 
 ATTRIBUTE = "merge_obligations"
@@ -122,33 +158,89 @@ def remember_core(env: Any, answer: Any) -> None:
     kept(env).core = frozenset(str(name).lower() for name in names if isinstance(name, str))
 
 
-async def read(env: Any, operation_id: str, client: GitHubClient, repo: str, number: int) -> None:
-    """Read the facts of a merged pull request (`facts_of`) and keep them with its head and base for the report."""
+async def read(
+    env: Any, operation_id: str, client: GitHubClient, repo: str, number: int, *, pulled: tuple[str, str] | None = None
+) -> None:
+    """Read the facts of a merged pull request (`facts_at`) and keep them with its head and base for the report. The
+    head, base and rule of the base are read once per merged head (`merged_of`, `Kept.merged`); `pulled`, the merged
+    head and base the hub named of a covered link (ADR-2032), stands in for GitHub's pull request."""
     found = kept(env)
     owed = found.owed.setdefault(operation_id, Owed())
-    facts, head, base = await facts_of(client, repo, number, fallback=owed.fallback)
-    owed.head, owed.base, owed.read = head, base, False
+    context = getattr(getattr(env, "sessions", None), "context", None)
+    decided: list[bool] = []
+
+    async def reviews(name: str, head: str, number: int) -> review_records.Reviews:
+        answer = await review_records.read(context, name, head, number)
+        decided.append(answer.records)
+        return answer
+
+    named: dict[str, Any] = {} if context is None else {"reviews": reviews}  # no runner context: the comments
+    merged = found.merged.get(operation_id)
+    if merged is None or not merged.loaded or (pulled is not None and pulled[0] != merged.head):
+        merged = await merged_of(client, repo, number, pulled)
+        found.merged[operation_id] = merged
+    facts = await facts_at(client, repo, number, merged, fallback=owed.fallback, **named)
+    owed.head, owed.base, owed.read = merged.head, merged.base, False
     found.facts[operation_id] = facts
+    if any(decided):
+        found.recorded.add(operation_id)
+    else:
+        found.recorded.discard(operation_id)
 
 
 async def facts_of(
-    client: GitHubClient, repo: str, number: int, *, fallback: str | None = None
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    *,
+    fallback: str | None = None,
+    reviews: review_rule.ReviewFacts | None = None,
 ) -> tuple[dict[str, str], str, str]:
     """The review facts at the merged head of a pull request (module docstring, "Facts"), with that head and base:
     `none` for a base whose rule asks no A38 reviews, `unread` for a policy that does not load. `fallback`: the model
-    the hub's answer names for a link whose task fell back (`Owed.fallback`), which a Review 2 may name as well."""
-    data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
-    head = ops.text(ops.obj(data.get("head")).get("sha"), ops.SHA_RE)
-    base = str(ops.obj(data.get("base")).get("ref"))
+    the hub's answer names for a link whose task fell back (`Owed.fallback`), which a Review 2 may name as well.
+    `reviews`: the hub's review facts of a head (module docstring, "Review records"); None: the comments."""
+    merged = await merged_of(client, repo, number)
+    return await facts_at(client, repo, number, merged, fallback=fallback, reviews=reviews), merged.head, merged.base
+
+
+async def merged_of(client: GitHubClient, repo: str, number: int, pulled: tuple[str, str] | None = None) -> Merged:
+    """The merged head and base of a pull request - GitHub's pull request, or `pulled`, what the hub named of it - and
+    the rule of that base (`review_rule.requirement`; module docstring, "Facts")."""
+    if pulled is None:
+        data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+        head = ops.text(ops.obj(data.get("head")).get("sha"), ops.SHA_RE)
+        base = str(ops.obj(data.get("base")).get("ref"))
+    else:
+        head, base = pulled
     try:
         need = await review_rule.requirement(client, repo, base)
     except approval_policy.PolicyInvalid:
-        return dict(UNREAD), head, base
+        return Merged(head, base, None, loaded=False)
+    return Merged(head, base, need)
+
+
+async def facts_at(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    merged: Merged,
+    *,
+    fallback: str | None = None,
+    reviews: review_rule.ReviewFacts | None = None,
+) -> dict[str, str]:
+    """The review facts at the merged head `merged` (`facts_of`): `unread` for a policy that did not load, `none` for a
+    base whose rule asks no A38 reviews, else Review 1 and Review 2 of that head."""
+    need = merged.need
+    if not merged.loaded:
+        return dict(UNREAD)
     if need is None:
-        return dict(EXEMPT), head, base
+        return dict(EXEMPT)
     if fallback is not None and need.model is not None:
         need = replace(need, fallback=fallback)
-    return review_rule.report(await review_rule.facts(client, repo, number, head, need)), head, base
+    named: dict[str, Any] = {} if reviews is None else {"reviews": reviews}
+    found = await review_rule.facts(client, repo, number, merged.head, need, **named)
+    return review_rule.report(found)
 
 
 def remember(env: Any, operation_id: str, answer: Any) -> None:
@@ -193,10 +285,11 @@ def item_fields(env: Any, operation_id: str, repo: str, number: int) -> dict[str
     return found
 
 
-def text(repo: str, number: int, owed: Owed, facts: dict[str, str] | None) -> str:
-    """The instruction (module docstring, "Instruction"): repository data on one line each (`speaker.inline`)."""
+def text(repo: str, number: int, owed: Owed, facts: dict[str, str] | None, *, records: bool = False) -> str:
+    """The instruction (module docstring, "Instruction"): repository data on one line each (`speaker.inline`);
+    `records`: the review records gave the facts (module docstring, "Review records")."""
     words = facts or {"review1": "unknown", "review2": "unknown"}
-    return TEXT.format(
+    return (TEXT_RECORDS if records else TEXT).format(
         repo=speaker.inline(repo),
         number=number,
         head=owed.head or "unknown",
@@ -225,7 +318,8 @@ async def instruct(env: Any, deliverer_of: Callable[[], Any], pulls: Sequence[An
         deliverer = deliverer_of()
         if deliverer is None:
             continue
-        body = text(pull.repo, pull.number, owed, kept(env).facts.get(pull.operation_id))
+        records = pull.operation_id in kept(env).recorded
+        body = text(pull.repo, pull.number, owed, kept(env).facts.get(pull.operation_id), records=records)
         if await notify(deliverer, owed.session, prompt_id(owed.id), body):
             owed.instruct, owed.instructed = False, True
             handed += 1

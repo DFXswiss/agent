@@ -1,7 +1,8 @@
 """GraphQL batch reads of the background rounds over many pull requests (ADR-809 section 3).
 
 The central conflict watch (`watch.run_once`; until ADR-1316 P9a also the branch keeper) reads every pull request it
-holds and does not get from the hub once per tick: the pull request itself (`GET /pulls/{n}`, read again after 1 s and 2
+holds and does not get from the hub once per tick, and one the hub serves while the hub asks for its title and text
+(`watch._hub_text`): the pull request itself (`GET /pulls/{n}`, read again after 1 s and 2
 s while GitHub computes `mergeable`) and the tips of its base and head branch (`GET /git/ref/heads/{b}`). ADR-370 made a
 read of something that did not change free (`304`), but in an active repository the base moves with every merge, and
 then every pull request costs its reads on the `core` quota again - ten pull requests on one base, ten times the same

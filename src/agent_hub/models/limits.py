@@ -166,7 +166,10 @@ refused one. It is the state of nobody else: another device may open the same re
 record of a further program, which the runner of the session's device opens like the organization's first-program
 subscriptions (`access.org_program_step`, ADR-1882 amendment of 2026-12-23). An own API key and the
 platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
-and `platform:<device>`. `refused` answers until when an access is refused on a device.
+and `platform:<device>`. `refused` answers until when an access is refused on a device. A refusal because the
+device's catalog does not serve the session's model (`MODEL_NOT_SERVED`) is a fact of that model, not of the access:
+it is kept the same way, but it holds for the session it refused alone (`refuses`), which the decision then moves off
+the access on that device, while every other session there keeps it (second review of #2229, L1).
 
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
@@ -231,6 +234,11 @@ REFUSED_MODEL_TIME = timedelta(hours=6)
 RUNNER_REFUSED_TIME = timedelta(seconds=300)
 """An access the runner of a device refused is no access on that device for this time (the time after which the
 runner tried an own record that did not open again, `agent_hub.models.access.RECHECK`)."""
+MODEL_NOT_SERVED = "model_not_served"
+"""The runner's reason when the catalog of its device does not serve the session's model on the ordered access
+(`agent_runner.model.orders.MODEL_NOT_SERVED`): a fact of that model on that device, not of the credential. Its
+refusal holds for the session it refused alone (`Limit.session`, `refuses`), so another session on the same access
+and device whose model the runner serves keeps it (second review of #2229, L1)."""
 CONFIRMED_WITHIN = timedelta(hours=24)
 """A block of a record made within this time after a reading or an answered request ended an earlier block of the same
 version, by a session whose order in effect was made since that end, is confirmed: only a new version ends it; also the
@@ -320,10 +328,15 @@ class Limit:
     until: datetime | None
     model: str | None
     device: UUID
+    session: UUID | None = None
+    """The one session a `runner_refused` limit holds for: the refused session of a refusal of its model
+    (`MODEL_NOT_SERVED`); None for every other limit, which holds for every session."""
 
 
 _ACTIVE = (
-    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id FROM hub.access_limit l"
+    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
+    " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
+    " FROM hub.access_limit l"
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)s) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
@@ -338,8 +351,8 @@ def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[s
     if not wanted:
         return found
     values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
-    for key, kind, at, until, model, device in connection.execute(_ACTIVE, values).fetchall():
-        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device))
+    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
+        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
     return found
 
 
@@ -364,19 +377,37 @@ def of(connection: Connection, key: str, now: datetime) -> Limit | None:
     return states(connection, [key], now).get(key)
 
 
+def refuses(limit: Limit, devices: AbstractSet[UUID], session: UUID | None) -> bool:
+    """`limit` is a refusal of the runner of one of `devices` that holds for `session`: every such refusal, except a
+    refusal of a model (`MODEL_NOT_SERVED`), which holds for the session it refused alone (`Limit.session`; `session`
+    None: a caller that asks for no session, for which such a refusal holds not)."""
+    if limit.kind != RUNNER_REFUSED or limit.device not in devices:
+        return False
+    return limit.session is None or limit.session == session
+
+
 def marks(
-    connection: Connection, keys: Iterable[str], now: datetime, *, model: str | None, device: UUID
+    connection: Connection,
+    keys: Iterable[str],
+    now: datetime,
+    *,
+    model: str | None,
+    device: UUID,
+    session: UUID | None = None,
 ) -> dict[str, str]:
-    """The reasons that exclude `keys` for one session only: `runner_refused` on its device, else `refuses_model` for
-    its model."""
-    return marks_in(active(connection, keys, now), model=model, device=device)
+    """The reasons that exclude `keys` for one session only: `runner_refused` on its device (`refuses`), else
+    `refuses_model` for its model."""
+    return marks_in(active(connection, keys, now), model=model, device=device, session=session)
 
 
-def marks_in(held: dict[str, list[Limit]], *, model: str | None, device: UUID) -> dict[str, str]:
+def marks_in(
+    held: dict[str, list[Limit]], *, model: str | None, device: UUID, session: UUID | None = None
+) -> dict[str, str]:
     """`marks` over the limits that hold, as `active` reads them (one read serves `marks` and `refusals`)."""
     found: dict[str, str] = {}
+    devices = frozenset({device})
     for key, limits in held.items():
-        if any(limit.kind == RUNNER_REFUSED and limit.device == device for limit in limits):
+        if any(refuses(limit, devices, session) for limit in limits):
             found[key] = RUNNER_REFUSED
         elif any(limit.kind == REFUSED_MODEL and limit.model == model for limit in limits):
             found[key] = REFUSES_MODEL
@@ -983,7 +1014,7 @@ _SESSIONS = (
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
 """The live sessions on some accesses (`sessions_on`). The keys name the only sessions whose order can match
-(`ACCESS_KEY`): an order whose own key is one of them (`session_access_key`), and a live session of an owner an own
+(`ACCESS_KEY`): an order whose own key is one of them (`session_access_placed`), and a live session of an owner an own
 key names (`own:<owner>`, `own:<family>:<owner>`) or on a device a key of DFX access names (`dfxkey:<device>`)
 (`session_live`); only their orders are read, by their primary key, and the full condition decides as before, so
 the rows are the same. With the join alone the planner hashed every order ever kept (one row per session, ended ones
@@ -1042,20 +1073,21 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
     return True
 
 
-def refused(connection: Connection, key: str, device: UUID, now: datetime) -> datetime | None:
-    """Until when the runner of `device` refused the access `key` (the latest end; a refusal always has one), None
-    while it did not."""
-    return refused_by(active(connection, [key], now).get(key, []), {device}, now)
+def refused(
+    connection: Connection, key: str, device: UUID, now: datetime, session: UUID | None = None
+) -> datetime | None:
+    """Until when the runner of `device` refused the access `key` for `session` (the latest end; a refusal always has
+    one; `refuses`), None while it did not."""
+    return refused_by(active(connection, [key], now).get(key, []), {device}, now, session)
 
 
-def refused_by(held: Iterable[Limit], devices: AbstractSet[UUID], now: datetime) -> datetime | None:
+def refused_by(
+    held: Iterable[Limit], devices: AbstractSet[UUID], now: datetime, session: UUID | None = None
+) -> datetime | None:
     """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway: the
-    latest end of a refusal by the runner of one of `devices` (the session's own device)."""
-    ends = [
-        limit.until or now + RUNNER_REFUSED_TIME
-        for limit in held
-        if limit.kind == RUNNER_REFUSED and limit.device in devices
-    ]
+    latest end of a refusal by the runner of one of `devices` (the session's own device) that holds for `session`
+    (`refuses`)."""
+    ends = [limit.until or now + RUNNER_REFUSED_TIME for limit in held if refuses(limit, devices, session)]
     return max(ends, default=None)
 
 
@@ -1106,6 +1138,7 @@ _UNDECIDED = (
     " AND EXISTS (SELECT 1 FROM hub.access_limit l WHERE l.access_key = "
     + LIMIT_KEY.format(key="a.key", order="a")
     + " AND l.ended_at IS NULL AND l.kind <> 'deferred' AND (l.kind <> 'runner_refused' OR l.device_id = s.device_id)"
+    " AND (l.reason IS DISTINCT FROM '" + MODEL_NOT_SERVED + "' OR l.session_id = a.session_id)"
     " AND l.created_at >= a.decided_at AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)) ORDER BY a.session_id"
 )
@@ -1116,7 +1149,8 @@ _UNDECIDED = (
 def undecided(connection: Connection, now: datetime) -> list[UUID]:
     """The live sessions whose order a runner carried out names an access with a limit that holds at `now` and is
     not older than that order: the limit of an observation (not a deferral, which moves no session) or the refusal
-    of the runner of the session's device, kept since the hub last made an order for the session. The decision that
+    of the runner of the session's device (a refusal of a model: only for the session it refused, `refuses`), kept
+    since the hub last made an order for the session. The decision that
     follows such a fact is made after the push that stored it (`agent_hub.models.outbox`) and may have failed; the
     periodic job asks for these sessions (`agent_hub.models.occasions.review`). A session whose decision was made
     and kept its order is found as well while the limit holds: it is looked at again, which changes nothing."""

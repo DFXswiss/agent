@@ -95,6 +95,9 @@ operator and reason - to change the reason, resume and pause again).
 Each change writes an audit row (`device.pause`,
 `device.resume {since}`, actor: the operator).
 
+A production rollout closes devices by itself, for its release request ([platform-release.md §1.3](platform-release.md#13-closing-the-devices-and-proving-their-release)): the overview then shows `by` null and `release`.
+Closing such a device yourself takes it over, and the rollout does not open it any more.
+
 **What changes.**
 The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
 device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no
@@ -109,9 +112,10 @@ every device is offline.
 Sessions that run there go on, take prompts and resume on their own VM; a closed parent device counts as offline and
 so has no room for a new subagent: it goes to another device with room, and with none it still starts on its parent's
 device (ADR-631 §7, always since ADR-1284); work VMs and browsers of running sessions stay.
+While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), a new subagent with no device with room waits without a device until one has room, or its request is denied `workvm_unavailable` where no other device could ever start it, never on its parent's closed device (rule E-92).
 While the feature switch `placed_test_runs` is on, the hub places a test run's VM by itself (ADR-1776), and a closed device is no target of a new one; a placed run that already runs there runs to its end.
 The switch ships off in `dev`, `stg` and `prd`; while it is off a test run stays on its session's device, a closed device included.
-The fallback to the parent's device, the work VMs and browsers that stay on the session's device and the test runs while `placed_test_runs` is off are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 and ML-18 of ADR-2020 and, for test runs, ML-19 of `runner-host-inventory.md` end, never a rule.
+The fallback to the parent's device while `child_anywhere` is off, the work VMs and browsers that stay on the session's device and the test runs while `placed_test_runs` is off are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 and ML-18 of ADR-2020 and, for test runs, ML-19 of `runner-host-inventory.md` end, never a rule.
 The switch
 is no drain and stops nothing.
 

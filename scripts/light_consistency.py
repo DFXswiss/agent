@@ -1,6 +1,6 @@
 """The fast consistency tests of the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
-    python3 -I scripts/light_consistency.py platform|web|ui
+    python3 -I scripts/light_consistency.py platform|web|ui|launcher
 
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
@@ -12,13 +12,18 @@ of every pull request, runs every test of `tests/platform/light-consistency.json
 develop.
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
-  (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
-  `web/` and skips `node_modules` only after reading its tree.
+  (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
+  scan walks `web/` and skips `node_modules` only after reading its tree (the job runs `npm ci` and the web parts in a
+  copy of the checkout, at the same time as these tests).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
-  `ui` on a dispatch and in the merge queue; a push runs neither (ADR-1998), and the release head gets both in the job
-  `vitest` of platform-web.yml, which runs every Vitest file.
+  `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
+  neither (ADR-1998), and the release head gets both in the job `vitest` of platform-web.yml, which runs every Vitest
+  file.
+- `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
+  The launcher part of the job `check` runs it right after `make launcher-check` wrote that build, in the copy of the
+  checkout; the platform tests of the job skip that guard (`LAUNCHER_CHECK=skipped`), so it waits for no build.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -62,6 +67,13 @@ UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 RAISE_GUARD = ("scripts/runner_raises.py",)
 """The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
 `--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
+LAUNCHER_GUARD = (
+    "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
+)
+"""The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
+the build (the launcher part of the job `check`); the platform tests of that job skip it (`LAUNCHER_CHECK`)."""
+LAUNCHER_SKIP = "LAUNCHER_CHECK"
+"""The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -221,11 +233,34 @@ def run_ui() -> int:
     return subprocess.run(run, cwd=WEB, check=False).returncode
 
 
+def run_launcher() -> int:
+    """Runs the guard of the launcher's build (`LAUNCHER_GUARD`) in this checkout, in one process and without the
+    variable that skips it; a guard that does not exist any more fails the run (pytest finds no such test)."""
+    run = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-c",
+        "tests/platform/pytest.ini",
+        "--confcutdir=tests/platform",
+        "--import-mode=importlib",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        LAUNCHER_GUARD,
+    ]
+    env = {name: value for name, value in os.environ.items() if name != LAUNCHER_SKIP}
+    print("+ " + " ".join(run), flush=True)
+    return subprocess.run(run, cwd=ROOT, env=env, check=False).returncode
+
+
 def main(argv: list[str]) -> int:
     if argv == ["ui"]:
         return run_ui()
+    if argv == ["launcher"]:
+        return run_launcher()
     if len(argv) != 1 or argv[0] not in SUITES:
-        print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui", file=sys.stderr)
+        print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui|launcher", file=sys.stderr)
         return 2
     suite = argv[0]
     tests = listed()[suite]

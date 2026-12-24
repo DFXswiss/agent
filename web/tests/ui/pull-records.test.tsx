@@ -59,8 +59,9 @@ const hit = (t: TaskWorld, writer = true): DeepLinkHit =>
   ({ org: t.org, link: { taskId: TASK, wg: t.wg }, writer }) as unknown as DeepLinkHit;
 
 function show(t: TaskWorld, hits: readonly DeepLinkHit[] = [hit(t)]) {
-  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-  t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+  // both scopes answer as one hub: an ascending page (`next_after`) of one would mark the client's hub as an old one
+  // (`net/pages.ts`), and the read of the other's events, a review's summary among them, would fail
+  for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
   mount(t, [{ path: '/', element: <PullRecords pull={PULL} hits={hits} /> }], '/');
 }
 
@@ -136,6 +137,44 @@ describe('the records of the head', () => {
     expect(await screen.findByTestId('records.not_kept')).toBeVisible();
   });
 
+  it('shows a pull request outside the core repositories from its row while the hub serves them', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => {
+      throw new HubError('not_found', 404);
+    });
+    // the first page holds only a record of an earlier head: the reviews of the head come in head_records
+    t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      records: [reviewRecord(R2, 1, {}, { head_sha: OLD })],
+      next: '2026-12-23T10:00:00.000000Z,0193f1a0-0000-7000-8000-000000000999',
+      pull: {
+        repo: REPO.toLowerCase(),
+        number: NUMBER,
+        head_sha: HEAD,
+        task_id: TASK,
+        counts: { open_blockers: 1, todos_left: 0 },
+        created_at: AT,
+        updated_at: AT,
+      },
+      head_records: [reviewRecord(R1, 1, { merge_blocker: 1 })],
+    }));
+    features(t, { pull_records: true, pull_records_all_repositories: true });
+    show(t);
+    const reviews = await screen.findByTestId('records.reviews');
+    expect(reviews).toHaveAttribute('data-head', HEAD);
+    expect(reviews).toHaveAttribute('data-outside', 'true');
+    expect(screen.getByTestId('records.counts')).toHaveTextContent('Open merge blockers: 1 · To-dos left: 0');
+    expect(screen.getAllByTestId('records.review').map((item) => item.getAttribute('data-record'))).toEqual([R1]);
+    expect(screen.queryByTestId('records.decision')).toBeNull();
+  });
+
+  it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {
+    const t = await taskWorld();
+    features(t, { pull_records: true, pull_records_all_repositories: false });
+    show(t);
+    expect(await screen.findByTestId('records.not_kept')).toBeVisible();
+    expect(t.client.calls.filter((call) => call.target.endsWith('/records'))).toEqual([]);
+  });
+
   it('shows the reviews of the head with models, passes and counts, and the findings with merge blockers first', async () => {
     const t = await taskWorld();
     const answer = head(t);
@@ -192,6 +231,99 @@ describe('the records of the head', () => {
     expect(within(others[0]!).getByTestId('records.record.kind')).toHaveTextContent('Local CI report');
   });
 
+  it('shows whether the local CI run passed and its jobs per result, or who gave it without its facts', async () => {
+    const t = await taskWorld();
+    const job = { id: 'ruff', result: 'pass', exit_code: 0, duration_ms: 4200, timeout_ms: 600000 };
+    const facts = {
+      base_sha: 'e'.repeat(40),
+      ran_at: AT,
+      runner_version: 47,
+      private: true,
+      omitted: null,
+      passed: false,
+      counts: { pass: 1, fail: 1, error: 0, timeout: 0, not_applicable: 0 },
+      jobs: [job, { ...job, id: 'pytest-unit', result: 'fail', exit_code: 1 }],
+    };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [otherRecord(R3, 'local_ci', { local_ci: facts }), otherRecord(R2, 'local_ci')] }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const cell = await screen.findByTestId('records.record.local_ci');
+    expect(cell).toHaveAttribute('data-passed', 'false');
+    expect(cell).toHaveTextContent('Failed · 2 jobs: 1 passed, 1 failed, 0 not applicable');
+    expect(screen.getAllByTestId('records.record')).toHaveLength(2);
+  });
+
+  it('names a release record by its type with its outcome, base and findings', async () => {
+    const t = await taskWorld();
+    const release = (type: string, outcome: string, findings: number) => ({
+      release: { type, outcome, findings, base: 'staging' },
+    });
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [
+          otherRecord(R3, 'release', release('release_review', 'pass', 0)),
+          otherRecord(R4, 'release', release('security_review', 'fail', 1)),
+          otherRecord(R2, 'release', release('security_review', 'fail', 3)),
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const rows = await screen.findAllByTestId('records.record');
+    expect(rows.map((row) => within(row).getByTestId('records.record.kind').textContent)).toEqual([
+      'Release review',
+      'Security review',
+      'Security review',
+    ]);
+    const facts = rows.map((row) => within(row).getByTestId('records.record.release'));
+    expect(facts[0]).toHaveTextContent('Passed for staging: 0 findings');
+    expect(facts[0]).toHaveAttribute('data-outcome', 'pass');
+    expect(facts[1]).toHaveTextContent('Failed for staging: 1 finding');
+    expect(facts[1]).not.toHaveTextContent('findings');
+    expect(facts[2]).toHaveTextContent('Failed for staging: 3 findings');
+  });
+
+  it.each([
+    [3, 2, 'changed screenshot baselines', '2 defects'],
+    [1, 1, 'changed screenshot baseline', '1 defect'],
+  ])(
+    'shows a visual review of %i baselines with its result, %i defects and the reviewed head',
+    async (files, defects, named, found) => {
+      const t = await taskWorld();
+      const base = 'b'.repeat(40);
+      const visual = (result: 'approved' | 'rejected', count: number) => ({
+        base_sha: base,
+        result,
+        defects: count,
+        files,
+        digest: 'e'.repeat(64),
+      });
+      t.client.on(PULL_ROUTE(t), () =>
+        pullAnswer({
+          head_records: [
+            otherRecord(R3, 'visual_review', { visual: visual('approved', 0) }),
+            otherRecord(R4, 'visual_review', { visual: visual('rejected', defects) }),
+          ],
+        }),
+      );
+      features(t, { pull_records: true });
+      show(t);
+      const rows = await screen.findAllByTestId('records.record');
+      expect(rows).toHaveLength(2);
+      expect(within(rows[0]!).getByTestId('records.record.kind')).toHaveTextContent('Visual review');
+      const approved = within(rows[0]!).getByTestId('records.record.visual');
+      expect(approved).toHaveAttribute('data-result', 'approved');
+      expect(approved).toHaveTextContent(`Approved ${files} ${named} against ${base.slice(0, 12)}`);
+      const rejected = within(rows[1]!).getByTestId('records.record.visual');
+      expect(rejected).toHaveAttribute('data-defects', String(defects));
+      expect(rejected).toHaveTextContent(`Rejected ${files} ${named} against ${base.slice(0, 12)}: ${found}`);
+      // the digest names no path and is never shown
+      expect(document.body.textContent).not.toContain('e'.repeat(64));
+    },
+  );
+
   it('shows no review at a head without one', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [otherRecord(R3, 'notice')] }));
@@ -214,19 +346,27 @@ describe('the stored decision', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
-  it('names every blocker in the words of the merge requests, its code on request, and when it was assessed', async () => {
+  it('names every blocker in words as a plain list, and when it was assessed', async () => {
     const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green', 'review2_missing']) }),
-    );
+    const codes = ['draft', 'changes_requested', 'merge_blockers', 'brand_new_rule'];
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('wait', codes) }));
     features(t, { pull_records: true });
     show(t);
-    const blockers = await screen.findAllByTestId('records.decision.blocker');
-    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['checks_not_green', 'review2_missing']);
-    expect(blockers[0]).toHaveTextContent('The checks of this head are not green, as the workgroup asks.');
-    expect(blockers[0]).toHaveTextContent('Code: checks_not_green');
-    // a code the merge requests have no words for is "another reason", never a bare code
-    expect(blockers[1]).toHaveTextContent('Another reason');
+    const list = await screen.findByRole('list', { name: 'Still missing' });
+    expect(screen.getByRole('heading', { name: 'Still missing' })).toBeVisible();
+    const blockers = within(list).getAllByRole('listitem');
+    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(codes);
+    expect(blockers.map((item) => item.textContent)).toEqual([
+      // the words of auto-merge for the same condition, which claim nothing the hub could not read
+      'the pull request is a draft',
+      'a review requests changes, or the hub could not read the reviews at GitHub',
+      // a code of the decision alone
+      'a review of this head names an open merge blocker, or no review is recorded yet',
+      // a code the page has no words for is named, never only "another reason"
+      'a reason this page does not know yet: brand_new_rule',
+    ]);
+    // nothing to unfold: the line says all there is
+    expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
@@ -234,14 +374,14 @@ describe('the stored decision', () => {
 
   it('shows ten blockers and folds the others, which open on request', async () => {
     const t = await taskWorld();
-    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks_not_green' : 'approvals_missing'));
+    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     features(t, { pull_records: true });
     show(t);
     const table = await screen.findByTestId('records.decision.blockers');
     expect(within(table).getAllByTestId('records.decision.blocker')).toHaveLength(10);
     const rest = screen.getByTestId('records.decision.blockers.rest');
-    expect(rest).toHaveTextContent('The other 2 blockers');
+    expect(rest).toHaveTextContent('The other 2 reasons');
     expect(screen.queryByTestId('records.decision.blockers.more')).toBeNull();
     fireEvent.click(within(rest).getByTestId('records.decision.blockers.rest.toggle'));
     const more = await screen.findByTestId('records.decision.blockers.more');

@@ -629,7 +629,8 @@ def test_an_inline_assessment_scans_with_the_trusted_patterns(monkeypatch: pytes
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     seen: list[str | None] = []
 
-    def assess(api: Any, repo: str, number: int, patterns: str | None) -> Any:
+    def assess(api: Any, repo: str, number: int, patterns: str | None, local_ci: Any = None) -> Any:
+        assert local_ci is None  # no hub connection: the comments decide
         seen.append(patterns)
         return (), HEAD
 
@@ -680,7 +681,7 @@ def _sweep_of(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     open pull requests 5 and 6 and no other route: the judged numbers and the client's calls."""
     judged: list[int] = []
 
-    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
+    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int, context: Any) -> Any:
         judged.append(number)
         return approval_gate.Decision(True, (), False, "agent")
 
@@ -935,9 +936,9 @@ def test_only_initial_held_pull_request_runs_of_the_head_are_released() -> None:
 def test_judge_reads_releases_and_publishes_and_a_closed_pull_request_gets_no_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: bool) -> approval_gate.Facts:
+    async def read(client: Any, rule: Any, repo: str, number: int, check: str, **flags: Any) -> approval_gate.Facts:
         # the shipped policy since the hub-only merge: the gate judges A38 itself, no guard status is required
-        assert flags == {"inline": True, "guard_removed": True, "accounts": ACCOUNTS, "covered": None}
+        assert flags == {"inline": True, "guard_removed": True, "accounts": ACCOUNTS, "covered": None, "context": None}
         return current
 
     released: list[int] = []
@@ -999,11 +1000,13 @@ def test_judge_releases_held_runs_only_where_the_guard_is_removed(monkeypatch: p
         "DFXswiss/wallet-api",
         "DFXswiss/packages",
         "DFXswiss/docs",
+        "DFXswiss/wdk-protocol-fiat-dfx",
+        "DFXswiss/agent-core",
     ],
 )
 def test_the_shipped_policy_judges_the_repositories_without_the_guard_inline(repo: str) -> None:
-    """The six repositories whose guard the owner retired on 2026-12-18 and this one: the gate makes the A38
-    assessment itself and demands no `A38 / report` status any more; another repository keeps the guard."""
+    """The repositories whose guard workflows are retired and this one: the gate makes the A38 assessment itself and
+    demands no `A38 / report` status any more; another repository keeps the guard."""
     assert POLICY.a38_for(repo) == (True, True)
     assert POLICY.a38_for("DFXswiss/other") == (False, False)
     assert POLICY.rule.release_held_runs is True
@@ -1217,7 +1220,7 @@ def test_judge_repo_finds_pull_requests_of_commits_and_of_a_sweep(monkeypatch: p
     judged: list[int] = []
     withdrawn: list[int] = []
 
-    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
+    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int, context: Any) -> Any:
         judged.append(number)
         if number in (9, 10):
             raise GitHubError("server_error", status=502, retryable=True)

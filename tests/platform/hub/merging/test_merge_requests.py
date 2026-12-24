@@ -136,7 +136,7 @@ def test_a_repository_outside_the_organizations_scope_is_refused(checkpoints: Ch
 
 def test_a_release_base_needs_a_release_grant_of_its_own(checkpoints: Checkpoints) -> None:
     """Explicit release routes: `release` is true exactly for `staging` and `main`; a `develop` grant never covers
-    `main`. Into `main` of `dfxswiss/agent` no grant requests a merge at all: only two release approvals order it
+    `main`. Into `main` of `dfxswiss/agent` no grant requests a merge at all: only a release approval orders it
     (ADR-1821, `tests/platform/hub/release`)."""
     writer = checkpoints.scene.writer
     pull(checkpoints, 17, base="staging")

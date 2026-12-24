@@ -578,7 +578,7 @@ def test_a_query_is_a_read_of_its_type_of_work_and_marks_no_write() -> None:
 
     async def main() -> None:
         gate = RateGate()
-        gate.budgets["graphql"] = quota.Budget(limit=5000, remaining=1000, reset=600.0, window=600.0)
+        gate.budgets["graphql"] = quota.Budget(limit=5000, remaining=1000, reset=600.0)
         note = quota.Note()
         tokens = quota.NOTE.set(note), quota.CALLER.set(("keeper", "s"))
         try:

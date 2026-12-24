@@ -193,31 +193,41 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
     return {"mergeable": value, "mergeable_state": ops.text(pull.get("mergeable_state", "unknown"), MERGEABLE_STATE_RE)}
 
 
-def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
+def review2_of(repo: str, result: dict[str, Any], task: str | None = None) -> dict[str, str | None]:
     """`review2_model` of the answer (ADR-1882), only for the centrally governed Review 2 scope
-    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now, so a session starts its
-    Review 2 subagent with it and the profile `review` before the review runs; null while the rule applies but the
-    hub's decision is not known on this device yet (wait: the merge's review rule refuses `review_unreadable` then);
-    absent where no central Review 2 model rule applies, so a review there goes on exactly as before."""
+    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now - for a session of `task`
+    the base's model where the hub named the task as one that cannot start the preferred one (second amendment of
+    2026-12-23) -, so a session starts its Review 2 subagent with it and the profile `review` before the review runs;
+    null while the rule applies but the hub's decision is not known on this device yet (wait: the merge's review rule
+    refuses `review_unreadable` then); absent where no central Review 2 model rule applies, so a review there goes on
+    exactly as before."""
     from agent_runner.github import review_rule  # noqa: PLC0415 - the review rule imports the guard's modules
 
-    model = review_rule.governed_model(repo, str(result["base"]["ref"]))
+    model = review_rule.governed_model(repo, str(result["base"]["ref"]), task)
     if model is None:
         return {}
     return {"review2_model": None if model == review_rule.GOVERNED_UNKNOWN else model}
+
+
+def _task_of(ctx: OperationContext) -> str | None:
+    """The task of the operation's session, whose Review 2 model the hub may have decided apart from its base's
+    (`review2_of`); None where the session names none."""
+    task = getattr(ctx.session, "task_id", None)
+    return None if task is None else str(task)
 
 
 async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     """The brief answer (module docstring): the hub's state of a core pull request without a request to GitHub, else
     one GraphQL query, REST the fallback; either asks GitHub for the pull request once."""
     kept = await hubpull.brief(ctx, repo, number)
+    task = _task_of(ctx)
     if kept is not None:
-        return {**kept, **review2_of(repo, kept)}
+        return {**kept, **review2_of(repo, kept, task)}
     queried = await pullquery.brief(client, repo, number)
     pull, state = queried if queried is not None else (await read_pull(client, repo, number, settled=False), None)
     result, cut_title, _cut_body = _header(pull)
     result.update(mergeability(pull))
-    result.update(review2_of(repo, result))
+    result.update(review2_of(repo, result, task))
     return await _brief(client, repo, result, cut_title, state)
 
 
@@ -231,7 +241,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     pull = await read_pull(client, repo, number, settled=False)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
-    result.update(review2_of(repo, result))
+    result.update(review2_of(repo, result, _task_of(ctx)))
     truncated = cut_title or cut_body
     text = result["body"]
     # `body_next_offset` holds its widest value while `fit` measures (`follow` sets it)

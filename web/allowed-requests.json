@@ -1,0 +1,20 @@
+[
+  { "method": "GET", "path": "/", "why": "the landing page" },
+  { "method": "GET", "path": "/app", "why": "the way into the app" },
+  { "method": "GET", "path": "/login", "why": "the sign-in page" },
+  { "method": "GET", "path": "/invite", "why": "the invitation page" },
+  { "method": "GET", "path": "/recover", "why": "the recovery page" },
+  { "method": "GET", "path": "/security", "why": "the security page" },
+  { "method": "GET", "path": "/offers", "why": "the offers and prices" },
+  { "method": "GET", "path": "/no/such/page", "why": "the not-found page" },
+  { "method": "GET", "path": "/nowhere", "why": "the not-found page" },
+  { "method": "GET", "path": "/x", "why": "the not-found page" },
+  { "method": "GET", "path": "/deep/link", "why": "the headers of an unknown page" },
+  { "method": "GET", "path": "/o/0190f000-0000-7000-8000-000000000000/w/x", "why": "a page that asks for the sign-in" },
+  { "method": "GET", "path": "/assets/*", "why": "the program files of the pages" },
+  { "method": "GET", "path": "/build-manifest.json", "why": "the version and the files of the web build" },
+  { "method": "GET", "path": "/v1/config", "why": "the public configuration of the hub" },
+  { "method": "GET", "path": "/v1/health", "why": "the state and the version of the hub" },
+  { "method": "GET", "path": "/v1/public/vm-offers", "why": "the public offers and prices" },
+  { "method": "GET", "path": "/v1/unknown", "why": "the headers of an unknown API path" }
+]

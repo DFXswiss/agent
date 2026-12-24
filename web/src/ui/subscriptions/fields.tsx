@@ -9,7 +9,7 @@ import { CONSENTS, type Consent, isAccount } from '../../core/requests/bodies';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
-import { OrgName } from './UseEditor';
+import { AdminPrivateNote, OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/credentials';
 
@@ -180,6 +180,7 @@ export function OrgChoice({
   return (
     <fieldset className="flex flex-col gap-1" data-testid={id}>
       <legend>{t('subscription-login.orgs')}</legend>
+      <AdminPrivateNote id={id} />
       {orgs.map((org) => (
         <label key={org} className="flex min-h-11 items-center gap-2">
           <input

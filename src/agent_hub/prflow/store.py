@@ -3,6 +3,8 @@
 - `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
   order of their repository and number after a position, and at the start of a cycle those closed or merged within
   `ENDED_WINDOW` (their runs are cancelled once).
+- `unstarted`: the open pull requests whose head has a clean Review 1 and no planned start of the light checks, which
+  every pass plans first while the review records decide (`start`).
 - `read_pull`: the view of one pull request (`events.View`) as the hub's reader keeps it (ADR-1137): the reader folds
   GitHub's deliveries and its reconciliation into `hub.core_pull`, so the row is the reconciled state, and the view is
   never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
@@ -34,10 +36,17 @@
   transition, so the planner records the next attempt under a new key. `transition_shown`: the
   reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view is a draft after a
   hold or Ready after a Ready, or the reader recorded that `draft` change after the intent (`hub.core_pull_change`),
-  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a check run of the
-  head (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
+  so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a run of a light
+  check of the head (`hub.core_check`): a check run of one of the repository's light workflows (`light.runs_of`, by
+  the workflow name the reader keeps) that was not skipped, in any other state. Any other check run is none - above all
+  the canceller's skipped `cancel older runs / ... / nothing to run` that lies on every head of DFXswiss/agent
+  (ADR-957), which the record's start must never take for a run of the light checks - and so is a commit status, the
+  hub's own `agent/hub` among them. A repository whose light workflows `light.RUNS` does not name has no known run, so
+  its start is recorded once per head (`plan.record_dispatch`), never held back on a guess.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
-  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
+  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new. A start of the light checks marked while the
+  review records decide (`plan.hub_starts`) is always `LIVE`: the hub carries it out itself (`prflow.dispatch`).
+  While they decide, `read_done` counts only the marked dispatches, and only the unmarked ones while they do not.
 
 Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
 a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
@@ -54,10 +63,11 @@ from uuid import UUID
 
 from psycopg import Connection
 
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import Done, Intent
+from .plan import RECORDS, Done, Intent, hub_starts
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -86,11 +96,21 @@ _ENDED = (
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
 )
+_UNSTARTED = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect'"
+    " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha = p.head_sha AND i.kind = 'ci_dispatch' AND (i.detail ->> 'records') = 'true')"
+    " ORDER BY p.changed_at DESC, p.repo_id, p.number LIMIT %s"
+)
+"""The open pull requests whose head has a clean Review 1 and no planned start of the light checks, the newest change
+first (`unstarted`)."""
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
-    " EXISTS (SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    "   AND c.kind = 'check_run'),"
+    " ARRAY(SELECT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    "   AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'),"
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
     " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
@@ -139,7 +159,7 @@ _RECORD = (
 @dataclass(frozen=True)
 class Pull:
     """One pull request as the job plans it: its organization, the names its repository is listed by, its view and
-    whether the reader saw any check run of its head."""
+    whether the reader saw a run of a light check of its head (module docstring, `light_seen`)."""
 
     org_id: UUID
     repo_id: UUID
@@ -162,6 +182,12 @@ def candidates(
         rows = connection.execute(_ENDED, (now - ENDED_WINDOW, limit)).fetchall()
         ended = [(cast(UUID, row[0]), int(row[1])) for row in rows]
     return found, ended
+
+
+def unstarted(connection: Connection[Any], limit: int) -> list[tuple[UUID, int]]:
+    """At most `limit` open pull requests whose head has a clean Review 1 and no planned start of the light checks while
+    the records decide (`_UNSTARTED`): every pass plans them, so a start never waits for the position of a cycle."""
+    return [(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_UNSTARTED, (limit,)).fetchall()]
 
 
 def _previous(left: tuple[str, ...], row: Sequence[Any]) -> str | None:
@@ -201,7 +227,9 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
         cycle=int(row[14]),
         left=left,
     )
-    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
+    # the workflows of the head's check runs that were not skipped; only a light workflow's is a run of the light checks
+    light_seen = not frozenset(light.runs_of(view.repo)).isdisjoint(row[11])
+    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, light_seen)
 
 
 def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
@@ -215,9 +243,11 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
-def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None) -> Done:
+def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None, *, records: bool = False) -> Done:
     """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
-    has not run counts as not carried out."""
+    has not run counts as not carried out. `records` (switch `records_decide`): the dispatches and the recovery count
+    only with the mark `plan.RECORDS`, off only without it, so the start before the switch and after it never stand for
+    each other (`plan.hub_starts`)."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -235,7 +265,13 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
     cycle = str(view.cycle)
-    ci = [row for row in own if row[1] in ("ci_dispatch", "ci_recover") and str(row[3].get("cycle", "0")) == cycle]
+    ci = [
+        row
+        for row in own
+        if row[1] in ("ci_dispatch", "ci_recover")
+        and str(row[3].get("cycle", "0")) == cycle
+        and (row[3].get(RECORDS) == "true") == records
+    ]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
     reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
@@ -254,13 +290,16 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         transition_shown=last is not None and _shown(connection, pull, last),
         status=None if status is None else str(status),
         status_writes=len(statuses),
+        records=records,
     )
 
 
 def record_new(
     connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
 ) -> list[Intent]:
-    """The intents in `mode`, each once per key (module docstring); those that were new, in their order."""
+    """The intents in `mode`, each once per key (module docstring); those that were new, in their order. A start of the
+    light checks the hub carries out itself while the records decide (`plan.hub_starts`) is recorded `LIVE` whatever
+    `mode` is, so `prflow.dispatch` carries it out; every other intent keeps `mode`."""
     added: list[Intent] = []
     for intent in intents:
         cursor = connection.execute(
@@ -273,7 +312,7 @@ def record_new(
                 intent.head_sha,
                 intent.kind,
                 intent.key,
-                mode,
+                LIVE if hub_starts(intent) else mode,
                 json.dumps(dict(intent.detail), sort_keys=True),
                 now,
             ),

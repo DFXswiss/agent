@@ -556,6 +556,45 @@ def test_get_context_shows_the_settings_and_clamps_them_for_an_older_guest(rig: 
     run(rig, body)
 
 
+def test_get_context_shows_the_waiting_bounds_only_when_the_hub_sends_them_and_the_guest_knows_them(rig: Rig) -> None:
+    """ADR-088 section 2 (Review 2 at eb162196, finding 4): the bounds on a subagent that waits for a device reach a
+    guest with the change E-92-V5-WAITING-LIMITS when the hub publishes them; an older guest or an older hub shows no
+    such field."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        k.hub.tasks = [task_row(TASK, state="idle")]
+        k.env.context.session_service = k.skit.service
+        settings = {"subagent_max_depth": 5, "subagent_max_running": 0, "subagent_max_total": 0}
+        bounds = {"subagent_max_task_live": 20, "subagent_max_device_waiting": 100}
+        k.skit.service.env.desired = {"limits": {"api": 1, **settings, "subagent_max_runtime_seconds": 0, **bounds}}
+        async with k.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (["E-92-V5-WAITING-LIMITS"],)
+            )
+        shown = (await k.ok(sid, "get_context"))["limits"]
+        assert shown == {
+            "subagent_max_depth": 5,
+            "subagent_max_parallel": 0,
+            "subagent_max_total": 0,
+            "subagent_max_runtime_seconds": 0,
+            **bounds,
+        }
+        async with k.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([],))
+        older_guest = (await k.ok(sid, "get_context"))["limits"]
+        assert "subagent_max_task_live" not in older_guest
+        assert "subagent_max_device_waiting" not in older_guest
+        async with k.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", (["E-92-V5-WAITING-LIMITS"],))
+        k.skit.service.env.desired = {"limits": {"api": 1, **settings, "subagent_max_runtime_seconds": 0}}
+        older_hub = (await k.ok(sid, "get_context"))["limits"]
+        assert "subagent_max_task_live" not in older_hub
+        assert "subagent_max_device_waiting" not in older_hub
+
+    run(rig, body)
+
+
 def test_get_context_without_profiles_shows_ids(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         sid = await k.session(1, wg=WG_ONE, owner=BOB, task=TASK_ONE)

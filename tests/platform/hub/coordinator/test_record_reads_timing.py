@@ -1,0 +1,96 @@
+"""U-HUB-coordinator (timing, ADR-1191): the coordinator's reads of the review records while `records_decide` is on
+(docs/platform/pull-request-records.md, "With the record deciding"; ADR-1468 and ADR-1476 with the records) - the
+candidates of the carry-over and of a scoped Review 1 (`carry.RECORD_CANDIDATES`) and the earlier records with merge
+blockers a scope names (`scope.RECORD_FINDINGS`), and the reader pass's tasks of the carry-over with the
+judgements that name a record counted (`carry.RECORD_DUE`, through `carry.due`) - each below 100 ms in every one of
+`CALLS` calls on a real PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records
+of other pull requests of the same repository with their review rows. The first two read the records of one pull
+request by `pull_record_by_pull` and each review row by `core_review_record`; `RECORD_DUE` is the plan of `_DUE`
+with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.coordinator import carry, machine, scope, store
+from agent_hub.db.pool import transaction
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _sweep
+from tests.platform.hub.coordinator.test_coordinator_timing import _timed
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+
+RECORDS = 200_000
+"""Review records of other pull requests of the measured pull request's repository, each with its review row."""
+HEADS = 40
+"""Earlier heads of the measured pull request, each with a clean Review 1 record and a Review 2 record with merge
+blockers: more than a scope names (`scope.FINDINGS_MAX`)."""
+_RECORDS = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+    " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), t.org_id, t.wg_id, %s, %s + (n / 2) * %s,"
+    " 'review', lpad(to_hex(n / 2), 40, '0'), gen_random_uuid(), t.id, %s - make_interval(secs => %s - n),"
+    " 1 + n %% 2, 1, ARRAY['model-a', 'model-a'], (n %% 2) * 2, 0, 0 FROM hub.task t,"
+    " generate_series(%s::int, %s::int) n WHERE t.id = %s"
+)
+"""Review records of the pull request `number + (n / 2) * step` at the head `n / 2`, for `n` from `lo` to `hi`: run 1
+clean and run 2 with two merge blockers per head, the newest last."""
+_REVIEWS = (
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,"
+    " read_at) SELECT gen_random_uuid(), x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, CASE WHEN"
+    " x.blockers > 0 THEN 'defects' ELSE 'no_defect' END, x.blockers, 'dev-one', x.at, x.at FROM hub.pull_record x"
+    " WHERE x.repo_id = %s AND x.kind = 'review'"
+)
+"""The review row of each review record, as `agent_hub.records.store.decide_review` writes it."""
+
+
+@pytest.mark.timing
+def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    now = _now(ops)
+    # the machine observed the head, and the driver state keeps judgements of comments from before the activation:
+    # while the records decide the task is due again (`RECORD_DUE`, a really due task)
+    _session(ops, session, "working")
+    _sweep(ops, now)
+    stale = [machine.Carry(run, "carried", "b" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40) for run in (1, 2)]
+    with transaction(ops.hub.pool) as connection:
+        assert carry.keep(connection, UUID(task), HEAD, stale, now)
+    # the measured pull request's earlier heads (step 0), then the other pull requests' records (step 1)
+    owner.execute(_RECORDS, (repo, NUMBER, 0, now, 2 * HEADS + 2, 2, 2 * HEADS + 1, task))
+    owner.execute(_RECORDS, (repo, NUMBER + 1000, 1, now, RECORDS, 0, RECORDS - 1, task))
+    owner.execute(_REVIEWS, (repo,))
+    [(count,)] = owner.execute("SELECT count(*) FROM hub.pull_record WHERE repo_id = %s", (repo,)).fetchall()
+    assert count == RECORDS + 2 * HEADS  # the volume is there before the measurement
+    quiet(migrated_db, "hub.pull_record", "hub.core_review", "hub.core_pull")
+    pool, repo_id, head, since = ops.hub.pool, UUID(repo), "f" * 40, now - timedelta(days=1)
+
+    def candidates() -> None:
+        with transaction(pool) as connection:
+            assert set(carry.candidates(connection, repo_id, NUMBER, head, "dev-one", records=True)) == {1}
+
+    def findings() -> None:
+        with transaction(pool) as connection:
+            assert len(scope.record_findings(connection, repo_id, NUMBER, head, since)) == scope.FINDINGS_MAX
+
+    def tasks() -> None:
+        with transaction(pool) as connection:
+            [item], _after = carry.due(connection, records=True)  # due: its judgements name comments
+            assert [found.run for found in item.runs] == [1]  # the clean Review 1 record of an earlier head
+
+    def kept() -> None:
+        return None
+
+    _timed(
+        (
+            ("RECORD_CANDIDATES", candidates, kept),
+            ("RECORD_FINDINGS", findings, kept),
+            ("RECORD_DUE", tasks, kept),
+        )
+    )

@@ -1,7 +1,7 @@
 // Every signed-in route of 06-web.md section 2.4 (and every task and session tab) with content from the device double,
 // on the desktop and both phone projects (06-web.md section 12, WEB-13): no horizontal scrolling at 360 px, touch
-// targets ≥ 44 × 44 px, no serious or critical axe-core violation, no CSP violation (fixture). The anonymous routes and
-// the error pages are swept by `e2e/responsive.spec.ts`.
+// targets ≥ 44 × 44 px, no serious or critical axe-core violation, no CSP violation (fixture). The anonymous routes
+// are swept by `e2e/shared/responsive.spec.ts`, the error pages by `e2e/responsive.spec.ts`.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';

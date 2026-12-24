@@ -1,0 +1,35 @@
+{
+  "rules": [
+    {
+      "rule_id": "0193a000-0000-7000-8000-000000001401",
+      "org_id": "0193a000-0000-7000-8000-000000001402",
+      "topic_id": null,
+      "trigger": {
+        "kind": "children_done"
+      },
+      "condition": {},
+      "actions": [
+        {
+          "kind": "status",
+          "status": "completed"
+        }
+      ],
+      "state": "enabled",
+      "version": 1,
+      "saved_by": "0193a000-0000-7000-8000-000000001403",
+      "saved_at": "2026-12-19T10:00:00.000Z",
+      "created_by": "0193a000-0000-7000-8000-000000001403",
+      "created_at": "2026-12-19T10:00:00.000Z",
+      "archived_by": null,
+      "archived_at": null
+    }
+  ],
+  "next_before": null,
+  "figures": {
+    "enabled": 1,
+    "disabled": 0,
+    "archived": 0,
+    "live": 1
+  },
+  "full_reason": null
+}

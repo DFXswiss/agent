@@ -298,6 +298,10 @@
       "group": "credential"
     },
     {
+      "action": "credential.reveal",
+      "group": "credential"
+    },
+    {
       "action": "subscription.transfer_start",
       "group": "credential"
     },
@@ -376,6 +380,18 @@
     {
       "action": "github_hook.retire",
       "group": "github_hook"
+    },
+    {
+      "action": "github_owner.request",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.confirm",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.end",
+      "group": "github_owner"
     },
     {
       "action": "read.device.github_events",
@@ -551,6 +567,10 @@
     },
     {
       "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
+      "action": "pr.named",
       "group": "pr"
     },
     {
@@ -730,6 +750,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -807,6 +831,10 @@
     },
     {
       "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.kas",
       "group": "read"
     },
     {
@@ -1158,6 +1186,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.notices",
       "group": "read"
     },
@@ -1174,11 +1206,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
     {
       "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_reviews",
       "group": "read"
     },
     {
@@ -1483,6 +1523,10 @@
     },
     {
       "action": "read.workgroup.merge_constraints",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_conditions",
       "group": "read"
     },
     {
@@ -2238,6 +2282,14 @@
       "group": "task"
     },
     {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2330,6 +2382,10 @@
       "group": "settings"
     },
     {
+      "action": "rule.switch",
+      "group": "settings"
+    },
+    {
       "action": "task.offer",
       "group": "task"
     },
@@ -2395,6 +2451,10 @@
     },
     {
       "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_reopen",
       "group": "task"
     },
     {

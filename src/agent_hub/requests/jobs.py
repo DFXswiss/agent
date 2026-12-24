@@ -2,15 +2,27 @@
 expiry of 15 minutes (03-api.md sections 4.10 and 12; roots with their follow-ups) and fails the active requests whose
 device is no longer eligible for their user (`device_not_assigned`). Both are audited with the hub as actor. The same
 pass removes every relayed picture of a check for humans whose request is no longer active
-(`agent_hub.requests.store.drop_ended_pictures`, ADR-100 amendment of 2026-12-12)."""
+(`agent_hub.requests.store.drop_ended_pictures`, ADR-100 amendment of 2026-12-12).
+
+Each step runs in a short transaction of its own, so the job never holds a lock while it waits for another one (Review
+2 of #2401, Review 1 of #2419): the eligibility of each active request is decided in a transaction that only reads -
+`serves` may read an organization's row `FOR SHARE` (`agent_hub.wraps.rules._Logs.of`), which a credential write of
+the organization holds `FOR UPDATE` before its audit row, and which an append of the platform log locks after its
+audit row (`agent_hub.platform.log.append`) -; each due chain is then closed in its own transaction (its rows, then
+the audit lock), and each decided request is failed in its own (`fail_request`: a root with its active follow-ups at
+once, a follow-up alone; every row locked, root first, before the audit lock). The decisions are read before the expiry
+and the failures written after it, so a request that expires in this pass stays `expired`.
+"""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.requests.store import drop_ended_pictures, expire_due, fail_ineligible
+from agent_hub.requests.store import active_requests, drop_ended_pictures, expire_next, fail_request, serves
 
 EXPIRE_INTERVAL_SECONDS = 10.0
 
@@ -18,10 +30,38 @@ EXPIRE_INTERVAL_SECONDS = 10.0
 def expire(context: Any) -> int:
     """One pass; the number of requests closed."""
     now = context.clock()
+    decided = _ineligible(context)
+    closed = _expire_chains(context, now)
+    for request_id in decided:
+        with transaction(context.pool) as connection:
+            closed += fail_request(connection, request_id, now)
     with transaction(context.pool) as connection:
-        closed = expire_due(connection, now) + fail_ineligible(connection, now, context.config.platform_root_key)
         drop_ended_pictures(connection, now)
-        return closed
+    return closed
+
+
+def _ineligible(context: Any) -> list[UUID]:
+    """The active requests whose device no longer serves them, each decided in a transaction of its own."""
+    root_key = context.config.platform_root_key
+    with transaction(context.pool) as connection:
+        rows = active_requests(connection)
+    found: list[UUID] = []
+    for row in rows:
+        with transaction(context.pool) as connection:
+            if not serves(connection, row.device_id, row, root_key):
+                found.append(row.id)
+    return found
+
+
+def _expire_chains(context: Any, now: datetime) -> int:
+    """Close every due chain, each in a transaction of its own; the number of requests closed."""
+    closed = 0
+    while True:
+        with transaction(context.pool) as connection:
+            count = expire_next(connection, now)
+        if count is None:
+            return closed
+        closed += count
 
 
 JOBS = (Job("requests.expire", EXPIRE_INTERVAL_SECONDS, expire),)

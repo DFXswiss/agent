@@ -1,0 +1,311 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-00000000002d",
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "task_id": "0193001e-0000-7000-8000-00000000001e",
+  "wg_id": "01930002-0000-7000-8000-000000000002",
+  "type": "github.comment",
+  "requested_at": "2026-11-21T12:00:00.000Z",
+  "local_check": "passed",
+  "dedupe": {
+    "epoch": 2,
+    "tag": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
+  },
+  "params_event": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930032-0000-7000-8000-000000000032",
+      "org": "01930001-0000-7000-8000-000000000001",
+      "scope": "wg",
+      "scope_id": "01930002-0000-7000-8000-000000000002",
+      "epoch": 2,
+      "wg": "01930002-0000-7000-8000-000000000002",
+      "task": "0193001e-0000-7000-8000-00000000001e",
+      "session": "01930028-0000-7000-8000-000000000028",
+      "author": "01930014-0000-7000-8000-000000000014",
+      "kind": "operation.params",
+      "ref": "0193002d-0000-7000-8000-00000000002d",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "lh": 7,
+      "salt": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "nonce": "AgICAgICAgICAgIC"
+    },
+    "ct": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD",
+    "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
+  },
+  "github_identity": "01930050-0000-7000-8000-000000000050",
+  "local_ci_record": {
+    "repo": "example-org/example-repo",
+    "number": 12,
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "base_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "ran_at": "2026-12-23T20:00:00Z",
+    "private": false,
+    "jobs": [
+      {
+        "id": "job-0",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-1",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-2",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-3",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-4",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-5",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-6",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-7",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-8",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-9",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-10",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-11",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-12",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-13",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-14",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-15",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-16",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-17",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-18",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-19",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-20",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-21",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-22",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-23",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-24",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-25",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-26",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-27",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-28",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-29",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-30",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-31",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "job-32",
+        "result": "pass",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "timeout_ms": 600000,
+        "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    ]
+  }
+}

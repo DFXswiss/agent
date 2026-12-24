@@ -10,6 +10,9 @@
 | `GET /v1/me/personal-rules` | `user`: every own `personal_rules` record with its workgroup mirror, no text |
 | `GET/PUT/DELETE /v1/personal-rules/{id}` | `user`: an own `personal_rules` record of one workgroup (ADR-478) |
 | `GET /v1/device/personal-rules/{owner}?wg_id=` | `device_eligible`: the owner's record of the workgroup |
+| `GET/PUT/DELETE /v1/orgs/{org}/kas` | `org:admin`: the organization's KAS login (`orgkas`, switch `org_kas`) |
+| `POST /v1/orgs/{org}/kas/reveal` | `org:admin`, the person's own identity: the audit of a shown password |
+| `POST /v1/orgs/{org}/kas/move` | `org:admin`: the caller's own `kas` record moves to the organization |
 
 Of kind `github` these endpoints address the user's primary record only, and only user-owned records at all
 (`agent_hub.credentials.records`, ADR-078 section 1); further and company records live behind the routes of
@@ -45,7 +48,8 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
-ADR-079; the attempts are created in the same transaction and announced after the commit). A stored or removed record
+ADR-079; the attempts are created waiting in the same transaction, and the scheduler's worker places them right after
+the answer, ADR-2431). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
@@ -59,6 +63,10 @@ account (`accounts.same`, read before the write; a measured naming alone never i
 used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
 subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
 amendment 2026-12-17).
+The owner's newly stored version of a subscription kind (`agent_hub.subscriptions.addresses.KINDS`) ends the stored
+addresses of the record in the transaction of its write (`addresses.clear_for_login`, ADR-1892 section 6c): of a
+`claude_subscription` when it is no login of the same account (`accounts.same`), of an `openai_subscription`, which
+names no account, always; a repeat of the stored bytes keeps them.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -83,11 +91,25 @@ sealed under the caller's current `CK` and names the workgroup (`wg`, the plaint
 reads the owner's record of a workgroup when it holds the owner's `CK` (`404 not_found` otherwise, and when the owner
 has no record of that workgroup). After a committed change the noticed devices get `credentials {owner_id}`; a write or
 delete writes the account notification `credential_changed` (target `personal_rules`).
+
+**The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** The
+organization's KAS login is on exactly while both switches `org_kas` and `org_subscriptions` (whose wraps give the
+admins the organization's key) are on (`org_kas_on`); with either off everything is as with `org_kas` off. While it is
+on, the KAS login is the organization's (`agent_hub.credentials.orgkas`): the routes `/v1/orgs/{org}/kas` serve every
+active admin of the organization (`404 not_found` for anybody else, an unknown or malformed organization, and while it
+is off), and a user's `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` - a user's record from
+before stays readable, deletable and rotated with the user's `CK` until its owner moves it (`POST
+/v1/orgs/{org}/kas/move`). The reveal route admits only the person's own identity, never an agent with its own
+identity or one paired to a session (`403 forbidden` with reason `human_only`, the rule of `vnc.human_only`). A write,
+delete or move by the caller's agent writes the account notification `credential_changed` (target `kas`); the
+organization's record notes no change for any device, since no device reads it (the device routes serve an
+organization only its records of `records.ORG_PRIMARY_KINDS`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -97,23 +119,29 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
+from agent_hub.agents.scope import session_paired
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials import notices, personal_rules, records, renewal
+from agent_hub.credentials import notices, orgkas, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write
+from agent_hub.requests.store import authorizes_write, bind_record
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import accounts, addresses
 from agent_hub.telegram import store as telegram
+from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -235,12 +263,23 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
     return {"record": record}
 
 
+def _bind_scheduler(context: HubContext) -> None:
+    """Bind the hub context of the scheduler's worker, which places the attempts of a stored model credential right
+    after the answer (`model_retry.after_credential`, ADR-2431), as `PUT /v1/tasks/{task}/placement` binds it."""
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
+
+
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
+    if found_kind == records.KAS and org_kas_on(context):
+        # the KAS login is the organization's (module docstring): no user stores or replaces one any more
+        raise HubError("forbidden", detail={"reason": "org_owned"})
+    _bind_scheduler(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
@@ -277,6 +316,12 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
+        if change.stored and found_kind in addresses.KINDS and not same:
+            # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the account
+            # of the primary record, so its stored addresses end with the write, as with a login on a device (Limit 1);
+            # the owner's client writes the new ones. The second program's record names no account (`account_ref`),
+            # so every new version of it ends them
+            addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
@@ -303,6 +348,10 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
+        if found_kind in addresses.KINDS and change.record is not None:
+            # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
+            # holds its row, so a publication that held the record first is seen and ended
+            addresses.clear_for_login(connection, change.record, now)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
@@ -374,6 +423,9 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         # every device that holds the organization's credential key (`holds`), as its first-program subscriptions; a
         # company record of an organization is no primary record, so it stays `404` here as before
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        if owner_kind == records.ORG and not records.primary_kind(owner_kind, kind):
+            # the organization's KAS login is no record of a device (`orgkas`)
+            return None
         return records.get_record(connection, owner_id, kind, owner_kind) if served else None
 
     record = await _in_transaction(context, work)
@@ -392,6 +444,7 @@ async def put_device_credential(
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
+    _bind_scheduler(context)
 
     def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
@@ -406,27 +459,30 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def writer(connection: Any, owner_kind: str) -> bool:
+    def writer(connection: Any, owner_kind: str, *, share: bool) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
         of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
-        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions."""
+        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions; with `share` off the
+        organization's row is read without a lock."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
         root = context.config.platform_root_key
-        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root)
+        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root, share=share)
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        # a device that may not write for the owner takes no lock of it: the writer is checked first, then the owner's
-        # lock is taken (the write takes it next as well, `records.put_record`) and the writer and the request checked
-        # again under it - a change of the owner's key holders, of a requesting admin's right (the organization's log
-        # holds the same row) or of the renewal's election that committed while this write waited is seen by them
-        if not writer(connection, owner_kind):
+        # a device that may not write for the owner takes no lock of it: the writer is checked first without any lock
+        # (two writers of one organization never both hold its row shared and then both ask for it exclusively), then
+        # the owner's lock is taken (the write takes it next as well, `records.put_record`) and the same writer check
+        # and the request with its admin right checked under it - a change of the owner's key holders, of a requesting
+        # admin's right (the organization's log holds the same row) or of the renewal's election that committed while
+        # this write waited is seen by them
+        if not writer(connection, owner_kind, share=False):
             raise HubError("forbidden")
         records.lock_owner(connection, owner_id, owner_kind)
-        if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
+        if not writer(connection, owner_kind, share=True) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
@@ -457,9 +513,18 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
-        if body.request_id is not None and kind in addresses.KINDS:
+        # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
+        # names another one - the former owner's slot read empty after the record moved - is refused, and the
+        # transaction with its write rolls back; the binding takes no lock of the request's row, so this write waits
+        # for nothing a request's transition holds (`hub.request_binding`)
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(body.record["header"]["id"])
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        if body.request_id is not None and kind in addresses.KINDS and change.stored:
             # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
-            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
+            # an idempotent repeat of the login stores no version and keeps an address written since
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
@@ -473,6 +538,162 @@ async def put_device_credential(
     change, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
+    return {"version": change.version}
+
+
+# --- the organization's KAS login (module docstring), behind the switch `org_kas` ----------------------------------
+
+
+class RevealBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/kas/reveal`: the ID and version of the record the client opened to show its
+    password (both are checked against the stored record, so the audit row names the record that was shown)."""
+
+    model_config = ConfigDict(extra="forbid")
+    record_id: Annotated[str, Field(pattern=UUID7)]
+    version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+
+
+def org_kas_on(context: HubContext) -> bool:
+    """Whether the organization's KAS login is on: exactly while both switches `org_kas` and `org_subscriptions` are
+    on (module docstring; `org_subscriptions` gives the admins the organization's key). With either off the user's own
+    `kas` record is stored as before and the routes of the organization's login answer `404`."""
+    features = context.config.features
+    return features.enabled(ORG_KAS) and features.enabled(ORG_SUBSCRIPTIONS)
+
+
+def _org_kas(context: HubContext, org: str) -> UUID:
+    """The organization of a route of its KAS login: `404 not_found` for a malformed one and while the switch
+    `org_subscriptions` is off (no admin holds the organization's key then; the route's `feature` covers `org_kas`)."""
+    found = path_id(org)
+    if not org_kas_on(context):
+        raise HubError("not_found")
+    return found
+
+
+@router.get("/v1/orgs/{org}/kas", auth="browser", right="org:admin", read_resource="org.kas", feature=ORG_KAS)
+async def get_org_kas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    """The organization's sealed KAS login for every active admin; its client opens it with the organization's key."""
+    user, found, session = user_id(principal), _org_kas(context, org), session_paired(principal)
+    return await _in_transaction(
+        context, lambda c: orgkas.answer(orgkas.read(c, org=found, user=user, session=session))
+    )
+
+
+@router.put("/v1/orgs/{org}/kas", auth="browser", right="org:admin", feature=ORG_KAS)
+async def put_org_kas(context: Context, principal: CurrentPrincipal, org: str, body: RecordBody) -> dict[str, Any]:
+    """Store or replace the organization's KAS login (`orgkas.put`)."""
+    user, found, now = user_id(principal), _org_kas(context, org), context.clock()
+
+    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        change = orgkas.put(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            record=body.record,
+            expected_version=body.expected_version,
+            now=now,
+            session=session_paired(principal),
+        )
+        return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
+
+    change, account = await _in_transaction(context, work)
+    await publish_rows_async(context, account)
+    return {"version": change.version}
+
+
+_VERSION = re.compile(r"[1-9][0-9]{0,15}")
+
+
+def _named_record(record_id: str | None, version: str | None) -> tuple[UUID, int]:
+    """The query of `DELETE /v1/orgs/{org}/kas`: the ID and version of the record the client showed, both required
+    (`400 request_invalid` otherwise, also for a client from before that names none)."""
+    if record_id is None or version is None or re.fullmatch(UUID7, record_id) is None:
+        raise HubError("request_invalid")
+    if _VERSION.fullmatch(version) is None or int(version) > MAX_SAFE_INTEGER:
+        raise HubError("request_invalid")
+    return UUID(record_id), int(version)
+
+
+@router.delete("/v1/orgs/{org}/kas", auth="browser", right="org:admin", feature=ORG_KAS)
+async def delete_org_kas(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    record_id: str | None = None,
+    version: str | None = None,
+) -> dict[str, Any]:
+    """Remove the organization's KAS login the client showed, named by its ID and version (`orgkas.delete`)."""
+    user, found, now = user_id(principal), _org_kas(context, org), context.clock()
+    named, shown = _named_record(record_id, version)
+    removed_by = records.Author(id=user, kind="user", sig_public=b"")
+
+    def work(connection: Any) -> list[Notification]:
+        orgkas.delete(
+            connection,
+            org=found,
+            user=user,
+            actor=removed_by,
+            record_id=named,
+            version=shown,
+            now=now,
+            session=session_paired(principal),
+        )
+        return account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
+
+    await publish_rows_async(context, await _in_transaction(context, work))
+    return {}
+
+
+@router.post("/v1/orgs/{org}/kas/reveal", auth="browser", right="org:admin", feature=ORG_KAS)
+async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str, body: RevealBody) -> dict[str, Any]:
+    """The audit row of a password an admin's client shows to the person (`orgkas.reveal`); only the person's own
+    identity (module docstring)."""
+    user, found, now = user_id(principal), _org_kas(context, org), context.clock()
+    shown_to = records.Author(id=user, kind="user", sig_public=b"")
+    person = actor(principal).kind == "user" and not session_paired(principal)
+
+    def work(connection: Any) -> None:
+        # the 404 rule first (ADR-1892): only an active admin learns that the agent is refused
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
+        if not person:
+            raise HubError("forbidden", detail={"reason": "human_only"})
+        orgkas.reveal(
+            connection,
+            org=found,
+            user=user,
+            actor=shown_to,
+            record_id=UUID(body.record_id),
+            version=body.version,
+            now=now,
+        )
+
+    await _in_transaction(context, work)
+    return {}
+
+
+@router.post("/v1/orgs/{org}/kas/move", auth="browser", right="org:admin", feature=ORG_KAS)
+async def move_org_kas(context: Context, principal: CurrentPrincipal, org: str, body: RecordBody) -> dict[str, Any]:
+    """Move the caller's own `kas` record to the organization (`orgkas.move`)."""
+    user, found, now = user_id(principal), _org_kas(context, org), context.clock()
+
+    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        change = orgkas.move(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            record=body.record,
+            expected_version=body.expected_version,
+            now=now,
+            root_key=context.config.platform_root_key,
+            session=session_paired(principal),
+        )
+        return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
+
+    change, account = await _in_transaction(context, work)
+    notices.hint_devices(change.devices, user)
+    await publish_rows_async(context, account)
     return {"version": change.version}
 
 

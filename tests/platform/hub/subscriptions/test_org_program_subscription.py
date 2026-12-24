@@ -15,14 +15,31 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+import threading
+import time
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.credentials import eligibility, notices
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
+from agent_hub.credentials import eligibility, notices, records
+from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
-from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, _renew, program_device
+from agent_hub.requests import store as request_store
+from agent_hub.requests.store import expire_due
+from agent_hub.subscriptions import orgowned as transfers
+from tests.platform.hub.credentials.test_device import (
+    LOGIN_BODY,
+    PROGRAM_LOGIN,
+    _device_put,
+    _renew,
+    _request,
+    program_device,
+)
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
@@ -1337,6 +1354,564 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
     assert sorted(owners) == sorted([(forth, "org"), (back, "user")])
 
 
+# --- findings 5 and 6 of the second review of #2302: one record per login request, the order of done moves ---------
+
+
+IN_USE = (409, {"error": "conflict", "detail": {"reason": "in_use"}})
+"""The answer to an item of a login whose former owner has an open login request (`orgowned.LOGIN_OPEN`)."""
+ITEM_DONE = "UPDATE hub.subscription_transfer_item SET state = 'done' WHERE transfer_id = %s AND credential_id = %s"
+"""The item's update to done as the previous hub code writes it, past `orgowned._mark_done`."""
+
+
+def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
+    """The previous hub code's update of the item to done in its own transaction: the constraint name of the trigger's
+    refusal, None when it was written."""
+    try:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(ITEM_DONE, (UUID(job), UUID(record_id)))
+    except psycopg.errors.CheckViolation as error:
+        return error.diag.constraint_name
+    return None
+
+
+def _expire(studio: Studio, person: Any) -> int:
+    """The expiry job's pass for `person`'s requests, an hour after their expiry (`requests.store.expire_due`)."""
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        return expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(person.id))
+
+
+def test_a_bound_login_never_moves_while_its_request_is_open(desk: Any) -> None:
+    """Review 2 of #2325 at edf46f23, finding 2: the device's write of version 2 answering the person's
+    `program.login` commits through this hub, which binds the request to the record (`requests.store.bind_record`), and
+    its answer is lost. The previous hub code never checks a binding, so a repeat it serves after a move could store a
+    fresh record for the former owner's empty slot. While the request is open, every move of the login is refused - the
+    item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item write by the trigger
+    `subscription_transfer_item_login_open` - and the record stays the person's. Once the request has expired, the move
+    goes through, and no write of the request lands any more - the repeat of the same bytes and the write for the empty
+    slot alike are `403`, the check every hub version makes (`authorizes_write`): one record, the organization's."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+    client = desk.client(scene.device)
+    written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    assert _binding(studio, request_id) == [(record_id,)]
+    job = _job(studio, second, "to_org", record_id)
+    moved = _record(studio, second, version=3, record_id=record_id)
+    refused = _item(studio, second, job, moved, 2)
+    assert (refused.status_code, refused.json()) == IN_USE
+    assert _previous_hub_item(studio, job, record_id) == "subscription_transfer_item_login_open"
+    assert _owner(studio, record_id) == [(second.id, "user", True, 2)]
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
+    assert _device_put(client, second, written, 1, request_id).status_code == 403
+    fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, fresh, 0, request_id).status_code == 403
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "org")]
+
+
+def test_an_open_login_request_of_the_organization_holds_the_way_back(desk: Any) -> None:
+    """The same in the other direction: an admin's `program.login` of the organization writes the organization's
+    record (moved there from the admin) and stays open; the way back of the record to the admin is refused while it is
+    open (`in_use`) and goes through once it expired, and the request's write for the organization's empty slot is
+    refused (`403`) - nothing is created under the organization."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _record(studio, second, version=2, record_id=record_id), 1).status_code == 200
+    request_id = _login(studio, second)
+    written = _record(studio, scene.device, version=3, record_id=record_id)
+    assert _store(studio, written, 2, request_id=request_id).json() == {"version": 3}
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    returned = studio.desk.record(second, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    held = _item(studio, second, back, returned, 3)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4}
+    assert _store(studio, _record(studio, scene.device), 0, request_id=request_id).status_code == 403
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
+
+
+OTHER_RECORD = (400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}})
+"""The answer to a login's write that names another record than the one its request is bound to (`bind_record`)."""
+BOUND_IN_ROW = "UPDATE hub.device_request SET credential_id = %s WHERE id = %s"
+"""A binding in the request's own row, as the hub of #2325 and the previous hub code write it."""
+
+
+def _binding(studio: Studio, request_id: str) -> list[tuple[Any, ...]]:
+    """The binding of a login request in `hub.request_binding` (migration `20261224005232_request_binding`)."""
+    return studio.rows("SELECT credential_id::text FROM hub.request_binding WHERE request_id = %s", request_id)
+
+
+def test_a_login_write_binds_its_request_outside_the_request_row(desk: Any) -> None:
+    """The write of the organization's record answering an admin's `program.login` binds the request in
+    `hub.request_binding` and leaves the request's row as it was (`device_request.credential_id` stays NULL): the
+    write takes no lock on it. A repeat of the same write is answered with the stored version and keeps the binding."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    assert _store(studio, record, 0, request_id=request_id).json() == {"version": 1}
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
+
+
+@pytest.mark.parametrize("where", ["table", "row"])
+def test_a_login_request_bound_to_another_record_writes_nothing(desk: Any, where: str) -> None:
+    """`requests.store.bind_record` stays the hub's second guard: a `program.login` bound to another record (seeded
+    here, as no move can pass an open request any more) refuses a write that names a new record
+    (`400 request_invalid`, pointer `/record/header/id`), and the write rolls back - no record is stored and the
+    binding stays. The binding counts in `hub.request_binding` (`table`) and, written by the hub of #2325 or by the
+    previous hub code during the roll-out or after a rollback, in the request's own row (`row`)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    other = uuid7()
+    if where == "table":
+        studio.execute("INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)", request_id, other)
+    else:
+        studio.execute(BOUND_IN_ROW, other, request_id)
+    refused = _store(studio, _record(studio, scene.device), 0, request_id=request_id)
+    assert (refused.status_code, refused.json()) == OTHER_RECORD
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+    assert _binding(studio, request_id) == ([(other,)] if where == "table" else [])
+
+
+def _waiting_backend(studio: Studio, mine: int, timeout: float = 10.0) -> list[int]:
+    """The backend other than `mine` that waits on a lock (`pg_stat_activity.wait_event_type` `Lock`), as the list
+    `_lock_wait` reads; fails when none waits within `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        with studio.hub.pool.connection() as watch:
+            found = watch.execute(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                " AND pid <> %s",
+                (mine,),
+            ).fetchall()
+        if found:
+            return [int(found[0][0])]
+        assert time.monotonic() < deadline, "no other transaction waited on a lock"
+        time.sleep(0.005)
+
+
+def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk: Any) -> None:
+    """Two writes of one `program.login` never bind at once: the first one's transaction holds the organization's
+    row (`records.lock_owner`, the first lock of every write) and binds its record, uncommitted; the second write -
+    another record for the slot the first one has not filled yet - waits on the organization's row, never on the
+    binding's key or on the request's row, and once the first one commits it finds the request bound to the first
+    record and is refused (`400`, `/record/header/id`). No deadlock: the second write held nothing while it waited."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    first, answers = uuid7(), []
+    writer = threading.Thread(
+        target=lambda: answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(studio.org),))
+        assert request_store.bind_record(connection, UUID(request_id), first)
+        writer.start()
+        held = _lock_wait(studio, _waiting_backend(studio, connection.info.backend_pid))
+        assert "hub.org" in held, held
+        assert not held & {"hub.request_binding", "hub.device_request"}, held
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert (answer.status_code, answer.json()) == OTHER_RECORD
+    assert _binding(studio, request_id) == [(first,)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+
+
+def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2401 at 4f20202b, finding 2: two writes of the organization's record both pass the preliminary
+    writer check before either takes the organization's row `FOR UPDATE` (`records.lock_owner`, held at a barrier
+    until both arrived). The preliminary check reads the organization without a lock, so neither holds its row shared
+    and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored, the other one
+    waits for it on the organization's row (`_lock_wait`), checks the writer and the request again under the lock and
+    is refused as a stale version."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    arrived, release = threading.Barrier(2, timeout=10), threading.Event()
+    calls, deadlocks, answers = [0], [], []
+    winner: list[int] = []
+    guard, lock_owner = threading.Lock(), records.lock_owner
+
+    def at_barrier(connection: Any, owner: UUID, owner_kind: str = records.USER) -> None:
+        with guard:
+            calls[0] += 1
+            first = calls[0] <= 2
+        if first:
+            arrived.wait()  # both writes passed the preliminary check, holding what it took
+        try:
+            lock_owner(connection, owner, owner_kind)
+        except psycopg.errors.DeadlockDetected:
+            deadlocks.append(owner)
+            raise
+        with guard:
+            wins = first and not winner
+            if wins:
+                winner.append(connection.info.backend_pid)
+        if wins:
+            release.wait(10)  # held until the other write is seen waiting
+
+    def write() -> None:
+        answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
+
+    monkeypatch.setattr(records, "lock_owner", at_barrier)
+    writers = [threading.Thread(target=write) for _ in range(2)]
+    for writer in writers:
+        writer.start()
+    deadline = time.monotonic() + 10
+    while not winner:
+        assert time.monotonic() < deadline, "no write took the organization's row"
+        time.sleep(0.005)
+    held = _lock_wait(studio, _waiting_backend(studio, winner[0]))
+    release.set()
+    for writer in writers:
+        writer.join(20)
+    assert "hub.org" in held, held
+    assert deadlocks == []
+    assert sorted(answer.status_code for answer in answers) == [200, 409]
+    [refused] = [answer.json() for answer in answers if answer.status_code == 409]
+    assert refused["error"] == "version_conflict"
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+def test_a_login_write_never_waits_for_a_transition_of_its_request(desk: Any) -> None:
+    """Review 2 of #2325 at edf46f23, finding 1: a device's response, the expiry, a new request and the job
+    `requests.expire` lock request rows and then take the audit lock, while the login's write takes the audit lock
+    (`records.put_record`) before it binds. Another transaction holds the request's row as such a transition does,
+    and the write is stored while it holds it - the write waits on nothing the transition holds, so the two never
+    wait for each other - and the transition then takes the audit lock at once."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as a transition holds it
+        writer.start()
+        writer.join(10)
+        assert not writer.is_alive(), "the login's write waited for the request's row"
+        [answer] = answers
+        assert (answer.status_code, answer.json()) == (200, {"version": 1})
+        assert connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone() == (True,)
+    assert _binding(studio, request_id) == [(record["header"]["id"],)]
+
+
+def test_another_violation_of_an_items_update_is_not_answered_in_use(desk: Any, owner: psycopg.Connection[Any]) -> None:
+    """`orgowned._mark_done` answers only the trigger's refusal `orgowned.LOGIN_OPEN` with `in_use`: a violation of
+    another check (a probe constraint the schema's owner adds in this transaction, which is rolled back - the hub's
+    writer holds no DDL right) is raised as it is."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    probe = "ALTER TABLE hub.subscription_transfer_item ADD CONSTRAINT probe_not_done CHECK (state <> 'done') NOT VALID"
+    with owner.transaction(force_rollback=True):
+        owner.execute(probe)
+        with pytest.raises(psycopg.errors.CheckViolation) as raised:
+            transfers._mark_done(owner, UUID(job), UUID(record_id), studio.hub.clock())
+    assert raised.value.diag.constraint_name == "probe_not_done"
+    assert studio.rows("SELECT count(*) FROM pg_constraint WHERE conname = 'probe_not_done'") == [(0,)]
+
+
+def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_request_is_open(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2325 at 578ed9f5, the upgrade boundary of finding 5: the device's write of version 2 answering the
+    person's `program.login` commits through the hub code before #2325, which binds nothing (`bind_record` is replaced
+    here for that write by one that binds nothing), and its answer is lost. While that request is active, the move of
+    the login is refused - the item through the endpoint with `409 conflict` (`in_use`), the previous hub code's item
+    write by the trigger `subscription_transfer_item_login_open` - and the record stays the person's. Once the request
+    has expired, the move goes through, and the runner's write for the former owner's empty slot is refused (the
+    request no longer authorizes a write, `403`): one record of the login, the organization's."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+    client = desk.client(scene.device)
+    written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    with monkeypatch.context() as previous_code:
+        previous_code.setattr(credential_routes, "bind_record", lambda *_: True)
+        assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    assert _binding(studio, request_id) == []
+    job = _job(studio, second, "to_org", record_id)
+    moved = _record(studio, second, version=3, record_id=record_id)
+    refused = _item(studio, second, job, moved, 2)
+    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "in_use"}})
+    assert _owner(studio, record_id) == [(second.id, "user", True, 2)]
+    done = "UPDATE hub.subscription_transfer_item SET state = 'done' WHERE transfer_id = %s AND credential_id = %s"
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as previous,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        connection.execute(done, (UUID(job), UUID(record_id)))
+    assert previous.value.diag.constraint_name == "subscription_transfer_item_login_open"
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(second.id)) == 1
+    assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
+    fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, fresh, 0, request_id).status_code == 403
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "org")]
+
+
+# --- Review 2 of #2401 at c628f05e: the binding across a rollback, the legacy column ---------------------------------
+
+
+@pytest.mark.parametrize("direction", ["to_org", "to_user"])
+def test_a_login_bound_in_its_requests_row_never_moves_while_the_request_is_open(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, direction: str
+) -> None:
+    """Review 2 of #2401 at c628f05e, finding 3: the login's write commits through the previous hub code, which binds
+    the request in its own row (`device_request.credential_id`, the legacy column, set here as that code writes it)
+    and not in `hub.request_binding`. While the request is active, the move of the record is refused - the item
+    through the endpoint with `409 conflict` (`in_use`), the previous hub code's item write by the trigger
+    `subscription_transfer_item_login_open` - and once it expired the move goes through: the person's request holds
+    the move to the organization (`to_org`), an admin's request of the organization the way back (`to_user`)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    with monkeypatch.context() as previous_code:
+        previous_code.setattr(credential_routes, "bind_record", lambda *_: True)
+        if direction == "to_org":
+            request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+            written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+            assert _device_put(desk.client(scene.device), second, written, 1, request_id).json() == {"version": 2}
+            job, version = _job(studio, second, "to_org", record_id), 2
+            moved = _record(studio, second, version=3, record_id=record_id)
+        else:
+            first = _job(studio, second, "to_org", record_id)
+            there = _record(studio, second, version=2, record_id=record_id)
+            assert _item(studio, second, first, there, 1).status_code == 200
+            request_id = _login(studio, second)
+            written = _record(studio, scene.device, version=3, record_id=record_id)
+            assert _store(studio, written, 2, request_id=request_id).json() == {"version": 3}
+            job, version = _job(studio, second, "to_user", record_id, f"back={first}"), 3
+            moved = studio.desk.record(second, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    studio.execute(BOUND_IN_ROW, record_id, request_id)
+    assert _binding(studio, request_id) == []
+    refused = _item(studio, second, job, moved, version)
+    assert (refused.status_code, refused.json()) == IN_USE
+    assert _previous_hub_item(studio, job, record_id) == "subscription_transfer_item_login_open"
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, job, moved, version).json() == {"state": "done", "version": version + 1}
+    expected = "org" if direction == "to_org" else "user"
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
+        (record_id, expected)
+    ]
+
+
+PREVIOUS_BIND = (
+    "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
+    " RETURNING credential_id"
+)
+"""The statement of `requests.store.bind_record` of the hub code of #2325 (edf46f23), verbatim."""
+
+
+def _previous_bind_record(connection: Any, request_id: UUID, record_id: str) -> bool:
+    """`requests.store.bind_record` of the hub code of #2325 (edf46f23), verbatim: it binds in the request's own row
+    and compares the record the statement returns."""
+    row = connection.execute(PREVIOUS_BIND, (record_id, request_id, "program.login")).fetchone()
+    return row is None or str(row[0]) == str(UUID(record_id))
+
+
+BINDING_KEPT_NAME = "device_request_binding_kept"
+"""The constraint name with which the trigger of that name refuses the previous hub code's binding of a request bound
+in `hub.request_binding` to another record (migration `20261224012514_request_binding_kept`)."""
+RECORD_COLUMNS = "owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind, created_at, is_primary"
+
+
+def _previous_hub_write(connection: Any, request_id: UUID, stored: tuple[Any, ...]) -> None:
+    """The previous hub code's write of a new record for the empty slot in the caller's transaction: the record's insert
+    (`records.put_record`, here the columns of a stored record under a new ID), then its `bind_record`."""
+    fresh = uuid7()
+    marks = ", ".join(["%s"] * (len(stored) + 1))
+    connection.execute(f"INSERT INTO hub.credential (id, {RECORD_COLUMNS}) VALUES ({marks})", (UUID(fresh), *stored))
+    _previous_bind_record(connection, request_id, fresh)
+
+
+def _bound_in_row(connection: Any, request_id: str) -> Any:
+    found = connection.execute("SELECT credential_id::text FROM hub.device_request WHERE id = %s", (UUID(request_id),))
+    return found.fetchone()[0]
+
+
+def test_the_previous_hub_codes_binding_of_a_request_bound_to_another_record_is_refused(desk: Any) -> None:
+    """Review 2 of #2401 at c628f05e, finding 1: the trigger `device_request_binding_kept` refuses the previous hub
+    code's statement when `hub.request_binding` binds the request to another record (`check_violation`); the same
+    record, a request without a binding in the table and a backup restore (`agent_hub.restoring`) pass as before (each
+    step in a transaction rolled back)."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    program_device(desk, studio.scene.device)
+    request_id = _login(studio, second)
+    first, other = uuid7(), uuid7()
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert _previous_bind_record(connection, UUID(request_id), other)
+        assert _bound_in_row(connection, request_id) == other
+    studio.execute("INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)", request_id, first)
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as refused,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        _previous_bind_record(connection, UUID(request_id), other)
+    assert refused.value.diag.constraint_name == BINDING_KEPT_NAME
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert _previous_bind_record(connection, UUID(request_id), first)
+        assert _bound_in_row(connection, request_id) == first
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
+        assert _previous_bind_record(connection, UUID(request_id), other)
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+
+
+def test_a_rollback_to_the_previous_hub_code_never_recreates_a_deleted_login(desk: Any) -> None:
+    """Review 2 of #2401 at c628f05e, finding 1, the rollback boundary, replayed in SQL: the device's write of version 2
+    answering the person's `program.login` commits through this hub, which binds the request in `hub.request_binding`
+    only (the request's row stays NULL), and its answer is lost. The person deletes the record while the request is
+    active - the deletion is unchanged. After a rollback the code of #2325 serves the runner's repeat with a new record
+    ID for the empty slot: in one transaction it inserts the record (`records.put_record`) and binds it in the request's
+    row (`bind_record`, its statement verbatim). The trigger `device_request_binding_kept` refuses the binding, the
+    transaction rolls back as a whole, and nothing new stays: the deleted login is not recreated."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+    written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    assert _device_put(desk.client(scene.device), second, written, 1, request_id).json() == {"version": 2}
+    assert _binding(studio, request_id) == [(record_id,)]
+    [stored] = studio.rows(f"SELECT {RECORD_COLUMNS} FROM hub.credential WHERE id = %s", record_id)
+    deleted = second.browser.delete(f"/v1/me/credentials/{KIND}")
+    assert (deleted.status_code, deleted.json()) == (200, {})
+    with (
+        pytest.raises(psycopg.errors.CheckViolation) as refused,
+        studio.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        _previous_hub_write(connection, UUID(request_id), stored)
+    assert refused.value.diag.constraint_name == BINDING_KEPT_NAME
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    assert _binding(studio, request_id) == [(record_id,)]
+
+
+def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any) -> None:
+    """Second review of #2302, finding 6: three moves of one login at one clock value (the hub's clock does not move
+    here) - forth, back, forth - share their `updated_at`; their completion order is `done_seq` 1, 2, 3, numbered under
+    both owners' locks. The way back after them reads the last one (forth, from the person) and is admitted and
+    numbered 4; once it is done, a further way back is refused (`request_invalid`, `/subscriptions`) - the record is
+    the person's again and its last move, number 4, is a move back."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    back = _job(studio, admin, "to_user", record_id, f"back={first}")
+    returned = studio.desk.record(admin, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    assert _item(studio, admin, back, returned, 2).status_code == 200
+    again = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, again, _record(studio, admin, version=4, record_id=record_id), 3).status_code == 200
+    done = studio.rows(
+        "SELECT transfer_id::text, done_seq, updated_at FROM hub.subscription_transfer_item"
+        " WHERE credential_id = %s AND state = 'done' ORDER BY done_seq",
+        record_id,
+    )
+    assert [(job, seq) for job, seq, _at in done] == [(first, 1), (back, 2), (again, 3)]
+    assert len({at for _job, _seq, at in done}) == 1  # one clock value: `updated_at` orders nothing
+    last = _job(studio, admin, "to_user", record_id, f"back={again}")
+    home = studio.desk.record(admin, KIND, record_id=record_id, version=5, body=PROGRAM_LOGIN)
+    assert _item(studio, admin, last, home, 4).json() == {"state": "done", "version": 5}
+    assert studio.rows(
+        "SELECT done_seq FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
+        last,
+        record_id,
+    ) == [(4,)]
+    further = {"id": uuid7(), "direction": "to_user", "filter": f"back={last}", "subscriptions": [record_id]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=further)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/subscriptions"]}},
+    )
+
+
+def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_the_way_back(desk: Any) -> None:
+    """The same order with a move to another organization: after the login's move to this organization, a later done
+    move of the record towards another organization (the hub's second organization, written as its item would be,
+    at the same clock value) is the last one - numbered after it by the trigger -, so the way back to the person from
+    this organization is refused (`request_invalid`); the wall clock could not tell the two apart."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    [(other,)] = studio.rows("SELECT id::text FROM hub.org WHERE id <> %s LIMIT 1", studio.org)
+    later, now = uuid7(), studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
+            (later, other, admin.id, now, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
+            (later, record_id, admin.id, other, now),
+        )
+    assert studio.rows(
+        "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " AND state = 'done' ORDER BY done_seq",
+        record_id,
+    ) == [(first, 1), (later, 2)]
+    body = {"id": uuid7(), "direction": "to_user", "filter": f"back={first}", "subscriptions": [record_id]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/subscriptions"]}},
+    )
+
+
 # --- the second review of #2302: one owner per request, the bound of further reservations ---------------------------
 
 
@@ -1435,8 +2010,6 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     while the first one's item is pending is `409 conflict` `duplicate`, a second pending item written past the
     route is refused by the store, and the record's deletion ends exactly one item and counts it in one job (the
     trigger `credential_ends_transfer_items`)."""
-    import psycopg  # noqa: PLC0415
-
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
@@ -1470,3 +2043,207 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{first}").json()
     assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+
+
+def _further_program(studio: Studio) -> str:
+    """A further record of the second program's subscription the organization owns, written past the hub: the store
+    admits it (the migration `20261224093007_org_program_subscriptions`), and no route creates one."""
+    record = _record(studio, studio.scene.device)
+    header = record["header"]
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
+            (UUID(header["id"]), UUID(studio.org), KIND, b"ct", bytes(64)),
+        )
+    return str(header["id"])
+
+
+def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> None:
+    """The trigger `subscription_transfer_item_further` since the migration `20261224093007_org_program_subscriptions`:
+    an item of a further record is marked for either program, so the bound of a start counts it
+    (`orgowned._PENDING_FURTHER`); an item of a primary record of the second program and one of an unknown record are
+    not, and a mark the writer names (a backup restore) is kept."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    first, second = _further(studio, admin), _further_program(studio)
+    primary, unknown, restored = _own(studio, admin), uuid7(), uuid7()
+    job = UUID(_job(studio, admin, "to_org", first, "domain=example.com"))
+    now = studio.hub.clock()
+    insert = (
+        "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+        " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for record_id, further in ((second, None), (primary, None), (unknown, None), (restored, True)):
+            connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
+        [(pending,)] = connection.execute(transfers._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+    marks = dict(studio.rows("SELECT credential_id::text, further FROM hub.subscription_transfer_item"))
+    assert marks == {first: True, second: True, primary: False, unknown: False, restored: True}
+    assert pending == 3
+
+
+def test_no_route_creates_or_moves_a_further_record_of_the_second_program(desk: Any) -> None:
+    """The store admits an organization's further record of the second program, the routes do not make one: a login
+    whose record names another ID than the organization's record is refused, as is a job that names a further one; the
+    organization's record stays its one primary record."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    program_device(desk, studio.scene.device)
+    first = _record(studio, studio.scene.device)
+    stored = _store(studio, first, 0, request_id=_login(studio, admin))
+    assert stored.status_code == 200, stored.text
+    other = _store(studio, _record(studio, studio.scene.device), 0, request_id=_login(studio, admin))
+    assert other.status_code == 409, other.text
+    held = "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
+    assert studio.rows(held, studio.org, KIND) == [(first["header"]["id"], True)]
+    further = _further_program(studio)
+    body = {"id": uuid7(), "direction": "to_user", "filter": "program", "subscriptions": [further]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer") == [(0,)]
+
+
+ONE_PENDING = (
+    Path(__file__).resolve().parents[4]
+    / "src/agent_hub/db/migrations/20261223194021_subscription_transfer_item_one_pending.sql"
+).read_text(encoding="utf-8")
+
+
+def test_the_reservation_migration_keeps_the_newest_pending_item_and_counts_the_ended_ones(
+    desk: Any, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 5: the backfill of `20261223194021_subscription_transfer_item_one_pending`
+    on the real store. Before its unique index, a further subscription could be reserved by several pending items of
+    several jobs; the migration keeps the newest one (`updated_at`, then `transfer_id`), ends every older one as a start
+    releases it (`failed`, `released`) and counts each in its own job (`failed`), so the index can be built. Run here on
+    a store whose index is dropped first and whose record has three pending items in three jobs; the DDL and the
+    migration run as the schema's owner, as `agent-hub migrate` runs them."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    newest = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    now = studio.hub.clock()
+    older = [(UUID(uuid7()), now - timedelta(hours=1)), (UUID(uuid7()), now - timedelta(hours=2))]
+    with owner.transaction():
+        owner.execute("DROP INDEX hub.subscription_transfer_item_one_pending")
+        for job, at in older:
+            owner.execute(
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'older', 1, 0, 0, %s, %s)",
+                (job, UUID(studio.org), UUID(admin.id), at, at),
+            )
+            owner.execute(
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
+                (job, UUID(record_id), UUID(admin.id), UUID(studio.org), at),
+            )
+        owner.execute(ONE_PENDING)
+    items = "SELECT state, reason FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s"
+    jobs = "SELECT failed, done FROM hub.subscription_transfer WHERE id = %s"
+    assert studio.rows(items, newest, record_id) == [("pending", None)]
+    assert studio.rows(jobs, newest) == [(0, 0)]
+    for job, _at in older:
+        assert studio.rows(items, str(job), record_id) == [("failed", "released")]
+        assert studio.rows(jobs, str(job)) == [(1, 0)]
+    index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
+    assert studio.rows(index, "subscription_transfer_item_one_pending") == [(1,)]
+
+
+REPLAY_ORDER = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223200001_transfer_login_replay_order.sql"
+).read_text(encoding="utf-8")
+
+LOGIN_OPEN_ANY = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223233051_transfer_login_open_any.sql"
+).read_text(encoding="utf-8")
+
+BINDING_KEPT = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261224012514_request_binding_kept.sql"
+).read_text(encoding="utf-8")
+
+UNDO_REPLAY_ORDER = (
+    "DROP TRIGGER device_request_binding_kept ON hub.device_request",
+    "DROP FUNCTION hub.device_request_binding_kept()",
+    "DROP INDEX hub.device_request_program_login_open",
+    "DROP INDEX hub.subscription_transfer_item_credential_last",
+    "ALTER TABLE hub.subscription_transfer_item DROP CONSTRAINT subscription_transfer_item_done_numbered",
+    "DROP TRIGGER subscription_transfer_item_login_open ON hub.subscription_transfer_item",
+    "DROP FUNCTION hub.subscription_transfer_item_login_open()",
+    "DROP TRIGGER subscription_transfer_item_done_seq ON hub.subscription_transfer_item",
+    "DROP FUNCTION hub.subscription_transfer_item_done_seq()",
+    "ALTER TABLE hub.subscription_transfer_item DROP COLUMN done_seq",
+    "ALTER TABLE hub.device_request DROP COLUMN credential_id",
+)
+"""The objects `20261223200001_transfer_login_replay_order` and `20261223233051_transfer_login_open_any` add, dropped
+in the order that frees each (first the trigger of `20261224012514_request_binding_kept` on the column, then the later
+migration's index; the earlier one's index of unbound requests went with the later migration); the test runs the
+three migrations again, so the store ends as every other test finds it."""
+
+DONE_ITEM = (
+    "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state, updated_at"
+)
+
+
+def _done_move(
+    connection: Any, studio: Studio, person: Any, job: UUID, record: UUID, *, at: Any, seq: int | None = None
+) -> None:
+    """A done move of `record` from `person` to the scene's organization in its own job `job` at `at`; `seq` names its
+    `done_seq` as a restored row holds it, None leaves the number to the trigger (or to a store without the column)."""
+    connection.execute(
+        "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+        " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
+        (job, UUID(studio.org), UUID(person.id), at, at),
+    )
+    item = (job, record, UUID(person.id), UUID(studio.org), at)
+    if seq is None:
+        connection.execute(DONE_ITEM + ") VALUES (%s, %s, %s, %s, 'done', %s)", item)
+    else:
+        connection.execute(DONE_ITEM + ", done_seq) VALUES (%s, %s, %s, %s, 'done', %s, %s)", (*item, seq))
+
+
+def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_time_and_job(
+    desk: Any, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #2325 at f4a86c48: the backfill of `20261223200001_transfer_login_replay_order` on the real store.
+    The store is taken back to the schema before it (its index, CHECK, trigger, function and both columns dropped in
+    one transaction) and holds the done moves of two records - the first with one older move and two at one clock
+    value, written in the reverse order of their job IDs, the second with one. The migration numbers each record's
+    done moves 1, 2, ... by `updated_at`, then job ID, adds the CHECK `subscription_transfer_item_done_numbered` and
+    the unique index `subscription_transfer_item_credential_last`; the next done move of a record takes the number
+    after its highest, and a done row written with a number (a backup restore) keeps it. The DDL and the migrations
+    run as the schema's owner, as `agent-hub migrate` runs them; the later moves are the hub writer's."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    now = studio.hub.clock()
+    first, second = UUID(uuid7()), UUID(uuid7())
+    old, tied_low, tied_high, other = sorted(UUID(uuid7()) for _ in range(4))
+    with owner.transaction():
+        for statement in UNDO_REPLAY_ORDER:
+            owner.execute(statement)
+        _done_move(owner, studio, admin, tied_high, first, at=now - timedelta(hours=1))
+        _done_move(owner, studio, admin, tied_low, first, at=now - timedelta(hours=1))
+        _done_move(owner, studio, admin, old, first, at=now - timedelta(hours=2))
+        _done_move(owner, studio, admin, other, second, at=now)
+        owner.execute(REPLAY_ORDER)
+        owner.execute(LOGIN_OPEN_ANY)
+        owner.execute(BINDING_KEPT)
+    numbers = (
+        "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " AND state = 'done' ORDER BY done_seq"
+    )
+    assert studio.rows(numbers, str(first)) == [(str(old), 1), (str(tied_low), 2), (str(tied_high), 3)]
+    assert studio.rows(numbers, str(second)) == [(str(other), 1)]
+    check = "SELECT count(*) FROM pg_constraint WHERE conname = %s"
+    assert studio.rows(check, "subscription_transfer_item_done_numbered") == [(1,)]
+    index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
+    assert studio.rows(index, "subscription_transfer_item_credential_last") == [(1,)]
+    later, restored = UUID(uuid7()), UUID(uuid7())
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _done_move(connection, studio, admin, later, first, at=now)
+        _done_move(connection, studio, admin, restored, second, at=now, seq=9)
+    assert studio.rows(numbers, str(first))[-1] == (str(later), 4)
+    assert studio.rows(numbers, str(second)) == [(str(other), 1), (str(restored), 9)]

@@ -2,6 +2,10 @@
 
 `process(connection, device, items, now=..., root_key=...)` runs in the caller's transaction and applies the rule set:
 
+0. **Resends only.** The committed stream position and the receipts of the push's items at or below it are read first,
+   in one statement without a lock (`seen`). A push of only such items (a late copy, ADR-050) is answered from them at
+   once by the checks of rule 1 - `replayed`, or `409 origin_seq_conflict` - without a lock and without a write: the
+   position never moves back, and every receipt is committed with its position.
 1. **Order.** The device's `device_stream` row is created if missing and held `FOR UPDATE`, so two pushes of one
    device are processed one after the other (the second sees what the first stored). The items are taken in request
    order. An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
@@ -20,19 +24,23 @@
    content refusal (as in rule 3) rejects that event. Resealing is only offered for E6: the checks of `append_events`
    stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
 3. **Handlers in order.** Every new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in its own
-   savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`). A content refusal (`HubError` with a
+   savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are checked
+   before rule 2 locks anything (`parse_all`, ADR-1191), and a chain of handlers that run no statement (`NO_STATEMENTS`:
+   the base handler of `event`) runs without a savepoint. A content refusal (`HubError` with a
    status below 500, a body that breaks its contract, a value the database refuses as data, an audit row of the item
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
    with both states, HOT-44); the sequence continues. A single item's content never fails the whole push; a failure
    of the hub's own state (any other exception, also a plain `ValueError`) always does.
-4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030), one `outbox.rejected` audit row per
-   rejected item, and `device_stream.last_origin_seq` = the last stored item - all in the same transaction.
+4. **Bookkeeping.** One receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` =
+   the last stored item, in one statement (`RECEIPTS`), then one `outbox.rejected` audit row per rejected item (all of
+   them in one append, in the order of the items) - all in the same transaction.
 
 `acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
-send after the commit (`Outcome.flush`) and the writes the items left for after it (`Outcome.follow`: a transaction
-of its own each, because this one may hold the lock of the audit chain from rule 2 on). Rule 2 takes that lock only
+send after the commit (`Outcome.flush`) and the work the items left for after it (`Outcome.follow`: writes, and
+the reads of the `session` frames of `usage` items, on a connection of their own each, because this one may hold the
+lock of the audit chain from rule 2 on). Rule 2 takes that lock only
 for an event that gets its own `event.append` row (not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`),
 so a handler that locks rows which a holder of the audit lock may wait for takes the audit lock itself first
 (`agent_hub.outbox.handlers_operation`). Server-side failures (`5xx`
@@ -45,6 +53,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -53,11 +62,11 @@ from uuid import UUID
 import psycopg
 import pydantic
 
-from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
+from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audits
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_session
+from agent_hub.outbox import handlers_event, handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
@@ -145,7 +154,8 @@ class Outcome:
     notices: list[Any] = field(default_factory=list)
     """The notification rows of the stored items, published by the route after the commit (`publish_rows`)."""
     later: list[Callable[[Any], None]] = field(default_factory=list)
-    """What the stored items left for after the commit, each in a transaction of its own (`ItemContext.later`)."""
+    """What the stored items left for after the commit, each call on a connection of its own (`ItemContext.later`):
+    writes, and reads kept out of the push's locks."""
 
     def answer(self) -> dict[str, Any]:
         """The response body of `POST /v1/device/outbox`."""
@@ -163,8 +173,8 @@ class Outcome:
 
     def follow(self, context: Any) -> None:
         """Run what the stored items left for after the commit (`later`), in their order, each with the hub context
-        of the route: the push is committed and holds no lock any more, so each call writes in a transaction of its
-        own. A call that fails is logged and neither stops the others nor turns the committed push into an error."""
+        of the route: the push is committed and holds no lock any more, so each call writes or reads on a connection of
+        its own. A call that fails is logged and neither stops the others nor turns the committed push into an error."""
         calls, self.later = self.later, []
         for call in calls:
             try:
@@ -173,28 +183,71 @@ class Outcome:
                 LOG.error("a write after an outbox push failed", exc_info=True)
 
 
-def _position(connection: Connection, device: UUID) -> int:
-    """The stream position of the device, its `device_stream` row created if missing and held `FOR UPDATE`."""
-    connection.execute(
-        "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0) ON CONFLICT (device_id) DO NOTHING",
-        (device,),
-    )
+SEEN = (
+    "SELECT s.last_origin_seq, r.origin_seq, r.item_sha256 FROM hub.device_stream s LEFT JOIN hub.outbox_receipt r"
+    " ON r.device_id = s.device_id AND r.origin_seq = ANY(%s::bigint[]) AND r.origin_seq <= s.last_origin_seq"
+    " WHERE s.device_id = %s"
+)
+"""The committed stream position of the device and the receipts of the push's items at or below it, in one read
+without a lock (`seen`)."""
+
+
+@dataclass(frozen=True)
+class Seen:
+    """The committed stream position of the device (None: no `device_stream` row yet) and the receipt digests of the
+    push's items at or below it."""
+
+    last: int | None
+    receipts: dict[int, bytes]
+
+
+def seen(connection: Connection, device: UUID, items: Sequence[RawItem]) -> Seen:
+    """`SEEN`: what the push's order check needs, read before any lock."""
+    rows = connection.execute(SEEN, (sorted({item.origin_seq for item in items}), device)).fetchall()
+    if not rows:
+        return Seen(None, {})
+    return Seen(int(rows[0][0]), {int(seq): bytes(digest) for _last, seq, digest in rows if seq is not None})
+
+
+def _position(connection: Connection, device: UUID, *, exists: bool) -> int:
+    """The stream position of the device, its `device_stream` row created if missing (`exists` false) and held
+    `FOR UPDATE`."""
+    if not exists:
+        connection.execute(
+            "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0)"
+            " ON CONFLICT (device_id) DO NOTHING",
+            (device,),
+        )
     row = connection.execute(
         "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,)
     ).fetchone()
     return int(cast(tuple[int], row)[0])
 
 
-def plan(connection: Connection, device: UUID, items: Sequence[RawItem], last: int) -> list[Planned]:
-    """The order check of rule 1 (module docstring); refusals before any write."""
+def plan(
+    connection: Connection,
+    device: UUID,
+    items: Sequence[RawItem],
+    last: int,
+    receipts: dict[int, bytes] | None = None,
+) -> list[Planned]:
+    """The order check of rule 1 (module docstring); refusals before any write. `receipts` are the digests of the
+    resends' receipts when the caller read them at this position (`seen`); None reads them here, only when the push
+    holds a resend."""
     resent = sorted({item.origin_seq for item in items if item.origin_seq <= last})
-    receipts: dict[int, bytes] = {
-        int(seq): bytes(digest)
-        for seq, digest in connection.execute(
-            "SELECT origin_seq, item_sha256 FROM hub.outbox_receipt WHERE device_id = %s AND origin_seq = ANY(%s)",
-            (device, resent),
+    if receipts is None:
+        receipts = (
+            {
+                int(seq): bytes(digest)
+                for seq, digest in connection.execute(
+                    "SELECT origin_seq, item_sha256 FROM hub.outbox_receipt WHERE device_id = %s"
+                    " AND origin_seq = ANY(%s)",
+                    (device, resent),
+                )
+            }
+            if resent
+            else {}
         )
-    }
     in_push: dict[int, bytes] = {}
     cursor = last
     planned: list[Planned] = []
@@ -321,15 +374,44 @@ def _poison(device: UUID, origin_seq: int, item_kind: str, error: Exception) -> 
     return REFUSED_CODE
 
 
-def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
-    """Rule 2 (module docstring)."""
+@dataclass(frozen=True)
+class Unparsed:
+    """What the parse of an item's body raised (`parse_all`): raised again where the item is processed."""
+
+    error: Exception
+
+
+def parse_all(new: Sequence[Planned]) -> dict[int, object]:
+    """The checked body of every new item, by `origin_seq`, or `Unparsed` with what its parse raised, before the event
+    phase locks anything: the models' work never runs under the scope heads or the audit lock (ADR-1191). What a parse
+    raised is raised again where the item is processed (`run_item`, `store_events`), so the item is answered as
+    before and an item the push never reaches (after a reseal) is answered by nothing."""
+    found: dict[int, object] = {}
+    for planned in new:
+        try:
+            found[planned.origin_seq] = parse(planned.item.item_kind, planned.item.body)
+        except Exception as error:  # raised again where the item is processed
+            found[planned.origin_seq] = Unparsed(error)
+    return found
+
+
+def body_of(parsed: object) -> object:
+    """The checked body of `parse_all`, or what its parse raised, raised again."""
+    if isinstance(parsed, Unparsed):
+        raise parsed.error
+    return parsed
+
+
+def store_events(push: PushContext, new: Sequence[Planned], parsed: dict[int, object] | None = None) -> EventPhase:
+    """Rule 2 (module docstring); `parsed` holds the checked bodies of `parse_all` (None parses them here)."""
     phase = EventPhase()
+    bodies = parse_all([planned for planned in new if planned.item.item_kind == "event"]) if parsed is None else parsed
     candidates: list[tuple[int, dict[str, Any]]] = []
     for planned in new:
         if planned.item.item_kind != "event":
             continue
         try:
-            body = cast(EventBody, parse("event", planned.item.body))
+            body = cast(EventBody, body_of(bodies[planned.origin_seq]))
         except HubError as error:
             phase.rejected[planned.origin_seq] = error.code
             continue
@@ -371,13 +453,21 @@ def store_events(push: PushContext, new: Sequence[Planned]) -> EventPhase:
     return phase
 
 
-def run_item(item: ItemContext, raw: RawItem) -> Refusal | None:
+NO_STATEMENTS = frozenset({handlers_event.handle})
+"""Handlers that run no statement: the event handler only keeps the announcement for after the commit (its event was
+stored by the event phase). A chain of only such handlers needs no savepoint, which would cost two statements per item
+while the push holds the scope heads (ADR-1191)."""
+
+
+def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
-    logged with the hub's and the reported state and the code (IDs and states only, HOT-44)."""
+    logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
+    entry of `parse_all` (None parses its body here)."""
     try:
-        body = parse(raw.item_kind, raw.body)
-        with item.connection.transaction():
-            for handler in chains()[raw.item_kind]:
+        body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
+        chain = chains()[raw.item_kind]
+        with nullcontext() if NO_STATEMENTS.issuperset(chain) else item.connection.transaction():
+            for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
         code = _content_refusal(error)
@@ -397,10 +487,20 @@ def run_item(item: ItemContext, raw: RawItem) -> Refusal | None:
     return None
 
 
+RECEIPTS = (
+    "WITH receipts AS (INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, error,"
+    " received_at) SELECT * FROM unnest(%s::uuid[], %s::bigint[], %s::text[], %s::bytea[], %s::text[], %s::text[],"
+    " %s::timestamptz[]))"
+    " UPDATE hub.device_stream SET last_origin_seq = %s WHERE device_id = %s"
+)
+"""The receipts of a push and its new stream position in one statement (ADR-1191)."""
+
+
 def _audit_rejected(push: PushContext, rejected: Sequence[tuple[Planned, str]]) -> None:
-    for planned, code in rejected:
-        append_audit(
-            push.connection,
+    """The `outbox.rejected` rows of the push, in the order of its items, in one append (ADR-1191)."""
+    append_audits(
+        push.connection,
+        [
             AuditRow(
                 at=push.now,
                 actor_kind="device",
@@ -411,8 +511,10 @@ def _audit_rejected(push: PushContext, rejected: Sequence[tuple[Planned, str]]) 
                 target_kind="outbox_item",
                 target_id=str(planned.origin_seq),
                 detail={"origin_seq": planned.origin_seq, "item_kind": planned.item.item_kind, "code": code},
-            ),
-        )
+            )
+            for planned, code in rejected
+        ],
+    )
 
 
 def process(
@@ -424,12 +526,20 @@ def process(
     root_key: bytes,
     online_seconds: int = 30,
     read_log: ReadLog | None = None,
+    admin: bool = False,
 ) -> Outcome:
     """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
     the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
-    `agent_hub.outbox.handlers_audit`)."""
-    last = _position(connection, device)
-    planned = plan(connection, device, items, last)
+    `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
+    items."""
+    found = seen(connection, device, items)
+    if found.last is not None and all(item.origin_seq <= found.last for item in items):
+        # only resends of committed items (a late copy, ADR-050): answered from the committed receipts, without a lock
+        # and without a write - the position never moves back, and a receipt is written with its position
+        replayed = plan(connection, device, items, found.last, found.receipts)
+        return Outcome(acked_through=found.last, results=[Result(entry.origin_seq, "replayed") for entry in replayed])
+    last = _position(connection, device, exists=found.last is not None)
+    planned = plan(connection, device, items, last, found.receipts if last == found.last else None)
     planned = claim_workvms(connection, now, planned)
     push = PushContext(
         connection=connection,
@@ -438,10 +548,14 @@ def process(
         root_key=root_key,
         online_seconds=online_seconds,
         read_log=read_log,
+        admin=admin,
     )
+    new = [entry for entry in planned if not entry.resend]
+    # the models' checks of every new body before the event phase locks its scope heads (ADR-1191)
+    parsed = parse_all(new)
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
-    handlers_session.prepare(push, [entry.item for entry in planned if not entry.resend])
-    phase = store_events(push, [entry for entry in planned if not entry.resend])
+    handlers_session.prepare(push, [entry.item for entry in new])
+    phase = store_events(push, new, parsed)
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []
     rejected: list[tuple[Planned, str]] = []
@@ -457,7 +571,7 @@ def process(
         refusal = None if code is None else Refusal(code)
         if refusal is None:
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=phase.stored.get(seq))
-            refusal = run_item(item, entry.item)
+            refusal = run_item(item, entry.item, parsed[seq])
             if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
@@ -474,14 +588,8 @@ def process(
         )
         outcome.acked_through = seq
     if receipts:
-        with connection.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, error,"
-                " received_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                receipts,
-            )
+        columns = [list(column) for column in zip(*receipts, strict=True)]
+        connection.execute(RECEIPTS, (*columns, outcome.acked_through, device))
+        # the audit rows last: the audit lock is held from here to the commit
         _audit_rejected(push, rejected)
-        connection.execute(
-            "UPDATE hub.device_stream SET last_origin_seq = %s WHERE device_id = %s", (outcome.acked_through, device)
-        )
     return outcome

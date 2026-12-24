@@ -5,7 +5,9 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
 
 - `config`: the part of the trusted `.github/pr-guard.json` of the default branch the profile reads
   (`agent_hub.mergepolicy.profile`): `a38.exclude` and the lifecycle's `enabled`, `auto_ready` and
-  `required_workflows`; `{}` without the file. The facts are built only when the file reads (`hubfacts.Unbuilt`
+  `required_workflows`, and where the file names them its `light_workflows`, which the hub's own start of the light
+  checks reads while the review records decide (`agent_hub.prflow.dispatch`), and its `conditional_workflows`
+  (`agent_hub.prflow.start`); `{}` without the file. The facts are built only when the file reads (`hubfacts.Unbuilt`
   `config_invalid`), so a kept `config` is always the trusted one of the build.
 - `release_gate`: the state on the head of every check a release into the base needs (`gate_state`;
   `assess.RELEASE_GATE_STATES`), which closes ADR-1658 D-6: the release gates the hub ships (`DECLARED_GATES`, such as
@@ -37,6 +39,11 @@ KEY = "merge_policy"
 RULE_PAGES = 10
 """At most this many pages of the rules of a base (100 each, `rules.read.GitHubRead.items`); more is no answer."""
 REQUIRED_RULE = "required_status_checks"
+LIGHT_WORKFLOWS = "light_workflows"
+"""The lifecycle's key of the light workflows dispatched after Review 1, kept only where the trusted file names it."""
+CONDITIONAL_WORKFLOWS = "conditional_workflows"
+"""The lifecycle's key of the workflows a base or a label requires, kept only where the trusted file names one: the
+start of the light checks on facts of an earlier head must not read such a base as requiring none (`prflow.start`)."""
 DECLARED_GATES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("dfxswiss/agent", "main"): ("release gate",),
     ("dfxswiss/app", "main"): ("release gate",),
@@ -68,6 +75,12 @@ def config_subset(config: Mapping[str, Any]) -> dict[str, Any]:
             "auto_ready": lifecycle.get("auto_ready") is True,
             "required_workflows": list(required) if isinstance(required, list) else [],
         }
+        started = lifecycle.get(LIGHT_WORKFLOWS)
+        if isinstance(started, list):
+            kept["lifecycle"][LIGHT_WORKFLOWS] = [path for path in started if isinstance(path, str)]
+        conditional = lifecycle.get(CONDITIONAL_WORKFLOWS)
+        if isinstance(conditional, list) and conditional:
+            kept["lifecycle"][CONDITIONAL_WORKFLOWS] = conditional
     return kept
 
 

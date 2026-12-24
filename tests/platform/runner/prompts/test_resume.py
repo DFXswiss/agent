@@ -4,13 +4,14 @@ the emergency path of restarted sessions are tested in `contexts/` (KOR-33)."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered, orders
+from agent_runner.model import access, gateways, ordered, orders
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.deliver import TYPED_RETRY_S
@@ -524,8 +525,6 @@ async def withdrawn_while_created(
     resume creates the guest session on a new VM. Returns the kit, the session, its VM before the resume and the VM of
     every guest client in order with the number of guest calls made before it (`vm_of`): every VM of the kit answers
     with the same fake guest."""
-    from agent_runner.model import gateways  # noqa: PLC0415
-
     pk = await setup(env)
     sid = await pk.add_session(state="suspended")
     old = (await pk.session(sid)).vm_id
@@ -635,7 +634,7 @@ def test_a_resume_whose_record_was_purged_after_its_opening_delivers_nothing(
         monkeypatch.setattr(access, "record_present", purged)
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == resume.ENDED
         assert len(asked) == 1
-        assert asked[0] is not None  # the stamp the resume published
+        assert asked[0] is not None  # the stamp the resume proposed (`access.Provisions.proposed`)
         assert any(f"resume_record_gone session_id={sid}" in line for line in pk.lines)
         assert (await pk.session(sid)).state == "failed"
         async with env.pool.connection() as conn:
@@ -647,6 +646,54 @@ def test_a_resume_whose_record_was_purged_after_its_opening_delivers_nothing(
         assert stops
         assert all(i > names.index("create_session") for i in stops)
         assert sid not in access.provisions(pk.kit.session_env.context).stamps
+        assert sid not in access.provisions(pk.kit.session_env.context).proposed
+
+    run(rig, body)
+
+
+def test_a_withdrawal_waiting_behind_a_moved_resume_reaches_the_vm_the_session_is_on(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2334 at 0246740c, finding 4: a withdrawal (`gateways.withdraw`, as a purge makes it) whose snapshot
+    of the session names its former VM waits for the session's lock while a resume that moved the session to another VM
+    delivers under it. Once it has the lock it reads the session's row again (`gateways._current`): its credential
+    reaches the new VM, where the guest session now runs, never the former one."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        snapshot = await pk.session(sid)
+        old = snapshot.vm_id
+        assert old is not None
+        pk.kit.vms.full.add(old)  # the resume moves to a new VM
+        reached: list[tuple[int, str]] = []
+        client = pk.kit.vms.client
+
+        async def recording(row: Any) -> Any:
+            reached.append((len(pk.guest.calls), row.id))
+            return await client(row)
+
+        put = pk.guest.put_credential
+        waiting: list[asyncio.Task[None]] = []
+
+        async def put_while_purged(session_id: str, credential: Any) -> Any:
+            if not waiting:
+                withdrawal = gateways.withdraw(pk.kit.session_env, snapshot, "credential_deleted")
+                waiting.append(asyncio.create_task(withdrawal))
+                await asyncio.sleep(0)  # it waits for the session's lock the resume holds
+            return await put(session_id, credential)
+
+        monkeypatch.setattr(pk.kit.vms, "client", recording)
+        monkeypatch.setattr(pk.guest, "put_credential", put_while_purged)
+        assert await Resumer(pk.kit.session_env).resume(snapshot) == resume.RESUMED
+        await asyncio.wait_for(waiting[0], timeout=5)
+        new = (await pk.session(sid)).vm_id
+        assert new is not None
+        assert new != old
+        puts = [i for i, (name, _value) in enumerate(pk.guest.calls) if name == "put_credential"]
+        assert len(puts) == 2  # the resume's delivery, then the withdrawal
+        assert [vm_of(reached, i) for i in puts] == [new, new]
+        assert "withdrawn" in str(pk.guest.calls[puts[1]][1][1].get("auth_value", ""))
 
     run(rig, body)
 

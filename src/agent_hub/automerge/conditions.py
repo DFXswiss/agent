@@ -195,6 +195,14 @@ class Facts:
     head_sha: str | None = None
     """The head in the clear, of the hub's own facts of a core repository (ADR-1316 P5, `hubfacts.facts_of`): the
     orders name it, so the device checks the head without a key of its own."""
+    class_owed: str | None = None
+    """The declared class whose mechanical checks hold in a build of the switch `records_decide`, owed the confirmation
+    of both counted review records (`review_columns.CLASS_OWED`): until they name it, `change_class` stays `none` with
+    `class_unconfirmed`; None in every other build. Read only by `review_columns.reviews_of`."""
+    draft_held_at: str | None = None
+    """The time a person set the pull request to draft, for a hold that holds (`draft_hold` `held`) in a build of the
+    switch `records_decide` (`review_columns.HELD_AT`): no review comment releases it there, the Review 1 record of
+    exactly the head newer than it does (`review_columns.released`); None in every other build."""
 
 
 def classed(facts: Facts) -> bool:

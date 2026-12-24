@@ -430,12 +430,50 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "release_record": {
+          "$ref": "#/$defs/release_record"
         }
       },
       "required": [
         "repo",
         "number",
         "body"
+      ],
+      "additionalProperties": false
+    },
+    "release_record": {
+      "type": "object",
+      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the facts of the release review or security review the comment gives for the head of a release pull request; its runner names them in clear in the registration (release_record) and, while the hub's switches pull_records and pull_records_release are on, the hub stores the release record or refuses the comment with its reason (release_record=<reason>); while records_decide is on as well, the record alone counts and the comment is not posted. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "release_review",
+            "security_review"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "head_sha",
+        "type",
+        "outcome",
+        "findings"
       ],
       "additionalProperties": false
     },
@@ -664,7 +702,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
+          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state, and the base's review2_model where the device state names it for the session's task (review2_task_models: the task cannot start the preferred model, ADR-1882 second amendment of 2026-12-23); start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
         },
         "hub_read_at": {
           "$ref": "../common.json#/$defs/time",
@@ -1118,11 +1156,165 @@
             "timings_ms"
           ],
           "additionalProperties": false
+        },
+        "local_ci_record": {
+          "description": "only for a local CI report of schema dfx-local-ci/v2 whose registration named its clear facts, toward a hub whose switches pull_records and pull_records_local_ci are on (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): accepted - the hub stored the local CI record; with posted false the record alone counts (records_decide) and no comment was posted, so the result names no comment_id and url; refused - it stored none, the report stays a comment alone, with the sentence local_ci_record=<reason>: ...",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "posted": {
+                  "type": "boolean",
+                  "const": false
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "refused",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "release_record": {
+          "description": "only for a comment that named release_record, toward a hub whose switches pull_records and pull_records_release are on (docs/platform/pull-request-records.md, kind release): accepted - the hub stored the release record, and posted says whether the comment was posted (false while records_decide is on: the record alone counts, and the result has no comment_id and no url); refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the comment was posted as without it, with the sentence release_record=<reason>: ...",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "posted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "refused",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
-      "required": [
-        "comment_id",
-        "url"
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "a posted comment: a local CI record without posted; each field is checked by the properties above",
+          "properties": {
+            "comment_id": {},
+            "url": {},
+            "a38": {},
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "refused": {},
+                "message": {}
+              },
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
+          "required": [
+            "comment_id",
+            "url"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the local CI record alone counts: posted false, no comment_id, url or a38",
+          "properties": {
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "posted": {}
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
+          "required": [
+            "local_ci_record"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "release_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "posted": {
+                  "type": "boolean",
+                  "const": false
+                }
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "release_record"
+          ],
+          "additionalProperties": false
+        }
       ],
       "additionalProperties": false
     },
@@ -1626,6 +1818,170 @@
       ],
       "additionalProperties": false
     },
+    "test_run_files_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "limit",
+            "task_limit",
+            "not_collected",
+            "not_kept"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "why no result file of the run is kept, else null: limit (more files or bytes than one run may hand over), task_limit (more than the runs of one task may keep), not_collected (the command did not run or was cancelled, the VM did not answer, its lifetime left no time, or the files did not arrive from the device that ran it), not_kept (the device could not store them or holds the most it may keep for all tasks)"
+    },
+    "test_run_files": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "bytes": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "bytes",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the first files with size and SHA-256; count and bytes are of all files"
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "the first named paths no file was found at, and entries left out below a named folder (a link, a special file, a protected name); missing_count is of all"
+        },
+        "missing_count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "reason": {
+          "$ref": "#/$defs/test_run_files_reason"
+        },
+        "kept_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the files are removed; null when nothing is kept"
+        }
+      },
+      "required": [
+        "count",
+        "bytes",
+        "entries",
+        "missing",
+        "missing_count",
+        "reason",
+        "kept_until"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-2488: the result files of a run that named files, kept on the device of its session, sealed with the task's key"
+    },
+    "test_run_files_from": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "count": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "missing_count": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "reason": {
+            "$ref": "#/$defs/test_run_files_reason"
+          }
+        },
+        "required": [
+          "run_id",
+          "present",
+          "count",
+          "missing_count",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "description": "ADR-2488: every run named in files_from, in that order; present false: this device keeps no files of it for this task (unknown, named no files, past its time, or of a session on another device)"
+    },
+    "stored_test_run_files": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "missing_count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "reason": {
+          "$ref": "#/$defs/test_run_files_reason"
+        },
+        "kept_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the files are removed; null when nothing is kept"
+        }
+      },
+      "required": [
+        "count",
+        "bytes",
+        "missing_count",
+        "reason",
+        "kept_until"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-2488: the result files of a run that named files, kept on the device of its session, sealed with the task's key; as the operation.result event stores them: counts, no path and no hash"
+    },
     "test_run_summary": {
       "anyOf": [
         {
@@ -1760,11 +2116,34 @@
           "maximum": 86400
         },
         "cpus": {
-          "$ref": "../common.json#/$defs/work_vm_cpus",
-          "description": "optional and, when named, 1: the test VM of a run is a work VM of exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope run"
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "optional: the cores of the run's test VM, a size of the class table of the device it runs on (default: 1 core, or what the resource declaration of command names); the test VM is no work VM of the one-core rule (counted in by a wrong reading of the owner's words, corrected on 2026-12-24, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[^/\u0000-\u001f][^\u0000-\u001f]*$"
+          },
+          "description": "ADR-2488: files and folders of /workspace (relative to it) the platform takes out of the run's VM after the command, whatever its outcome, and keeps for a later run of the same task (files_from); git-ignored files count, links are not followed, all or none within the hub's limits"
+        },
+        "files_from": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
         }
       },
       "required": [
@@ -1818,6 +2197,12 @@
         },
         "lifetime": {
           "$ref": "#/$defs/test_run_lifetime"
+        },
+        "files": {
+          "$ref": "#/$defs/test_run_files"
+        },
+        "files_from": {
+          "$ref": "#/$defs/test_run_files_from"
         }
       },
       "required": [
@@ -2385,6 +2770,10 @@
           "maxItems": 20,
           "description": "replaces every label of the issue; the label ci (any case, trimmed) only while the issue carries it already, since an issue has no Review 1 (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the issue, so it allows the name)"
         },
+        "notice": {
+          "$ref": "#/$defs/pull_notice",
+          "description": "only with state closed and no other change (on a pull request's number this type changes only the state; a person-wait label is github.update_pull_request), else params_invalid with the pointer /notice: the session's notice why it closes the pull request, kept as the pull request's notice record (docs/platform/pull-request-records.md)"
+        },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
@@ -2429,6 +2818,10 @@
           "minItems": 0,
           "maxItems": 20,
           "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name); on an open draft, adding ci starts the gate of the light checks for the head (ADR-1145). The platform's own github.comment of a defect-free Review 1 sets ci itself, only after the A38 guard check of that very comment passed for the current head and immediately before posting it (ADR-1145), so no label update is needed for it"
+        },
+        "notice": {
+          "$ref": "#/$defs/pull_notice",
+          "description": "only with labels that name waits-for:<login>: the session's notice what the pull request waits for, kept as its notice record (docs/platform/pull-request-records.md)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -2878,6 +3271,9 @@
           },
           "minItems": 0,
           "maxItems": 100
+        },
+        "notice_record": {
+          "$ref": "#/$defs/notice_record_refused"
         }
       },
       "required": [
@@ -2924,6 +3320,9 @@
           },
           "minItems": 0,
           "maxItems": 100
+        },
+        "notice_record": {
+          "$ref": "#/$defs/notice_record_refused"
         }
       },
       "required": [
@@ -3357,6 +3756,17 @@
               "type": "null"
             }
           ]
+        },
+        "text_event_id": {
+          "description": "The ID of the event task.todo the task's creation stored as the text of a to-do of origin order (a column of the to-do's row), null for every other origin; absent from a hub before it, whose readers then show no text of such a to-do",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3406,7 +3816,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names the session's task and that head",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4730,6 +5140,9 @@
         },
         "record": {
           "$ref": "#/$defs/review_record"
+        },
+        "visual": {
+          "$ref": "#/$defs/visual_review"
         }
       },
       "required": [
@@ -4738,6 +5151,130 @@
         "head_sha",
         "outcome",
         "summary"
+      ],
+      "additionalProperties": false
+    },
+    "pull_notice": {
+      "type": "object",
+      "description": "github.update_issue that closes a pull request or github.update_pull_request that sets waits-for:<login> (docs/platform/pull-request-records.md, \"Closing and notice records\"): the session's notice; its runner names the clear facts in the registration (notice_record: closed, the login waited for) and, while the hub's switches pull_records and pull_records_notice are on, the hub stores the notice record of the pull request's current head or refuses it with its reason (notice_record=<reason>); where it keeps no row of the pull request (not_core, not_kept) the update goes on without a record. The text stays sealed in the parameters; while the switch records_decide is on it replaces the comment the platform's notice asked for",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "notice_record_refused": {
+      "type": "object",
+      "description": "only for an update with the parameter notice toward a hub whose switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md, \"Closing and notice records\", check H3h): the update is done, but the hub kept no notice record - not_core or not_kept - with the sentence notice_record=<reason>: ..., so a session that posted no comment says it in a comment instead; absent when the record was kept or no notice was named",
+      "properties": {
+        "refused": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "refused",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "visual_review": {
+      "type": "object",
+      "description": "review.verdict (docs/platform/pull-request-records.md, \"The visual review as a record\"; ADR-1525): the visual review of the changed screenshot baselines of head_sha against the reviewed head base_sha, given by the reviewing session as a record; the outcome of the verdict is its result (passed: approved, rejected: rejected), so passed names no defect and rejected at least one; files the changed baselines exactly as agent a38 visual-record lists them, each with its GitHub status, path, blob SHA and, for a rename, the earlier path. Never beside record. Its runner names the reviewed head, the result, the defects, the number of files and their digest in clear in the registration (visual_record); the paths stay sealed. While the hub's switches pull_records and pull_records_visual_review are on the hub stores the visual review record or refuses it with its reason; while records_decide and pull_records_visual_review are on the record alone counts (the result's review_record names decides) and no visual review comment is posted",
+      "properties": {
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "defects": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "each path, an earlier path of a rename included, at most once in the list (the runner refuses a repeated path); previous exactly for a rename",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "added",
+                      "modified",
+                      "removed"
+                    ]
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "sha": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}$"
+                  }
+                },
+                "required": [
+                  "status",
+                  "path",
+                  "sha"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "renamed"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "sha": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40}$"
+                  },
+                  "previous": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "status",
+                  "path",
+                  "sha",
+                  "previous"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "base_sha",
+        "defects",
+        "files"
       ],
       "additionalProperties": false
     },
@@ -4800,6 +5337,15 @@
             ],
             "additionalProperties": false
           }
+        },
+        "automerge_class": {
+          "type": "string",
+          "enum": [
+            "bugfix",
+            "feature_off",
+            "tests"
+          ],
+          "description": "the auto-merge class the review confirms, the class of the line Auto-merge class confirmed: <class> of its comment (ADR-1276); absent when it confirms none. Its runner names it in clear in the registration only toward a hub of limits.api 14 or later, and the hub stores it with the review record"
         }
       },
       "required": [
@@ -4840,12 +5386,16 @@
           "description": "the name of the session's effective rights profile when it gave the verdict, null without (ADR-094 section 5)"
         },
         "review_record": {
-          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization; not_kept: the hub keeps no row of the pull request), the review stays a comment, with the sentence review_record=<reason>: ...",
+          "description": "only for a verdict that named record, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted - the hub stored the review record; refused - it stored none (not_core: no listed core repository of the organization, or outside the core repositories no row of the pull request or a session of another task than the row's, the review stays a comment; not_kept: the hub keeps no row of the pull request, the session rules say what follows), with the sentence review_record=<reason>: ...; for a verdict that named visual the same, and decides true while the hub's switches records_decide and pull_records_visual_review are on: the visual review record alone counts, so the session posts no visual review comment",
           "oneOf": [
             {
               "type": "object",
               "properties": {
                 "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "decides": {
                   "type": "boolean",
                   "const": true
                 }
@@ -7483,6 +8033,29 @@
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
         },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[^/\u0000-\u001f][^\u0000-\u001f]*$"
+          },
+          "description": "ADR-2488: files and folders of /workspace (relative to it) the platform takes out of the run's VM after the command, whatever its outcome, and keeps for a later run of the same task (files_from); git-ignored files count, links are not followed, all or none within the hub's limits"
+        },
+        "files_from": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/test_run_id"
+          },
+          "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
         "command": {
           "$ref": "#/$defs/stored_command"
         },
@@ -8110,6 +8683,12 @@
         },
         "lifetime": {
           "$ref": "#/$defs/test_run_lifetime"
+        },
+        "files": {
+          "$ref": "#/$defs/stored_test_run_files"
+        },
+        "files_from": {
+          "$ref": "#/$defs/test_run_files_from"
         }
       },
       "required": [

@@ -76,7 +76,8 @@ def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
     their measured seconds within `REALHUB_SECONDS`, `realhub_count` how many parts there are; the shards' count leaves
     those files out. A file above the bound (which no file of this repository may be) is named in the log of `plan`."""
     bound = PLAN.affected_tests.REALHUB_SECONDS
-    assert bound == PLAN.affected_tests.SHARD_SECONDS * 2 / 4 == 180
+    tests = PLAN.affected_tests
+    assert bound == tests.SHARD_SECONDS * tests.REALHUB_WORKERS / tests.SHARD_WORKERS == 180
     root = tmp_path / "tests/platform"
     (root / "tool/realhub").mkdir(parents=True)
     files = {"tool/realhub/test_a.py": 100, "tool/realhub/test_b.py": 70, "tool/realhub/test_c.py": bound + 1}
@@ -170,15 +171,17 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert "shards=2\nshard_list=[1, 2]\n" in capsys.readouterr().out
     for index in range(more):
         (root / f"tests/platform/test_new_{index}.py").unlink()
-    # a test file no shard count can split runs in a shard of its own, and the log of `plan` names it
+    # a test file above the limit runs in pieces of its tests in two shards (PYTEST_SHARD_SPLIT), and the log of `plan`
+    # names it
     table = {"files": {"test_top.py": PLAN.affected_tests.SHARD_SECONDS + 1}}
     shard_table = root / "tests/platform" / PLAN.affected_tests.SHARD_TABLE
     PLAN.affected_tests.SHARD_PLUGIN.write_seconds(shard_table, table["files"])
     assert PLAN.main(["platform"], push, root) == 0
     out, err = capsys.readouterr()
-    assert "shards=1\n" in out
+    assert "shards=2\n" in out
     top = PLAN.affected_tests.SHARD_SECONDS + 1
     assert err.startswith(f"tests/platform/test_top.py holds {top:g} measured worker-seconds")
+    assert "its tests run in 2 pieces" in err
     shutil.rmtree(shard_table)
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")

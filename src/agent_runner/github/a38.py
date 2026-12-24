@@ -9,7 +9,9 @@ operation fails `params_invalid` with the guard's reasons and nothing is posted.
 - `check(ctx, client, repo, number, body)`: reads the posting account (`GET /user`; for a company account's GitHub
   App the bot user's account ID of its record, `poster_id`, ADR-681 section 5), then runs `check_comment` in a
   worker thread (the guard's code is synchronous) with `GuardApi`, which answers the guard's `request` and `paginate`
-  through the operation's GitHub client on the runner's event loop. Durations of every step from the moment the
+  through the operation's GitHub client on the runner's event loop; while the newest device state names the hub's
+  switch `finding_classes` on (`review_once.held`, ADR-2294) the check reads a second run by `merge_blockers`.
+  Durations of every step from the moment the
   operation reached the runner (`Operation.created_at`, "comment text ready") are kept in `Checked.timings` and the
   result's `a38.timings_ms`, and logged as `runner.github a38_review ...` also when the check refuses.
 - A GitHub failure the guard would read as "unavailable" stays a failure of the operation where a retry may succeed
@@ -29,7 +31,7 @@ from typing import Any
 
 from agent_cli.a38_errors import GuardError, RateLimitError
 from agent_cli.a38_review import CommentCheck, check_comment
-from agent_runner.github import ops
+from agent_runner.github import ops, review_once
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
@@ -155,9 +157,11 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
     timings["account"] = _ms(account_done - began)
     api = GuardApi(client, asyncio.get_running_loop(), f"/repos/{repo}/pulls/{number}")
     posted_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # the hub's switch `finding_classes` of the newest device state (ADR-2294); off, the call is exactly that of before
+    named = {"classes": True} if review_once.held() else {}
     try:
         verdict = await asyncio.to_thread(
-            check_comment, api, repo=repo, number=number, body=body, poster_id=poster, posted_at=posted_at
+            check_comment, api, repo=repo, number=number, body=body, poster_id=poster, posted_at=posted_at, **named
         )
     except Transient as transient:
         raise transient.error from None
