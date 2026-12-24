@@ -296,29 +296,97 @@ describe('the boards of a topic in its settings', () => {
     await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
   });
 
-  it('saves the row once when only the name fails, and the repeat writes only the name', async () => {
+  it('says the settings saved and the name not when only the name fails, and reads the section again', async () => {
     const t = await world();
     const state = boards(t, [board()]);
     puts(t, state, BOARD);
     putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
-    let posts = 0;
     t.client.on('POST /v1/events', () => {
-      posts += 1;
-      if (posts === 1) throw new HubError('unavailable', 503);
-      return { results: [{ scope_id: t.org, scope_seq: 9100 }] };
+      throw new HubError('unavailable', 503);
     });
     mount(t);
+    await listed();
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
     await choose('topicconfig.board.edit');
     const dialog = await screen.findByTestId('topicconfig.board.dialog');
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
     fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
-    expect(await within(dialog).findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
-    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
-    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Delivery is saved.');
-    // one PUT at the version read: the repeat did not send the old version again
+    // as the columns' dialog: the stored settings are said as saved, the name as not saved, never "could not be saved"
+    const notice = await screen.findByTestId('topicconfig.boards.notice');
+    expect(notice).toHaveTextContent("The board's settings are saved, but its name could not be saved");
+    expect(notice).not.toHaveTextContent('The board could not be saved');
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+    // one PUT at the version read; the dialog is gone, so no later save can send a stale version or drop a change
     expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(1);
-    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    await waitFor(() =>
+      expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length).toBeGreaterThan(reads),
+    );
+  });
+
+  it('never says a new board added with settings changed after a lost answer that its row does not hold', async () => {
+    const t = await world();
+    const state = boards(t, [computed()], 0);
+    const prefix = `/v1/orgs/${t.org}/boards/`;
+    let created = '';
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'PUT' && target.startsWith(prefix)) {
+        if (created !== '') {
+          t.client.calls.push({ method, target, body: options?.body });
+          throw new HubError('version_conflict', 409, { expected: 1 });
+        }
+        created = target.slice(prefix.length);
+        puts(t, state, created);
+        await request(method, target, options);
+        throw new HubError('unavailable', 503);
+      }
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    mount(t);
+    await listed();
+    fireEvent.click(screen.getByTestId('topicconfig.boards.add'));
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Team' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await within(dialog).findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the person changes the unit, then saves again: the hub holds the first settings, which the dialog cannot change
+    // at version 0
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'board_added_unsure'),
+    );
+    const failed = within(dialog).getByTestId('topicconfig.board.failed');
+    expect(failed).toHaveTextContent('may not hold the settings chosen now');
+    expect(screen.queryByTestId('topicconfig.boards.notice')).toBeNull();
+    fireEvent.click(within(failed).getByTestId('topicconfig.board.failed.reload'));
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+  });
+
+  it('keeps the mode, the swimlanes and the unit from changing while a save runs', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    let answer: () => void = () => undefined;
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'PUT') await new Promise<void>((resolve) => (answer = resolve));
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    puts(t, state, BOARD);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    await within(dialog).findByTestId('topicconfig.board.saving');
+    for (const choice of ['mode', 'swimlane', 'unit']) {
+      expect(within(dialog).getByTestId(`topicconfig.board.${choice}`)).toBeDisabled();
+    }
+    answer();
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Team is saved.');
   });
 
   it('has every text of the section in English and German, the counted ones without a plural form to choose', () => {
@@ -329,6 +397,8 @@ describe('the boards of a topic in its settings', () => {
       ...['name', 'query', 'order'].map((problem) => `boards.filter-${problem}-problem`),
       'boards.archived-meanwhile',
       'boards.conflict-unsure',
+      'boards.added-unsure',
+      'boards.name-failed',
     ];
     for (const catalog of [en, de] as Record<string, string>[]) {
       for (const key of keys) expect(catalog[key], key).toBeTruthy();
