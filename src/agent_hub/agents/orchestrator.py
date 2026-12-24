@@ -802,13 +802,14 @@ def drop_parked_of_tasks_sent(
     connection: Connection, task_ids: list[UUID], now: datetime
 ) -> Callable[[], list[tuple[UUID, UUID]]]:
     """The tasks (at least one) are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction), or a person
-    stopped a main session of the task (`agent_hub.sessions.transitions`, at its end): the parked orchestrators of their
-    ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a closed
-    hosted orchestrator (ADR-763) or a start after the stop never takes one over (step 7). The read is sent now and the
-    revocation made by the returned function, which answers the `(user, agent)` pairs revoked: in a pipeline the read
-    then costs no wait of its own when the caller runs the function after a read it waits for anyway (ADR-1191: the
-    closes of a completing page, `completion._close_all`); the read locks the agent rows when the server runs it, in the
-    order it was sent."""
+    stops a main session of the task (`agent_hub.tasks.service.control`, at the order: also of a session without a
+    device or already ended, and before an end is reported): the parked orchestrators of their ended main sessions are
+    revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a closed hosted orchestrator (ADR-763)
+    or a start after the stop never takes one over (step 7). The read is sent now and the revocation made by the
+    returned function,
+    which answers the `(user, agent)` pairs revoked: in a pipeline the read then costs no wait of its own when
+    the caller runs the function after a read it waits for anyway (ADR-1191: the closes of a completing page,
+    `completion._close_all`); the read locks the agent rows when the server runs it, in the order it was sent."""
     sent = connection.execute(_PARKED_OF_TASKS, (task_ids,))
 
     def revoke() -> list[tuple[UUID, UUID]]:

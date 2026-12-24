@@ -440,7 +440,8 @@ run:
     - A next session on another device no longer revokes the parked orchestrator.
       It is not connected, and the owner may connect it on the page, which ends the parked one (`replaced`).
       If they do not, a later session on the device with the state takes it over.
-      A person's stop of that session ends the parked one as well: no session takes it over after a person's stop.
+      A person's stop of that session, also when it waits for a device or has already ended, ends the parked one with the order
+      (`tasks.service.control`): no session takes it over after a person's stop.
     - What each party can newly do:
       - The hub: nothing new.
         It orders the same restore of the same agent on the same device, for longer; the device still checks its own rows.

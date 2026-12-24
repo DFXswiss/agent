@@ -765,19 +765,29 @@ def test_a_session_on_another_device_leaves_the_orchestrator_parked_for_its_own(
     assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "taken"]
 
 
-@pytest.mark.parametrize("state", ["vm_ready", "working"])
-def test_a_person_s_stop_on_another_device_ends_the_parked_orchestrator(world: World, fleet: Fleet, state: str) -> None:
-    """Review 2 of #2583: the next session runs (or still starts) on another device and a person stops it. What the
-    session before parked ends with it, so a later session on the first device never takes it over; that device is told
-    to delete the state."""
+@pytest.mark.parametrize("state", ["no_device", "vm_ready", "working", "ended"])
+def test_a_person_s_stop_of_the_next_session_ends_the_parked_orchestrator(
+    world: World, fleet: Fleet, state: str
+) -> None:
+    """Reviews of #2583: the next session waits for a device, starts, runs or ended on another, and a person stops it.
+    What the session before parked ends with the order, before any end is reported, so a later session on the first
+    device never takes it over; that device is told to delete the state. An `interrupt` ends nothing."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     transition(scene, "failed", "device_failed")
-    elsewhere = _next_main(scene, world.device("platform"))
+    elsewhere = _next_main(scene, world.device("platform"), "requested" if state == "no_device" else "vm_ready")
+    if state == "no_device":
+        execute(world.hub, "UPDATE hub.session SET device_id = NULL WHERE id = %s", elsewhere.session)
     if state == "working":
         transition(elsewhere, "working")
-    _person_stopped(elsewhere)
-    transition(elsewhere, "stopped")
+    if state == "ended":  # by itself, before the person's stop arrives
+        transition(elsewhere, "failed", "stalled")
+    control = f"/v1/sessions/{elsewhere.session}/control"
+    assert scene.user.browser.post(control, json={"action": "interrupt"}).status_code == 200
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "active"
+    assert scene.user.browser.post(control, json={"action": "stop"}).status_code == 200
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
