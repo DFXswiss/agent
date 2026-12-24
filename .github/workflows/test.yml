@@ -13,6 +13,12 @@ on:
   workflow_dispatch:
   # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -83,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -111,6 +117,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -118,7 +125,14 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]" "pytest-xdist>=3.8"
-      - run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing"
+      - run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing" --junitxml=results.xml
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-test-${{ matrix.shard }}
+          path: results.xml
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-legacy-${{ matrix.shard }}
@@ -132,7 +146,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -191,7 +205,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -219,6 +233,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -226,7 +241,14 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]"
-      - run: pytest -m timing
+      - run: pytest -m timing --junitxml=results.xml
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-test-timing
+          path: results.xml
+          if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && github.event_name == 'workflow_dispatch'
@@ -234,7 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -279,6 +301,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -297,7 +320,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -342,7 +365,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: test (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

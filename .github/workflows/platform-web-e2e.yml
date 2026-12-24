@@ -18,6 +18,12 @@ on:
   workflow_dispatch:
   # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -49,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -77,6 +83,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -100,7 +107,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -168,7 +175,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: pending
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -196,6 +203,7 @@ jobs:
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       # Throwaway test server; the password is a constant of this container only. In the host network, listening on
       # 127.0.0.1:55432 only: a service container's published port is served by Docker's userland proxy, which copies
@@ -252,7 +260,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -297,6 +305,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -329,7 +338,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: ${{ job.status }}
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
@@ -374,7 +383,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)
           RESULT: cancelled
-          COMMIT: ${{ github.sha }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in

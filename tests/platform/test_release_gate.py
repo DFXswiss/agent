@@ -772,10 +772,14 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         # the only steps with a condition post the commit status of a dispatched run, exactly as pinned (ADR-2111)
         context = dispatch_status.HEAVY_STEPS["platform-web.yml"][key_of[name]][0]
         pinned = [
-            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job))
+            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job), called=True)
             for kind in ("start", "final")
         ]
-        assert [step for step in job["steps"] if "if" in step] == pinned, name
+        conditional = [step for step in job["steps"] if "if" in step]
+        if name == "vitest":
+            # and the upload of its report, also after a failure (`heavy-results.yml`), which decides nothing
+            assert str(conditional.pop(1)["uses"]).startswith("actions/upload-artifact@")
+        assert conditional == pinned, name
         assert all("continue-on-error" not in step for step in job["steps"]), name
     # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
     assert jobs["web"]["defaults"] == {"run": {"working-directory": "web"}}
@@ -2110,13 +2114,14 @@ def script_constant(name: str) -> Any:
 
 
 def test_the_gate_covers_every_heavy_suite_and_names_it_as_its_workflow() -> None:
-    """Every heavy suite (by hand or called; platform-guest-linux is part of platform-runner) is one the gate judges and
-    one the release suites call, as the job named by the suite's workflow name."""
+    """Every heavy suite (by hand or called; platform-guest-linux is part of platform-runner, and platform-hub-volume is
+    called by `heavy-results.yml` alone) is one the gate judges and one the release suites call, as the job named by the
+    suite's workflow name."""
     manual = {
         name
         for name, data in workflows().items()
-        if set(triggers(data)) == {"workflow_dispatch", "workflow_call"} and name != "platform-guest-linux.yml"
-    }
+        if set(triggers(data)) == {"workflow_dispatch", "workflow_call"}
+    } - {"platform-guest-linux.yml", "platform-hub-volume.yml"}
     heavy = script_constant("HEAVY")
     assert set(heavy) == manual
     suites = workflows()[SUITES]
@@ -2227,6 +2232,7 @@ def test_the_gate_starts_no_workflow_and_checks_out_nothing() -> None:
 
 STATUS_JOBS = (
     set(dispatch_status.LIGHT_CONTEXTS)
+    | {("heavy-results.yml", Path(name).stem) for name in HEAVY}
     | {(name, job) for name, jobs in dispatch_status.HEAVY_STEPS.items() for job in jobs}
     | set(dispatch_status.CALLERS)
     | {("platform-release-suites.yml", Path(target).stem) for target in dispatch_status.HEAVY_STEPS}

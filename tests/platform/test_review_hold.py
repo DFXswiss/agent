@@ -26,6 +26,7 @@ SPEC.loader.exec_module(hold)
 HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
 """The heavy suites: only `workflow_dispatch` starts them, or a call of the release suites a person started."""
 RELEASE_SUITES = "platform-release-suites.yml"
+HEAVY_RESULTS = "heavy-results.yml"
 """The one caller of the heavy suites (ADR-1065 sections 9 and 11): started only by hand, and each call is skipped on
 any branch other than staging."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
@@ -78,29 +79,33 @@ def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
 
 @pytest.mark.parametrize("name", HEAVY)
 def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
-    # by hand, or called; the only caller is the release suites on staging (test_no_other_workflow_starts_a_heavy_suite)
-    assert triggers(name) == {"workflow_dispatch": None, "workflow_call": None}
+    # by hand, or called by a workflow a person starts (test_no_other_workflow_starts_a_heavy_suite)
+    assert set(triggers(name)) == {"workflow_dispatch", "workflow_call"}
+    assert triggers(name)["workflow_dispatch"] is None
     jobs = workflow(name)["jobs"]
     assert not {"scope", "review-1", "docs"} & set(jobs)
     assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")
 
 
 def test_the_guest_tests_start_only_through_a_manual_run() -> None:
-    assert triggers("platform-guest-linux.yml") == {"workflow_call": None, "workflow_dispatch": None}
+    assert set(triggers("platform-guest-linux.yml")) == {"workflow_call", "workflow_dispatch"}
+    assert triggers("platform-guest-linux.yml")["workflow_dispatch"] is None
     job = workflow("platform-runner.yml")["jobs"]["guest-linux"]
     assert job["uses"] == "./.github/workflows/platform-guest-linux.yml"
-    assert "with" not in job
+    assert job["with"] == {"commit": "${{ inputs.commit }}"}
 
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:
-    """Only platform-runner.yml calls the guest tests, and only the release suites call a heavy suite: once each, on
-    staging only, and the release suites start only by hand (ADR-1065 section 11). No other workflow names a heavy
-    suite in `uses`."""
+    """Only platform-runner.yml calls the guest tests, and only the release suites - once each, on staging only - and
+    `heavy-results.yml` (tests/platform/test_results_workflow.py) call a heavy suite, and both start only by hand
+    (ADR-1065 section 11). No other workflow names a heavy suite in `uses`."""
     called = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         for job_name, job in (workflow(path.name).get("jobs") or {}).items():
             uses = job.get("uses", "")
             if path.name == "platform-runner.yml" and job_name == "guest-linux":
+                continue
+            if path.name == HEAVY_RESULTS:
                 continue
             if path.name == RELEASE_SUITES and "uses" in job:
                 assert job["if"] == RELEASE_SUITES_CONDITION, (path.name, job_name)
@@ -111,6 +116,7 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
             assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
     assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
     assert triggers(RELEASE_SUITES) == {"workflow_dispatch": None}
+    assert set(triggers(HEAVY_RESULTS)) == {"workflow_dispatch"}
 
 
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])
