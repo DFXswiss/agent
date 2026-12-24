@@ -90,9 +90,9 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices
 from agent_hub.crypto import credential as credential_format
-from agent_hub.crypto import signed
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
-from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, canonical, format_time, is_b64u, require_keys
+from agent_hub.crypto.errors import CryptoError, fail
+from agent_hub.crypto.keys import ed25519_verify
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.telegram import store as telegram
@@ -290,20 +290,41 @@ class Verified:
     sig: bytes
 
 
+_RECORD_KEYS = frozenset({"header", "ct", "sig"})
+
+
+def _checked(record: object, key: bytes) -> Verified:
+    """The checks of `agent_hub.crypto.signed.verify` on a record, in its order and with its codes, keeping the parts
+    they make: `verify` gives back neither the canonical header nor the raw signature, so the hub made both a second
+    time for every record it stores. Kept here, not in the reference crypto, which `agent_runner.crypto` copies
+    unchanged (as `agent_hub.subscriptions.verdict.verify_stored`); `test_access_signatures.py` holds both to the same
+    answers."""
+    data = require_keys(record, _RECORD_KEYS)
+    header = credential_format.check_header(data["header"])
+    ct = b64u_decode(data["ct"])
+    if len(ct) > credential_format.MAX_CT_BYTES:
+        fail("size_exceeded")
+    header_text, sig = canonical(header), data["sig"]
+    if not isinstance(sig, str) or not is_b64u(sig):
+        fail("signature_invalid")
+    raw = b64u_decode(sig)
+    ed25519_verify(key, raw, P + credential_format.FORMAT.sig_label + header_text + ct)
+    return Verified(header=header, header_text=header_text.decode("ascii"), ct=ct, sig=raw)
+
+
 def verified_record(record: object, *, owner: UUID, kind: str, author: Author, epoch: int | None) -> Verified:
     """Steps 1 and 2 of the module docstring plus the epoch (`epoch_stale`), and the parts to store."""
     if isinstance(record, Mapping) and isinstance(record.get("ct"), str) and len(record["ct"]) > MAX_CT_CHARS:
         raise HubError("size_exceeded")
     try:
-        header, ct = signed.verify(credential_format.FORMAT, record, author.sig_public)
+        found = _checked(record, author.sig_public)
     except CryptoError as error:
         raise _crypto_refusal(error) from None
+    header = found.header
     if header["owner"] != str(owner) or header["kind"] != kind or header["author"] != str(author.id):
         raise HubError("header_invalid")
     if header["epoch"] != epoch:
         raise HubError("epoch_stale")
-    sig = b64u_decode(cast(Mapping[str, Any], record)["sig"])  # the verified record is a mapping
-    found = Verified(header=header, header_text=canonical(header).decode("ascii"), ct=ct, sig=sig)
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
 
     if kind in verdict.KINDS:

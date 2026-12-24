@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +17,7 @@ import pytest
 from agent_hub.credentials import records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import signed
-from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
@@ -38,22 +39,21 @@ def empty_checks() -> None:
 @pytest.fixture
 def checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
     """The signatures every real check verifies: `verdict.verify_stored` as the verdict calls it
-    on the stored bytes, and `signed.verify` as a write checks the record it receives."""
+    on the stored bytes, and `records.ed25519_verify` as a write checks the record it receives."""
     made: list[bytes] = []
     stored = verdict.verify_stored
-    received = signed.verify
+    received = records.ed25519_verify
 
     def counted(header: Any, ct: bytes, sig: bytes, key: bytes) -> dict[str, object]:
         made.append(sig)
         return stored(header, ct, sig, key)
 
-    def counted_received(fmt: signed.Format, record: Any, key: bytes) -> tuple[dict[str, object], bytes]:
-        if fmt is credential_format.FORMAT:
-            made.append(b64u_decode(record["sig"]))
-        return received(fmt, record, key)
+    def counted_received(key: bytes, sig: bytes, message: bytes) -> None:
+        made.append(sig)
+        received(key, sig, message)
 
     monkeypatch.setattr(verdict, "verify_stored", counted)
-    monkeypatch.setattr(signed, "verify", counted_received)
+    monkeypatch.setattr(records, "ed25519_verify", counted_received)
     return made
 
 
@@ -213,6 +213,50 @@ def test_the_kept_check_of_a_write_answers_only_for_its_bytes_and_key(checks: li
 
 def _stored(record: dict[str, Any]) -> tuple[str, bytes, bytes]:
     return canonical(record["header"]).decode("ascii"), b64u_decode(record["ct"]), b64u_decode(record["sig"])
+
+
+def _answer(check: Callable[[], object]) -> object:
+    try:
+        return check()
+    except CryptoError as error:
+        return error.code
+
+
+def test_the_check_of_a_write_answers_as_the_reference_check() -> None:
+    """`records._checked`, which keeps the parts it makes, and `signed.verify` give the same header and ciphertext for a
+    good record and the same code for every fault, also where a record has two of them."""
+    owner, signer = str(uuid7()), Identity.generate()
+    good = _sealed(str(uuid7()), owner, signer)
+    header, big = good["header"], b64u_encode(b"x" * (credential_format.MAX_CT_BYTES + 1))
+    cases: dict[str, tuple[object, object]] = {
+        "good": (good, None),
+        "no record": ([], "header_invalid"),
+        "a key too few": ({"header": header, "ct": good["ct"]}, "header_invalid"),
+        "a key too many": ({**good, "more": 1}, "header_invalid"),
+        "a header of another version": ({**good, "header": {**header, "v": 2}}, "header_invalid"),
+        "a header that is not ASCII": ({**good, "header": {**header, "id": "\u00e4"}}, "non_ascii"),
+        "a ciphertext that is no text": ({**good, "ct": 1}, "header_invalid"),
+        "a ciphertext with padding": ({**good, "ct": good["ct"] + "="}, "header_invalid"),
+        "a ciphertext too long": ({**good, "ct": big}, "size_exceeded"),
+        "too long and a malformed signature": ({**good, "ct": big, "sig": "!"}, "size_exceeded"),
+        "a malformed signature": ({**good, "sig": "!"}, "signature_invalid"),
+        "a signature that is no text": ({**good, "sig": None}, "signature_invalid"),
+        "a short signature": ({**good, "sig": good["sig"][:-4]}, "signature_invalid"),
+        "a changed header": ({**good, "header": {**header, "version": 2}}, "signature_invalid"),
+        "the signature of another": ({**good, "sig": _sealed(str(uuid7()), owner, signer)["sig"]}, "signature_invalid"),
+    }
+    key = signer.sig_public()
+    for name, (record, code) in cases.items():
+        expected = _answer(lambda r=record: signed.verify(credential_format.FORMAT, r, key))
+        found = _answer(lambda r=record: records._checked(r, key))
+        if isinstance(found, records.Verified):
+            assert (found.header, found.ct) == expected, name
+            assert (found.header_text, found.sig) == (canonical(header).decode("ascii"), b64u_decode(good["sig"])), name
+            assert code is None, name
+        else:
+            assert found == expected == code, name
+    other = Identity.generate().sig_public()
+    assert _answer(lambda: records._checked(good, other)) == "signature_invalid"
 
 
 def test_a_refused_record_keeps_no_check(keys: Keys) -> None:

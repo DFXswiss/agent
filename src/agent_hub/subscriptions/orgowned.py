@@ -690,11 +690,12 @@ def fail_item(
 
 _RESEAL = (
     "UPDATE hub.credential c SET version = u.version, epoch = %s, header_text = u.header_text, ct = u.ct, sig = u.sig,"
-    " updated_at = %s FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::bytea[], %s::bytea[])"
+    " updated_at = %s FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[])"
     " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
 )
 """Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
-all of them, not one statement per record (ADR-1191; M73 measures it with every record of an organization)."""
+all of them, not one statement per record (ADR-1191; M73 measures it with every record of an organization). The arrays
+go in the binary form (`%b`): the text form writes every ciphertext out as hex digits, twice its size."""
 
 
 def rotate_org(

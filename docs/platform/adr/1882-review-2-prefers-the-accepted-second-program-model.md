@@ -568,7 +568,9 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    - The runner bounds its open login flows per person and kind already (`agent_runner.requests.service.MAX_SLOTS`, 200) and counts no records; the agent tool and the web client count and show the limit per program with their own changes.
 5. **The time.**
    A rotation checks the signature of every record in the request (ADR-1191: every request within 100 ms).
-   It decodes each record once (`records.verified_record`) and not up to three times; the figures with both programs full are in [M73](../hub-call-inventory/M73.md).
+   It decodes each record once (`records.verified_record`) and not up to three times, and the write keeps the check it made, so no worker makes it a second time beside the request (`subscriptions.verdict.keep`).
+   It hands the arrays of its one statement over in the binary form.
+   The figures with both programs full are in [M73](../hub-call-inventory/M73.md).
 
 ### Decisions of the orchestrator
 
