@@ -15,7 +15,9 @@ The organization: `--org` names it (also a private organization, which the hub t
 Without it the tool takes the caller's team organizations (never its private one): none is `invalid_argument`
 `kas_org_missing`; exactly one is taken whatever the caller's role there (the hub answers a member that is no admin
 `404`); among several the only one the caller is an admin of is taken, and an admin of several of them or of none of
-them is `invalid_argument` `kas_org_ambiguous`.
+them is `invalid_argument` `kas_org_ambiguous`. A malformed `--org` is `invalid_argument` before any request
+(`named_org`), and every request of a command with `--org`, the switch and the profile included, is of that
+organization (`scope`, `for_org`): its failure names `org_id`, so its `next` names `--org <org>`.
 
 - `credentials set-kas --login <login> [--org <org>]`: the password from stdin only. The record is sealed under the
   organization's newest key epoch (an admin creates the first epoch when the organization has none yet,
@@ -71,6 +73,7 @@ organization (the hub answers both alike), or a hub before the routes.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -176,6 +179,18 @@ def org_kas_on(account: Account) -> bool:
 def require_on(account: Account) -> None:
     if not org_kas_on(account):
         raise PlatformError("hub_refused", reason="org_kas_off")
+
+
+def named_org(args: Any) -> str | None:
+    """The organization `--org` names, checked before any request (`invalid_argument`), None without `--org`."""
+    given = getattr(args, "org", None)
+    return None if given is None else uuid_argument(given)
+
+
+def scope(org: str | None) -> AbstractContextManager[None]:
+    """The requests a command makes before it resolved its organization (the switch, the profile): with `--org` they
+    are already of that organization (`for_org`), so their failures name it; without, nothing."""
+    return nullcontext() if org is None else for_org(org)
 
 
 def resolve_org(account: Account, given: str | None) -> str:
@@ -387,14 +402,16 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
     from agent_platform import creds  # noqa: PLC0415 - creds registers the commands of this module
 
     _check_login(args, password)
-    if not org_kas_on(account):
-        if getattr(args, "org", None) is not None:
-            raise PlatformError("hub_refused", reason="org_kas_off")
-        return creds.set_kas(account, args, password)
-    if relay.relay_path() is not None:
-        # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
-        raise PlatformError("not_in_session")
-    org, me = resolve(account, getattr(args, "org", None))
+    named = named_org(args)
+    with scope(named):
+        if not org_kas_on(account):
+            if named is not None:
+                raise PlatformError("hub_refused", reason="org_kas_off")
+            return creds.set_kas(account, args, password)
+        if relay.relay_path() is not None:
+            # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
+            raise PlatformError("not_in_session")
+    org, me = resolve(account, named)
     with for_org(org):
         body = {"login": args.login.strip(), "password": password.removesuffix("\n")}  # checked by `_check_login`
         login = body["login"]
@@ -430,8 +447,10 @@ def _refusal(error: PlatformError) -> PlatformError:
 
 def show(account: Account, args: Any) -> dict[str, Any]:
     """`credentials show-kas` (module docstring): never the password."""
-    require_on(account)
-    org, me = resolve(account, getattr(args, "org", None))
+    named = named_org(args)
+    with scope(named):
+        require_on(account)
+    org, me = resolve(account, named)
     with for_org(org):
         found = fetch(account, org)
         if found is None:
@@ -453,8 +472,10 @@ def show(account: Account, args: Any) -> dict[str, Any]:
 def reveal(account: Account, args: Any) -> dict[str, Any]:
     """`credentials reveal-kas` (module docstring): the password, after the hub recorded the reveal."""
     vnc.human_only(account, reason="owner_only")
-    require_on(account)
-    org = resolve_org(account, getattr(args, "org", None))
+    named = named_org(args)
+    with scope(named):
+        require_on(account)
+    org = resolve_org(account, named)
     with for_org(org):
         found = fetch(account, org)
         if found is None:
@@ -498,8 +519,10 @@ def _held_by_run(account: Account, org: str, record: object) -> dict[str, Any] |
 def delete(account: Account, args: Any) -> dict[str, Any]:
     """`credentials delete-kas` (module docstring): the record the tool read, by its ID and version, never one stored
     meanwhile (`version_conflict`); refused while a takeover holds it (`kas_takeover_running` with `until`)."""
-    require_on(account)
-    org = resolve_org(account, getattr(args, "org", None))
+    named = named_org(args)
+    with scope(named):
+        require_on(account)
+    org = resolve_org(account, named)
     with for_org(org):
         found = fetch(account, org)
         if found is None:
@@ -539,10 +562,11 @@ def _move_once(account: Account, org: str) -> dict[str, Any] | None:
 
 def move(account: Account, args: Any) -> dict[str, Any]:
     """`credentials move-kas` (module docstring)."""
-    require_on(account)
-    me = account.me()  # one read for the organization and the admin role
-    given = getattr(args, "org", None)
-    org = uuid_argument(given) if given is not None else team_org(me)
+    named = named_org(args)
+    with scope(named):
+        require_on(account)
+        me = account.me()  # one read for the organization and the admin role
+    org = named if named is not None else team_org(me)
     with for_org(org):
         if org not in _admin_orgs(me):  # before the own record is read: no repair leads to a move then
             raise PlatformError("invalid_argument", reason=NOT_ADMIN)

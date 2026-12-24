@@ -2616,6 +2616,61 @@ def test_every_failure_of_an_organizations_command_line_names_that_organization(
     assert (reason, f"subscriptions org-rotate --org {hub.org}" in step) == ("org_key_missing", True)
     for command in ("show-kas", "reveal-kas"):
         assert failed("credentials", command)[0] == "org_key_missing", command
+    _reads_before_the_organizations_routes(hub, alice, monkeypatch, tmp_path)
+
+
+def _reads_before_the_organizations_routes(
+    hub: Hub, alice: Person, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reads before the organization's own routes, through the command line with `--org`: a failing
+    `GET /v1/config` or `GET /v1/me` names that organization too (`org_id`, no `<org_id>` left in `next`), and a
+    malformed `--org` is refused before any request."""
+    commands_of_org: list[tuple[tuple[str, ...], str]] = [
+        (("credentials", "set-kas", "--login", KAS_LOGIN), SECRET),
+        (("credentials", "show-kas"), ""),
+        (("credentials", "reveal-kas"), ""),
+        (("credentials", "delete-kas"), ""),
+        (("credentials", "move-kas"), ""),
+        (("subscriptions", "mailbox", "--from-kas", "--all-missing", "--dry-run"), ""),
+    ]
+    real = hub.call
+    profiles: list[str] = []
+    for failing in ("/v1/config", "/v1/me"):
+        profiles.clear()
+
+        def refused_read(caller: Person, method: str, path: str, body: Any = None, failing: str = failing) -> Json:
+            if path == failing:
+                raise PlatformError("hub_unreachable")
+            return real(caller, method, path, body)
+
+        def profile(failing: str = failing) -> Json:
+            profiles.append("me")
+            if failing == "/v1/me":
+                raise PlatformError("hub_unreachable")
+            return {"orgs": alice.orgs}
+
+        monkeypatch.setattr(hub, "call", refused_read)
+        monkeypatch.setattr(alice, "me", profile)
+        for argv, stdin in commands_of_org:
+            out = io.StringIO()
+            code = cli.run([*argv, "--org", hub.org], {"AGENT_PLATFORM_HOME": str(tmp_path)}, io.StringIO(stdin), out)
+            found = json.loads(out.getvalue())
+            if failing == "/v1/config" or argv[1] == "move-kas":
+                # the switch is read first by every command, the profile by `move-kas` alone (for the admin role)
+                assert (code, found["error"], found.get("org_id")) == (1, "hub_unreachable", hub.org), (failing, argv)
+            if code:
+                assert found["org_id"] == hub.org, (failing, argv, found)
+                assert "<org_id>" not in str(found["next"]), (failing, argv, found)
+            _no_secret(out.getvalue())
+        assert profiles == (["me"] if failing == "/v1/me" else []), failing  # none of the others reads the profile
+    monkeypatch.setattr(hub, "call", real)
+    hub.calls.clear()
+    profiles.clear()
+    for argv, stdin in commands_of_org:
+        out = io.StringIO()
+        code = cli.run([*argv, "--org", "not-an-org"], {"AGENT_PLATFORM_HOME": str(tmp_path)}, io.StringIO(stdin), out)
+        assert (code, json.loads(out.getvalue())["error"]) == (1, "invalid_argument"), argv
+    assert (hub.calls, profiles) == ([], [])  # a malformed `--org` sends no request
 
 
 def test_every_hint_of_an_organizations_command_names_that_organization(hub: Hub) -> None:

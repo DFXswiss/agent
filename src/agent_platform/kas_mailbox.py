@@ -465,13 +465,14 @@ def _take_over(
 def _org(account: Account, args: Any) -> tuple[str | None, dict[str, Any] | None]:
     """The organization whose KAS login and subscriptions the command takes while the switch `org_kas` is on, with the
     profile read to find it (`orgkas.resolve`), None while it is off (the user's own as before; `--org` is then
-    refused)."""
-    given = getattr(args, "org", None)
-    if orgkas.org_kas_on(account):
-        return orgkas.resolve(account, given)
-    if given is not None:
-        raise PlatformError("hub_refused", reason="org_kas_off")
-    return None, None
+    refused). `--org` is checked before the switch is read, and that read is already of the organization it names
+    (`orgkas.scope`)."""
+    named = orgkas.named_org(args)
+    with orgkas.scope(named):
+        on = orgkas.org_kas_on(account)
+        if not on and named is not None:
+            raise PlatformError("hub_refused", reason="org_kas_off")
+    return orgkas.resolve(account, named) if on else (None, None)
 
 
 def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
