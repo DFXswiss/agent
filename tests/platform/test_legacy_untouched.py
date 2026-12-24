@@ -85,8 +85,11 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # `tests/test_pr_lifecycle.py`). When the owner's rule allowed no CI before Review 1 (ADR-902), the gate
 # that dispatches the light checks after a Review 1 comment and the cancellers of a newer commit came as new workflows
 # (`.github/workflows/ci-*.yml`, under the names the owner gave); the owner's order of 11 December to cut the runs
-# per head made the six cancellers one workflow with one run per push (ADR-957; the six files are deleted). These files
-# may change; the rest of the legacy side stays untouched.
+# per head made the six cancellers one workflow with one run per push (ADR-957; the six files are deleted). The workflow
+# that runs every heavy suite, the legacy one too, and enters the results came new as well
+# (`.github/workflows/heavy-results.yml`), and with it a row in the table of the workflows, which names each of them
+# (`docs/ci-workflows.md`, held by `test_ci_workflows.py`). These files may change; the rest of the legacy side stays
+# untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
@@ -98,6 +101,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/ci-cancel-platform-web-e2e.yml",
         ".github/workflows/ci-cancel-platform-web.yml",
         ".github/workflows/ci-cancel-test.yml",
+        ".github/workflows/heavy-results.yml",
         "tests/test_pr_lifecycle.py",
         ".github/a38.json",
         ".github/pr-guard.json",
@@ -110,6 +114,7 @@ ORDERED_CI_FILES = frozenset(
         "src/agent_cli/pr_lifecycle.py",
         "docs/a38-guard.md",
         "docs/a38.md",
+        "docs/ci-workflows.md",
         "docs/pull-request-lifecycle.md",
         "tests/test_a38_action.py",
         "tests/test_a38_adopter_docs.py",

@@ -583,7 +583,7 @@ Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed 
 The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
-The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), only by `workflow_dispatch`, never on a pull request, a push or a schedule.
+The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
@@ -656,7 +656,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
-  - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
+  - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root, and the other tests marked `linux` (the terminal over a real sshd and tmux, the installation block for a new user) in the job `linux-root`; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
 - Suite: `platform-web`
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); on the release head it holds the checks the push runs no longer run (ADR-1998).
@@ -676,6 +676,13 @@ It also names the jobs whose result no test holds, such as the web build and the
 `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
 `python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
 It starts no test, and no workflow requires it yet.
+
+The workflow `heavy-results.yml` runs all of them and `platform-hub-volume.yml` on one commit of develop and enters their results in `docs/platform/test-results.csv`.
+A person starts it by hand: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow).
+It tests the newest commit of develop at its start, or the one given with `-f commit=<full SHA>`, whatever branch it was started on, and refuses a commit that is not on develop.
+A failed suite stops no other one: a failed test is entered as failed, and a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
+It opens one draft pull request into develop that changes only that file, names the commit and the run, and closes an older open one of its kind; a person merges it.
+Only one run goes at a time, and a second one waits.
 
 ### Default CI budget
 
