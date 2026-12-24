@@ -5,8 +5,7 @@
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start by hand only (also on the newest staging head, where a person starts them
-through the release suites, ADR-1065 section 11); the job `check` of
+(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the job `check` of
 `platform-pr-check.yml`, the required check
 of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
 develop.
@@ -19,8 +18,8 @@ develop.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
   `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
-  neither (ADR-1998), and the release head gets both in the job `vitest` of platform-web.yml, which runs every Vitest
-  file.
+  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
+  its fresh result (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
   The launcher part of the job `check` runs it right after `make launcher-check` wrote that build, in the copy of the
   checkout; the platform tests of the job skip that guard (`LAUNCHER_CHECK=skipped`), so it waits for no build.
@@ -40,6 +39,9 @@ Before its tests `platform` runs the guard of the runner raises, `scripts/runner
 amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with `--fetch`, which fetches develop's
 history without file contents into the job's shallow checkout, so every pull request and release head is checked;
 elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
+
+After that guard `platform` runs `scripts/response_times_touched.py` (`touched_guard`) against the same history: an
+endpoint the change touches and did not measure again fails the run.
 """
 
 from __future__ import annotations
@@ -67,6 +69,8 @@ UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 RAISE_GUARD = ("scripts/runner_raises.py",)
 """The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
 `--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
+TOUCHED_GUARD = "scripts/response_times_touched.py"
+"""The check of the touched endpoints that `platform` runs after it (`touched_guard`)."""
 LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
@@ -275,10 +279,10 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 2
-    guarded = raise_guard() if suite == "platform" else 0
+    guarded = (raise_guard(), touched_guard()) if suite == "platform" else ()
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)
-    return subprocess.run(run, cwd=base(suite), check=False).returncode or guarded
+    return subprocess.run(run, cwd=base(suite), check=False).returncode or next((code for code in guarded if code), 0)
 
 
 def raise_guard() -> int:
@@ -293,6 +297,16 @@ def raise_guard() -> int:
     )
     if done.returncode == 2 and not actions:
         print("runner raises not checked: no git history of origin/develop here", file=sys.stderr)
+        return 0
+    return done.returncode
+
+
+def touched_guard() -> int:
+    """The endpoints this change touches, each measured again (`scripts/response_times_touched.py`). It reads the
+    history `raise_guard` fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there."""
+    done = subprocess.run([sys.executable, TOUCHED_GUARD], cwd=ROOT, check=False)
+    if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
+        print("touched endpoints not checked: no git history of origin/develop here", file=sys.stderr)
         return 0
     return done.returncode
 

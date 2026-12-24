@@ -375,6 +375,24 @@ def test_format(contracts: Contracts, name: str, value: object, valid: bool) -> 
     assert check(contracts, name, value) is valid
 
 
+@pytest.mark.parametrize(
+    ("code", "reason", "valid"),
+    [
+        ("not_found", "repo", True),
+        ("not_found", "pull", True),
+        ("conflict", "head", True),
+        ("conflict", "todo_state", True),
+        ("conflict", "todo_exists", True),
+        ("quota_exceeded", "open_todos_limit", True),
+        ("conflict", "todo_unknown", False),
+    ],
+)
+def test_the_refusals_of_the_todo_routes(contracts: Contracts, code: str, reason: str, valid: bool) -> None:
+    """The reasons the routes of a task's to-dos refuse with (`contracts/changes/TASK-TODOS.md`) are reasons of the
+    error contract; another one is not."""
+    assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
+
+
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:
     tested = {name for name, _, _ in CASES}
     simple = {

@@ -654,9 +654,8 @@ Its GitHub workflows no longer hand anything over: since ADR-863 their heavy sui
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
-On the newest staging head a person starts them as the called workflows of `release suites`
-([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 9 and 11); no push, no gate and no pull request
-event starts them.
+No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+No push, no gate and no pull request event starts them.
 The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
 section 6).
@@ -664,13 +663,13 @@ After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
-   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging,release=staging>main`.
+   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging`.
+   Never add `release=staging>main` to this repository's entry: that rule starts every heavy check by itself (§11, ADR-1929), and here a heavy suite starts only on a person's order ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   The release gate reads the light workflows of GitHub and needs no platform check of that pull request.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
    Review 1 comment, and the page of the head shows their logs.
-   The one exception is the head of the release pull request `staging` -> `main`: with `release=staging>main` in the
-   entry its heavy checks start by themselves, once per head (§11, ADR-1929); leave that rule out of the entry to keep
-   the manual start there as well.
+   That holds for the head of the release pull request `staging` -> `main` as well, since the entry has no rule for it.
    A commit status that is not `success` keeps the pull
    request from becoming ready.
 
@@ -725,6 +724,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   A restart of the controller restores the end of such a heavy check and does not run it again; a person's new command does.
   The release pull request `develop` -> `staging`, every other release rule and every other pull request keep the manual start.
   A repository needs the rule `release=staging>main` in its `--repository` entry (section 2, "Release rule"); nothing else is configured.
+  The entry of `DFXswiss/agent` never gets it (section 10, [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 - A newer head ends every check of the older head in the same poll (`superseded`).
 
 **Start a heavy check by hand.**

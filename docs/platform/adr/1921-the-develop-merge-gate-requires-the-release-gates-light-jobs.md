@@ -8,6 +8,7 @@ It amends [ADR-1145](1145-one-review-comment-per-head.md) (the CI controller cou
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no light checks any more; the hub's merge executor judges them (`agent_hub.automerge.rules.light`) and refuses with its own reason (`checks`).
 The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -24,6 +25,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 
 - The heavy suites (final): only the light checks are mandatory before `develop`, exactly the light workflows the release gate judges (`platform-static.yml` with `static`, `platform-pr-check.yml` with `check`).
   The heavy suites `test`, `platform-runner`, `platform-web`, `platform-web-e2e` and `release suites` stay as they are: started by hand and judged on `staging` by the release gate.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): they stay manual, and the releases read their results instead of a run on `staging`.
 - The rule for `staging`, in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
   In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 
@@ -62,6 +64,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
    The budget of the merge queue event rises from 420 to 540 seconds, since `static` runs there beside `check`; since the correction of 2026-12-21 no queue of `develop` is applied, so that event does not start.
 3. What a feature pull request's dispatch runs covers what a push to `develop`, `staging` or `main` runs: `check` runs the web consistency and UI tests and the static checks of the web client and the E2E harness on a dispatch, `static` runs them on a push.
    Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (owner decision of 2026-12-22): a push runs none of them; the dispatch still covers every check a push runs, and the release head gets them in `platform-web` of the release suites.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `platform-web` runs them in an ordered run on `develop`, and the release into `main` needs its fresh results.
    Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): the dispatch runs them when the pull request changes what they read, and only the Python checks of `e2e/platform` otherwise.
 4. `tests/platform/test_develop_merge_gate.py`, a light consistency test, fails as soon as the develop merge gate and the release gate diverge.
    It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table and the `merge_group` triggers, and runs the light jobs' steps with stubbed commands for a push, a dispatch and a merge queue run.
@@ -93,6 +96,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 - A head behind `develop` may merge while both checks are green on it; since no merge queue of `develop` is applied (correction of 2026-12-21), two pull requests green alone can still turn `develop` red together, and the push run of `develop` shows it.
   Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): this holds for the checks a push still runs, the Python lint and types and the JSON, Markdown and platform consistency checks.
   A web or E2E static finding, a failing web consistency or UI test or a failing release build check of two pull requests together shows in `platform-web` of the release suites on `staging`.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): it shows in the next run of those jobs on `develop`.
 - ~~Once the queue is on, each queued pull request costs one more run of `check` and `static` on its merge result.~~
   Withdrawn on 2026-12-21: the queue of `develop` is not applied; the budget of `tests/platform/test_ci_budget.py` keeps its allocation for a `merge_group` run, which no event starts.
 - A pull request a person merges by hand into `develop` is not held by GitHub on a check; the person checks the light checks of its head as CONTRIBUTING.md says (correction of 2026-12-21).
@@ -107,6 +111,8 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 - **A strict rule (head up to date with `develop`)**: every move of `develop` would void the checks and the reviews of every open head and need a merge of `develop`, a new Review 1 and new light runs; the merge queue checks the merge result instead, once per merge.
   Since the correction of 2026-12-21 the merge queue of `develop` is not applied, so nothing checks the merge result before a merge; the push run of `develop` shows it afterwards.
   Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): the push run of `develop` shows a broken merge result only in the checks a push still runs; the web and E2E static checks, the web consistency and UI tests and the release build checks of the merge result run in `platform-web` of the release suites on `staging`.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that run is the ordered run of the heavy suites on `develop`.
 - **An up-to-date rule in the hub**: it would duplicate what the queue checks at GitHub for every merge, the hub's included, and could only diverge from it.
   Since the correction of 2026-12-21 the queue is not applied; this alternative stays rejected, and the push run of `develop` remains the check of the merge result.
   Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): the push run of `develop` checks the merge result only with the checks a push still runs; the web and E2E static checks, the web consistency and UI tests and the release build checks of the merge result run in `platform-web` of the release suites on `staging`.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that run is the ordered run of the heavy suites on `develop`.

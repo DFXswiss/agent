@@ -1018,7 +1018,8 @@ NO_JIT = "SET LOCAL jit = off"
 """No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
 reading as a fixed share of every order of the subscription, so with a long history its estimate passes
 `jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
-`agent_hub.monitoring.capacity._no_jit` and `agent_hub.pulls.overview.NO_JIT` found for their reads."""
+`agent_hub.monitoring.capacity._no_jit` found for its reads and `agent_hub.pulls.read.NO_JIT` for the summary and the
+list of the pull requests (#2567)."""
 
 
 @dataclass(frozen=True)
@@ -1247,10 +1248,11 @@ class Facts:
     refuses it before any device is asked, ADR-1027 section 13)."""
     relay_record: bool = False
     """For a task pinned to a relayed family: its owner holds a usable record of the pinned kind, sealed to a central
-    executor (`relay.has_record`, the credential store's `has_usable`); False for every other session."""
+    executor (`relay.has_record`, the credential store's `has_usable`); False for every other session, and False
+    without a read once production logs bar the family (`_logs_bar`)."""
     relay_served: bool = False
     """For a task pinned to a relayed family: the central model relay serves the session now (`relay.deployed`); False
-    for every other session."""
+    for every other session, and False without a read once production logs bar the family (`_logs_bar`)."""
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
@@ -1437,7 +1439,9 @@ def facts_of(
     limited = (
         None if pinned is None else combinations.limit(pinned.program, depth=row[3], profile=row[21], continues=row[22])
     )
-    relayed = pinned if pinned is not None and pinned.relayed else None
+    logs = bool(row[17])
+    # a family production logs bar gets no access whatever its record and relay say (`_fixed`): neither is asked then
+    relayed = pinned if pinned is not None and pinned.relayed and not _barred(logs, pinned) else None
     return Facts(
         session=UUID(str(session_id)),
         org=row[0],
@@ -1459,7 +1463,7 @@ def facts_of(
         bound=bool(row[15]),
         # the time the order waits for, without the session's offset (`spread`): a time of the next try keeps to it
         waiting=None if row[16] is None else parse_time(row[16]) - offset(session_id),
-        logs=bool(row[17]),
+        logs=logs,
         pinned=pinned,
         unavailable=held.unavailable or limited,
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
@@ -2860,8 +2864,13 @@ def _logs_bar(facts: Facts) -> bool:
     provider families (`combinations.logs_permitted`; no pin: the walk's own rule, `walk` with `logs`): its pinned
     step is left out, fail closed (ADR-775 section 3 as amended on 2026-12-23). False for the second program's
     family `openai`: its sessions are treated exactly like the first program's."""
-    pinned = facts.pinned
-    return facts.logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
+    return _barred(facts.logs, facts.pinned)
+
+
+def _barred(logs: bool, pinned: combinations.Combination | None) -> bool:
+    """The rule of `_logs_bar` on its two values, for `facts_of`, which applies it before it asks for the record and
+    the relay of a relayed family."""
+    return logs and (pinned is None or not combinations.logs_permitted(pinned.family, pinned.kind))
 
 
 def _walked(

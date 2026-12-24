@@ -22,7 +22,8 @@ every row of the mirror is bound by (`agent_hub.ghmirror.store`, "The binding"):
 One open request or mapping per owner (the partial unique index `gh_owner_map_open`); each step reads the locked open
 row by that index (`OPEN`) and writes once (`INSERT`, `CONFIRM`, `END`), audited `github_owner.request`,
 `github_owner.confirm` and `github_owner.end` (`agent_hub.audit.chain.append_audit`: the audit lock, the chain's head
-and the insert); a request whose insert lost the race reads the winner's row once more (`OPEN`) and writes nothing.
+and the insert); a request whose insert lost the race reads the winner's row once more (`OPEN`) and writes nothing. A
+repeated request or confirmation changes nothing and says so (`agent_hub.audit.recorder.unchanged`).
 Nothing reads the mapping yet: the packages that serve the mirror's facts (S7 to S12) take their readers from it.
 """
 
@@ -34,6 +35,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 
@@ -112,6 +114,7 @@ def request(connection: Any, org: UUID, owner: str, user: UUID, now: datetime) -
             raise HubError("conflict")
     if found.org_id != org:
         raise HubError("conflict")
+    unchanged()  # the organization's own open request or mapping: nothing is written
     return found.answer(owner)
 
 
@@ -127,6 +130,8 @@ def confirm(connection: Any, owner: str, request_id: UUID, user: UUID, now: date
         connection.execute(CONFIRM, (user, now, found.id))
         found = OwnerMap(found.id, found.org_id, found.requested_at, now)
         _audit(connection, "github_owner.confirm", user, found, owner=owner, now=now)
+    else:
+        unchanged()  # confirmed before: nothing is written
     return found.answer(owner)
 
 

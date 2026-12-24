@@ -53,9 +53,9 @@ def stored_totals(connection: Connection) -> dict[tuple[str, str, str], int]:
 
 
 def test_the_bound_of_the_totals_rows() -> None:
-    # the ties of seven tables and the open reasons of eight kinds since S4 (agent_hub.ghmirror.checkstore), by six
-    # causes since S3b (`moved`)
-    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 7 + 14 + 16 + 48 == 329
+    # the ties of eight tables and the open reasons of ten kinds since the reviews (agent_hub.ghmirror.reviewstore), by
+    # six causes since S3b (`moved`)
+    assert totals.ROWS_MAX == 4 * (totals.NAMES_MAX + 1) + 8 + 14 + 16 + 60 == 342
     assert figures.TOTALS == totals.READ
 
 

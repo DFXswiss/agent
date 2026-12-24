@@ -30,14 +30,15 @@ authorization code typed during `claude.login`). Rules:
   (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
   user's own agent (also the hosted orchestrator's agent for its user, ADR-1528) and only to the
-  device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
-  `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other device is `403
-  device_not_assigned`); its slot is the
-  user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device write the user's
-  `telegram_bot` record (`CREDENTIAL_KINDS`);
+  device of the newest main session of the user's hosted orchestrator that has one (ADR-763, `GET
+  /v1/me/orchestrator` `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other
+  device is `403 device_not_assigned`); its slot is the user, so a new link replaces the open one; it lives 10
+  minutes (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
-  that device otherwise, a central executor included);
+  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
+  organization's of the second program or a new further one (`_program_slot`, ADR-1882 amendment of 2026-12-24), without
+  one the owner's primary one;
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -91,13 +92,20 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eligible
-from agent_hub.credentials.records import device_key, identity_key
+from agent_hub.credentials.records import (
+    MAX_SUBSCRIPTIONS,
+    ORG_PRIMARY_KINDS,
+    device_key,
+    held_subscriptions,
+    identity_key,
+    load_subscription,
+)
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import TELEGRAM, outdated_devices
+from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
@@ -528,6 +536,23 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
     return bindings == {str(UUID(record_id))}
 
 
+def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
+    """The record a `program.login` wrote already (`bind_record`), None before its first stored write."""
+    row = connection.execute(
+        "SELECT credential_id FROM hub.request_binding WHERE request_id = %s", (request_id,)
+    ).fetchone()
+    return None if row is None else cast(UUID, row[0])
+
+
+def login_record(connection: Connection, request_id: UUID) -> UUID | None:
+    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the owner's primary one; read
+    without a lock by the request's primary key, as `authorizes_write` reads it."""
+    row = connection.execute(
+        "SELECT slot FROM hub.device_request WHERE id = %s AND kind = %s", (request_id, PROGRAM_LOGIN)
+    ).fetchone()
+    return None if row is None else cast(UUID | None, row[0])
+
+
 def request_org(connection: Connection, request_id: UUID) -> UUID | None:
     """The organization a request names (`github.connect` for a company identity), None for a user's request."""
     row = connection.execute("SELECT (SELECT org_id FROM hub.device_request WHERE id = %s)", (request_id,)).fetchone()
@@ -569,11 +594,11 @@ def _checked_header(
 
 def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UUID:
     """The slot of a `telegram.link` (the user: one open link per user) after its rule: only to the device of the newest
-    main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when
-    closed), where its Telegram channel runs (`403 device_not_assigned`
-    for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
-    as for every request, also the hosted orchestrator's agent for its user (ADR-1528). A device whose runner has not
-    announced the Telegram bridge (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
+    main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
+    also when closed), where its Telegram channel runs (`403 device_not_assigned` for any other device, as for a
+    device that cannot serve the user). The sender is the user or the user's own agent as for every request, also the
+    hosted orchestrator's agent for its user (ADR-1528). A device whose runner has not announced the Telegram bridge
+    (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
     runner would answer the link `upstream_error` at once and never read the bot (production 2026-12-10, devices left
     on an older runner after the hub's release)."""
     if hosted.newest_main_device(connection, user_id) != device_id:
@@ -592,6 +617,24 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
     outdated = outdated_devices(connection, [str(device_id)], PROGRAM_LOGIN_FEATURE)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
+
+
+def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
+    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
+    the organization the request names, else the sender's own primary one - or, for an organization, a new further one
+    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`);
+    a new one beyond `MAX_SUBSCRIPTIONS` is `size_exceeded` before anybody signs in. The device must keep the program's
+    subscriptions by their ID (`model.program_records`): an older runner would write the login into the primary record,
+    so it is `409 peer_outdated` with that device."""
+    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
+    found = load_subscription(connection, slot)
+    named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
+    if not named and (found is not None or not org or not create):
+        raise HubError("request_invalid", detail={"pointers": ["/slot"]})
+    if found is None and held_subscriptions(connection, owner) >= MAX_SUBSCRIPTIONS:
+        raise HubError("size_exceeded")
 
 
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
@@ -661,13 +704,16 @@ def create_request(
     root_key: bytes = b"",
     kinds: frozenset[str] = REQUEST_KINDS,
     org_subscriptions: bool = False,
+    org_program_subscriptions: bool = False,
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
     `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
-    names the organization (`org_id`) and goes to a device that holds its credential key (`org_device`)."""
+    names the organization (`org_id`) and goes to a device that holds its credential key (`org_device`);
+    `org_program_subscriptions` the switch of ADR-1882 under which a `program.login` may name a new subscription of the
+    organization (`_program_slot`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
@@ -694,6 +740,15 @@ def create_request(
         kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
+    if header["kind"] == PROGRAM_LOGIN and slot is not None and not header["follows"]:
+        _program_slot(
+            connection,
+            device_id,
+            org_id or user_id,
+            slot,
+            org=org_id is not None,
+            create=org_program_subscriptions,
+        )
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:
@@ -937,7 +992,7 @@ def authorizes_write(
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
-    device is still the device of the newest main session of the owner's hosted orchestrator
+    device is still the device of the newest main session with a device of the owner's hosted orchestrator
     (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
     device the orchestrator moved away from writes nothing more.
 
