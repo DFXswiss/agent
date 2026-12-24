@@ -1821,3 +1821,143 @@ def test_a_later_review_1_s_reduced_prompt_carries_the_classes_only_with_the_swi
     assert ("review-scope with --classes" in text) is classes
     assert ("which ends with the finding classes" in text) is classes
     assert "for the class merge or markdown give the subagent the" in text
+
+
+def test_a_review_run_that_ended_without_a_result_is_started_again() -> None:
+    """Test (a) of 2026-12-23, gaps 3 and 9 (task #2633 on DFXswiss/agent#2204): a Review 1 subagent whose turn the
+    GitHub quota ended without an answer, and a Review 2 whose start failed, waited the whole `REVIEW_WAIT` (4 hours).
+    Now a delivered review job whose run has no result is started once more when no subagent of the task runs and
+    `REVIEW_IDLE` passed since the delivery and since the newest change of a subagent; then the person is asked."""
+    quiet = facts(review1=clean(1), helpers_read=True)
+    ordered = delivered(step(quiet, State()))
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.tries) == ("review_2", 1)
+    # the hub did not read the subagents: the wait is as before
+    assert step(facts(review1=clean(1)), ordered, machine.REVIEW_IDLE * 3) == ordered
+    # a subagent of the task runs (the review): the machine waits for it
+    running = replace(quiet, helper_busy_since=NOW, helper_quiet_since=NOW + timedelta(minutes=1))
+    assert step(running, ordered, machine.REVIEW_IDLE * 3) == ordered
+    # its turn ended without an answer at +20 minutes: started again `REVIEW_IDLE` after that
+    ended = replace(quiet, helper_quiet_since=NOW + timedelta(minutes=20))
+    assert step(ended, ordered, timedelta(minutes=20) + machine.REVIEW_IDLE) == ordered
+    again = step(ended, ordered, timedelta(minutes=21) + machine.REVIEW_IDLE)
+    assert again.order is not None
+    assert (again.step, again.order.kind, again.order.run, again.tries) == ("review_2", "review_2", 2, 2)
+    assert again.order.id != ordered.order.id
+    # no subagent was started at all (a failed start): started again `REVIEW_IDLE` after the delivery
+    assert step(quiet, ordered, machine.REVIEW_IDLE) == ordered
+    failed = step(quiet, ordered, machine.REVIEW_IDLE + timedelta(seconds=1))
+    assert failed.order is not None
+    assert (failed.order.kind, failed.tries) == ("review_2", 2)
+    # the second run ends without a result too: the person is asked, as after `REVIEW_WAIT`
+    asked = step(quiet, delivered(failed), machine.REVIEW_IDLE * 2 + timedelta(seconds=2))
+    assert asked.order is not None
+    assert (asked.step, asked.order.kind, asked.order.reason) == ("asked", "ask", "no_verdict")
+    # a result of the run decides as always
+    posted = step(replace(quiet, review2=clean(2, NOW + timedelta(minutes=5))), ordered, machine.REVIEW_IDLE * 2)
+    assert posted.step == "checks"
+
+
+def test_a_defect_fixed_without_a_new_head_is_reviewed_again() -> None:
+    """Test (a) of 2026-12-23, gap 5: a defect fixed only in the pull request's text leaves the head unchanged, so no
+    new head started the review again. The review jobs tell the session to give the run to its subagent once more, the
+    fix job to run the review of the same head again, and a run that ends without a result is started again by the
+    hub (`test_a_review_run_that_ended_without_a_result_is_started_again`)."""
+    for order in (_order("review_1", run=1), _order("review_2", run=2, comments=(101,))):
+        assert texts.SAME_HEAD in texts.text(order, REPO, 7)
+    fix = texts.text(_order("fix_review", run=2, comment_id=9), REPO, 7)
+    assert "brings no new head: run the review of this head once more" in fix
+    # the run's new clean result moves the machine on from the fix job, on the same head
+    review2 = Review(machine.DEFECTS, 9, NOW)
+    fixing = delivered(step(facts(review1=clean(1), review2=review2), State()))
+    assert fixing.order is not None
+    assert fixing.order.kind == "fix_review"
+    cleaned = step(facts(review1=clean(1), review2=clean(2, NOW + timedelta(minutes=9))), fixing, timedelta(minutes=10))
+    assert cleaned.step == "checks"
+
+
+def test_the_first_review_job_waits_for_a_review_that_runs_already() -> None:
+    """Test (a) of 2026-12-23, gap 11: the hub's `review_2` job came while the review it orders already ran on another
+    order. The first job of a review run waits with `review_running` while a subagent of the task created since the
+    step began still runs, at most `REVIEW_WAIT`; its result ends the wait."""
+    observed = step(facts(review1=clean(1), turn_ended=False), State())
+    assert (observed.step, observed.since) == ("observe", NOW)
+    running = facts(review1=clean(1), helpers_read=True, helper_busy_since=NOW + timedelta(minutes=1))
+    waiting = step(running, observed, timedelta(minutes=2))
+    assert (waiting.step, waiting.order, waiting.wait_reason) == ("observe", None, "review_running")
+    assert State.of(waiting.json(NOW)) == waiting
+    older = replace(running, helper_busy_since=NOW - timedelta(minutes=1))  # a subagent from before the step
+    first = step(older, observed, timedelta(minutes=2))
+    assert first.order is not None
+    assert first.order.kind == "review_2"
+    late = step(running, waiting, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.order.kind, late.wait_reason) == ("review_2", None)
+    done = step(replace(running, review2=clean(2), helper_busy_since=None), waiting, timedelta(minutes=30))
+    assert done.step == "checks"
+
+
+def test_auto_fix_has_a_bounded_time_then_the_session_gets_the_conflict() -> None:
+    """Test (a) of 2026-12-23, gap 6: the driver logged `conflict` with `auto_fix`, then `merge_unknown`, and no
+    conflict job reached the session. Auto-fix now has `AUTO_FIX_WAIT`; then the conflict job comes, once. A merge
+    state that turns unknown meanwhile gives the base merge after `MERGE_WAIT`."""
+    fixing = facts(mergeable="conflict", fixer=True)
+    left = step(fixing, State())
+    assert (left.step, left.order, left.wait_reason) == ("conflict", None, "auto_fix")
+    assert step(fixing, left, machine.AUTO_FIX_WAIT) == left
+    late = step(fixing, left, machine.AUTO_FIX_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.step, late.order.kind, late.rounds, late.wait_reason) == ("conflict", "conflict", 1, None)
+    kept = step(fixing, delivered(late), machine.AUTO_FIX_WAIT * 2)
+    assert (kept.order, kept.wait_reason) == (delivered(late).order, "auto_fix")  # given once
+    unknown = step(facts(mergeable="unknown"), left, timedelta(minutes=1))
+    assert (unknown.step, unknown.order, unknown.wait_reason) == ("conflict", None, "merge_unknown")
+    merged = step(facts(mergeable="unknown"), unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
+    assert merged.order is not None
+    assert (merged.order.kind, merged.order.reason) == ("conflict", "merge_unknown")
+
+
+def test_an_interrupted_job_is_offered_again_to_the_next_session() -> None:
+    """Test (c) of 2026-12-23: after the session ended, the recovery took 41 minutes and the job changed from the
+    interrupted step to `fix_checks`. A step's own delivered job whose session is gone and whose result the head does
+    not carry is offered again as the same, undelivered job - `store.wake` starts a session for it - at most
+    `REOFFERS` times; a result, another step's job or a closing job is not offered again."""
+    ordered = delivered(step(facts(), State()))
+    assert ordered.order is not None
+    assert ordered.order.kind == "review_1"
+    red = facts(gone=True, ci="failure", light=("platform-static.yml",))  # a red light check would give `fix_checks`
+    again = step(red, ordered, timedelta(minutes=12))
+    assert again.order is not None
+    assert (again.step, again.order.kind, again.order.run, again.tries, again.rounds) == (
+        ordered.step,
+        "review_1",
+        1,
+        ordered.tries,
+        ordered.rounds,
+    )
+    assert (again.order.delivered_at, again.order.reoffered, again.since) == (None, 1, NOW + timedelta(minutes=12))
+    assert again.order.id != ordered.order.id
+    assert State.of(again.json(NOW)) == again
+    assert step(red, again, timedelta(minutes=13)) == again  # undelivered: it stays the job
+    second = step(red, delivered(again), timedelta(minutes=14))
+    assert second.order is not None
+    assert second.order.reoffered == 2
+    waits = facts(gone=True)
+    assert step(waits, delivered(second), timedelta(minutes=15)) == delivered(second)  # offered often enough
+    answered = facts(gone=True, review1=clean(1, NOW + timedelta(minutes=5)))
+    moved = step(answered, ordered, timedelta(minutes=12))
+    assert moved.order is not None
+    assert moved.order.kind == "review_2"  # the head carries the result: the next job
+    closing = replace(ordered, step=machine.CLOSING, order=replace(ordered.order, kind=machine.CLOSING))
+    assert machine._interrupted(waits, closing, NOW, make_id) == closing
+
+
+def test_a_fix_checks_job_compares_with_the_base_first() -> None:
+    """Test (a) of 2026-12-23, gap 7: the hub ordered `fix_checks` for a failure a red develop caused, and a green
+    develop was not brought into a pull request whose checks were red from the old base. The job reads the base's checks
+    first: red there too - nothing is fixed in the change; green now - the session merges the base."""
+    text = texts.text(_order("fix_checks"), REPO, 7)
+    assert texts.BASE_STEP in text
+    assert text.index("1. A check of this head failed") < text.index("1b.") < text.index("2. Fix the cause")
+    found = texts.text(_order("fix_checks", comment_id=9), REPO, 7)
+    assert found.index("1a. Review 1 of this head found defects") < found.index("1b.")

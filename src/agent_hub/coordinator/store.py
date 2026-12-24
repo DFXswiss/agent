@@ -344,6 +344,27 @@ def gone(newest: Newest, now: datetime) -> bool:
     return newest[1] in openpulls.ENDED and (newest[3] is None or newest[3] <= now - openpulls.GUARD_AFTER)
 
 
+QUIET = ("idle", "suspended", "stopped", "failed")
+"""The states of a subagent session that runs nothing now (`helpers_of`): its turn ended, or the session did."""
+_HELPERS = (
+    "SELECT max(s.created_at) FILTER (WHERE s.state <> ALL(%s)), max(tr.at) FROM hub.session s"
+    " LEFT JOIN LATERAL (SELECT max(t.at) AS at FROM hub.session_transition t WHERE t.session_id = s.id) tr ON true"
+    " WHERE s.task_id = %s AND s.depth > 0"
+)
+"""When the newest running subagent of the task was created, and the newest state change of any of its subagents
+(`helpers_of`), through the index `session_task`."""
+
+
+def helpers_of(connection: Connection, task_id: UUID) -> tuple[datetime | None, datetime | None]:
+    """The task's subagents as the machine reads them (`machine.Facts.helper_busy_since`, `helper_quiet_since`;
+    machine docstring, "A review that runs or ended"): when the newest one that runs was created (None: none runs), and
+    the newest state change of any of them (None: the task has none)."""
+    row = connection.execute(_HELPERS, (list(QUIET), task_id)).fetchone()
+    if row is None:
+        return None, None
+    return cast(datetime | None, row[0]), cast(datetime | None, row[1])
+
+
 @dataclass(frozen=True)
 class Stepped:
     """One decision: the new step, and the device to tell of a new job (None: no new job, or no session runs)."""
@@ -462,6 +483,11 @@ def _facts_of(
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])
+    busy_since, quiet_since = helpers_of(connection, task_id)
+    if newest is not None and newest[3] is not None:
+        # the main session's newest change counts as well: a run is judged ended only after the whole task was quiet
+        quiet_since = newest[3] if quiet_since is None else max(quiet_since, newest[3])
+    ended = gone(newest, now)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
@@ -478,7 +504,13 @@ def _facts_of(
         review2=reviews.get(2),
         # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a
         # session for (the addendum of 2026-12-21)
-        turn_ended=session in TURN_ENDED or gone(newest, now),
+        turn_ended=session in TURN_ENDED or ended,
+        # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
+        # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
+        gone=ended,
+        helpers_read=True,
+        helper_busy_since=busy_since,
+        helper_quiet_since=quiet_since,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
