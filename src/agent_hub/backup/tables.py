@@ -21,7 +21,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 `jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
-`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range).
+`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -676,6 +677,14 @@ RULES: tuple[TableRule, ...] = (
     # the build rules, every row kept (E-66), the writer may only insert
     TableRule("central_build", ALL_ROWS, append_only=True),
     TableRule("central_build_read", ALL_ROWS, append_only=True),
+    # the builds and the published images of the VMs (ADR-2020 D-2020-8, ML-05, migration 20261223114500_vm_images):
+    # hub-wide like the central builds (no foreign key to a task or a device), never deleted (E-66); a build ends once,
+    # an image is retired once; an image after its build (foreign key)
+    TableRule("vm_image_build", ALL_ROWS),
+    TableRule("vm_image", ALL_ROWS),
+    # the executors the job images.loop last verified as keepers of images (ML-05): hub-wide like the certificates it
+    # is derived from (no foreign key), replaced by every pass
+    TableRule("vm_image_executor", ALL_ROWS),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).
@@ -1075,6 +1084,10 @@ def _is_ints(value: object) -> bool:
     return isinstance(value, list) and all(_is_int(item) for item in value)
 
 
+def _is_moments(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -1108,6 +1121,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
     # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
     "int4[]": (_is_ints, _same),
+    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
+    "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
 }
 
 
@@ -1209,6 +1224,12 @@ def _int4s(value: object) -> list[int]:
     return found
 
 
+def _timestamps(value: object) -> list[datetime]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_timestamp(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1228,6 +1249,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid[]": _uuids,
     "int8[]": _integers,
     "int4[]": _int4s,
+    "timestamptz[]": _timestamps,
 }
 
 

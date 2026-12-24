@@ -31,7 +31,7 @@ TOOL = _forward.workvm_tool(
     "the job with the tail of its output (stdout and stderr together); if it is still running after wait_seconds "
     "(default and at most 30), continue with workvm_output. Use wait_seconds 0 for long or background work; files "
     "the command creates come back with workvm_sync direction from_vm. A work VM has exactly 1 CPU core, 2 GiB RAM "
-    "and 15 GiB disk (owner decision of 2026-12-22, ADR-2054); no larger work VM is offered, also not for test.run. "
+    "and 15 GiB disk (owner decision of 2026-12-22, ADR-2054); no larger work VM is offered. "
     "Name no size: cpus, when named, is 1, and any other value or a size name (standard, large, xlarge are gone) is "
     "refused at once with vm_size_invalid. A resource declaration (agent-resources) of a script above 1 core is "
     "refused naming the rule; your session context names the rule in a line 'Work VM size'. The result's resources "

@@ -2537,7 +2537,8 @@ window.
 
 Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
 a credential or any access to the receiving device; the device itself proposes each production deploy into the
-target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
@@ -2692,9 +2693,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.

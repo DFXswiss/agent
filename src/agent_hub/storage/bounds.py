@@ -757,7 +757,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
         ),
-        "release_approval": ("record", "at most two per release request, append-only (ADR-1821)"),
+        "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
@@ -1078,12 +1078,40 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
             " work_placement_live, work_placement_target)",
         ),
+        "vm_image_build": (
+            "record",
+            "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
+            " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
+            " deleted (E-66); at most 8 live per device and per executor (the placement's admission); readers load"
+            " the waiting builds tried longest ago (index vm_image_build_waiting), the live builds checked longest ago"
+            " (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device, which the placement"
+            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor), the"
+            " newest for the operator (vm_image_build_newest) and an order the newest of its kind"
+            " (vm_image_build_ordinal), each with a fixed bound",
+        ),
+        "vm_image": (
+            "record",
+            "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
+            " kept by a central executor, never here; retired once and never deleted (E-66), at most two of a kind not"
+            " retired; readers load the newest of a kind, the newest retired ones, the newest of all and one image"
+            " by its key for a launcher's report (indexes vm_image_current, vm_image_retired, vm_image_newest, the"
+            " primary key)",
+        ),
+        "vm_image_executor": (
+            "latest",
+            "one per central executor the job images.loop verified as a keeper of images in its last pass (ML-05,"
+            " 20261223114500_vm_images), at most images.store.EXECUTORS_MAX: each pass replaces the time of every"
+            " executor it verified and deletes the others (derived, exempt from row_history); readers load the newest"
+            " verified within the freshness bound (index vm_image_executor_verified) or one executor by its key",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
             " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
             " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
-            " the queued orders of one device (index launcher_order_queued)",
+            " the queued orders of one device (index launcher_order_queued) and, for the job images.loop, whether a"
+            " delete of one image of one device ended since a report (index launcher_order_image_delete) and whether"
+            " a start naming that image is queued or ended since (index launcher_order_image_start)",
         ),
         "launcher_report": (
             "latest",

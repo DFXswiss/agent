@@ -61,6 +61,8 @@ LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
 """The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
 GUEST_LINK = "01930028-0000-7000-8000-0000000000d3"
 """The ID of the estate's link of a work VM's guest to the hub (ML-06)."""
+VM_IMAGE_BUILD = "01930028-0000-7000-8000-0000000000d4"
+"""The build of the estate's published image of the VMs (ML-05)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -1414,6 +1416,24 @@ class Estate:
                 "INSERT INTO hub.central_build_read (rule_id, head, failure, failure_text, at)"
                 " VALUES (%s, NULL, 'not_found', 'Branch not found', %s)",
                 (new_id(), now),
+            ),
+            # a published image of the VMs and its build (ADR-2020 D-2020-8, ML-05): hub-wide like the central builds
+            (
+                "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes,"
+                " state, device_id, executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at,"
+                " ordinal) VALUES (%s, 'golden', %s, %s, 4, 3600, 17179869184, 'published', %s, %s, 1, %s, 4294967296,"
+                " %s, %s, %s, 1)",
+                (VM_IMAGE_BUILD, "b" * 40, new_id(), device.id, device.id, "c" * 64, now, now, now),
+            ),
+            (
+                "INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal,"
+                " published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, 1, %s)",
+                ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now),
+            ),
+            # the executor the job of the images last verified as a keeper of images (ML-05): hub-wide, derived
+            (
+                "INSERT INTO hub.vm_image_executor (executor_id, verified_at) VALUES (%s, %s)",
+                (device.id, now),
             ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (

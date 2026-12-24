@@ -1,4 +1,4 @@
--- 20261224093006_test_run_files: the result files of test runs a device keeps for later runs of the task (ADR-2488)
+-- 20261224130100_test_run_files: the result files of test runs a device keeps for later runs of the task (ADR-2488)
 --
 -- One row per archive `<runner home>/run-files/<task>.<run>.tar` (`agent_runner.workvm.resultfiles.Kept`): references,
 -- size and times, never a path or content of a file. A test run of the same task reads it by the run (`take`), the size

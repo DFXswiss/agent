@@ -1049,17 +1049,19 @@ SIZED = frozenset({"workvm.request", "test.run"})
 """The operation types that start a VM of the size they name (`cpus`, `agent_runner.vm_size`)."""
 
 
-def _size_check(params: Mapping[str, Any]) -> None:
+def _size_check(kind: str, params: Mapping[str, Any]) -> None:
     """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
     on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
     device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
     resource declaration may name them, and without both the executor takes the default the hub names (`default_cpus`,
-    1 core, KONZEPT E-84 point 2)."""
+    1 core, KONZEPT E-84 point 2). The sentence of a `test.run` names the sizes, the one of a work VM only its 1 core
+    (ADR-2054)."""
     try:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
         name = "size" if "size" in params else "cpus"
-        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
+        message = error.message if kind == "test.run" else error.work_message
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=message) from None
 
 
 def _timeout_check(params: Mapping[str, Any]) -> None:
@@ -1259,7 +1261,7 @@ def check(request: CheckRequest) -> dict[str, Any]:
     """The effective parameters of a request that passes every formal check; `CheckFailed` otherwise."""
     op_type, params, settings = request.op_type, request.params, request.settings
     if op_type in SIZED:
-        _size_check(params)
+        _size_check(op_type, params)
     if op_type == "test.run":
         _timeout_check(params)
     _schema(op_type, params)

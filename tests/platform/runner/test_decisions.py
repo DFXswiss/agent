@@ -37,14 +37,15 @@ def section(leaves: dict[str, object]) -> dict[str, Any]:
 def test_the_device_reads_exactly_the_leaves_the_hub_sends_and_the_contract_declares() -> None:
     """One list of leaves on both sides: the hub's stored leaves and the device's, plus the RAM and disk of `vm_size`
     that the hub computes from the class and the first program's default models and the guest changes of the models it
-    takes from its catalog (decisions/CLI-355.md decision 9 and its amendment); each declared in the device state's
-    contract."""
+    takes from its catalog (decisions/CLI-355.md decision 9 and its amendment), and whether a person set the largest
+    size for this one device; each declared in the device state's contract."""
     computed = {
         "vm_size.memory_mib",
         "vm_size.disk_gib",
         "default_models.opus",
         "default_models.sonnet",
         "model_guest_changes",
+        "workvm.max_size_by_person",
     }
     assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | computed
     assert set(decided.PLATFORM) == set(decisions.LEAVES)

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner holds a test VM of test.run to the default limit of the device (workvm.max_size, 8 cores) as well, which since #2481 holds a test VM only where a person set it for that device; its texts still say that no test VM above 1 core is offered"}

@@ -116,7 +116,10 @@ grows in a window, also when an App installation's limit changes, so an older wo
 replaces a newer one; of equally used words the one GitHub gave later, since a 304 counts nothing and the first word
 after a raise shows the used of the last one before it; while the limit stays this is the lower remaining, and the new
 limit is never paired with the old limit's remaining), and a word of an earlier window changes no figure.
-`received_at` always moves: the device is alive."""
+`received_at` always moves: the device is alive. GitHub keeps two overlapping windows of one budget (observed, not
+documented by GitHub), both count the same calls, and the one that binds is the one with the most used: the row keeps
+the later window, and the hour takes a word of the earlier window while it is live and shows more used from the kept
+report (`_merged_word`)."""
 
 
 _PEAK = (
@@ -511,8 +514,12 @@ def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> It
     breakdown: within the window of the device's word the limit and remaining of one word, the one that shows the most
     used, of equally used ones the one GitHub gave later (`view.limit_and_remaining`; the item's `seen` as
     `WORD_UPSERT` takes it, not after `now`), never the item's limit with the device's remaining; for an item of an
-    older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps against that
-    item; for a newer window the item's own word, which replaces the device's. One device can carry two reporters of
+    older window that has ended, or that shows no more used than the device's word, the device's word itself (its
+    limit, remaining and reset), which `WORD_UPSERT` keeps against that item; for an item of an older window that is
+    still live and shows more used, the item's own word: GitHub keeps two overlapping windows of one budget (observed,
+    not documented by GitHub), both count the same calls, and the one that binds is the one with the most used, so the
+    hour takes it although the device's row keeps the later window; for a newer window the item's own word, which
+    replaces the device's. One device can carry two reporters of
     one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for the fold,
     then names the newest window and the most used word GitHub named to the device in it, also when the reporter that
     saw it reports only later and is not kept (Review 1 of 3e3dd5c), and also when the first reporter is an idle one
@@ -521,11 +528,12 @@ def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> It
         return item
     limit, remaining, reset_at, _received, seen_at = prior
     reset = int(reset_at.timestamp())
+    used, before = item.limit - item.remaining, int(limit) - int(remaining)
     if item.reset < reset:
-        return replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
+        binding = item.reset > now.timestamp() and (used > before or (used == before and item.limit > int(limit)))
+        return item if binding else replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
     if item.reset > reset:
         return item
-    used, before = item.limit - item.remaining, int(limit) - int(remaining)
     if used > before or (used == before and min(item.seen, now.timestamp()) >= seen_at.timestamp()):
         return item
     return replace(item, limit=int(limit), remaining=int(remaining))
