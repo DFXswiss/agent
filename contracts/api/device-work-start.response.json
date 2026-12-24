@@ -10,7 +10,6 @@
         "state": {
           "type": "string",
           "enum": [
-            "waiting",
             "moving",
             "grant",
             "grant_yield",
@@ -244,7 +243,7 @@
     },
     {
       "type": "object",
-      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field, a poll before the ticket's retry time answers waiting without it.",
+      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time, the answers of a placed start and an older hub answer it without held_back.",
       "properties": {
         "state": {
           "const": "waiting"
@@ -363,8 +362,7 @@
         }
       },
       "required": [
-        "state",
-        "held_back"
+        "state"
       ],
       "additionalProperties": false
     }

@@ -2,7 +2,7 @@
 
 Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` section 2, `contracts/changes/WORK-DISK.md`, ADR-2020 (package ML-16 of `docs/platform/runner-host-inventory.md`, defect c of its section "Placement of work on any device").
 
-- `POST /v1/device/work-start` (`api/device-work-start.response.json`): the answer `waiting` of a judgement of a start of the kind `work` or `ci` gains the added field `held_back` (a new last branch of the answer's `oneOf`):
+- `POST /v1/device/work-start` (`api/device-work-start.response.json`): the answer `waiting` of a judgement of a start of the kind `work` or `ci` gains the optional added field `held_back` (a new last branch of the answer's `oneOf`, which takes the state `waiting` from the first branch, so every answer valid before stays valid and nothing else is new):
   - `reason`: the reason the hub records on the ticket (`hub.work_start.reason`: `turn`, `busy`, `disk` or `refused`);
   - `disk`, `memory`, `cores`: the start's need and what the caller's device has by the figures the judgement read - the disk a new work VM may still be promised there less what the hub granted since its measurement (`need_mib`, `free_mib`), the free RAM (`need_mib`, `free_mib`), and the cores asked and those of the device (`need`, `device`); a figure the device does not report is null;
   - `short`: those of `disk`, `memory` and `cores` whose figure is below the need, `disk` also whenever the reason is `disk`;

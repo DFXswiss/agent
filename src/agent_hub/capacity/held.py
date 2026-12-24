@@ -26,7 +26,7 @@ MESSAGE_MAX = 400
 
 TEXTS = {
     "turn": "an older start of this device goes first",
-    "busy": "this device is given another work VM start first",
+    "busy": "the work VM starts granted on this device hold it or the memory this one needs",
     "disk": "the disk of this device does not hold the VM now",
     "refused": "this device refused the hub's grant for lack of room",
     "moving": "its task moves to a device with room",

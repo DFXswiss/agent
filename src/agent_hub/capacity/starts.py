@@ -158,11 +158,12 @@ INELIGIBLE = "ineligible"
 """A `test.run` no device of the workgroup may take as a placed run now (`_admit_run`); judged again every retry."""
 REASONS = (TURN, BUSY, DISK, MOVING, REFUSED, INELIGIBLE)
 """Why a ticket has no grant (`hub.work_start.reason`, migration `20261218034512_work_start_reason`): an older due
-ticket of the device goes first (`turn`), the device holds another open grant (`busy`), the disk does not fit now
-(`disk`), the task's release to another device was asked (`moving`), or the device refused its grant physically
-(`refused`). A ticket not judged yet has none. The answer `waiting` of a judgement of the kinds `work` and `ci` names
-it with the figures of the caller's device in the added field `held_back` (ML-16, `agent_hub.capacity.held`); a poll
-answered before its retry time carries none, and the runner keeps the last one it got."""
+ticket of the device goes first (`turn`), the device holds another open grant, or, where it may hold several (module
+docstring "Several grants per device"), its reported RAM does not cover the start beside them (`busy`), the disk does
+not fit now (`disk`), the task's release to another device was asked (`moving`), or the device refused its grant
+physically (`refused`). A ticket not judged yet has none. The answer `waiting` of a judgement of the kinds `work` and
+`ci` names it with the figures of the caller's device in the added field `held_back` (ML-16, `agent_hub.capacity.held`);
+a poll answered before its retry time carries none, and the runner keeps the last one it got."""
 WAIT = "wait"
 """The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
 hold the size."""
