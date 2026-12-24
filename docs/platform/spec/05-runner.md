@@ -2867,9 +2867,11 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
-  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's assignment, kept after the link leaves it) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
+  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
   With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
+  A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
+  The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
   The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a

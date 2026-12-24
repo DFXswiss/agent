@@ -5,7 +5,7 @@ request whose link the hub covers (`agent_runner.contexts.outcomes`, "Covered"; 
 
 Red on the state before the close rule (Review 1 of #2495): an outdated covered close was reported as ended.
 
-Red on the old state: the round read every covered close, every covered state without a current row and every link
+Red on the old state: the round read every covered close, every covered state without a current row and every merge
 that left the watch's assignment at GitHub (`GET /repos/{r}/pulls/{n}`, 273 of the measured hour of the outcome
 rounds), and a reopen after a reported close was never taken back.
 """
@@ -209,5 +209,39 @@ def test_a_link_the_hub_does_not_cover_is_read_as_before(store_dsn: str, start_g
         assert reads(github) == 1
         assert hub.sent[0]["items"][0]["at"] == "2027-01-15T08:01:40.000Z"  # GitHub's answer
         assert watch.memory(r.ok.kit.session_env.context).covered == {}
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_covered_open_link_that_leaves_the_assignment_is_read_again_and_logged_once(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The hub's watch no longer asks this device for a covered open link (`watch._keep_covered` without it): the hub
+    books its end without the watch's report, and the round reads the pull request at GitHub again, with one line that
+    names why and no repository or number.
+
+    Red on the state of #2495: the link kept its entry, so the round read nothing and logged `hub_not_current` once its
+    `served_until` passed."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(state="open")  # the task stays open: the next round reports the merge again
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        covered(r, "clean", left_s=-60.0)
+        context = r.ok.kit.session_env.context
+        watch._keep_covered(watch.memory(context), [])  # the next assignment names the link no more
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert reads(github) == 1
+        assert hub.sent[0]["items"][0]["outcome"] == "merged"
+        line = f"runner.contexts pr_outcome_uncovered operation_id={op_id} reason=hub_not_assigned"
+        assert [entry for entry in r.ok.lines if "pr_outcome_un" in entry] == [line]
+        assert "octo-org" not in line
+        assert await outcomes.round(env) == 1  # merged: never read again, and the line is not repeated
+        assert reads(github) == 1
+        assert [entry for entry in r.ok.lines if "pr_outcome_un" in entry] == [line]
 
     run10(store_dsn, github, tmp_path, body)
