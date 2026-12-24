@@ -111,7 +111,9 @@ job's next pass on, **Executors** - publishes nothing), each of the
 build's current attempt; a report that does not fit the build's state, its attempt or its executor changes nothing and
 answers the state. The build's row is read and claimed only for its device or executor and never waited for
 (`_MINE_LOCKED`): another caller gets `404` and can hold nothing, and a row another transaction holds is answered
-`503 unavailable` with `Retry-After`.
+`503 unavailable` with `Retry-After`. A device's `built` report, which makes its live build need the image's digest,
+takes the device's launcher queue lock the job's deletes are decided under, only when free, and changes nothing while
+a delete of that digest is queued for the device (`_establishes`, `503` as well).
 
 **Reads**: `device_view` (`GET /v1/device/images`) - the images a device may fetch with their address, the retired ones
 it deletes (none a queued start of the device names, a start of it ended since the device's launcher report, or a live
@@ -368,24 +370,27 @@ _VIEW_IMAGES = (
     )
     + f" UNION ALL (SELECT {IMAGE_COLUMNS}, {len(KINDS)} AS part,"
     " row_number() OVER (ORDER BY retired_at DESC, sha256 DESC) AS n FROM (SELECT"
-    f" {IMAGE_COLUMNS} FROM hub.vm_image i WHERE retired_at IS NOT NULL"
-    " AND NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.state = 'queued'"
+    f" {IMAGE_COLUMNS} FROM hub.vm_image WHERE retired_at IS NOT NULL"
+    f" ORDER BY retired_at DESC, sha256 DESC LIMIT {RETIRED_LISTED}) i"
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.state = 'queued'"
     " AND o.kind = 'start' AND o.spec -> 'image' ->> 'sha256' = i.sha256)"
     " AND NOT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.kind = 'start'"
     " AND o.spec -> 'image' ->> 'sha256' = i.sha256 AND o.ended_at >= coalesce((SELECT least(r.measured_at,"
     " r.received_at) FROM hub.launcher_report r WHERE r.device_id = %(device)s), '-infinity'::timestamptz))"
     " AND NOT EXISTS (SELECT 1 FROM hub.vm_image_build b WHERE b.device_id = %(device)s"
-    f" AND b.state IN ({LIVE_SQL}) AND b.sha256 = i.sha256)"
-    f" ORDER BY retired_at DESC, sha256 DESC LIMIT {RETIRED_LISTED}) r)) v ORDER BY part, n"
+    f" AND b.state IN ({LIVE_SQL}) AND b.sha256 = i.sha256))) v ORDER BY part, n"
 )
 """The images of `device_view` in one statement, so one snapshot names their states: per kind the `KEPT` newest that
-are not retired (`vm_image_current`; `n` 1 the current, 2 the previous), then the `RETIRED_LISTED` newest retired ones
-(`vm_image_retired`) the device may delete - none a queued start of the device names, a start of it ended at or after
-the evidence of the device's launcher report (`_REPORT_PAGE`'s evidence, the earlier of its measurement and its
-receipt; any ended start while the device has no report; `launcher_report_pkey` and `launcher_order_image_start`, one
-probe each) or a live build on it has the digest of (as `_HOLDERS` and `_NEEDED`; at most `QUEUE_MAX` and
-`DEVICE_BUILDS` rows are passed over), so the read never tells a device to delete an image it still needs: after a
-start of it ended, it lists the image again only once a later report evidences that the device still holds it."""
+are not retired (`vm_image_current`; `n` 1 the current, 2 the previous), then of the `RETIRED_LISTED` newest retired
+ones (`vm_image_retired`, read first and bounded, so the statement reads at most `RETIRED_LISTED` retired images
+whatever the history and the device's orders) those the device may delete - none a queued start of the device names, a
+start of it ended at or after the evidence of the device's launcher report (`_REPORT_PAGE`'s evidence, the earlier of
+its measurement and its receipt; any ended start while the device has no report; `launcher_report_pkey` and
+`launcher_order_image_start`, one probe each) or a live build on it has the digest of (as `_HOLDERS` and `_NEEDED`) -,
+so the read never tells a device to delete an image it still needs: after a start of it ended, it lists the image again
+only once a later report evidences that the device still holds it. An image the read leaves out is not replaced by an
+older one: an older retired image the device still holds gets its delete from the job by the launcher's report
+(`_deletes`), as one beyond the `RETIRED_LISTED` newest does."""
 _NEWEST_IMAGES = (
     f"SELECT {IMAGE_COLUMNS}, CASE WHEN i.retired_at IS NOT NULL THEN 'retired' WHEN NOT EXISTS (SELECT 1 FROM"
     " hub.vm_image n WHERE n.kind = i.kind AND n.retired_at IS NULL AND n.ordinal > i.ordinal) THEN 'current'"
@@ -450,6 +455,12 @@ the device names it, a start of it ended at or after the report's evidence (`see
 a live build on the device has its digest - read under the device's queue lock right before its delete is queued
 (`_deletes`): a start a producer queued, or queued and ended, after `_HOLDERS` read is seen, and a start queued after
 the delete comes after it in the device's queue and fetches its image again (the same indexes as `_HOLDERS`)."""
+_DELETE_QUEUED = (
+    "SELECT 1 FROM hub.launcher_order WHERE device_id = %s AND state = 'queued' AND kind = 'delete'"
+    " AND spec ->> 'image_sha256' = %s"
+)
+"""A delete of the image queued for the device (`launcher_order_queued`, at most `QUEUE_MAX` per device), read under
+the device's queue lock before a `built` report establishes the image's digest on it (`_establishes`)."""
 REPORTS_PER_PASS = 32
 """Launcher reports one pass looks at (`_REPORT_PAGE`), so the pass's look for retired images is bounded by the page,
 never by the number of devices: at most `REPORTS_PER_PASS` reports of at most 16 images each."""
@@ -569,11 +580,24 @@ def bounded(url: str | None) -> str | None:
     return url if url is not None and URL_RE.fullmatch(url) is not None else None
 
 
+CHANNEL_REFUSED = ("?", "#")
+"""The characters that end the path of a URL (its query, its fragment): a channel that holds one gives no address and
+is no usable channel (`usable_channel`), since a path appended after it would land in the query or the fragment."""
+
+
+def usable_channel(channel: str | None) -> str | None:
+    """`channel` when it has the one form of the contracts (`bounded`) and nothing after its path (`CHANNEL_REFUSED`),
+    else None: a path of the archive channel (`ADDRESS`) is appended to it as text, so it must end with its path."""
+    found = bounded(channel)
+    return None if found is None or any(mark in found for mark in CHANNEL_REFUSED) else found
+
+
 def address(channel: str | None, sha256: str) -> str | None:
-    """The address of an image at its executor's archive channel (`ADDRESS`); None without a channel or when the
-    address would exceed the contracts' bound (`bounded`): then no start order names the image and the routes answer
-    null."""
-    return None if channel is None else bounded(ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256))
+    """The address of an image at its executor's archive channel (`ADDRESS`); None without a usable channel
+    (`usable_channel`: also one with a query or a fragment) or when the address would exceed the contracts' bound
+    (`bounded`): then no start order names the image and the routes answer null."""
+    usable = usable_channel(channel)
+    return None if usable is None else bounded(ADDRESS.format(channel=usable.rstrip("/"), sha256=sha256))
 
 
 _UNUSABLE: dict[UUID, str] = {}
@@ -583,7 +607,8 @@ last reported them (`_unusable`)."""
 
 def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
     """Report once per change, as a warning `images.address unusable`, that the channel of a serving executor gives
-    its images no address within the contracts' bound (`ADDRESS_MAX`): its images are then named in no start order
+    its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment,
+    `usable_channel`): its images are then named in no start order
     and every read answers their address null. A usable channel again ends the report, so the next unusable one is
     reported anew (as the runner logs a value of the hub it cannot use once per change)."""
     if usable:
@@ -612,8 +637,8 @@ class Serving:
         return found
 
     def channel(self, executor: UUID) -> str | None:
-        """The executor's channel while it serves images and the channel fits the bound, else None."""
-        return bounded(self.channels.get(executor))
+        """The executor's channel while it serves images and the channel is usable (`usable_channel`), else None."""
+        return usable_channel(self.channels.get(executor))
 
 
 def verify_executors(connection: Connection, *, root_key: bytes, now: datetime) -> list[UUID]:
@@ -813,7 +838,8 @@ def report(
     that is neither placed on `device` nor kept by it (the row is read only for its device or executor, so no other
     caller learns of it or holds it); `503 unavailable` with `Retry-After` (`agent_hub.errors.busy`) while another
     transaction holds the build's row or, for a `stored` report, the kind's publications or those of the image's
-    digest (nothing changed, never waited for). A live build whose task is gone ends `failed` with `no_task` on any
+    digest, for a `built` report the device's launcher queue or a queued delete of the digest (`_establishes`; nothing
+    changed, never waited for). A live build whose task is gone ends `failed` with `no_task` on any
     report of its participants, so nothing of it is published. `clock` dates a publication after the kind's lock is
     taken; `now` every other change."""
     row = connection.execute(_MINE_LOCKED, (build_id, device, device)).fetchone()
@@ -843,22 +869,38 @@ def report(
 
 def _on_device(connection: Connection, build: Build, found: Report, now: datetime) -> Build | None:
     """The build's next row for a report of its device (`started`, `built`, `failed`), or None; the first of `started`
-    and `built` dates the start of the build VM (`started_at`, the end of its whole disk reservation)."""
+    and `built` dates the start of the build VM (`started_at`, the end of its whole disk reservation). A `built` report
+    establishes the image's digest on the device only when `_establishes` lets it, else it is answered `503 unavailable`
+    with `Retry-After` (`agent_hub.errors.busy`), nothing changed, and the device sends it again."""
     started = build.started_at or now
     if found.event == "started" and build.state == PLACED:
         return _write(connection, build, state=STARTED, reason=None, started=started)
     if found.event == "built" and build.state in (PLACED, STARTED):
         assert found.sha256 is not None
         assert found.size_bytes is not None
+        assert build.device_id is not None
         if found.size_bytes > build.max_bytes:
             return _write(connection, build, state=FAILED, reason="oversized", ended_at=now)
         sha256, size = found.sha256, found.size_bytes
+        if not _establishes(connection, build.device_id, sha256):
+            raise busy()
         return _write(connection, build, state=BUILT, reason=None, sha256=sha256, size=size, started=started)
     if found.event == "failed":
         if found.reason == REFUSED and build.state == PLACED:
             return _again(connection, build, REFUSED, now)
         return _write(connection, build, state=FAILED, reason=found.reason, ended_at=now)
     return None
+
+
+def _establishes(connection: Connection, device: UUID, sha256: str) -> bool:
+    """Whether a `built` report may establish the digest `sha256` on the build's device now: under the device's queue
+    lock (`orders.lock_queue`, the lock `_deletes` decides and queues a delete under; taken only when free, never waited
+    for) and while no delete of that image is queued for the device (`_DELETE_QUEUED`). So the transition that makes a
+    live build need the digest (`_NEEDED`) and the job's decision to delete it are serialized: a report that comes
+    while the job looks under the lock finds the lock held, and one that comes after the delete was queued waits until
+    that delete ended; a live build that needs the digest and a queued delete of it never exist together."""
+    queued = (device, sha256)
+    return orders.lock_queue(connection, device) and connection.execute(_DELETE_QUEUED, queued).fetchone() is None
 
 
 def _on_executor(
@@ -1145,7 +1187,9 @@ def _deletes(connection: Connection, now: datetime) -> int:
     retired image moves it as well. A device whose queue is busy or full now, or that is no platform device, gets no
     order now and is tried again when the rotation comes round. Each delete is queued under the device's queue lock
     (`orders.lock_queue`, taken only when free) after `_needed` found no start queued, or ended since the report's
-    evidence, meanwhile that names the image: the producers of the device's orders are serialized by that lock."""
+    evidence, meanwhile that names the image, and no live build of the device with its digest: the producers of the
+    device's orders, and a `built` report that establishes a digest on the device (`_establishes`), are serialized by
+    that lock."""
     page = connection.execute(_REPORT_PAGE, (_ROTATION["after"], REPORTS_PER_PASS)).fetchall()
     named = [(device, seen, str(image.get("sha256"))) for device, seen, images in page for image in images]
     rows: list[tuple[Any, ...]] = []

@@ -107,10 +107,18 @@ class Reserved:
     only a new session's room counts their work VMs, never the free figure or a work start."""
     image_figures: tuple[tuple[str, int], ...] | None = field(default=None, compare=False)
     """The measurement the disk of the live image builds in `work_mib` was judged against (`stamp` of the capacity
-    `IMAGE_RESERVED_SQL` read), None while the hub counts no image build: a judgement that read the device's figures
-    in an earlier statement admits only while they are the same (`agent_hub.centralbuilds.store.ranked_device`), so a
-    heartbeat between the two reads never drops a started build's promise beside the older, larger free figure. Not
-    part of the comparison of two reservations."""
+    `IMAGE_RESERVED_SQL` read), None while the hub counts no image build: every judgement that consumes the reservation
+    (`measured`: a work start, a placed work VM, a placed run, a session placement, the build of an image) admits only
+    beside the same figures, so a heartbeat between its read of the device's figures and this read never drops a
+    started build's promise beside the older, larger free figure. Not part of the comparison of two reservations."""
+
+    def measured(self, figures: Mapping[str, Any]) -> bool:
+        """Whether the reservation may be judged beside the disk figures `figures` (a stored capacity or a candidate's
+        optional figures): always while it counts no image build (`image_figures` None, the switch `central_images`
+        off: as before, no statement more), else only when they are the figures the image builds' disk was judged
+        against (`stamp`). `capacity.disk.judge` answers `LATER` and `session_room_mib` no room otherwise; the next
+        judgement reads both again."""
+        return self.image_figures is None or self.image_figures == stamp(figures)
 
     @property
     def expected_sessions(self) -> int:
@@ -371,7 +379,8 @@ def _claims(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[
 def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | None:
     """The disk a new session VM may still be promised on the device: the container's room less every reservation - a
     session disk lands in the container alone, and the work image's clone base never applies to it. None without
-    measured figures; -1 for incomplete ones (never read as room)."""
-    if any(key in figures for key in MEASURED) and incomplete(figures):
+    measured figures; -1 for incomplete ones and beside figures the reservation was not judged against
+    (`Reserved.measured`: a heartbeat between the two reads), both never read as room."""
+    if (any(key in figures for key in MEASURED) and incomplete(figures)) or not reserved.measured(figures):
         return -1
     return binding_room_mib(figures, work=False, reserved_container_mib=reserved.container_mib)

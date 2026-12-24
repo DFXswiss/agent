@@ -1,5 +1,6 @@
 -- 20261223114500_vm_images: The images of the VMs built once by the hub's order and kept by their digest (ADR-2020 D-2020-8, ML-05)
 -- requires: 20261210092540_row_history
+-- requires: 20261222201830_launcher_orders
 -- requires: 20261222222426_work_placement
 -- requires: 20261223113814_guest_link
 --

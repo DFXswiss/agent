@@ -493,12 +493,12 @@ def ranked_device(
     with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
     builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
     the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
-    reads, a heartbeat in between, takes none in this call, `Reserved.image_figures`), and its room is
-    judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one free slot
-    per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device that has
-    room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`); `unmeasured` takes the
-    devices that announced `feature` and would be judged but report no measured disk figure, so the placement can say
-    why a build waits."""
+    reads, a heartbeat in between, takes none in this call, `Reserved.measured` in `capacity.disk.judge`), and its
+    room is judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one
+    free slot per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device
+    that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
+    `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
+    the placement can say why a build waits."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
@@ -521,11 +521,9 @@ def ranked_device(
             blocked.add(candidate.device_id)
             return False  # no measured disk figure (none or only the legacy room): no reservation could hold its disk
         need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
-        # a heartbeat between the reads of its figures and of its reservations (judged by the next pass), or its disk
-        # less every promise not yet measured holds no clone of this size now
-        if candidate.reserved.image_figures not in (None, diskroom.stamp(candidate.capacity.optional)) or (
-            disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS
-        ):
+        # its disk less every promise not yet measured holds no clone of this size now, or a heartbeat came between the
+        # reads of its figures and of its reservations (`Reserved.measured`: judged by the next pass)
+        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
             return False
         budget = candidate.capacity.vm_memory_budget_mib
         used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)

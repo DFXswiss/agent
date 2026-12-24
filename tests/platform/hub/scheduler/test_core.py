@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import disk
 from agent_hub.scheduler import counters, diskroom
 from agent_hub.scheduler.core import (
     CAPACITY_FIELDS,
@@ -156,6 +157,25 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
     assert MAX_COUNT == 2**53 - 1
     assert Capacity.of({"vm_slots_free": value}).vm_slots_free == expected
     assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
+
+
+def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
+    """`Reserved.measured`: the disk of the live image builds in a reservation counts only beside the figures it was
+    judged against (`Reserved.image_figures`, a `diskroom.stamp`); beside other ones - a heartbeat between the two
+    reads - neither a session VM's room (`diskroom.session_room_mib`: -1, never read as room) nor a work VM's disk
+    (`capacity.disk.judge`: `LATER`) is judged. Without an image build counted (None, the switch off) the figures are
+    judged as before; the stamp is no part of the comparison of two reservations."""
+    figures = {diskroom.CONTAINER_FREE: 40 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100}
+    same = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(figures))
+    other = replace(same, image_figures=diskroom.stamp({**figures, diskroom.MEASURED_AT: 99}))
+    unstamped = replace(same, image_figures=None)
+    assert same == other == unstamped
+    assert (same.measured(figures), other.measured(figures), unstamped.measured(figures)) == (True, False, True)
+    rooms = [diskroom.session_room_mib(figures, found) for found in (same, other, unstamped)]
+    assert rooms == [30 * 1024, -1, 30 * 1024]
+    capacity = Capacity.of(figures)
+    judged = [disk.judge(capacity, 20 * 1024, reserved=found) for found in (same, other, unstamped)]
+    assert judged == [disk.FITS, disk.LATER, disk.FITS]
 
 
 def test_a_measurement_is_both_figures_or_none() -> None:

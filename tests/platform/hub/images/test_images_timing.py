@@ -61,6 +61,7 @@ from agent_hub.features import LOCAL, Switches
 from agent_hub.http import limits
 from agent_hub.images import store
 from agent_hub.images.states import LIVE, LIVE_SQL
+from agent_hub.launcher import orders
 from agent_hub.orgs import logs
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -226,6 +227,8 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "current images of a kind": _some,
     "images of a device's read": _some,
     "images still needed on a device": lambda found: found == [(False,)],
+    "a queued delete of an image on a device": _none,
+    "queue lock of a device's launcher orders": _taken,
     "newest images with their state": _some,
     "images to retire": _none,
     "a page of launcher reports": lambda found: len(found) == store.REPORTS_PER_PASS,
@@ -582,6 +585,8 @@ class Scene:
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
             "images of a device's read": (store._VIEW_IMAGES, {"device": device}),
             "images still needed on a device": (store._NEEDED, {"device": device, "sha256": "e" * 64, "seen": now}),
+            "a queued delete of an image on a device": (store._DELETE_QUEUED, (device, "e" * 64)),
+            "queue lock of a device's launcher orders": (orders._LOCK, (device,)),
             "newest images with their state": (store._NEWEST_IMAGES, (store.LIST_LIMIT,)),
             "images to retire": (store._TO_RETIRE, ("golden", store.KEPT, store.RETIRE_LIMIT)),
             "a page of launcher reports": (store._REPORT_PAGE, (ZERO, store.REPORTS_PER_PASS)),

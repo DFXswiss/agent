@@ -5374,7 +5374,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `GET /v1/device/images` **(ML-05)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
-    `images` are the current and previous image of each kind with their `address` and SHA-256 and the 16 newest retired ones without address, which a device deletes, all from one read.
+    `images` are the current and previous image of each kind with their `address` and SHA-256 and, of the 16 newest retired ones, those the device may delete (none a queued start, a start ended since its launcher report or a live build on it still needs), without address, all from one read.
     `builds` are the builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
     The placement gives no device and no executor more than 8 live builds, so both lists name every assignment; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).

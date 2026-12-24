@@ -24,7 +24,9 @@ workgroup and a certified, online central executor that serves images; doubles o
   an unchanged report gives one delete, done or expired, and only a report measured later another, also from a
   launcher whose clock runs ahead; no delete names an image a queued start, a start ended since the report or a live
   build of the device needs, also a start queued, or queued and ended, after the look for holders, and the device's
-  read lists such an image again only after a later report; within a device the images never tried
+  read lists such an image again only after a later report, and reads at most `store.RETIRED_LISTED` retired images
+  however many recent ones it leaves out; a device's `built` report between the look under the queue lock and the
+  delete is answered `503`, and so is one while the delete is queued; within a device the images never tried
   come first; a page of reports without a retired image moves the cursor. A build not started on a device below the
   minimum runner version or without `vm.image_build` is in no read of it and placed anew; a started one runs on.
 - The executors: more than `store.EXECUTORS_MAX` are cut with a warning (enrolled in batches below the anonymous rate
@@ -32,7 +34,8 @@ workgroup and a certified, online central executor that serves images; doubles o
   report alike.
 - The job logs a pass whose placement found the pass lock held by another transaction.
 - A start order names the current image with its address only while its executor serves images; a decertified
-  executor's image has no address in the reads either, and an address beyond the contracts' bound counts as none.
+  executor's image has no address in the reads either, and an address beyond the contracts' bound counts as none, as
+  does a channel with a query or a fragment.
 - A build whose task is gone is in no device's read.
 - While the switch is on, a live build counts as a work unit on its device in the scheduler's occupancy (ADR-1452),
   by its own statement over the partial index whose predicate names exactly the live states; off, nothing of it runs.
@@ -102,6 +105,29 @@ START_ORDER = (
 )
 HEARTBEAT = "UPDATE hub.device SET capacity = capacity || %s::jsonb, updated_at = %s WHERE id = %s RETURNING id"
 """A heartbeat with a changed capacity as the hub stores it (`agent_hub.stream.presence.heartbeat`)."""
+RETIRED_HISTORY = """
+WITH b AS (
+  INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
+    executor_id, placements, sha256, size_bytes, created_at, placed_at, ended_at, ordinal)
+  SELECT gen_random_uuid(), 'work', lpad(to_hex(n), 40, 'e'), %(task)s::uuid, 4, 3600, 17179869184, 'published',
+    %(device)s::uuid, %(executor)s::uuid, 1, lpad(to_hex(n), 64, 'e'), %(size)s, %(now)s, %(now)s, %(now)s, 1000 + n
+  FROM generate_series(1, %(count)s) n RETURNING id, sha256, source_commit, ordinal
+)
+INSERT INTO hub.vm_image (sha256, kind, size_bytes, build_id, source_commit, executor_id, ordinal, published_at,
+  retired_at)
+SELECT sha256, 'work', %(size)s, id, source_commit, %(executor)s::uuid, ordinal, %(now)s,
+  %(now)s + ordinal * interval '1 second'
+FROM b
+"""
+"""`count` published images of the kind `work`, each with its build, all retired (the history of a long use, E-66)."""
+ENDED_STARTS = """
+INSERT INTO hub.launcher_order (id, device_id, kind, spec, state, created_at, expires_at, ended_at)
+SELECT gen_random_uuid(), %(device)s::uuid, 'start', jsonb_build_object('vm_id', 'vm-0a1b2c3d', 'image',
+  jsonb_build_object('sha256', sha256, 'size_bytes', size_bytes)), 'done', %(now)s, %(now)s + interval '5 minutes',
+  %(now)s
+FROM hub.vm_image WHERE retired_at IS NOT NULL
+"""
+"""A start of every retired image on the device, each ended: the device's read may list none of them."""
 
 
 @pytest.fixture(autouse=True)
@@ -1104,6 +1130,50 @@ def test_no_delete_names_an_image_a_live_build_on_the_device_has_the_digest_of(p
     assert _deletes(placing, device.id) == [(sha256,)]
 
 
+def _image_rows(plan: dict[str, Any]) -> int:
+    """The rows the scans of `hub.vm_image` in an executed plan read: those each returned and those its filter removed,
+    over all its loops."""
+    found = 0
+    if plan.get("Relation Name") == "vm_image":
+        rows = float(plan["Actual Rows"]) + float(plan.get("Rows Removed by Filter", 0))
+        found += round(rows * float(plan.get("Actual Loops", 1)))
+    return found + sum(_image_rows(child) for child in plan.get("Plans", []))
+
+
+def test_the_devices_read_reads_at_most_the_newest_retired_images_whatever_the_device_needs(placing: Placing) -> None:
+    """`store._VIEW_IMAGES` bounds the retired images before it leaves out those the device still needs (ADR-1191): a
+    device without a launcher report, every retired image of which has a start that ended there - 40 retired images,
+    more than `RETIRED_LISTED`, none of which the read may list - gets an empty retired list, and the executed plan of
+    the exact statement (`EXPLAIN (ANALYZE, FORMAT JSON)`, in a transaction that is rolled back, with sequential scans
+    off, as at the volume of `test_images_timing.py` the planner takes the index) reads at most `RETIRED_LISTED` rows
+    of `hub.vm_image`, through `vm_image_retired`: the exclusions are probes of the device's orders and builds per
+    image read, never a walk through the history while every recent one is excluded."""
+    device = placing.devices[0]
+    values = {
+        "task": placing.task,
+        "device": device.id,
+        "executor": placing.executor.id,
+        "size": SIZE,
+        "now": placing.hub.clock(),
+        "count": 40,
+    }
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(RETIRED_HISTORY, values)
+        connection.execute(ENDED_STARTS, values)
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image WHERE retired_at IS NOT NULL") == [(40,)]
+    assert _listed_retired(placing, device) == []
+    with placing.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute("SET LOCAL enable_seqscan = off")
+        explained = "EXPLAIN (ANALYZE, FORMAT JSON) " + store._VIEW_IMAGES
+        row = connection.execute(explained, {"device": uuid.UUID(device.id)}).fetchone()
+    assert row is not None
+    plan = row[0][0]["Plan"]
+    text = json.dumps(plan)
+    print(f"plan: {text}")
+    assert '"Index Name": "vm_image_retired"' in text, text
+    assert _image_rows(plan) <= store.RETIRED_LISTED, text
+
+
 def test_a_start_queued_after_the_look_for_holders_keeps_its_image(
     placing: Placing, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1170,6 +1240,49 @@ def test_a_start_queued_and_ended_after_the_look_for_holders_keeps_its_image(
     assert done is not None
     assert done.deletes == 1
     assert _deletes(placing, device) == [(sha256,)]
+
+
+def test_a_built_report_between_the_look_under_the_lock_and_the_delete_waits_for_that_delete(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device's `built` report makes its live build need the image's digest (`_NEEDED`), so it is serialized with the
+    job's decision to delete that image (`store._establishes`): a report of the digest of the retired image the job is
+    about to delete - another connection, as the route runs it - that comes right after the look under the device's
+    queue lock found nothing that needs the image (`store._needed`) and before the delete is queued finds the lock
+    held and is answered `503` at once, nothing changed. Once the delete is queued, the report is answered `503` while
+    that delete is queued; after the delete ended it establishes the digest (`built`). A live build that needs the
+    digest and a queued delete of it never exist together."""
+    sha256 = _retired(placing)
+    device = placing.devices[0]
+    build_id = _row(placing, states.PLACED, device=device.id, executor=placing.executor.id)
+    _report(placing, device.id, sha256)
+    real = store._needed
+    answers: list[int] = []
+
+    def raced(connection: Any, needed_on: Any, digest: str, seen: Any) -> bool:
+        found = real(connection, needed_on, digest, seen)
+        if not answers:  # the device's report, right after the look under the lock found nothing that needs the image
+            answers.append(placing.report(device, build_id, "built", sha256=sha256, size_bytes=SIZE).status_code)
+        return found
+
+    monkeypatch.setattr(store, "_needed", raced)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert store._deletes(connection, placing.hub.clock()) == 1
+    assert answers == [503]
+    assert placing.row(build_id)[0] == "placed"
+    assert _deletes(placing, device.id) == [(sha256,)]
+    assert placing.report(device, build_id, "built", sha256=sha256, size_bytes=SIZE).status_code == 503
+    assert placing.row(build_id)[0] == "placed"
+    placing.hub.clock.advance(1)
+    placing.world.rows(
+        "UPDATE hub.launcher_order SET state = 'done', ended_at = %s WHERE device_id = %s AND kind = 'delete'"
+        " RETURNING id",
+        placing.hub.clock(),
+        device.id,
+    )
+    answer = placing.report(device, build_id, "built", sha256=sha256, size_bytes=SIZE)
+    assert answer.json() == {"state": "built"}
+    assert placing.row(build_id)[0] == "built"
 
 
 def test_deletes_that_keep_failing_never_hold_back_the_other_images_of_a_device(placing: Placing) -> None:
@@ -1370,6 +1483,40 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing, caplog: py
     # a longer channel cannot be stored (the check of `hub.central_channel`), so the bound is tested on its own
     assert store.bounded(long + "a") is None
     assert store.bounded("http://archive.example/x") is None
+
+
+@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
+def test_a_channel_with_a_query_or_a_fragment_gives_no_address(
+    placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
+) -> None:
+    """A channel whose path ends in a query or a fragment would carry the path of an address inside them
+    (`https://archive.example/base?region=ch/archive/v1/images/<sha256>`, never fetchable): it is no usable channel
+    (`store.usable_channel`), so its image is named in no start order, both reads answer its address null, a build
+    placed with its executor gets no channel, and the hub reports it once as a warning; the same channel without the
+    query or the fragment gives the address again."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    placing.publish()
+    other = _placed(placing, OTHER_COMMIT)
+    device = placing.device_of(other)
+    placing.hub.clock.advance(1)
+    placing.renew()
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
+    assert placing.start_image() is None
+    seen = placing.client(device).get(IMAGES).json()
+    assert [image["address"] for image in seen["images"]] == [None]
+    assert [build["channel"] for build in seen["builds"]] == [None]
+    assert [image["address"] for image in placing.hub.root.get(LISTING).json()["images"]] == [None]
+    reported = [record.getMessage() for record in caplog.records if record.name == "agent_hub.images"]
+    assert reported == [
+        f"images.address unusable executor={placing.executor.id} channel_length={len(channel)} bound={ADDRESS_MAX}"
+    ]
+    base = "https://archive.example/base"
+    placing.hub.clock.advance(1)
+    placing.renew()
+    placing.world.rows(CHANNEL_ROW, placing.executor.id, base, placing.hub.clock())
+    address = f"{base}/archive/v1/images/{SHA}"
+    assert placing.start_image() == {"sha256": SHA, "size_bytes": SIZE, "address": address}
+    assert [build["channel"] for build in placing.client(device).get(IMAGES).json()["builds"]] == [base]
 
 
 def _awake(placing: Placing) -> None:

@@ -150,8 +150,12 @@ def clone_mib(capacity: Capacity, need: int) -> int:
 def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
-    granted on it since they were measured (`reservations`; a session VM's disk in the container alone)."""
+    granted on it since they were measured (`reservations`; a session VM's disk in the container alone). `LATER` while
+    `reserved` was judged against other figures than `capacity` (`Reserved.measured`: a heartbeat between the reads of
+    the figures and of the reservations, with the switch `central_images`): the next judgement reads both again."""
     figures = capacity.optional
+    if not reserved.measured(figures):
+        return LATER
     need = clone_mib(capacity, need)
     if MAX in figures and need > figures[MAX]:
         return NEVER

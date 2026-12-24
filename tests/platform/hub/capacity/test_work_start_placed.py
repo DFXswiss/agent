@@ -35,7 +35,7 @@ from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
-from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, child, sized
+from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -128,6 +128,27 @@ def test_a_full_caller_gets_its_work_vm_on_the_device_with_room(scene: Moves) ->
     assert scene.mark(session).requested_at is None  # no release, no move of the task
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(scene.short.id,)]
     assert figure(scene, started) == 0
+
+
+def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_places_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A placed work VM (`agent_hub.workplace.store.admit`) judges the candidates' figures, which `load.candidates`
+    reads first, against the reservations it reads after them, in the scene of `image_race` on the only candidate
+    `A`: the heartbeat between the two reads places nothing in that call - no device holds the disk by figures of the
+    same measurement (`Reserved.measured` in `disk.judge`) - and the ticket waits; once 15 GiB are measured free the
+    work VM is placed on `A`."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    armed = image_race(scene, monkeypatch, session)
+    assert poll(scene, session) == {"state": "waiting"}
+    assert not armed
+    assert placements(scene, session) == []
+    scene.desk.hub.clock.advance(4)
+    measured_free(scene, 15 * GIB)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
+    assert placements(scene, session) == [(scene.short.id, "placed", None)]
 
 
 def test_a_caller_with_room_is_not_preferred_over_a_less_occupied_device(scene: Moves) -> None:
