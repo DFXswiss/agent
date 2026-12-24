@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '../../../src/core/account/session';
 import { createI18n, type Locale } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { type Paged, RULE_DESCRIPTION_MAX, RULE_KIND } from '../../../src/core/work/automation';
@@ -68,6 +69,30 @@ afterEach(() => {
 /** A person the organization's verified log does not know: no right on its scope (invariant 16). */
 const stranger = (t: World) =>
   t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
+
+/** Takes the reader's admin right only (the scope stays), or the scope as `stranger`; the answer gives it back. */
+function revoke(t: World, what: 'scope' | 'admin'): () => void {
+  if (what === 'scope') {
+    const userId = t.store.getState().me.userId;
+    stranger(t);
+    return () => t.store.update('me', (me) => ({ ...me, userId }));
+  }
+  const log = orgEntry(t.store.getState().orgs, t.org).log!;
+  const state = over(log.state, { isAdmin: () => false });
+  setLog(t.store, t.org, over(log, { state }));
+  return () => setLog(t.store, t.org, log);
+}
+
+/** `target` with the members `changed` replaced; every other member read from `target` itself (its own methods bound). */
+function over<T extends object>(target: T, changed: Record<string, unknown>): T {
+  return new Proxy(target, {
+    get: (object, key) => {
+      if (typeof key === 'string' && key in changed) return changed[key];
+      const value: unknown = Reflect.get(object, key, object);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(object) : value;
+    },
+  });
+}
 
 type World = TaskWorld & { readonly app: AppSession };
 
@@ -2309,6 +2334,212 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
       'true',
     );
   });
+
+  /** An answer of the hub that waits until the test opens it; `reached` counts the requests waiting for it. */
+  function gated() {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const gate = { on: false, reached: 0, opened, open };
+    return gate;
+  }
+  const passGate = async (gate: ReturnType<typeof gated>) => {
+    if (!gate.on) return;
+    gate.reached += 1;
+    await gate.opened;
+  };
+  const ownPuts = (t: World) => vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
+  const nameEvents = (t: World) =>
+    vi.mocked(t.client.request).mock.calls.filter(([method, target]) => method === 'POST' && target === '/v1/events');
+  const newFields = (dialog: HTMLElement) => [
+    ...within(dialog)
+      .getAllByTestId('automation.new.choice')
+      .map((choice) => within(choice).getByRole('radio')),
+    within(dialog).getByTestId('automation.new.enabled'),
+    ...profileFields(dialog),
+  ];
+  const profileFields = (dialog: HTMLElement) => [
+    within(dialog).getByTestId('automation.dialog.name'),
+    within(dialog).getByTestId('automation.dialog.description'),
+  ];
+
+  for (const what of ['scope', 'admin'] as const) {
+    it(`sends no creation once the ${what} is lost while the read before it is on its way, and saves once it is back`, async () => {
+      const t = await world();
+      hub(t);
+      const gate = gated();
+      const original = t.client.request.bind(t.client);
+      vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+        const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+        if (method === 'GET' && own) {
+          await passGate(gate);
+          throw new HubError('not_found', 404);
+        }
+        if (method === 'PUT' && own) return { rule: rule(t, target.split('/').at(-1)!) };
+        return original(method, target, init);
+      });
+      mount(t, org(t));
+      await ready('automation.org');
+      fireEvent.click(screen.getByTestId('automation.new.open'));
+      const dialog = await screen.findByTestId('automation.new');
+      gate.on = true;
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      await waitFor(() => expect(gate.reached).toBe(1));
+      let back = () => {};
+      act(() => {
+        back = revoke(t, what);
+      });
+      gate.on = false;
+      await act(async () => gate.open());
+      await waitFor(() => expect(within(dialog).queryByTestId('automation.new.saving')).toBeNull());
+      // the read was on its way and is answered; the creation after it is not sent, and nothing of it can be changed
+      expect(ownPuts(t)).toHaveLength(0);
+      expect(within(dialog).queryByTestId('automation.new.failed')).toBeNull();
+      expect(within(dialog).getByTestId('automation.new.no-access')).toBeInTheDocument();
+      for (const field of newFields(dialog)) expect(field).toBeDisabled();
+      act(() => back());
+      await waitFor(() => {
+        for (const field of newFields(dialog)) expect(field).toBeEnabled();
+      });
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+      expect(ownPuts(t)).toHaveLength(1);
+      expect(nameEvents(t)).toHaveLength(1);
+      expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('is saved');
+    });
+
+    for (const step of ['creation', 'recovery', 'name read'] as const) {
+      it(`writes no name once the ${what} is lost while the ${step} is on its way, and names the rule once it is back`, async () => {
+        const t = await world();
+        hub(t);
+        const gate = gated();
+        // the recovery: the first creation is stored and its answer lost, so "Try again" reads the stored rule
+        const state = { stored: null as Record<string, unknown> | null, lose: step === 'recovery' };
+        const original = t.client.request.bind(t.client);
+        vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+          const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+          if (method === 'PUT' && own) {
+            const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+            state.stored = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+            if (state.lose) throw new HubError('unavailable', 503);
+            if (step === 'creation') await passGate(gate);
+            return { rule: state.stored };
+          }
+          if (method === 'GET' && own && state.stored !== null) {
+            if (step === 'recovery') await passGate(gate);
+            return { rule: state.stored };
+          }
+          if (method === 'GET' && target.startsWith(`/v1/scopes/${t.org}/events`) && step === 'name read') {
+            await passGate(gate);
+          }
+          return original(method, target, init);
+        });
+        mount(t, org(t));
+        await ready('automation.org');
+        fireEvent.click(screen.getByTestId('automation.new.open'));
+        const dialog = await screen.findByTestId('automation.new');
+        if (step === 'recovery') {
+          fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+          expect(await within(dialog).findByTestId('automation.new.held')).toBeInTheDocument();
+          state.lose = false;
+        }
+        gate.on = true;
+        fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+        await waitFor(() => expect(gate.reached).toBe(1));
+        let back = () => {};
+        act(() => {
+          back = revoke(t, what);
+        });
+        gate.on = false;
+        await act(async () => gate.open());
+        await waitFor(() => expect(within(dialog).queryByTestId('automation.new.saving')).toBeNull());
+        // the rule is stored; its name is not sent without the access, and the dialog stays to name it once it is back
+        expect(nameEvents(t)).toHaveLength(0);
+        expect(within(dialog).queryByTestId('automation.new.failed')).toBeNull();
+        expect(within(dialog).getByTestId('automation.new.stored')).toBeInTheDocument();
+        expect(within(dialog).getByTestId('automation.new.no-access')).toBeInTheDocument();
+        for (const field of newFields(dialog)) expect(field).toBeDisabled();
+        act(() => back());
+        await waitFor(() => {
+          for (const field of profileFields(dialog)) expect(field).toBeEnabled();
+        });
+        fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+        await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+        expect(ownPuts(t)).toHaveLength(1);
+        expect(nameEvents(t)).toHaveLength(1);
+        expect(screen.getByTestId('automation.org.notice')).toHaveTextContent('is saved');
+      });
+    }
+
+    for (const failed of ['name', 'creation'] as const) {
+      it(`keeps nothing editable after a failed ${failed} while the ${what} is lost, and again once it is back`, async () => {
+        const t = await world();
+        hub(t);
+        let stored: Record<string, unknown> | null = null;
+        const original = t.client.request.bind(t.client);
+        vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+          const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
+          if (method === 'PUT' && own) {
+            // a refusal of the hub stored nothing: the submission is not held, its fields stay its own
+            if (failed === 'creation') throw new HubError('quota_exceeded', 413);
+            const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+            stored = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+            return { rule: stored };
+          }
+          if (method === 'GET' && own && stored !== null) return { rule: stored };
+          if (method === 'POST' && target === '/v1/events') throw new HubError('unavailable', 503);
+          return original(method, target, init);
+        });
+        mount(t, org(t));
+        await ready('automation.org');
+        fireEvent.click(screen.getByTestId('automation.new.open'));
+        const dialog = await screen.findByTestId('automation.new');
+        fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+        expect(await within(dialog).findByTestId('automation.new.failed')).toBeInTheDocument();
+        const editable = () => (failed === 'creation' ? newFields(dialog) : profileFields(dialog));
+        for (const field of editable()) expect(field).toBeEnabled();
+        let back = () => {};
+        act(() => {
+          back = revoke(t, what);
+        });
+        await waitFor(() => expect(within(dialog).getByTestId('automation.new.no-access')).toBeInTheDocument());
+        for (const field of newFields(dialog)) expect(field).toBeDisabled();
+        act(() => back());
+        await waitFor(() => {
+          for (const field of editable()) expect(field).toBeEnabled();
+        });
+      });
+    }
+
+    it(`writes no name of a rule whose dialog closed because the ${what} was lost while the newest name was read`, async () => {
+      const t = await world();
+      hub(t);
+      const gate = gated();
+      const original = t.client.request.bind(t.client);
+      vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
+        if (method === 'GET' && target.startsWith(`/v1/scopes/${t.org}/events`)) await passGate(gate);
+        return original(method, target, init);
+      });
+      mount(t, rulePage(t));
+      await ready('automation.rule.page');
+      tool('automation.rule.rename');
+      const dialog = await screen.findByTestId('automation.profile');
+      fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Quiet rule' } });
+      gate.on = true;
+      fireEvent.click(within(dialog).getByTestId('automation.profile.save'));
+      await waitFor(() => expect(gate.reached).toBe(1));
+      act(() => {
+        revoke(t, what);
+      });
+      await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+      gate.on = false;
+      await act(async () => gate.open());
+      await act(async () => {});
+      expect(nameEvents(t)).toHaveLength(0);
+      expect(screen.queryByTestId('automation.rule.notice')).toBeNull();
+    });
+  }
 
   it('keeps nothing of a full list of rules once the reader lost the scope: no row, no further page', async () => {
     const t = await world();
