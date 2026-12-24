@@ -29,6 +29,10 @@ export const RULE_DESCRIPTION_MAX = 2000;
 export const RULES_LIVE_MAX = 200;
 export const PAGE_MAX = 200;
 
+/** The most a figure of the rules list may be (`contracts/api/org-rules.response.json`: each figure 0 to 2001, the
+ *  hub's `STORED_MAX` + 1, the agent tool's `FIGURE_MAX`): a page never shows a figure the contract excludes. */
+export const RULE_FIGURE_MAX = 2001;
+
 /** The most runs the landing part of a rule shows (calm pages: at most ten per list). */
 export const RUNS_SHOWN = 10;
 
@@ -294,7 +298,9 @@ function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | 
     : null;
 }
 
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+/** A figure of the rules list: a whole number from 0 to `RULE_FIGURE_MAX`. */
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= RULE_FIGURE_MAX;
 
 /** The answer of `GET …/rules` with its figures, `full` and `full_reason`, each null where the hub names none; out of
  *  form: null. */
