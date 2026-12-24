@@ -525,26 +525,13 @@ def put_record(
     return Change(version=version, devices=tuple(devices))
 
 
-LOGIN_OPEN = "credential_login_open"
-"""The constraint name with which the trigger of that name refuses deleting a second-program login record while its
-owner has an active `program.login` (the migration `20261224011451_credential_login_open`): that request may still
-write, and after a rollback the previous hub code, which reads the binding from the request's row only, would accept a
-repeat with a new record ID for the emptied slot."""
-
-
 def delete_record(connection: Connection, *, owner: Author, kind: str, now: datetime, root_key: bytes) -> Change:
-    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none). A refusal of the trigger
-    `LOGIN_OPEN` is `409 conflict` with the reason `in_use`: the person deletes again once the login request ended."""
+    """Hard-delete the user's primary record of `kind` (`404 not_found` when there is none)."""
     lock_owner(connection, owner.id)
-    try:
-        row = connection.execute(
-            f"DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY} RETURNING id, version",
-            (owner.id, kind),
-        ).fetchone()
-    except psycopg.errors.CheckViolation as error:
-        if error.diag.constraint_name != LOGIN_OPEN:
-            raise
-        raise HubError("conflict", detail={"reason": "in_use"}) from None
+    row = connection.execute(
+        f"DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY} RETURNING id, version",
+        (owner.id, kind),
+    ).fetchone()
     if row is None:
         raise HubError("not_found")
     if kind == TELEGRAM_BOT:  # its mirror row stays, marked removed and unclaimed (E-66)

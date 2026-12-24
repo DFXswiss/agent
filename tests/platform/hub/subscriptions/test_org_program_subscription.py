@@ -26,7 +26,6 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
-from agent_hub.auth.jobs import USER_ROWS
 from agent_hub.credentials import eligibility, notices
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
@@ -1679,43 +1678,47 @@ def test_a_login_bound_in_its_requests_row_never_moves_while_the_request_is_open
     ]
 
 
-DELETE_LOGIN = "DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s"
-"""The deletion of a person's login record as the previous hub code writes it, past `records.delete_record`."""
+PREVIOUS_BIND = (
+    "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
+    " RETURNING credential_id"
+)
+"""The statement of `requests.store.bind_record` of the hub code of #2325 (edf46f23), verbatim."""
 
 
-def _previous_hub_delete(studio: Studio, person: Any) -> str | None:
-    """The previous hub code's deletion of `person`'s login record in its own transaction: the constraint name of the
-    trigger's refusal, None when it was deleted."""
-    try:
-        with studio.hub.pool.connection() as connection, connection.transaction():
-            connection.execute(DELETE_LOGIN, (UUID(person.id), KIND))
-    except psycopg.errors.CheckViolation as error:
-        return error.diag.constraint_name
-    return None
+def _previous_bind_record(connection: Any, request_id: UUID, record_id: str) -> bool:
+    """`requests.store.bind_record` of the hub code of #2325 (edf46f23), verbatim: it binds in the request's own row
+    and compares the record the statement returns."""
+    row = connection.execute(PREVIOUS_BIND, (record_id, request_id, "program.login")).fetchone()
+    return row is None or str(row[0]) == str(UUID(record_id))
 
 
-def test_a_login_record_is_not_deleted_while_its_owners_login_request_is_open(desk: Any) -> None:
-    """Review 2 of #2401 at c628f05e, finding 1: while the person's `program.login` is active, the deletion of the
-    person's login record is refused - through the endpoint with `409 conflict` (`in_use`), the previous hub code's
-    deletion by the trigger `credential_login_open` - and the record stays. An admin's request of the organization
-    writes the organization's record only and holds no deletion of the person's own; once the person's request
-    expired, the deletion goes through."""
+def _bound_in_row(connection: Any, request_id: str) -> Any:
+    found = connection.execute("SELECT credential_id::text FROM hub.device_request WHERE id = %s", (UUID(request_id),))
+    return found.fetchone()[0]
+
+
+def test_the_previous_hub_codes_binding_returns_the_binding_of_the_table(desk: Any) -> None:
+    """Review 2 of #2401 at c628f05e, finding 1: the trigger `device_request_binding_kept` sets the request's column to
+    the binding `hub.request_binding` holds whenever a statement sets the column, so the previous hub code's statement
+    returns the first binding and that code refuses another record. Without a binding in the table, and during a backup
+    restore (`agent_hub.restoring`), the column takes the statement's value (each step in a transaction rolled back)."""
     studio = Studio(desk)
-    scene = studio.scene
-    second = studio.promote(scene.writer)
+    second = studio.promote(studio.scene.writer)
     _first_key(studio, second)
-    program_device(desk, scene.device)
-    record_id = _own(studio, second)
-    _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
-    refused = second.browser.delete(f"/v1/me/credentials/{KIND}")
-    assert (refused.status_code, refused.json()) == IN_USE
-    assert _previous_hub_delete(studio, second) == "credential_login_open"
-    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
-    assert _expire(studio, second) == 1
-    _login(studio, second)  # the organization's request, open while the person deletes
-    deleted = second.browser.delete(f"/v1/me/credentials/{KIND}")
-    assert (deleted.status_code, deleted.json()) == (200, {})
-    assert _owner(studio, record_id) == []
+    program_device(desk, studio.scene.device)
+    request_id = _login(studio, second)
+    first, other = uuid7(), uuid7()
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert _previous_bind_record(connection, UUID(request_id), other)
+        assert _bound_in_row(connection, request_id) == other
+    studio.execute("INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s)", request_id, first)
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        assert not _previous_bind_record(connection, UUID(request_id), other)
+        assert _bound_in_row(connection, request_id) == first
+    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
+        assert _previous_bind_record(connection, UUID(request_id), other)
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
 
 
 def test_a_rollback_to_the_previous_hub_code_never_stores_a_second_record_of_a_login(
@@ -1723,11 +1726,11 @@ def test_a_rollback_to_the_previous_hub_code_never_stores_a_second_record_of_a_l
 ) -> None:
     """Review 2 of #2401 at c628f05e, finding 1, the rollback boundary: the device's write of version 2 answering the
     person's `program.login` commits through this hub, which binds the request in `hub.request_binding` only (the
-    request's row stays NULL), and its answer is lost. The hub is rolled back to code that reads the binding from the
-    request's row alone (simulated as in the upgrade test: `bind_record` replaced by one that binds nothing). The
-    person's deletion of the record is refused while the request is open, so the runner's repeat with a new record ID
-    finds the slot filled and stores nothing (`409 version_conflict`); once the request expired, the deletion goes
-    through and the repeat is `403`: never a second record of the login."""
+    request's row stays NULL), and its answer is lost. The person deletes the record while the request is active - the
+    deletion is unchanged. The hub is rolled back to the code of #2325 (its `bind_record` put in place, verbatim), and
+    the runner's repeat names a new record ID for the empty slot: the previous code's binding returns the first record
+    (the trigger `device_request_binding_kept`), so the write is refused (`400 request_invalid`, `/record/header/id`)
+    and rolls back - no second record of the login is ever stored."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
@@ -1740,42 +1743,16 @@ def test_a_rollback_to_the_previous_hub_code_never_stores_a_second_record_of_a_l
     assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
     assert _binding(studio, request_id) == [(record_id,)]
     assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    deleted = second.browser.delete(f"/v1/me/credentials/{KIND}")
+    assert (deleted.status_code, deleted.json()) == (200, {})
     fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
     with monkeypatch.context() as previous_code:
-        previous_code.setattr(credential_routes, "bind_record", lambda *_: True)
-        refused = second.browser.delete(f"/v1/me/credentials/{KIND}")
-        assert (refused.status_code, refused.json()) == IN_USE
-        assert _previous_hub_delete(studio, second) == "credential_login_open"
+        previous_code.setattr(credential_routes, "bind_record", _previous_bind_record)
         repeat = _device_put(client, second, fresh, 0, request_id)
-        assert (repeat.status_code, repeat.json()) == (409, {"error": "version_conflict", "detail": {"expected": 2}})
-        assert _owner(studio, record_id) == [(second.id, "user", True, 2)]
-        assert _expire(studio, second) == 1
-        assert second.browser.delete(f"/v1/me/credentials/{KIND}").status_code == 200
-        assert _device_put(client, second, fresh, 0, request_id).status_code == 403
+    assert (repeat.status_code, repeat.json()) == OTHER_RECORD
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
-
-
-def test_the_release_of_an_unfinished_registration_deletes_a_login_record_without_its_key(desk: Any) -> None:
-    """The trigger `credential_login_open` exempts a deletion whose owner holds no credential key in its transaction:
-    the release of an unfinished registration (`auth.jobs.USER_ROWS`) deletes the user's key before the records, and
-    without a key no write of the user is verified, so no repeat recreates the record. Its statements of the key and
-    the records delete the record while the user's login request is open (run here in a transaction rolled back)."""
-    studio = Studio(desk)
-    scene = studio.scene
-    second = studio.promote(scene.writer)
-    _first_key(studio, second)
-    program_device(desk, scene.device)
-    record_id = _own(studio, second)
-    _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
-    starts = ("DELETE FROM hub.key_wrap ", "DELETE FROM hub.scope_epoch ", "DELETE FROM hub.credential ")
-    statements = [statement for statement in USER_ROWS if statement.startswith(starts)]
-    assert len(statements) == len(starts)
-    with studio.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
-        for statement in statements:
-            connection.execute(statement, {"user": UUID(second.id)})
-        remaining = connection.execute("SELECT count(*) FROM hub.credential WHERE id = %s", (UUID(record_id),))
-        assert remaining.fetchone() == (0,)
-    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    assert studio.rows("SELECT credential_id FROM hub.device_request WHERE id = %s", request_id) == [(None,)]
+    assert _binding(studio, request_id) == [(record_id,)]
 
 
 def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any) -> None:
@@ -2043,7 +2020,13 @@ LOGIN_OPEN_ANY = (
     Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261223233051_transfer_login_open_any.sql"
 ).read_text(encoding="utf-8")
 
+BINDING_KEPT = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261224012514_request_binding_kept.sql"
+).read_text(encoding="utf-8")
+
 UNDO_REPLAY_ORDER = (
+    "DROP TRIGGER device_request_binding_kept ON hub.device_request",
+    "DROP FUNCTION hub.device_request_binding_kept()",
     "DROP INDEX hub.device_request_program_login_open",
     "DROP INDEX hub.subscription_transfer_item_credential_last",
     "ALTER TABLE hub.subscription_transfer_item DROP CONSTRAINT subscription_transfer_item_done_numbered",
@@ -2055,8 +2038,9 @@ UNDO_REPLAY_ORDER = (
     "ALTER TABLE hub.device_request DROP COLUMN credential_id",
 )
 """The objects `20261223200001_transfer_login_replay_order` and `20261223233051_transfer_login_open_any` add, dropped
-in the order that frees each (the later migration's index first; the earlier one's index of unbound requests went
-with the later migration); the test runs both migrations again, so the store ends as every other test finds it."""
+in the order that frees each (first the trigger of `20261224012514_request_binding_kept` on the column, then the later
+migration's index; the earlier one's index of unbound requests went with the later migration); the test runs the
+three migrations again, so the store ends as every other test finds it."""
 
 DONE_ITEM = (
     "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state, updated_at"
@@ -2105,6 +2089,7 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
         _done_move(owner, studio, admin, other, second, at=now)
         owner.execute(REPLAY_ORDER)
         owner.execute(LOGIN_OPEN_ANY)
+        owner.execute(BINDING_KEPT)
     numbers = (
         "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
         " AND state = 'done' ORDER BY done_seq"

@@ -17,7 +17,16 @@
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["device_request_binding_kept", "A", ["row", "before", "update"], "device_request_binding_kept"]
+  ],
   "notes": {
+    "triggers": [
+      "a statement that sets credential_id (only the previous hub code does) gets the binding hub.request_binding",
+      "holds for the request, so that code refuses a repeat naming another record after a rollback, for every writer",
+      "(Review 2 of #2401, migration 20261224012514_request_binding_kept; 1 = row, 2 = before, 16 = update of",
+      "credential_id)"
+    ],
     "columns": [
       "KOR-47, migration 0022",
       "KOR-73, migration 0041 (ADR-100)",

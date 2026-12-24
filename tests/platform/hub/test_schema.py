@@ -238,10 +238,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
-            # no deletion of a login record while its owner has an open login request (Review 2 of #2401, migration
-            # 20261224011451_credential_login_open)
-            ("credential_login_open",),
             ("device_presence_kept",),
+            # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
+            # 20261224012514_request_binding_kept)
+            ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
