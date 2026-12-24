@@ -1558,7 +1558,15 @@ agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<
 agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
 agent-platform todo reopen --task <task_id> --todo <todo_id>   # only a person; a done or dropped to-do is open again
 agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+agent-platform task create --wg <wg_id> --text - --todo "<first step>" --todo "<second step>"  < prompt.txt   # the task's first to-dos
+agent-platform task capture --wg <wg_id> --title "…" --todo "<first step>"   # the same for a captured task
 ```
+
+`--todo` (repeatable, at most 20, 1-300 characters each, kept in their order) names the first to-dos of a new task.
+Their texts are sealed here and stored with the task in one step, as to-dos of origin `order` written by you.
+More than 20 or a text out of bounds is refused before anything is sent; add further to-dos afterwards with `todo add`.
+While the hub has `task_todos` off the option is refused (`task_todos_off`) and no task is created; without it the request is as before.
+A failed `task create` names its `task_id`: run it again with `--id <task_id>`, and the task its first attempt created, with its to-dos, is the answer.
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and

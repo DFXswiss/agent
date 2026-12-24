@@ -3669,6 +3669,7 @@
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/own_subscription_address/properties/due/maxItems": "answer",
    "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
+   "/$defs/own_subscription_address/properties/version/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
@@ -5601,7 +5602,8 @@
    "/properties/workgroups/maxItems": "answer"
   },
   "contracts/api/subscription-addresses.request.json": {
-   "/properties/addresses/maxItems": "answer"
+   "/properties/addresses/maxItems": "answer",
+   "/properties/version/maximum": "integer"
   },
   "contracts/api/subscription-addresses.response.json": {
    "/properties/written/maximum": "answer"

@@ -40,6 +40,39 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
   invalid/plain-address,invalid/empty}.json`, `api/subscription-addresses.response/{valid/basic,invalid/zero,
   invalid/extra-field}.json`.
 
+## Follow-up of the second review (pull request 2355)
+
+- `own_subscription_address` carries `version` (required, 1 to 2147483647): the record version the hub stored when it
+  answered.
+- `PUT /v1/subscriptions/{id}/addresses` takes `{version, addresses}` (`version` required); the items are
+  `written_subscription_address` (`objects.json`), whose `sealed` may be null; the answer stays `{written}`.
+- A `version` other than the stored record's is `409 version_conflict` with `detail.expected` (an existing code); the
+  client loads again.
+- `sealed` null ends the stored address of that organization: the writer's verified record names no address; the hub
+  stores a cleared row, the form a login stores (no new reason, no migration).
+- The owner's upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the stored addresses when it names
+  another account than the stored version, or none.
+- The owner's upload of a new version of the primary `openai_subscription` record, which names no account, clears the
+  stored addresses every time; a repeat of the stored bytes keeps them (Review 1 of pull request 2355).
+- The client's `version` is the one in the signed header of the record it opened, never `version` of
+  `own_subscription_address`, which the hub reads in another statement than the records (Review 1 of pull request
+  2355); the contract is unchanged.
+- An older client that sends no `version` is refused `400 request_invalid`; it never stores an address.
+- Fixtures `api/subscription-addresses.request/{valid/no-address,invalid/no-version,invalid/zero-version}.json`; the
+  other fixtures of the request carry `version`.
+
+## Follow-up of Review 2 of pull request 2355
+
+- `PUT /v1/subscriptions/{id}/addresses` takes `{version, sig, addresses}` (`sig` required, `common.json#/$defs/b64u_64`): the signature of the record the writer opened.
+- The hub compares `version` and `sig` with the stored record under its row lock; another one is `409 version_conflict` with `detail.expected` (an existing code).
+- So a delayed write or clear never reaches a record deleted and created again under the same ID and version (no migration).
+- `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` of a subscription kind end the stored addresses of the record (a cleared row).
+- `version` of `own_subscription_address` is the version the hub observed, for information only; a writer names the version in the signed header of the record it opened.
+- An older client that sends no `sig` is refused `400 request_invalid`; it never stores an address.
+- Fixture `api/subscription-addresses.request/invalid/no-sig.json`; the other fixtures of the request carry `sig`.
+- `credentials/claude_subscription.json`: `use.orgs` gains `uniqueItems: true`, the rule its description named already (each organization at most once, checked by the clients and the runner); fixture `credentials/claude_subscription/invalid/use-orgs-uniqueItems.json`.
+- One invalid fixture per constraint of the credential contracts of both subscription kinds, named by the constraint, below `fixtures/credentials/`.
+
 ## Events
 
 - The kind `subscription.address` is removed: `POST /v1/events` and `GET /v1/scopes/{scope}/events` answer
