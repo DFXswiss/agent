@@ -49,7 +49,8 @@
       "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
       "20261223200001_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state); the mark of",
       "a further subscription on insert, for every writer (ADR-1882 amendment, migration",
-      "20261223172212_subscription_transfer_item_further; 1 = row, 2 = before, 4 = insert); no move of a login while",
+      "20261223172212_subscription_transfer_item_further, for either program since",
+      "20261224093007_org_program_subscriptions; 1 = row, 2 = before, 4 = insert); no move of a login while",
       "its former owner has an active login request, for every writer (Review 2 of #2325, the same migration",
       "20261223200001_transfer_login_replay_order, bound or not since 20261223233051_transfer_login_open_any; 1 = row,",
       "2 = before, 4 = insert, 16 = update of state)"

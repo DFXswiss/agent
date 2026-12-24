@@ -28,6 +28,8 @@ import '../../core/i18n/lazy/merge';
 import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
+import { HubError } from '../../core/net/signedFetch';
+import { refuse } from '../../core/org/batch';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
@@ -45,7 +47,6 @@ import {
 import { leftBy, type TodoState } from '../../core/records/model';
 import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
-import { SendError } from '../../core/tasks/send';
 import { CARD_FORM, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
@@ -125,13 +126,16 @@ export function todoName(t: Translate, row: TodoRow): string {
   return row.todo.origin === 'review' ? findingWords(t, row) : t('records.todo.sealed');
 }
 
-/** Runs a write and turns a refusal with a reason into that reason's code (`useWriteError`). */
+/** Runs a write and turns a refusal with a reason into the hub's refusal named by that reason (`useWriteError`): a
+ *  `HubError`, which the add form (`requestErrorCode`) and the dialogs (`ActionDialog`, `actionErrorCode`) both read
+ *  by its code. */
 async function withReason<T>(write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (caught) {
     const reason = todoErrorReason(caught);
-    throw reason === null ? caught : new SendError(reason);
+    if (reason === null || !(caught instanceof HubError)) throw caught;
+    throw new HubError(reason, caught.status, caught.detail, caught.retryAfter);
   }
 }
 
@@ -354,7 +358,8 @@ function DoneDialog({
   const [address, setAddress] = useState(suggested === null ? '' : pullLabel(suggested));
   const run = async () => {
     const ref = parsePullAddress(address);
-    if (ref === null) throw new SendError('pull_address_invalid');
+    // a refusal of the dialog itself, in the error type `ActionDialog` reads (`actionErrorCode`)
+    if (ref === null) refuse('pull_address_invalid');
     // the head the hub keeps for the pull request: the page's when it is that pull request, else read from the hub
     const same =
       pull !== null && pull.headSha !== null && pullLabel(pull.ref).toLowerCase() === pullLabel(ref).toLowerCase();
