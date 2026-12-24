@@ -4,10 +4,18 @@
 # No push, pull request, comment, schedule or other workflow starts it, and it starts no test: it reads
 # docs/platform/test-results.csv and the source of the tests at the head of that pull request.
 #
-# The result is the commit status `heavy results check` on that head, which the ruleset of staging requires: GitHub
-# does not count the check run of a dispatched run for a required check (ADR-2111). The status belongs to the commit, so
+# The result is the commit status `heavy results check` on that head, which the ruleset of staging requires once an
+# administrator applied docs/platform/runbooks/ci-rules/staging.json: GitHub does not count the check run of a
+# dispatched run for a required check (ADR-2111). The status belongs to the commit, so
 # a newer head has none and needs a new start. A green status names the time until which it holds; the release gate
-# (platform-release-gate.yml) ends it an hour before that time and never sets one green.
+# (platform-release-gate.yml) ends it from 12 hours before that time on and never sets one green. Every heavy test needs
+# a run younger than 60 hours for a green status, so the 72 hours still hold at the merge (ADR-2559 point 10).
+#
+# The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
+# can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
+# whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. The ruleset's source
+# keeps out the other tokens, not such a workflow. The gate ends a green status by the time in its description, so one
+# with a forged time far ahead is never ended. This is an accepted risk (ADR-2559 point 20).
 #
 # The script comes from the commit of this workflow file and reads the head as data: nothing of the head runs. For
 # staging -> main the release gate makes the same check by itself, and a pull request into develop has none.

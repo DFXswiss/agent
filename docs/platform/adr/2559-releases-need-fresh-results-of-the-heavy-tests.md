@@ -12,7 +12,8 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 - Summary: Heavy tests run only when a person orders them, on a commit of `develop`, and their results are entered in `docs/platform/test-results.csv`.
   Both release pull requests need every heavy test in that file to have passed within the last 72 hours; the heavy results check only reads the file and starts no test.
   Into `staging` a person starts the check by hand; into `main` the release gate makes it by itself.
-  Without an order nothing runs, and after 72 hours no release passes.
+  A green check needs runs younger than 60 hours, so the 72 hours still hold at the merge.
+  Without an order nothing runs, and after 60 hours no release passes.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -32,7 +33,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
    No release needs one on its head either, so nobody starts one by hand for the merge into `main`.
 2. A person orders a run with `gh workflow run heavy-results.yml`, or asks an agent task to start it.
    The workflow runs every heavy suite on one commit of `develop` and enters the results.
-   Without an order nothing runs, and 72 hours after the last good results no release passes; that is wanted.
+   Without an order nothing runs, and 60 hours after the last good results no release passes; that is wanted.
 
 ### One definition, one row per test
 
@@ -54,9 +55,14 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 
 9. `scripts/heavy_results_check.py` reads the result file and the source of the tests at the exact head of the release pull request.
    It ends 0 (passed), 1 (not passed) or 2 (not judged), and only 0 is green.
-   It fails on a heavy test that failed, is missing, was skipped, lies in the future, or whose last run is 72 hours old or older.
+   It fails on a heavy test that failed, is missing, was skipped, lies in the future, or whose last run is 60 hours old or older: 72 hours less the margin of point 10.
 10. The 72 hours hold at the moment of the merge.
-    The check counts a run as too old 60 minutes earlier (`margin_minutes`), and a green status names the time until which it holds.
+    The check counts a run as too old 12 hours earlier (`margin_minutes` 720), so a green status needs every heavy test's last run younger than 60 hours; it names the time at which the 72 hours end.
+    So the usable window after an ordered run is 60 hours, not 72.
+    The reason: between two judgements only GitHub's schedule ends a green status, and GitHub starts far fewer runs than the cron line asks for.
+    Review 1 of #2559 measured it: a commit of `develop` was the tip for 479 minutes, about 32 scheduled runs were due and one run of the gate started; [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 saw three runs in a day.
+    With a margin of 60 minutes such a gap lets a merge pass with results up to 79 hours old.
+    12 hours cover the measured gap with a reserve of half of it, and a test compares the margin with that gap and not with the cron line.
 11. The status belongs to one commit, so a new head has none and needs a new check.
 12. The files of the head are read as data and nothing of the head runs.
     The script comes from the commit of the workflow file that judges, and `tests/platform/test_ci_start_rule.py` pins the scripts a control workflow runs.
@@ -64,40 +70,50 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 ### `staging` -> `main`: automatic
 
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
-    The gate judges on the events it already had and four times an hour, so no workflow, no required status and no minute of the CI budget is added.
-14. A green gate turns to `failure` once the margin is reached, on the next scheduled run at the latest.
-    The interval is 15 minutes and the margin 60, so a green status does not outlive the 72 hours unless GitHub delays the schedule by more than about 45 minutes.
-15. Which file runs: the release pull request's own run uses the gate and the script of its merge ref, whose tree is that of `staging`.
+    The gate judges on the events it already had and on its schedule, so no workflow, no new status and no minute of the CI budget is added.
+14. A green gate turns to `failure` on the first judgement after the margin is reached; the schedule stays as the second line behind the margin.
+    What remains: a gap of the schedule longer than 12 hours, with no other event of the gate in it, would still leave a green status whose results are older than 72 hours.
+    The hub's merge executor does not close it: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file or the time a status names.
+    It is closed for good when the executor judges the result file at the moment of the merge; that is later work of the hub, not part of this decision.
+15. The status `release gate` holds a merge on GitHub only once the ruleset of `main` requires it, as `docs/platform/runbooks/ci-rules/main.json` says, and today that ruleset does not ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), [runbook](../runbooks/hub-only-merge-github-enforcement.md)).
+    Until the owner applies that file, a person can merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.
+    Only merges through the hub wait for the gate.
+    The release review and the Cloudflare security review are enforced through `release gate` alone, so the same holds for them.
+16. Which file runs: the release pull request's own run uses the gate and the script of its merge ref, whose tree is that of `staging`.
     Comment, `workflow_run` and schedule runs use those of `develop`, and a dispatch on `main` uses those of `main`.
-16. The light checks, the release review and the Cloudflare security review stay required on exactly the head, unchanged.
+17. The light checks, the release review and the Cloudflare security review stay required on exactly the head, unchanged.
 
 ### `develop` -> `staging`: by hand only
 
-17. A person starts `gh workflow run platform-heavy-results-check.yml` on `develop`; no event starts it.
+18. A person starts `gh workflow run platform-heavy-results-check.yml` on `develop`; no event starts it.
     The run posts the commit status `heavy results check` on the head of the release pull request, because GitHub does not evaluate the check run of a dispatched run for a required check ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
-18. The ruleset of `staging` requires that status.
+19. The ruleset of `staging` requires that status once an administrator applied `docs/platform/runbooks/ci-rules/staging.json`.
     The scheduled run of the release gate may only end a green one after its time; it never sets one green and never judges a head without one.
+20. Accepted risk: `heavy results check` can be forged as `release gate` can, by any workflow of a branch with `statuses: write`, whose source is GitHub Actions as well.
+    That includes `platform-heavy-results-check.yml` itself, started from a branch whose file lacks its first step.
+    The gate ends a green status only by the time in its text, so a forged text that names a time far ahead is never ended.
+    [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 accepts the same limit for `release gate`.
 
 ### What has no heavy results check
 
-19. A pull request into `develop` has none, and no ruleset of `develop` requires one.
-20. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
-21. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
+21. A pull request into `develop` has none, and no ruleset of `develop` requires one.
+22. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
+23. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
     The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) stays in the controller's code, because it serves other repositories and acts only for one whose controller entry names `release=staging>main`.
     So the live entry of `DFXswiss/agent` on the controller's device must not name `release=staging>main`.
     That is a setting outside the repository, which no test sees; the owner checks it when this decision is merged and after every change of the entry.
     `tests/platform/runner/ci/test_start_rule.py` pins the documented entry, so no document of the repository names that rule for it.
     No runner code changes, so no new runner version is needed ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
-22. The workflow `platform-release-suites.yml` is removed.
+24. The workflow `platform-release-suites.yml` is removed.
 
 ### The light checks
 
-23. The 10 minutes per event stay.
+25. The 10 minutes per event stay.
     The same concept redistributes the limits of the light jobs inside them (#2540) and lets a feature pull request run the web part of `check` only when it changes what that part reads ([ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 
 ## Consequences
 
-- One ordered run serves every release of the next 72 hours, whatever the head.
+- One ordered run serves every release of the next 60 hours, whatever the head (point 10).
 - What `develop` took in after the tested commit reaches `main` without a heavy run of exactly that state.
   A failure two such changes cause together shows with the next ordered run, at the latest when the results are too old.
   The light checks and both reviews still judge exactly the release head.
@@ -106,8 +122,10 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
   The summary of the release gate lists the tests that hold a release back.
 - A change of the check or of the scripts it uses needs new pins in `tests/platform/test_ci_start_rule.py`, so a person's review sees it.
 - `docs/platform/test-results.csv` has to be complete before this decision is merged; otherwise both releases are locked from that moment on.
-- If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 21).
-- An administrator adds `heavy results check` to the required statuses of `staging` as in `docs/platform/runbooks/ci-rules/staging.json`; until then nothing enforces point 18.
+- If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 23).
+- An administrator applies both rulesets of `docs/platform/runbooks/ci-rules/`, each status from the source GitHub Actions and without a bypass actor; this decision changes no ruleset itself:
+  - `staging` (`staging.json`): `check`, `static`, `release source branch`, `heavy results check`; until then nothing enforces point 19.
+  - `main` (`main.json`): `check`, `static`, `release source branch`, `release gate`; until then GitHub enforces neither the results of the heavy tests nor the two release reviews before `main` (point 15).
 
 ## Alternatives considered
 
@@ -115,4 +133,5 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 - **Start the suites on a schedule**: then nobody decides when they run; the owner wants an order each time.
 - **A second workflow for `staging` -> `main`**: one more required status and one more schedule, although the release gate already has both.
 - **An automatic check on `develop` -> `staging`**: the owner wants that check started by hand only.
-- **A shorter interval instead of a margin**: GitHub may delay a scheduled run, so a margin in the check is safer than a faster schedule.
+- **A shorter interval instead of a margin**: GitHub delays and drops scheduled runs, so a margin in the check is safer than a faster schedule.
+- **A margin of 60 minutes**: it covers the cron line, not the gaps GitHub's schedule really has (point 10).

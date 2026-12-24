@@ -419,9 +419,9 @@ jobs:
           }
           mkdir "$logs"
           # Which runs take the platform tests alone: a push (ADR-1998) and a dispatch on staging (amendment of
-          # 2026-12-24). The staging head is the release head: the release gate requires the jobs of platform-web.yml
-          # at exactly that commit before main, and they run every command of the other parts. No gate requires them
-          # at a head of develop or main, so a dispatch there runs every part, as a feature run and the queue do.
+          # 2026-12-24). The staging head is the release head: the release gate requires a fresh pass of the jobs of
+          # platform-web.yml on develop before main (ADR-2559), and they run every command of the other parts. A
+          # dispatch on develop or main runs every part, as a feature run and the queue do.
           # bash compares the ref with case, as the first step does: `Staging` is no release head.
           alone=no
           if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi

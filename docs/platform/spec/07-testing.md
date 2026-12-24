@@ -1099,10 +1099,10 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop`, before the merge of the release pull request `develop` -> `staging` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
-    and posts the commit status `heavy results check` on that head, which the ruleset of `staging` requires; the release gate ends a green one before the 72 hours are over
+    and posts the commit status `heavy results check` on that head, which the ruleset of `staging` requires once an administrator applied it; the release gate ends a green one from 12 hours before the 72 hours are over
 - Workflow: `platform-release-gate.yml` (`release gate`)
-  - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule four times an hour, and a manual run on `main`
-  - Jobs: `gate` judges the light checks, the item `heavy results` (the same script at the head of that pull request) and the two review records, and posts the required status `release gate`; it starts no suite
+  - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule (cron line four times an hour, in fact far less often), and a manual run on `main`
+  - Jobs: `gate` judges the light checks, the item `heavy results` (the same script at the head of that pull request) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited; not ready for review), and the dispatch of `auto-release-pr.yaml` on the head branch of each release pull request it opens, with the input `pr`, since GitHub holds the `pull_request` run of a pull request the workflow token opened ([ADR-943](../adr/943-release-pull-request-within-seconds.md), addendum)

@@ -79,7 +79,7 @@ def definition() -> dict[str, Any]:
     return {
         "schema": "heavy-suites/v1",
         "max_age_hours": 72,
-        "margin_minutes": 60,
+        "margin_minutes": 720,
         "suites": [
             suite("unit", "pytest", "tests/"),
             suite("web", "vitest", "web/tests/", "unit"),
@@ -158,6 +158,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
     }
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
+    assert "every heavy test needs a pass younger than 72 hours, still so in 720 minutes." in out
     assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
     assert f"## 1 listed skips, not judged\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
@@ -175,7 +176,7 @@ RUN = "1.000,4,pass"
         (f"2026-12-21T12:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"2026-12-20T12:00:00Z,{RUN}", "too_old", "1 too old"),
         # fresh now, but too old within the margin until the merge
-        (f"2026-12-21T13:00:00Z,{RUN}", "too_old", "1 too old"),
+        (f"2026-12-22T00:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"{FRESH},0.000,4,", "no_result", "1 without a result"),
         (",,,", "never_ran", "1 never ran"),
         (f"2026-12-24T12:00:01Z,{RUN}", "future", "1 run in the future"),
@@ -199,8 +200,8 @@ def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, re
 
 
 def test_a_run_just_outside_of_the_margin_is_green(repository: Repository) -> None:
-    repository.rows[A] = f"2026-12-21T13:00:01Z,{RUN}"
-    assert repository.verdict(0)["valid_until"] == "2026-12-24T13:00:01Z"
+    repository.rows[A] = f"2026-12-22T00:00:01Z,{RUN}"
+    assert repository.verdict(0)["valid_until"] == "2026-12-25T00:00:01Z"
 
 
 @pytest.mark.parametrize("row", [A, UNIT, PAGE, JOB])
@@ -739,8 +740,9 @@ def test_a_title_the_source_does_not_spell_is_a_pattern() -> None:
 
 
 def test_the_definition_asks_for_a_run_of_the_last_72_hours(committed: Any) -> None:
-    """The age is the owner's decision; another one is no edit of a file by the way."""
-    assert (committed.max_age_hours, committed.margin_minutes) == (72, 60)
+    """The age is the owner's decision; another one is no edit of a file by the way. The margin leaves 60 hours, so the
+    72 hours still hold at the merge (ADR-2559 point 10)."""
+    assert (committed.max_age_hours, committed.margin_minutes) == (72, 12 * 60)
 
 
 @pytest.fixture(scope="module")

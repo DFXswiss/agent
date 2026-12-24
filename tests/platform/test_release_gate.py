@@ -616,7 +616,7 @@ def test_the_summary_shows_kind_state_detail_and_link_of_every_item(tmp_path: Pa
     assert "[#7](https://github.com/DFXswiss/agent/pull/7)" in run.summary
 
 
-@pytest.mark.parametrize("context", sorted(SUITE_CONTEXTS.values()) + sorted(RECORD_CONTEXTS.values()))
+@pytest.mark.parametrize("context", sorted(RECORD_CONTEXTS.values()))
 def test_a_former_item_status_on_the_head_is_kept_up_to_date(tmp_path: Path, context: str) -> None:
     """A head that carries a former item status (posted before this change, or by an older gate file that a dispatch on
     main ran) has it updated, so it never stands stale; a head without it gets none."""
@@ -628,6 +628,15 @@ def test_a_former_item_status_on_the_head_is_kept_up_to_date(tmp_path: Path, con
     assert run.status_link(context) == run.link(context)
     again = run_release_gate(tmp_path / "again", existing=[*stale, *_existing(run)], run_url=RUN_URL + "0")
     assert again.statuses == []
+
+
+@pytest.mark.parametrize("context", [*sorted(SUITE_CONTEXTS.values()), HEAVY_CONTEXT])
+def test_a_light_check_and_the_heavy_results_never_get_an_item_status(tmp_path: Path, context: str) -> None:
+    """No gate ever posted one for a light check or the heavy results, so a status of that name is not the gate's."""
+    foreign = [{"sha": HEAD, "context": context, "state": "pending", "description": "old", "target_url": "x"}]
+    run = run_release_gate(tmp_path, existing=foreign)
+    assert [status["context"] for status in run.statuses] == [CONTEXT]
+    assert run.final() == "success"
 
 
 # --- which pull request it judges ---------------------------------------------------------------------------------
@@ -771,7 +780,8 @@ MOVED_STATIC = {
     ),
 }
 """ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the job of
-platform-web.yml that runs them on the release head - the release build check of the web client (`npm ci` and
+platform-web.yml that runs them in an ordered run of the heavy suites on develop - the release build check of the web
+client (`npm ci` and
 `npm run build:check`, the commands of `make platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc
 (`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in
 `npm run test:coverage`), the E2E static checks and, since the amendment of 2026-12-24, the check of the launcher
@@ -1094,7 +1104,7 @@ def test_a_check_that_breaks_never_passes(tmp_path: Path, heavy: dict[str, Any])
         {**heavy_passed(), "code": 1},
         {"code": 0, "verdict": heavy_failed()["verdict"]},
         {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy tests passed within 72 h"}},
-        heavy_passed(0.98),
+        heavy_passed(11.98),
         heavy_passed(-1),
     ],
     ids=["code", "verdict", "no-time", "inside-the-margin", "past"],
@@ -1105,7 +1115,7 @@ def test_a_green_verdict_needs_code_verdict_and_a_time_ahead(tmp_path: Path, hea
 
 def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> None:
     """The 72 hours hold at the merge: the schedule judges the same head again, and the older `success` is replaced."""
-    first = run_release_gate(tmp_path, heavy=heavy_passed(1.1))
+    first = run_release_gate(tmp_path, heavy=heavy_passed(12.1))
     assert first.final() == "success"
     text = "Heavy tests: 5 too old: test_one"
     later = run_release_gate(tmp_path / "later", heavy=heavy_failed(text), existing=_existing(first), event="schedule")
@@ -1128,11 +1138,12 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
         (1, "1.000,4,fail", "failure", "1 failed: test_two"),
         (1, "", "failure", "1 without a result: test_two"),
         (72, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (71.1, "1.000,4,pass", "failure", "1 too old: test_two"),
+        (60.1, "1.000,4,pass", "failure", "1 too old: test_two"),
+        (59.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
         (-1, "1.000,4,pass", "failure", "1 run in the future: test_two"),
         (1, "missing", "failure", "1 not in the file: test_two"),
     ],
-    ids=["fresh", "failed", "skipped", "72-hours", "inside-the-margin", "future", "missing"],
+    ids=["fresh", "failed", "skipped", "72-hours", "inside-the-margin", "outside-the-margin", "future", "missing"],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str
@@ -1170,7 +1181,7 @@ def staging_posts(run: Run) -> list[dict[str, str]]:
 
 
 @pytest.mark.parametrize("event", EVENTS_OF_THE_GATE)
-@pytest.mark.parametrize("hours", [0.98, -1])
+@pytest.mark.parametrize("hours", [11.98, -1])
 def test_a_green_check_of_develop_to_staging_ends_with_its_time(tmp_path: Path, event: str, hours: float) -> None:
     """Also while no release pull request staging -> main is open."""
     run = run_release_gate(
@@ -1203,7 +1214,7 @@ def test_a_green_check_of_develop_to_staging_ends_with_its_time(tmp_path: Path, 
     [
         [],
         [staging_status()],
-        [staging_status(hours=1.1)],
+        [staging_status(hours=12.1)],
         [staging_status("failure", None)],
         [staging_status("error", -1)],
         [staging_status("pending", -1)],
@@ -1309,14 +1320,24 @@ def test_the_gate_follows_every_judged_workflow_and_keeps_its_schedule() -> None
     assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
 
 
-def test_the_margin_covers_the_schedule_and_is_the_one_of_the_definition() -> None:
-    """A green status outlives its time by at most a late run of the schedule, and the margin is much longer."""
+MEASURED_GAP_MINUTES = 479
+"""The longest measured gap between two judging runs (Review 1 of #2559): a commit of develop was the tip for 479
+minutes, about 32 scheduled runs were due and one gate run started. ADR-1065 section 9 saw three scheduled runs in a
+day."""
+
+
+def test_the_margin_covers_the_measured_gap_of_the_schedule_and_is_the_one_of_the_definition() -> None:
+    """Only the schedule ends a green status when no other event judges, and GitHub starts far fewer runs than the cron
+    line asks for. So the margin covers the measured gap with a reserve of half of it, and leaves a window of 60
+    hours."""
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
     margin = definition["margin_minutes"]
     assert f"\nMARGIN = timedelta(minutes={margin})\n" in committed_script()
-    minutes = [7, 22, 37, 52]
-    longest = max((later - earlier) % 60 for earlier, later in zip(minutes, [*minutes[1:], minutes[0]], strict=True))
-    assert margin >= 3 * longest
+    assert margin >= 1.5 * MEASURED_GAP_MINUTES
+    assert definition["max_age_hours"] * 60 - margin == 60 * 60
+    decision = (ROOT / "docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md").read_text("utf-8")
+    assert f"(`margin_minutes` {margin})" in decision
+    assert f"for {MEASURED_GAP_MINUTES} minutes" in decision
 
 
 @pytest.mark.parametrize(
@@ -1353,8 +1374,8 @@ def test_a_rerun_of_a_light_check_on_a_passed_head_holds_the_gate_pending(tmp_pa
 
 @pytest.mark.parametrize("workflow", sorted(LIGHT))
 def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, workflow: str) -> None:
-    """The release head is not the staging head (staging moved on): the suite stays not started on the release head
-    until a person starts it there."""
+    """A light check without a run on the release head stays `pending`, never `failure`, until it runs there; the gate
+    starts none."""
     runs, jobs = green_runs()
     runs[workflow] = []
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
@@ -2498,7 +2519,7 @@ def unread_results_are_pending(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def results_past_their_time_fail(tmp_path: Path, script: str) -> bool:
-    return _gate(tmp_path, script, heavy=heavy_passed(0.98)).final() == "failure"
+    return _gate(tmp_path, script, heavy=heavy_passed(11.98)).final() == "failure"
 
 
 @scenario
@@ -2518,7 +2539,7 @@ def _staging(tmp_path: Path, script: str, status: dict[str, str], **kwargs: Any)
 
 @scenario
 def old_green_check_is_ended(tmp_path: Path, script: str) -> bool:
-    return _staging(tmp_path, script, staging_status(hours=0.98)) == ["failure"]
+    return _staging(tmp_path, script, staging_status(hours=11.98)) == ["failure"]
 
 
 @scenario

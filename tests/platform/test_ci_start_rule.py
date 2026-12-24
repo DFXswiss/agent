@@ -140,13 +140,13 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "d19952a6cfb35a11a77ecce542dad6174fcd1baa4c35d5ac5e302b9030d26c52",
+    RELEASE_GATE_FILE: "14ea119217cc75a6cb51474acdd75842f7478de99b81a1ea9da9e07d06695825",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "8637b95d7f6db06ecc2083683a3d091cf143aa3968d1c863e8163c7b277c005f",
+    "scripts/heavy_results_check.py": "dc2c1c14ea6db6e9ee0f363a5d9a1f853be110ed9d7db2b1c6d72e89f1e35420",
     "scripts/heavy_tests.py": "0d6d5ed1c358d932624015b719878896468976cfd1e4ce951f59c29bdd67d35c",
     "scripts/last_test_results.py": "995f6ce3c01b1f73a23ef87d76755c1ce7a2a7ecb1685718ac6b0cb3344f3a26",
 }
@@ -172,8 +172,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "e9b7b0c5a212044203b393d10eeece2110b250a6a3661a266d6bba4077b60ef0",
-    f"{WF}{HEAVY_CHECK_FILE}": "1aa98cd83bc24edf2578153a18ffe583512ec97a9aac1f05c560bfdc852f833a",
+    f"{WF}{RELEASE_GATE_FILE}": "9405a18fd61431c0b3f19f03648bc45afc83288732244b5a5958cb84c777b4dc",
+    f"{WF}{HEAVY_CHECK_FILE}": "7dc9a6dc92cc03f102fd604cbf2e93710e1553e12011443b938775f7c0c500a5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -6939,7 +6939,7 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
 # every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998), and so does a dispatch on
 # staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
-# same commands on the release head.
+# same commands on develop, and both releases require its fresh pass (ADR-2559).
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
 """The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web
@@ -6973,10 +6973,10 @@ ALONE_RULE = [
 """The lines of the parts step that say which runs take the platform tests alone, without the web parts and the
 launcher check: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging`
 (amendment of 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and
-the release gate counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the
-commands of the parts left out, at the same head before main (tests/platform/test_release_gate.py). No gate
-requires them at a head of develop or main, so a dispatch there, like a feature run and the merge queue, runs every
-part (tests/platform/test_light_consistency.py runs the step for each)."""
+the release gate counts it as the head's `check`; the gate requires a fresh pass of the jobs of platform-web.yml on
+develop, which run the commands of the parts left out, before main (ADR-2559, tests/platform/test_release_gate.py). A
+dispatch on develop or main, like a feature run and the merge queue, runs every part
+(tests/platform/test_light_consistency.py runs the step for each)."""
 LAUNCHER_STEP_RUN = "make launcher-check"
 """The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step in a
 feature run and in the merge queue. It was a step of its own before the parts (#2230), on every event, and added its
@@ -7727,7 +7727,7 @@ def run_web_check(
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
         # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
-        # the release head, and every release build runs build-check.mjs itself
+        # develop (ADR-2559), and every release build runs build-check.mjs itself
         ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
         ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it

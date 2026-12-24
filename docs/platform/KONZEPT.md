@@ -2302,7 +2302,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   In `DFXswiss/agent` laufen die aufwendigen Suiten nur auf Anordnung einer Person, auf einem Commit von `develop` (`heavy-results.yml`), und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
   Beide Release-Pull-Requests brauchen dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt des Merge weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
   Für `develop` → `staging` startet eine Person die Prüfung von Hand (Status `heavy results check`); für `staging` → `main` macht sie das Release-Gate selbst.
-  Ohne Anordnung läuft nichts, und nach 72 Stunden ist der Release gesperrt; das ist so gewollt.
+  Damit die 72 Stunden auch beim Merge gelten, wird die Prüfung nur grün, wenn jeder Lauf jünger als 60 Stunden ist; die 12 Stunden Reserve decken die Lücken im Zeitplan von GitHub.
+  Ohne Anordnung läuft nichts, und nach 60 Stunden ist der Release gesperrt; das ist so gewollt.
   Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.
 
 <a id="e-60"></a>

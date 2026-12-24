@@ -1205,7 +1205,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
-- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
+- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps what the session prepared.

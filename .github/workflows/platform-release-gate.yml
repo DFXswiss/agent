@@ -6,9 +6,11 @@
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
 # opens the judging run, whose job summary lists every item - each light check, the results of the heavy tests, each
 # record - with its state, its detail and its deciding run, job log or comment, and every job that did not pass with a
-# link to its log. The ruleset of main requires the status `release gate` from the source GitHub Actions; that status
-# holds the merge (owner's choice "c" of 2026-12-16), since the required `pull_request` run of this workflow always
-# ends green unless it breaks. No check, status, job or workflow name of it contains the name of the standard.
+# link to its log. The ruleset of main in docs/platform/runbooks/ci-rules/main.json requires the status `release gate`
+# from the source GitHub Actions; once an administrator applied it, that status holds the merge (owner's choice "c" of
+# 2026-12-16), since the required `pull_request` run of this workflow always ends green unless it breaks. Until then
+# only the hub's merges wait for it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). No check,
+# status, job or workflow name of it contains the name of the standard.
 #
 # An item status (`release gate / release review`, `release gate / Cloudflare security review`) is created on no head,
 # and no ruleset requires one. A head that already carries one (posted by an older gate file, such as the one a
@@ -20,7 +22,7 @@
 # waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
 # latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
-# every heavy test passed and none of its last runs reaches 72 hours within the next hour, `failure` with the counts
+# every heavy test passed and none of its last runs reaches 72 hours within the next 12 hours, `failure` with the counts
 # and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
 # the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
 # record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
@@ -54,14 +56,15 @@
 # person orders a run of the heavy suites on a commit of develop (heavy-results.yml), whose results enter
 # docs/platform/test-results.csv with a pull request and reach staging with the release. The gate only reads that
 # file, at exactly the head, so no heavy suite runs on a staging head. Without an order the results get too old, and
-# after 72 hours no release into main passes: that is wanted. The item `heavy results` comes from
+# after 60 hours no release into main passes: that is wanted. The item `heavy results` comes from
 # scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head as data and runs nothing of
 # them, and which finds each heavy test in the source of the head, so a test without a result holds the release. The
 # script itself is checked out from the commit of this workflow file (`github.workflow_sha`), never from the head. The
-# 72 hours hold at the merge: the check counts a run as too old an hour before they end, and the schedule below judges
-# each open head again four times an hour, so a green status turns to `failure` before that hour is over. Residual:
-# GitHub may start a scheduled run late; a delay of more than about 45 minutes would leave the status green for
-# longer, and its description names the time until which it is valid. Which file runs: the `pull_request` run of the
+# 72 hours hold at the merge: the check counts a run as too old 12 hours before they end, and the schedule below judges
+# each open head again, so a green status turns to `failure` within those 12 hours. The cron line asks for four runs an
+# hour, but GitHub starts far fewer: a gap of 479 minutes was measured, which the 12 hours cover with a reserve
+# (ADR-2559 point 10). Residual: a gap longer than 12 hours would leave the status green for longer; its description
+# names the time until which it is valid. Which file runs: the `pull_request` run of the
 # release pull request runs the file and the script of its merge ref `refs/pull/<n>/merge`, whose tree for a release
 # pull request is the tree of staging (run 50496656518 of #1805: event `pull_request`, merge ref 5fe54c59 with the
 # tree of staging ce2eb13e, `actions: read`); comment, `workflow_run` and schedule runs use the file and the script of
@@ -81,14 +84,14 @@
 # as the schedule does; their job is skipped and takes no runner. A re-run of a light check (attempt 2 or later) and a
 # light run a person dispatched are judged at once, so a head that passed never keeps a stale `success` while a newer
 # run of a light check runs or failed; (d) a dispatch on main by a person (Actions -> release gate -> Run workflow,
-# branch main); (e) the schedule, four times an hour off the full hour on the default branch, independent of any push:
-# it ends a green status whose results got too old, and it is the fallback for an event GitHub delayed or dropped (the
-# status then stays pending until it), so a change is normally judged within about 15 minutes; a dispatch of the gate
-# on main judges at once. Every other event gives a skipped job. Every judging run looks up the open release pull
-# requests staging -> main of this repository through the API, judges each, posts the statuses that changed and ends
-# green; with none it posts nothing. (b), (c) and (e) run the workflow file of the default branch, (a) the one of the
-# pull request's merge ref (for a release pull request the tree of staging), (d) the one of main; a dispatch on any
-# other branch is skipped, and its script refuses it as well.
+# branch main); (e) the schedule, four times an hour by its cron line and in fact far less often, off the full hour on
+# the default branch, independent of any push: it ends a green status whose results got too old, and it is the
+# fallback for an event GitHub delayed or dropped (the status then stays pending until it, which can take hours); a
+# dispatch of the gate on main judges at once. Every other event gives a skipped job. Every judging run looks up the
+# open release pull requests staging -> main of this repository through the API, judges each, posts the statuses that
+# changed and ends green; with none it posts nothing. (b), (c) and (e) run the workflow file of the default branch,
+# (a) the one of the pull request's merge ref (for a release pull request the tree of staging), (d) the one of main; a
+# dispatch on any other branch is skipped, and its script refuses it as well.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest commit (the runs of
@@ -227,8 +230,9 @@ jobs:
           STAGING_CONTEXT = "heavy results check"
           VALID_UNTIL = re.compile(r"valid until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
           # a result counts as too old this long before its 72 hours end (`margin_minutes` of
-          # tests/platform/heavy-suites.json), so a late run of the schedule does not leave a green status too long
-          MARGIN = timedelta(minutes=60)
+          # tests/platform/heavy-suites.json): longer than the measured gaps of the schedule, whatever its cron line
+          # says, so a green status ends before the results are 72 hours old (ADR-2559 point 10)
+          MARGIN = timedelta(minutes=720)
           KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")
           MARKER = "<!-- A38-RELEASE-RECORD:v1 "

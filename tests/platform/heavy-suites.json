@@ -1,7 +1,7 @@
 {
   "schema": "heavy-suites/v1",
   "max_age_hours": 72,
-  "margin_minutes": 60,
+  "margin_minutes": 720,
   "suites": [
     {
       "name": "test",

@@ -330,10 +330,10 @@ The review does not change files.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
   The release pull request `develop` -> `staging` also needs the commit status `heavy results check`, which only a run a person starts by hand posts ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which `main` requires; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
-  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself, and four times an hour it judges again, so a green status turns to `failure` before the 72 hours are over.
+  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself and judges again on its schedule; a green status needs runs younger than 60 hours and ends 12 hours before the 72 hours are over, or on the first judgement after that.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
@@ -696,7 +696,7 @@ It starts no test.
 #### From the order to the release
 
 Both release pull requests need every heavy test to have passed within the last 72 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-Without an order nothing runs, and the releases are locked once the results are 72 hours old.
+Without an order nothing runs, and the releases are locked once a result is 60 hours old.
 The order of the steps:
 
 1. A person starts all heavy suites on the newest commit of develop: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow), or asks an agent task to do it.
@@ -712,7 +712,8 @@ The order of the steps:
    It posts the commit status `heavy results check` on the head of that release pull request; a new head needs a new start.
 5. For `staging` -> `main` the release gate makes the same check by itself, as its item `heavy results`.
 
-The 72 hours count at the merge: the check treats a result as too old one hour earlier, and the release gate ends a green status of either release pull request then.
+The 72 hours count at the merge: the check treats a result as too old 12 hours earlier, at 60 hours, and from then on the next judgement of the release gate ends a green status of either release pull request.
+The 12 hours cover the gaps of GitHub's schedule, of which 479 minutes were measured; only a longer gap would leave a green status standing past the 72 hours.
 
 #### What the author of a feature pull request does
 

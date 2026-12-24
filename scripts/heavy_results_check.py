@@ -247,7 +247,8 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
     lines = [
         f"# Heavy results check: {'passed' if verdict.passed else 'not passed'}",
         "",
-        f"Judged at {verdict.now:{TIME}}: every heavy test needs a pass younger than {verdict.max_age_hours} hours.",
+        f"Judged at {verdict.now:{TIME}}: every heavy test needs a pass younger than {verdict.max_age_hours} hours, "
+        f"still so in {definition.margin_minutes} minutes.",
     ]
     if verdict.valid_until:
         lines.append(f"The verdict is valid until {verdict.valid_until:{TIME}}.")
