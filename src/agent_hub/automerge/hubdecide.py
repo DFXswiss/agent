@@ -29,7 +29,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
   this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
   (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts nobody works on (`_FINISHED_DRAFTS`)
-  and keeps the hub's Ready of one (`_readied_only`), so a finished draft needs no device's report. A link decided
+  and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
+  (`_readied_only`), so a finished draft needs no device's report. A link decided
   without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
 - **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
   task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
@@ -104,6 +105,16 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1).replace(
 )
 """The same for the drafts nobody works on (`selfmerge.WORKED_ON`), read only while the switch `hub_self_merge` is on,
 through the partial index `core_pull_finished_draft`."""
+_REVIEWED_ONCE = _FINISHED_PULLS.replace("NOT p.draft AND ", "", 1).replace(
+    hubfacts.FINISHED,
+    "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure' AND (lower(r.full_name), p.base) IN ("
+    + ", ".join(f"('{repo}', '{base}')" for repo, base in sorted(selfmerge.REVIEW2_AFTER))
+    + ")",
+    1,
+)
+"""The same for the pull requests, drafts or not, whose Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`): a clean
+Review 1 is enough. Read only while the switch `hub_self_merge` is on, through the partial index
+`core_pull_review1_clean`."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
@@ -216,7 +227,8 @@ def _candidates(
     named = "" if pulls is None else _PULLS
     pulled = connection.execute(_FINISHED_PULLS.replace("{pulls}", named), params).fetchall()
     if selfmerge.on():
-        pulled += connection.execute(_FINISHED_DRAFTS.replace("{pulls}", named), params).fetchall()
+        for statement in (_FINISHED_DRAFTS, _REVIEWED_ONCE):
+            pulled += connection.execute(statement.replace("{pulls}", named), params).fetchall()
     if not pulled:
         return []
     left = _left_alone(now)

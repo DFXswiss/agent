@@ -158,5 +158,10 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   A conflict, a red or missing light check and a protected path ([ADR-695](695-auto-merge-per-task-and-pull-request.md) section 4) hold a merge as before.
   The 100 ms rule ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)) holds as before.
 - **The platform's own gates are stricter than this rule.**
-  The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2.
+  The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2 while the hub's switch `hub_self_merge` is off.
   A merge without one is therefore made outside the platform and leaves the obligation of decision 4, which keeps the task open until Review 2 exists and the fix of a defect it found is merged.
+- **While the hub's switch `hub_self_merge` is on, the hub carries this rule out itself** ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), "Amendment (2026-12-24)").
+  Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and neither a missing Review 2 nor one with a merge blocker holds the merge (`agent_hub.automerge.selfmerge.review2_after`).
+  The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
+  Its merge leaves the same obligation of decision 4.
+  An `agent/approval` the approval gate writes on such a head still holds it while it is red.

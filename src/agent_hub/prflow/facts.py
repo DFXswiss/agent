@@ -112,10 +112,13 @@ def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> b
     return facts.review1 == "clean" and (facts.review2 == "clean" or found.get("one_review_author") is True)
 
 
-def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None) -> Assessment:
+def assessment_of(
+    facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
+) -> Assessment:
     """The assessment of `facts` (module docstring, "The mapping"); `kept` the kept facts as built, whose fact
-    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval)."""
-    defaults = conditions.Conditions(self_merge=selfmerge.on())
+    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval); `review2_after`: Review 2
+    follows the merge of this pull request (`selfmerge.review2_after`)."""
+    defaults = conditions.Conditions(self_merge=selfmerge.on(), review2_after=review2_after)
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
     holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
@@ -124,6 +127,7 @@ def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
+        review2_after=review2_after,
         light=_light(facts),
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
@@ -170,4 +174,5 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        return assessment_of(facts, now, kept.facts)
+        after = selfmerge.review2_after(pull.full_name, pull.view.base)
+        return assessment_of(facts, now, kept.facts, review2_after=after)

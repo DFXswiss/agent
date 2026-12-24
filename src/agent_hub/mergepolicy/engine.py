@@ -19,7 +19,8 @@
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says, and while the switch `hub_self_merge` is on no request into
-  an allowed base needs a class (`agent_hub.automerge.selfmerge`). The method is the one the facts allow
+  an allowed base needs a class and Review 2 follows the merge where the owner decided so
+  (`agent_hub.automerge.selfmerge`). The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
   assessor keeps its read by the request's key (the origin and the pull request's key) and the check of the workgroup's
@@ -205,7 +206,11 @@ def inputs_of(
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
     fresh = hubfacts.fresh(reads, now, records=records)
-    conditions = Conditions(merge_order=origin == ORDER, self_merge=selfmerge.on())
+    conditions = Conditions(
+        merge_order=origin == ORDER,
+        self_merge=selfmerge.on(),
+        review2_after=selfmerge.review2_after(request.repo, request.base),
+    )
     found = None
     if fresh:
         kept = hubfacts.Kept(cast(UUID, row[14]), int(row[15]), str(pull_head), dict(facts), bool(checks_read))

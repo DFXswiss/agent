@@ -271,6 +271,21 @@ def test_the_hub_that_merges_by_itself_needs_no_class_but_every_rule() -> None:
     assert (held.verdict, held.first_failing) == ("wait", "review2")
 
 
+@pytest.mark.parametrize("review2", ["missing", "defects"])
+def test_a_review_2_that_follows_the_merge_is_not_applicable_and_never_passed(review2: str) -> None:
+    """ADR-1153, amendment of 2026-12-24 (`Conditions.review2_after`): only Review 1 and its blockers count."""
+    after = Conditions(self_merge=True, review2_after=True)
+    found = assess(_inputs(facts=feature_facts(APP, review2=review2), conditions=after, records=True, open_blockers=1))
+    assert found.verdict == "merge"
+    assert (found.rule("review2").outcome, found.rule("merge_blockers").outcome) == ("not_applicable", "pass")
+    clean = assess(_inputs(conditions=after, records=True, open_blockers=0))
+    assert clean.rule("review2").outcome == "pass"
+    first = assess(_inputs(facts=feature_facts(APP, review1="defects", review2=review2), conditions=after, records=True,
+                           open_blockers=1))  # fmt: skip
+    assert first.verdict == "blocked"
+    assert first.rule("merge_blockers").outcome == "fail"
+
+
 def test_a_missing_fact_is_unknown_never_pass() -> None:
     found = assess(_inputs(facts=feature_facts(APP, review1=None)))
     rule = found.rule("review1")

@@ -1474,6 +1474,7 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
 While the hub's switch `hub_self_merge` is on, no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
 The hub then also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
+Into `develop` of DFXswiss/agent the hub then merges on a clean Review 1 and green checks alone, also while your session still works: set the pull request to `off` when it must stay open, run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 <!-- switch: !records_decide -->
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.

@@ -200,7 +200,7 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     )
     # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
     # (switch `pull_records_outside_hub`); off, no writer is registered, as before
-    ready_writer.register(config)
+    ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
 

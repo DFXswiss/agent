@@ -14,7 +14,8 @@ The rules of a stage, in their order:
   With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
   review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
   the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
-  before.
+  before. Where Review 2 follows the merge (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24), `review2` is
+  `not_applicable` until it is clean and `merge_blockers` counts those of Review 1 alone.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
@@ -227,8 +228,25 @@ def _rule(code: str, outcome: str, *, explanation: str | None = None) -> Rule:
     return Rule(code, outcome, source, record, explanation)
 
 
+REVIEW2_FOLLOWS = "Review 2 follows the merge and does not hold it."
+
+
 def _feature_rules(facts: Facts, conditions: Conditions, now: datetime) -> tuple[Rule, ...]:
-    return tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
+    """The rules of the feature stage; a Review 2 that follows the merge (`Conditions.review2_after`) and is not clean
+    is `not_applicable`, never a rule that passed."""
+    rules = tuple(_rule(code, _outcome(code, facts, test(facts, conditions, now))) for code, test in _FEATURE_CHECKS)
+    if conditions.review2_after is not True or facts.review2 == "clean":
+        return rules
+    follows = _rule("review2", "not_applicable", explanation=REVIEW2_FOLLOWS)
+    return tuple(follows if rule.code == "review2" else rule for rule in rules)
+
+
+def _open_blockers(inputs: Inputs, facts: Facts) -> int | None:
+    """The merge blockers that hold the head: those of both reviews (`Inputs.open_blockers`); where Review 2 follows the
+    merge, those of Review 1 alone, and a clean Review 1 names none."""
+    if inputs.conditions.review2_after is True and facts.review1 == "clean":
+        return 0
+    return inputs.open_blockers
 
 
 def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[Rule, ...]:
@@ -400,7 +418,7 @@ def assess(inputs: Inputs) -> Assessment:
     elif stage == "feature":
         rules = _feature_rules(facts, inputs.conditions, inputs.now)
         if inputs.classes:
-            rules = _with_blockers(rules, inputs.open_blockers)
+            rules = _with_blockers(rules, _open_blockers(inputs, facts))
         if inputs.conditions.merge_order is True or inputs.conditions.self_merge is True or classed(facts):
             authorization = "unattended"
         verdict = _verdict(rules, authorization)

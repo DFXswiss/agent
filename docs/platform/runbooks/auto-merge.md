@@ -152,6 +152,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes a finished draft nobody works on out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
   A finished draft that stays a draft then has a session still at work, a prompt not delivered yet, `off`, or a person's draft hold.
+  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, `agent-hub evaluation self-merge --days 3` (hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.

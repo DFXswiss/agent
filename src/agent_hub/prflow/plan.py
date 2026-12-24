@@ -163,6 +163,9 @@ class Assessment:
     review2_model_read: bool | None = True
     """The approval policy loaded when the facts were built, so the Review 2 model of the base was decided
     (`hubfacts.REVIEW2_MODEL_READ`); False or None refuses Ready (`review_unreadable`, fail closed)."""
+    review2_after: bool = False
+    """Review 2 follows the merge and holds neither Ready nor the merge (`agent_hub.automerge.selfmerge`); its run and
+    the fix of its findings are still ordered."""
 
 
 @dataclass(frozen=True)
@@ -239,7 +242,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (view.conflict, "conflict"),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
-        (assessment.review2 != "clean", f"review2_{assessment.review2}"),
+        (assessment.review2 != "clean" and not assessment.review2_after, f"review2_{assessment.review2}"),
         (view.draft, "ready_allowed" if assessment.ready_allowed else "ready_refused"),
         (step.kind == "release", "release_needs_person"),
     )
@@ -356,7 +359,7 @@ def _transitions(
         return
     if step.kind == "ordinary":
         _reviews_and_ci(view, assessment, done, now, want)
-    if assessment.review1 != "clean" or assessment.review2 != "clean":
+    if assessment.review1 != "clean" or (assessment.review2 != "clean" and not assessment.review2_after):
         return
     if assessment.light not in {"passed", "not_required"}:
         return

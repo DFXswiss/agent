@@ -377,6 +377,10 @@ While it is off, the rules above hold as written.
   It waits while a session of a task that works on the pull request is scheduled, starts or works, or while a prompt of such a task is not delivered yet.
   A task works on a pull request when it created, adopted, pushed, rebased or resolved it, asked for it, or when the title names it; a task that only read or reviewed it does not count.
   A new commit starts the conditions anew, since both reviews name exactly one head.
+- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24).
+  Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
+  The clean Review 1 says that the work is finished, so a session that still works holds nothing there; the hub takes the draft out of draft once its checks passed.
+  Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
 - **No merge ends in silence.**

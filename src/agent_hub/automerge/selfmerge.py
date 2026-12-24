@@ -12,6 +12,11 @@ While the switch is on:
 - **A draft somebody works on stays a draft** (`worked_on`): the author's task reported the pull request finished only
   once no session of a task that works on it is scheduled, starts or works, and no prompt of such a task waits for its
   delivery. A new commit starts the conditions anew, since both reviews name exactly one head.
+- **Review 2 follows the merge** where the owner decided so (`REVIEW2_AFTER`, `review2_after`; ADR-1153, amendment of
+  2026-12-24): a pull request into `develop` of DFXswiss/agent merges once Review 1 is clean and the light checks are
+  green at its head. Its clean Review 1 says that the work is finished, so a session that still works - it runs
+  Review 2 - holds nothing there. The merge leaves the obligation of ADR-1153 decision 4 (`agent_hub.tasks.obligations`)
+  on the task until Review 2 exists.
 
 What holds a merge back stays as it is: a person's draft hold, the setting `off` of a link, the merge freeze, the
 workgroup's switch and every condition of `conditions.CHECKS` but the class.
@@ -46,6 +51,17 @@ def bind(switches: Any) -> None:
 def on() -> bool:
     """Whether the switch `hub_self_merge` is on in this process (`bind`); no statement."""
     return _BOUND[0]
+
+
+REVIEW2_AFTER = frozenset({("dfxswiss/agent", "develop")})
+"""The repositories (in lower case, GitHub's names have no case) and bases whose Review 2 follows the merge (ADR-1153,
+amendment of 2026-12-24)."""
+
+
+def review2_after(repo: str, base: str) -> bool:
+    """Whether Review 2 follows the hub's merge of a pull request of `repo` into `base` (module docstring): only while
+    the switch is on."""
+    return on() and (repo.lower(), base) in REVIEW2_AFTER
 
 
 BUSY = ("scheduling", "starting", "working")

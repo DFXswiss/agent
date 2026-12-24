@@ -651,3 +651,12 @@ def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False
+
+
+def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -> None:
+    """ADR-1153, amendment of 2026-12-24: without the flag the same head misses its Review 2."""
+    unreviewed = replace(CLASSED, review2="missing")
+    after = facts.assessment_of(unreviewed, NOW, review2_after=True)
+    assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
+    assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
+    assert not facts.assessment_of(unreviewed, NOW).merge_allowed

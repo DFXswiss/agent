@@ -316,10 +316,12 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             word = inputs.release_gate
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
-        # the class is the authorization of the feature stage, not one of its rules (`assess`)
+        # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`)
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        rules.append(["not_eligible", "pass" if holds else "fail", word])
+        lifted = "not_applicable" if inputs.conditions.self_merge is True else "fail"
+        rules.append(["not_eligible", "pass" if holds else lifted, word])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -338,7 +340,8 @@ FOUND: frozenset[str] = frozenset(
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
-        "review_clean", "review_blocked", "review_missing", "reviews_not_asked", "no_blockers", "blockers",
+        "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
         "no_changes_requested", "changes_requested",
@@ -465,6 +468,9 @@ class Tree:
         link = self.record(run)
         words = {"clean": "review_clean", "defects": "review_blocked"}
         given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
+        if given.state == NOT_NEEDED:  # it follows the merge (`Conditions.review2_after`)
+            blocked = given.found == "review_blocked"
+            given = replace(given, found="review_found" if blocked else "review_follows")
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))
@@ -482,6 +488,11 @@ class Tree:
         """The merge blockers the record of `run` names. The decision counts those of both runs in one rule; a failing
         one is open at the run whose record names a blocker."""
         kind, link = f"review{run}_blockers", self.record(run)
+        if run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable":
+            # Review 2 follows the merge: what it names is repaired afterwards and holds nothing
+            named = sum(review.blockers for review in self.source.reviews if review.run == run)
+            found = "blockers_after" if named else "review_follows"
+            return Node(kind, NOT_NEEDED, found, values={"count": named}, read_at=self.source.facts_at, link=link)
         state = self.rule("merge_blockers", "no_blockers", "blockers", kind=kind, link=link)
         record = next((review for review in self.source.reviews if review.run == run), None)
         if state.state in (MET, UNKNOWN) and (record is None or record.blockers == 0):
@@ -608,6 +619,8 @@ class Tree:
             "no_class": "class_none",
         }
         found = self.rule("not_eligible", "class_tests", "class_unproven", words=words, link=FILES)
+        if found.state == NOT_NEEDED and self.rules["not_eligible"][1] not in words:
+            found = replace(found, found="class_unproven")  # a class that does not hold is still told
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "class_ordered", read_at=self.source.now)
         return found

@@ -54,10 +54,18 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return heads
 
 
-def switched(checkpoints: Checkpoints, found: dict[str, Any], *, task: str = "idle", on: bool = True) -> None:
-    """A link whose pull request is finished with the facts `found`, its task in the state `task`, the switch `on`."""
+AGENT = "DFXswiss/agent"
+"""The repository whose Review 2 follows a merge into `develop`, as GitHub writes it (`selfmerge.REVIEW2_AFTER`)."""
+OTHER = "DFXswiss/api"
+
+
+def switched(
+    checkpoints: Checkpoints, found: dict[str, Any], *, task: str = "idle", on: bool = True, repo: str = OTHER
+) -> None:
+    """A link whose pull request in `repo` is finished with the facts `found`, its task in the state `task`, the switch
+    `on`."""
     ready(checkpoints)
-    core_repo(checkpoints)
+    core_repo(checkpoints, repo)
     finished(checkpoints, found)
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.core_pull SET draft = %s WHERE number = %s", bool(found["draft"]), NUMBER)
@@ -215,3 +223,69 @@ def test_a_build_of_a_draft_is_finished_only_while_the_switch_is_on() -> None:
     assert hubdecide.finished_of(draft)
     assert hubdecide.finished_of(draft, records=True)
     assert not hubdecide.finished_of(built({**BUILT, "draft": True, "review2": "defects"}))
+
+
+# --------------------------------------------------------- Review 2 follows the merge (ADR-1153, amendment 2026-12-24)
+
+
+def unreviewed(checkpoints: Checkpoints, review2: str) -> None:
+    """The reader's row names no clean Review 2 of the head."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET review2_on_head = %s, review2_result = %s WHERE number = %s",
+        review2 == "defects",
+        "defects" if review2 == "defects" else None,
+        NUMBER,
+    )
+
+
+def test_review_2_follows_the_merge_only_into_develop_of_the_agent_and_while_the_switch_is_on() -> None:
+    selfmerge._BOUND[0] = True
+    assert selfmerge.review2_after("DFXswiss/agent", "develop")
+    assert selfmerge.review2_after("dfxswiss/AGENT", "develop")  # GitHub's names have no case
+    for repo, base in (("DFXswiss/agent", "staging"), ("DFXswiss/agent", "main"), ("DFXswiss/api", "develop")):
+        assert not selfmerge.review2_after(repo, base)
+    selfmerge._BOUND[0] = False
+    assert not selfmerge.review2_after("DFXswiss/agent", "develop")
+
+
+@pytest.mark.parametrize("review2", ["missing", "defects"])
+def test_a_clean_review_1_and_green_checks_merge_where_review_2_follows(checkpoints: Checkpoints, review2: str) -> None:
+    switched(checkpoints, facts(**UNCLASSED, review2=review2), repo=AGENT)
+    unreviewed(checkpoints, review2)
+    assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize("held", ["elsewhere", "off", "review1", "checks"])
+def test_everything_but_review_2_still_holds_there(checkpoints: Checkpoints, held: str) -> None:
+    changes = {"review1": {"review1": "defects"}, "checks": {"checks": "pending"}}.get(held, {})
+    repo = OTHER if held == "elsewhere" else AGENT
+    switched(checkpoints, facts(**UNCLASSED, **{"review2": "missing", **changes}), on=held != "off", repo=repo)
+    unreviewed(checkpoints, "missing")
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+
+
+def test_a_draft_whose_session_still_runs_review_2_is_taken_out_of_draft_once_its_checks_are_green(
+    checkpoints: Checkpoints, recorded: list[str]
+) -> None:
+    waiting = facts(**UNCLASSED, draft=True, review2="missing", checks="pending")
+    switched(checkpoints, waiting, task="working", repo=AGENT)
+    unreviewed(checkpoints, "missing")
+    hub_pass(checkpoints)
+    assert recorded == []  # nothing but the checks is left to wait for, so the draft stays until they passed
+    hubdecide.TRIED.clear()
+    finished(checkpoints, facts(**UNCLASSED, draft=True, review2="missing"))
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = true WHERE number = %s", NUMBER)
+    unreviewed(checkpoints, "missing")
+    hub_pass(checkpoints)
+    assert len(recorded) == 1
+
+
+def test_a_reason_is_told_after_a_clean_review_1_only_where_review_2_follows() -> None:
+    red = SimpleNamespace(review1="clean", review2="missing", light_missing=False, red_checks=True, checks="failure",
+                          guard="success", migrations="success")  # fmt: skip
+    after = conditions.Conditions(review2_after=True)
+    assert store._told("checks", red, after)  # type: ignore[arg-type]
+    assert not store._told("checks", red, conditions.Conditions())  # type: ignore[arg-type]
+    assert not store._told("checks", red)  # type: ignore[arg-type]
