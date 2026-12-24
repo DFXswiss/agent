@@ -461,7 +461,9 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     elif case == "not_logged_in":
         expected.update(status="not_logged_in", **subaddresses.missing("program", rid))
     else:
-        code = "author_not_writer" if case == "author" else "epoch_stale"
+        # an epoch above every one the caller holds is a key not held yet (`org_key_missing` of the shared opener,
+        # `orgsubs.opened_org_record`, ADR-418 as amended on 2026-12-23); `epoch_stale` stays for an older one not held
+        code = "author_not_writer" if case == "author" else "org_key_missing"
         expected.update(unverifiable=code, **subaddresses.missing("unverifiable", rid))
     assert found == expected
     # never a secret of the record
