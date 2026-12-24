@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -505,13 +506,16 @@ def test_a_key_writer_never_waits_for_a_row_under_the_audit_lock(ops: Ops) -> No
     task, _session = ops.session()
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
-        with ops.hub.pool.connection() as mover, mover.transaction():
-            mover.execute("SET LOCAL lock_timeout = '2s'")  # a regression waits 2 s and fails the timing below
-            started = time.monotonic()
-            with pytest.raises(psycopg.errors.LockNotAvailable):
+
+        def move() -> None:
+            with ops.hub.pool.connection() as mover, mover.transaction():
+                mover.execute("SET LOCAL lock_timeout = '2s'")  # a regression waits 2 s and fails the timing below
                 taskstate.lock_task(mover, task, key=True)
-            assert time.monotonic() - started < 1
-            raise psycopg.Rollback()
+
+        started = time.monotonic()
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            move()
+        assert time.monotonic() - started < 1
     with ops.hub.pool.connection() as mover, mover.transaction():
         assert taskstate.lock_task(mover, task, key=True) is not None
 
@@ -558,7 +562,7 @@ def test_the_audit_lock_a_task_writer_now_holds_longer(
     task, session = ops.session()
     monkeypatch.setattr(taskstate, "lock_tasks_sent", timed_sent)
     monkeypatch.setattr(chain, "_append", timed_append)
-    flows = {
+    flows: dict[str, Callable[[], object]] = {
         "registration": lambda: ops.decide(session),
         "pr-watch report": lambda: report(checkpoints, item()),
         "session transition": lambda: ops.outbox.push(
