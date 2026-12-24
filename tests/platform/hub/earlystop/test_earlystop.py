@@ -11,7 +11,6 @@ change. Red on the old state: nothing continued a session that stopped early
 
 from __future__ import annotations
 
-import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -744,28 +743,26 @@ def test_a_report_of_a_rule_version_the_hub_never_wrote_is_refused(ops: Ops, ver
     assert _events(ops, session) == []
 
 
-def test_two_decisions_of_one_session_run_one_after_the_other(ops: Ops) -> None:
-    """Review 2 at 60f3a92: the bound is counted under the session's transaction lock, so a second decider of a case
-    of the same session waits for the first one's commit and counts its continuation (`store.SESSION_LOCK`)."""
+def test_a_decision_never_waits_for_the_session_s_lock_and_a_later_pass_decides_it_once(ops: Ops) -> None:
+    """Review 2 at 60f3a92 and ADR-2194 point 17: the bound is counted under the session's transaction lock
+    (`store.SESSION_LOCK`), which a decision only tries, so no statement waits for it (the 100 ms bound of every hub
+    statement). While another decision of the session holds it, a decision returns at once without reading or writing
+    (`Decided.locked`), and the job's pass neither decides nor counts the case; once the lock is free, the next pass
+    decides it exactly once. Two decisions of one session never count its continuations at the same time."""
     _task, session, _ended = _case(ops)
     now = _now(ops)
     with transaction(ops.hub.pool) as connection:
         [case] = [found for found in store.undecided(connection, now, 100)[0] if str(found.session_id) == session]
-    decided: list[str | None] = []
-
-    def decide() -> None:
-        with transaction(ops.hub.pool) as connection:
-            decided.append(store.decide(connection, case, now).event)
-
-    with transaction(ops.hub.pool) as holder:
+    with transaction(ops.hub.pool) as holder:  # another decision of the session holds its lock
         holder.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.SESSION_LOCK, session))
-        waiting = threading.Thread(target=decide)
-        waiting.start()
-        waiting.join(0.5)
-        assert waiting.is_alive()  # the decision waits for the session's lock
-        assert decided == []
-    waiting.join(10)
-    assert decided == [store.ORDERED]
+        with transaction(ops.hub.pool) as connection:
+            assert store.decide(connection, case, now) == store.Decided(None, locked=True)
+        assert _decide(ops, now) == {}  # neither decided nor failed: the case stays undecided
+        assert [row[0] for row in _events(ops, session)] == ["found"]
+    assert jobs._after[0] == store.FIRST  # the next pass reads the case again
+    assert _decide(ops, now) == {"ordered": 1}
+    assert _decide(ops, now) == {}  # decided exactly once
+    assert [row[0] for row in _events(ops, session)] == ["found", "ordered"]
 
 
 def test_a_continuation_that_changed_nothing_ends_the_row(ops: Ops) -> None:

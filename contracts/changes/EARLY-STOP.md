@@ -68,6 +68,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   no legitimate reason (`legitimate`: the moved-target check's - a question, approval or person request since the person's prompt, a booked completion or verdict since the turn began, a running test, a subagent at work - an operation of the session that has not ended, and a task the task captured with `person.request` that is not closed, also one of an earlier instruction);
   an instruction of a person to count from - a delivered prompt, or text a person typed into the pane (`typed_prompt`) - (`no_person`); fewer than two continuations since that instruction (`limit`, with the count); after a continuation, an operation the session started since (`no_progress`, with the count).
 - The decisions of one session's cases run one after the other under the session's transaction lock (`agent_hub.earlystop.store.SESSION_LOCK`), so the bound holds also for two decisions at the same time.
+  The lock is tried and never waited for (#2335, ADR-2194 point 17): a decision that finds it held reads and writes nothing, and a later pass of the job decides the case.
 - Else `ordered` with the count; the device gets the hint `notice_now`.
 - Audit `session.early_stop {case_id, step, reason, answers}` for every decision (`ordered` names the cause as its reason) and for the delivery.
 

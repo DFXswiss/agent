@@ -121,7 +121,7 @@ the rule's version and the kind, the hub decides from its own state and continue
      Since #2310 two `idle` transitions of the session with the same device time bind no case (fail closed), and the report names the runner's turn number (`turn`, `runner.session_turn`), which the hub stores with the case and lists with the notice (`contracts/changes/EARLY-STOP-TURN.md`).
      Since #2335 that check is exact: the hub reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`), so a second one beyond the newest 64 binds no case either.
 2. **Decision (the hub, job `earlystop.decide` at the moved-target check's interval, `agent_hub.movedtarget.jobs.DECIDE_INTERVAL_SECONDS` (30 s), while the switch is on, `agent_hub.earlystop.store`).**
-   Each case once, in one transaction under the session's lock (`SESSION_LOCK`: two decisions of one session's cases count its continuations one after the other), in this order, each a `final` with its reason:
+   Each case once, in one transaction under the session's lock (`SESSION_LOCK`: two decisions of one session's cases count its continuations one after the other; tried, never waited for, point 17), in this order, each a `final` with its reason:
    - the place: the task is open (`task_closed`), the session is its newest main session and still runs on the device that reported the case (`superseded`, also every subagent - the outbox refuses a subagent's report - and a session moved to another device), it rests at the reported turn end (`newer_turn`: a person's prompt or a wake came first);
    - the kinds of task that rest by their own rules: a hosted orchestrator (`orchestrator`), a process analysis (`analysis`), the mode `monitor` (`monitor`), a mode whose turn rule answers no turn end (`unanswered`: the coordinator mode while its machine drives an open pull request of the task,
      whose next job continues the session; after a hand-back with no open pull request driven, `agent_hub.coordinator.store.normal_turns`, the task gets the turn rules of a task without the mode, as for the moved-target answer, and its early stops are decided like any other);
@@ -306,6 +306,12 @@ Pull request #2335 fixes the findings of the first and the second review of #231
     The runner lets a refusal mark the platform prompt only when it names the bound identity or none, because a refusal of an earlier registration read after the guest created the row anew would tell the hub `held` for a continuation that runs.
     An acceptance counts whatever attempt it names, because the guest accepts a row only at its turn.
     The limit after a lost VM stays as point 5 names it, with its consequence stated.
+17. **The session's lock is tried, never waited for.**
+    A decision took the session's lock with `pg_advisory_xact_lock`, so a second decision of a case of the same session waited for the first one's commit, a hub statement over 100 ms (501 ms in the test run at 1541775).
+    Every hub statement stays within 100 ms (ADR-1191), so the decision now tries the lock (`pg_try_advisory_xact_lock`), as the wakes try the task's prompt lock (`agent_hub.autofix.wake`, `agent_hub.openpulls.store`).
+    While another decision of the session holds it, the decision reads and writes nothing (`agent_hub.earlystop.store.Decided.locked`), and the job neither counts the case as decided nor as failed.
+    The case stays `found`, and a later pass reads it again, because `store.undecided` starts at the first case once it reached the end; the job keeps no count of tries that could give it up.
+    Two decisions of one session still never count its continuations at the same time, because only the one that holds the lock reads and writes.
 
 ## Alternatives
 

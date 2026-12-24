@@ -3,9 +3,11 @@ switch `work_through` is on, decides at most `DECIDE_LIMIT` undecided cases, old
 pass before (`store.undecided` with the cursor `_after`, as `movedtarget.decide` goes on), each in a transaction of its
 own (`store.decide`), so it holds nothing a request needs longer than one decision (ADR-1191 section 3). A continuation
 it orders is told to the session's device after the commit (the hint `notice_now`, ADR-1316 P4). A case whose decision
-fails is logged with its ID and rolled back; the pass goes on with the next one, and a later pass takes it again. Every
-pass logs its decisions per event or reason (`earlystop.decide ordered=1 limit=1 ...`); the audit
-`session.early_stop` keeps each one. Off, the job reads nothing and writes nothing.
+fails is logged with its ID and rolled back; the pass goes on with the next one, and a later pass takes it again. A
+case whose session's lock another decision holds (`store.Decided.locked`, ADR-2194 point 17) is neither decided nor
+failed and not counted: it stays undecided, and a later pass reads it again (`store.undecided` starts at the first case
+once it reached the end). Every pass logs its decisions per event or reason (`earlystop.decide ordered=1 limit=1 ...`);
+the audit `session.early_stop` keeps each one. Off, the job reads nothing and writes nothing.
 """
 
 from __future__ import annotations
@@ -52,6 +54,8 @@ def decide_pass(context: Any) -> dict[str, int]:
         except Exception:  # one case's failure never stops the others
             LOG.exception("earlystop.decide case=%s failed", case.id)
             continue
+        if decided.locked:
+            continue  # another decision of the session holds its lock: still undecided, a later pass reads it again
         if decided.event == store.ORDERED and decided.device is not None:
             effects.hint(decided.device, NOTICE_HINT, {})
         effects.flush()

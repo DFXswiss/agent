@@ -61,7 +61,9 @@ Every statement reads by an index - the case's session and task, the session's t
 the session's operations from its newest backwards - and takes no row lock; the decision is one insert that the unique
 index keeps single, with its audit row (ADR-1191). The job decides each case in a transaction of its own, under the
 session's transaction lock (`SESSION_LOCK`), so two deciders of cases of one session count its continuations one after
-the other and the bound holds for decisions at the same time.
+the other and the bound holds for decisions at the same time. The lock is tried and never waited for (ADR-2194 point
+17): while another decision of the session holds it, `decide` reads and writes nothing (`Decided.locked`), and the case
+stays undecided for the job's next pass.
 """
 
 from __future__ import annotations
@@ -137,11 +139,14 @@ class Case:
 
 @dataclass(frozen=True)
 class Decided:
-    """What `decide` wrote: the event (None: another decider wrote first), its reason and the device to hint."""
+    """What `decide` wrote: the event (None: another decider wrote first, or the session's lock was held), its reason,
+    the device to hint, and whether another decision of the session held its lock (`locked`: nothing was read or
+    written, the case stays undecided for a later pass)."""
 
     event: str | None
     reason: str | None = None
     device: UUID | None = None
+    locked: bool = False
 
 
 @dataclass(frozen=True)
@@ -214,9 +219,13 @@ session of that time, not only over the newest `TURN_SCAN_LIMIT`, so a transitio
 the time makes the report ambiguous too (#2335, Review 2 of #2310 finding 3): the transition carries no identity of
 the runner the hub stores, so the report cannot name its transition otherwise."""
 SESSION_LOCK = 742182194
-"""The class of the transaction lock of one session's decisions (`pg_advisory_xact_lock(SESSION_LOCK,
+"""The class of the transaction lock of one session's decisions (`pg_try_advisory_xact_lock(SESSION_LOCK,
 hashtext(session_id))`, `decide`): two deciders of cases of the same session never count its continuations at once, so
-the bound holds also for decisions that run at the same time."""
+the bound holds also for decisions that run at the same time. It is tried and never waited for
+(`_TRY_SESSION_LOCK`)."""
+_TRY_SESSION_LOCK = "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))"
+"""The session's lock, tried and never waited for (ADR-2194 point 17), as the wakes try the task's prompt lock
+(`agent_hub.autofix.wake._prompt_lock`, `agent_hub.openpulls.store`): it answers at once whether it is held now."""
 _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
     " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
@@ -474,10 +483,13 @@ def continuations(
 
 
 def decide(connection: Connection, case: Case, now: datetime) -> Decided:
-    """Decide one case (module docstring); what was written. The session's lock (`SESSION_LOCK`) is taken first and
+    """Decide one case (module docstring); what was written. The session's lock (`SESSION_LOCK`) is tried first and
     held to the end of the transaction, so a second decider of a case of the same session counts after this one's
-    continuation (step 4)."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (SESSION_LOCK, str(case.session_id)))
+    continuation (step 4). While another decision holds it, nothing is read or written (`Decided.locked`): the case
+    stays undecided, and the job's next pass decides it."""
+    taken = connection.execute(_TRY_SESSION_LOCK, (SESSION_LOCK, str(case.session_id))).fetchone()
+    if taken is None or not taken[0]:
+        return Decided(None, locked=True)
     session = _session_reason(connection, case)
     if session.reason is not None:
         return _final(connection, case, now, session.reason)
