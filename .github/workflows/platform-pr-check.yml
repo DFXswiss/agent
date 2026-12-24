@@ -244,7 +244,7 @@ jobs:
       # workspace. `npm ci` installs only into that copy,
       # so the checkout never holds a node_modules: the hygiene scan of the platform tests would walk it, and a
       # tree that `npm ci` is writing would change under the scan. The copy has the head's bytes and a `.git` of
-      # its own, so the fetches of the web parts and the fetch of the platform part (the guard of the runner
+      # its own, so the fetches of the lane and the fetch of the platform part (the guard of the runner
       # raises) never meet in one repository. Every part writes its output into a file of its own and its exit
       # code beside it. When all parts ended, the step prints each output in a group of its own, never
       # interleaved, and fails unless every part that had to run left the exit code 0; a part without a result
@@ -254,12 +254,11 @@ jobs:
       # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action, so no Go setup step). It was
       # a step of its own before the parts and added its 68 to 87 s to the job. It is a part now, in the copy of the
       # checkout: its build (launcher/build) lands in the copy, so nothing appears in the checkout while the
-      # platform tests run, and its toolchain and Go's caches are in the home directory. It decides as the release
-      # build part does: a dispatch skips it only when everything its check reads (`launcher_paths`: the launcher,
-      # its scripts, the hub roots of images/launcher its Go tests read, the guards of tests/platform/launcher, the
-      # script that runs the guard of the build, the Makefile and this workflow) is byte-identical to the tip of
-      # develop; a fetch or a comparison that does not succeed runs it (fail closed), a run of the merge queue of
-      # develop always runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
+      # platform tests run, and its toolchain and Go's caches are in the home directory. A dispatch skips it only when
+      # the branch changes nothing its check reads (`launcher_paths`: the launcher, its scripts, the hub roots of
+      # images/launcher its Go tests read, the guards of tests/platform/launcher, the script that runs the guard of
+      # the build, the Makefile and this workflow; `unchanged`, below); a run of the merge queue of develop always
+      # runs it on the merge result, and a dispatch on develop or main always runs it. A push and a
       # dispatch on staging start no launcher part (ADR-1998, amendment of 2026-12-24): an ordered run of the heavy
       # suites runs `make launcher-check` on develop, in the job `e2e static` of platform-web.yml, of which both
       # releases require a fresh pass (ADR-2559).
@@ -276,14 +275,21 @@ jobs:
       # tests. A push runs neither web part (ADR-1998): an ordered run of the heavy suites runs them on develop
       # (platform-web.yml), and both releases require a fresh pass (ADR-2559).
       # A dispatch on a feature branch whose own commits change nothing these checks read (`web_paths`) runs only the
-      # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546). It compares with the merge
-      # base, not with the tip of develop: what develop changed meanwhile was checked with the pull request that
-      # brought it, and the merge result has develop's bytes at every path the branch did not change. So it fetches
-      # develop's history without file contents, as scripts/runner_raises.py does in the checkout. It names develop by
-      # the full ref: git reads the short `origin/develop` as a tag or a branch of that name first, and the checkout
-      # makes a local branch of the head's name, so such a head would be compared with itself. It fails closed: a
-      # fetch or a comparison that does not succeed runs everything, and so do the merge queue and a dispatch on
-      # develop or main.
+      # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546).
+      #
+      # `unchanged` decides for the web part, the launcher part and the release build part alike (ADR-2546). It
+      # compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked with the
+      # pull request that brought it, and the merge result has develop's bytes at every path the branch did not
+      # change. Against the tip, a change of this workflow on develop ran the launcher check and the release build in
+      # every open branch (runs 51579094277 and 51580358544, cancelled at the limit). So the lane asks `merge_base` once
+      # before its first part, and the three parts share the answer. It fetches develop's history without file
+      # contents, as scripts/runner_raises.py does in the checkout, in at most 60 s. A part compares two commits and
+      # needs no history, so the fetch of the UI tests (`ui_tests` of scripts/light_consistency.py), which makes the
+      # copy shallow again, changes no later decision. `merge_base` names develop by the full ref: git reads the short
+      # `origin/develop` as a tag or a branch of that name first, and the checkout makes a local branch of the head's
+      # name, so such a head would be compared with itself. It fails closed: a fetch that fails or takes longer, no
+      # merge base, or a comparison that does not succeed runs everything (`git diff --quiet` skips only on exit 0;
+      # 1, differs, and above 1, an error, run it), and so do the merge queue and a dispatch on develop or main.
       #
       # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
       # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
@@ -294,10 +300,8 @@ jobs:
       # dispatch on staging (a few seconds): the condition of that step would compare the ref without case.
       #
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
-      # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
-      # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the
-      # pull request that brought them checked). It fails closed: a fetch or a comparison that does not succeed runs
-      # them (`git diff --quiet` skips only on exit 0; 1, differs, and above 1, an error, run them), a run of the merge
+      # dispatch skips them only when the branch changes neither the web client nor a file its build reads
+      # (`unchanged`, above). A run of the merge
       # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop
       # or main always runs them (on develop the comparison would compare the tip with itself; a dispatch on staging
       # starts no web part at all, above, and this part alone would still run them there). A push skips
@@ -324,18 +328,33 @@ jobs:
           # their limit is minutes per test.
           # Lint, types and the build have no limit of their own and step back behind both, so they take from
           # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
+          #
+          # The merge base of a feature branch with develop (ADR-2546). The lane asks once, before its first part; it
+          # is empty in every other run and when it cannot be told in time.
+          merge_base() {
+            local depth=()
+            if [ "$EVENT" != "workflow_dispatch" ] || [ "$REF" = "refs/heads/develop" ] \
+              || [ "$REF" = "refs/heads/staging" ] || [ "$REF" = "refs/heads/main" ]; then
+              return 1
+            fi
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=(--unshallow); fi
+            timeout 60 git fetch --quiet "${depth[@]}" --no-tags --filter=blob:none \
+              origin +refs/heads/develop:refs/remotes/origin/develop \
+              && git merge-base refs/remotes/origin/develop HEAD
+          }
+          # Whether the branch changes none of the given paths since that merge base; without one, never.
+          unchanged() {
+            [ -n "$base" ] && git diff --quiet --no-renames "$base" HEAD -- "$@"
+          }
           platform_tests() {
             "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
           }
           web_static() {
             web_paths=(web e2e/platform contracts src/agent_platform/guide.md
               docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
-              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
-            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
-              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
-              && git fetch --quiet --unshallow --no-tags --filter=blob:none \
-                origin +refs/heads/develop:refs/remotes/origin/develop \
-              && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then
+              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml
+              .editorconfig e2e/.editorconfig)
+            if unchanged "${web_paths[@]}"; then
               echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
               nice -n 19 make --output-sync=target PYTHON=python3 platform-static-e2e-py
               exit
@@ -351,11 +370,8 @@ jobs:
               echo "a push runs no release build check (ADR-1998): an ordered run of the heavy suites runs it on develop"
               exit 0
             fi
-            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
-              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
-              && git fetch --no-tags --depth=1 origin refs/heads/develop \
-              && git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}"; then
-              echo "the web client and what its release build reads equal develop: no release build check needed"
+            if unchanged "${paths[@]}"; then
+              echo "the branch changes nothing the release build reads: no release build check needed"
               exit 0
             fi
             nice -n 19 make platform-web-check
@@ -363,11 +379,8 @@ jobs:
           launcher() {
             launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher
               scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
-            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
-              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
-              && git fetch --no-tags --depth=1 origin refs/heads/develop \
-              && git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then
-              echo "the launcher and what its check reads equal develop: no launcher check needed"
+            if unchanged "${launcher_paths[@]}"; then
+              echo "the branch changes nothing the launcher check reads: no launcher check needed"
               exit 0
             fi
             make launcher-check && python3 -I scripts/light_consistency.py launcher
@@ -429,7 +442,7 @@ jobs:
           trap 'show; exit 1' INT TERM
           part platform_tests &
           if [ "$alone" = no ]; then
-            ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &
+            ( cd "$tree" && { base=$(merge_base) || base=""; part web_static; part launcher; part web_build; } ) &
           fi
           wait
           trap - INT TERM
