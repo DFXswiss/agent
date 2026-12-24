@@ -451,7 +451,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    - `credential_primary_check`: a record of this kind that is not primary belongs to an organization; a person keeps one login of it, the primary one.
 2. It writes no stored record: the organization's existing record keeps its ID, its bytes, its version and its primary mark, so it needs no new login, and the orders of running sessions, which name its ID, stay valid.
 3. The trigger function `subscription_transfer_item_further` marks a transfer item of a further record of either program; an item of a primary record stays unmarked.
-   The migration `20261224162500_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
+   The migration `20261224204425_transfer_item_program` keeps the program beside the mark, so the bound of a start counts one program (point 1 of "Design").
    Its `EXISTS` probe stays one probe of the primary key of `hub.credential` per inserted item, with a filter that names one more kind.
 4. The migration creates no further record.
    The previous hub code runs on this schema unchanged: every reader that chooses a record reads the primary one only.
@@ -572,7 +572,7 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    It answers an admin's client, a `program.login` for a new record before anybody signs in, a login that ends after the limit was reached, and a transfer.
 3. **The transfer.**
    A start counts what the new owner holds of the program it moves and the pending items of that program (`orgowned._PENDING_FURTHER`); an item is judged again at its write.
-   The migration `20261224162500_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
+   The migration `20261224204425_transfer_item_program` adds `subscription_transfer_item.further_kind`, which the trigger `subscription_transfer_item_further` sets with the mark, and the partial index that starts with the target and the program.
    The previous hub code runs on this schema unchanged.
 4. **What relied on one limit over both programs.**
    - A rotation of the organization's key carries every record: 400 further subscriptions, 20 company GitHub records, the primary record of the second program and the KAS login, 422 in all.

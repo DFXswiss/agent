@@ -2061,7 +2061,7 @@ def _further_program(studio: Studio) -> str:
 
 def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> None:
     """The trigger `subscription_transfer_item_further` since the migration `20261224093007_org_program_subscriptions`:
-    an item of a further record is marked for either program, since `20261224162500_transfer_item_program` with that
+    an item of a further record is marked for either program, since `20261224204425_transfer_item_program` with that
     program, so the bound of a start counts it for its program alone (`orgowned._PENDING_FURTHER`); an item of a primary
     record of the second program and one of an unknown record are not. A mark the writer names (a backup restore) is
     kept, and one without its program (a backup from before) takes the program of its record, the first one's for a

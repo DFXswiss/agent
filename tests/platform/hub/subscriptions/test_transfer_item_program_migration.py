@@ -1,4 +1,4 @@
-"""Migration `20261224162500_transfer_item_program` (ADR-1882 as amended on 2026-12-24) on real PostgreSQL: an item of a
+"""Migration `20261224204425_transfer_item_program` (ADR-1882 as amended on 2026-12-24) on real PostgreSQL: an item of a
 transfer names the agent program of the further subscription it moves, so a start counts the pending items of one
 program.
 
@@ -22,7 +22,7 @@ from agent_hub.subscriptions import orgowned
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEM = "20261224162500_transfer_item_program"
+STEM = "20261224204425_transfer_item_program"
 FIRST, SECOND = "claude_subscription", "openai_subscription"
 ORG = "0190f0f0-0000-7000-8000-0000000000a1"
 PERSON = "0190f0f0-0000-7000-8000-0000000000b1"
