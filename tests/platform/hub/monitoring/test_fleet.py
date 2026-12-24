@@ -207,6 +207,8 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         # the footprint as a share of the VM's configured RAM (8 GiB)
         "memory_share": 8_200_000_000 / (8 * 2**30),
         "group": "agent",
+        "task_id": None,
+        "assignment": None,
     }
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
     assert vms[pool]["memory_share"] is None  # no sample: no share
@@ -240,14 +242,18 @@ def devices_index(found: dict[str, Any], device: str) -> int:
     return [item["device_id"] for item in found["devices"]].index(device)
 
 
-def test_no_names_and_no_tasks(watch: Watch) -> None:
-    """Operational data only: the answer carries no task ID and no field that could hold a name or a text."""
+def test_no_names_and_only_the_task_id_of_a_work_vm(watch: Watch) -> None:
+    """Operational data only: no field that could hold a name or a text; a work VM names the ID of its session's task
+    (FLEET-ASSIGNMENT), and nothing else names a task."""
     reader = admin(watch)
     task, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", WVM, watch.own, session=session)
     text = read(reader, extensions={"contract": True})
-    assert task not in str(text)
+    assert [item["task_id"] for item in text["vms"] if task in str(item)] == [task]
+    assert task not in str({key: value for key, value in text.items() if key != "vms"})
     assert {key for item in text["vms"] for key in item} == {
+        "task_id",
+        "assignment",
         "vm_id",
         "device_id",
         "kind",
@@ -396,6 +402,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 9,
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
+        "pool_ready": 0,  # no device reported a ready pool VM
         **no_disk,
     }
     unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
@@ -405,6 +412,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 2,
         "memory_total_mib": 192 * 1024,
         "memory_devices": 2,
+        "pool_ready": 0,
         **no_disk,
     }
     assert fleet.hardware_total(unknown) == {
@@ -413,6 +421,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        "pool_ready": 0,
         **no_disk,
     }
     assert fleet.hardware_total([]) == {
@@ -421,8 +430,16 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        "pool_ready": 0,
         **no_disk,
     }
+    # the warm reserve: the ready pool VMs the online devices with a fresh newest sample report; a device without the
+    # figure, an offline one and one whose newest sample is stale add nothing (their capacity is an old heartbeat's)
+    fresh = {"capacity": {"pool_ready": 2}, "online": True, "stale": False}
+    offline = {"capacity": {"pool_ready": 3}, "online": False, "stale": False}
+    stale = {"capacity": {"pool_ready": 5}, "online": True, "stale": True}
+    assert fleet.hardware_total([fresh, {"capacity": {}}, offline, stale])["pool_ready"] == 2
+    assert fleet.hardware_total([offline, stale])["pool_ready"] == 0
 
 
 def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:
@@ -708,9 +725,9 @@ class HeldOverview:
             failure, self.fail = self.fail, None
             raise failure
 
-    async def __call__(self, context: Any, now: Any, online: int) -> bytes:
+    async def __call__(self, context: Any, now: Any, online: int, cap: int | None = None) -> routes.FleetAnswer:
         await asyncio.to_thread(self.hold)
-        return await self.real(context, now, online)
+        return await self.real(context, now, online, cap)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(routes, "_fleet_overview", self)
@@ -771,13 +788,13 @@ def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watc
     """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
     it ends (`_fleet_ended`)."""
 
-    async def scenario() -> tuple[bytes, bool]:
+    async def scenario() -> tuple[routes.FleetAnswer, bool]:
         loop = asyncio.get_running_loop()
         gate = asyncio.Event()
 
-        async def compute() -> bytes:
+        async def compute() -> routes.FleetAnswer:
             await gate.wait()
-            return b"answer"
+            return b"answer", []
 
         task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
         task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
@@ -789,7 +806,7 @@ def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watc
         await asyncio.sleep(0)
         return answer, loop in routes._FLEET_RUNNING
 
-    assert asyncio.run(scenario()) == (b"answer", False)
+    assert asyncio.run(scenario()) == ((b"answer", []), False)
 
 
 class Ended:
@@ -826,8 +843,8 @@ def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
     async def scenario() -> bool:
         loop = asyncio.get_running_loop()
 
-        async def compute() -> bytes:
-            return b"answer"
+        async def compute() -> routes.FleetAnswer:
+            return b"answer", []
 
         older, newer = loop.create_task(compute()), loop.create_task(compute())
         await asyncio.gather(older, newer)

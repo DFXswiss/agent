@@ -73,6 +73,7 @@ from agent_hub.registry import (
 )
 from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
+from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
 from agent_hub.tasks import completion
@@ -134,6 +135,8 @@ def _configure_registries(config: HubConfig) -> None:
     review_columns.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
+    # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
+    scheduler_occupancy.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
     # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first

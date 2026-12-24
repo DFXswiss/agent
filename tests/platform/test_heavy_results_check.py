@@ -22,6 +22,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import ci_workflows, dispatch_status
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "heavy_results_check.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -47,6 +49,7 @@ A, B = "tests/test_a.py::test_one", "tests/test_a.py::TestGroup::test_two"
 SKIPPED = "tests/test_a.py::test_device"
 PAGE = "web/e2e/page.spec.ts > page > opens in de"
 UNIT = "web/tests/unit.test.ts > adds"
+JOB = "job::platform-web-e2e/merge"
 LIGHT = "tests/test_light.py::test_quick"
 ROWS = {
     A: f"{OLDEST},1.000,4,pass",
@@ -56,6 +59,7 @@ ROWS = {
     "launcher/a::TestA": ",,,",
     PAGE: f"{FRESH},1.000,4,pass",
     UNIT: f"{FRESH},1.000,4,pass",
+    JOB: f"{FRESH},1.000,4,pass",
 }
 FILES = {
     "tests/test_a.py": "def test_one(): ...\ndef test_device(): ...\nclass TestGroup:\n    def test_two(self): ...\n",
@@ -68,7 +72,7 @@ FILES = {
 
 def suite(name: str, discovery: str, rows: str, called_by: str | None = None) -> dict[str, Any]:
     texts = {"name": name, "workflow": f"{name}.yml", "called_by": called_by, "check": None, "discovery": discovery}
-    return {**texts, "rows": [rows]}
+    return {**texts, "rows": [rows], "jobs": ["merge"] if discovery == "playwright" else []}
 
 
 def definition() -> dict[str, Any]:
@@ -79,7 +83,7 @@ def definition() -> dict[str, Any]:
         "suites": [
             suite("unit", "pytest", "tests/"),
             suite("web", "vitest", "web/tests/", "unit"),
-            suite("pages", "playwright", "web/e2e/"),
+            suite("platform-web-e2e", "playwright", "web/e2e/"),
         ],
         "discovery": {
             "pytest": {"root": "tests/", "files": ["test_*.py"]},
@@ -124,14 +128,14 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 4 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    text = "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
         "message": text,
         "now": "2026-12-24T12:00:00Z",
         "valid_until": "2026-12-25T09:00:00Z",
-        "heavy_tests": {"unit": 2, "web": 1, "pages": 1},
+        "heavy_tests": {"unit": 2, "web": 1, "platform-web-e2e": 2},
         "reasons": {},
         "suites_to_run": [],
         "skipped": {SKIPPED: "needs a device"},
@@ -163,6 +167,8 @@ RUN = "1.000,4,pass"
         (f"2026-12-24 09:00:00,{RUN}", "unreadable", "1 unreadable"),
         (f"2026-13-24T09:00:00Z,{RUN}", "unreadable", "1 unreadable"),
         (f",{RUN}", "unreadable", "1 unreadable"),
+        # digits of another script, which `int` reads as well
+        ("\u0662\u0660\u0662\u0666-12-24T09:00:00Z," + RUN, "unreadable", "1 unreadable"),
         (f"{FRESH},1.000,4,passed", "unreadable", "1 unreadable"),
     ],
 )
@@ -181,7 +187,7 @@ def test_a_run_just_outside_of_the_margin_is_green(repository: Repository) -> No
     assert repository.verdict(0)["valid_until"] == "2026-12-24T13:00:01Z"
 
 
-@pytest.mark.parametrize("row", [A, UNIT, PAGE])
+@pytest.mark.parametrize("row", [A, UNIT, PAGE, JOB])
 def test_a_test_without_a_row_is_red(repository: Repository, row: str) -> None:
     del repository.rows[row]
     shown = row.replace("de", "${lang}") if row == PAGE else row
@@ -230,15 +236,63 @@ def test_the_name_of_a_variable_is_no_run_of_its_test(repository: Repository) ->
     assert repository.check() == 0
 
 
-def test_a_listed_skip_passes_without_a_result_but_never_with_a_failure(repository: Repository) -> None:
-    repository.rows[SKIPPED] = f"2026-12-01T09:00:00Z,{RUN}"
-    assert repository.verdict(0)["valid_until"] == "2026-12-25T09:00:00Z"
-    repository.rows[SKIPPED] = f"2026-12-24T11:00:00Z,{RUN}"
-    assert repository.verdict(0)["heavy_tests"]["unit"] == 2
+def test_a_listed_skip_passes_only_without_a_result(repository: Repository) -> None:
+    repository.rows[SKIPPED] = "2026-12-01T09:00:00Z,0.000,4,"
+    verdict = repository.verdict(0)
+    assert (verdict["valid_until"], verdict["heavy_tests"]["unit"]) == ("2026-12-25T09:00:00Z", 2)
     del repository.rows[SKIPPED]
     assert repository.check() == 0
-    repository.rows[SKIPPED] = f"{FRESH},1.000,4,fail"
-    assert repository.verdict(1)["reasons"]["failed"]["first"] == [SKIPPED]
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"), [("fail", "failed"), ("pass", "skip_ran"), ("skipped", "unreadable"), (" ", "unreadable")]
+)
+def test_a_listed_skip_with_a_result_is_red(repository: Repository, result: str, reason: str) -> None:
+    repository.rows[SKIPPED] = f"{FRESH},1.000,4,{result}"
+    verdict = repository.verdict(1)
+    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [SKIPPED]}
+    assert verdict["suites_to_run"] == []
+
+
+@pytest.mark.parametrize(
+    ("run", "reason"), [(f"{FRESH},9.000,4,fail", "failed"), (f"{FRESH},9.000,4,", "no_result"), (",,,", "never_ran")]
+)
+def test_a_job_counts_like_a_test(repository: Repository, run: str, reason: str) -> None:
+    repository.rows[JOB] = run
+    verdict = repository.verdict(1)
+    assert verdict["reasons"][reason]["first"] == [JOB]
+    assert verdict["suites_to_run"] == ["platform-web-e2e"]
+
+
+def test_a_job_the_definition_does_not_name_is_a_row_without_a_test(repository: Repository) -> None:
+    repository.rows["job::platform-web-e2e/old"] = f"{FRESH},{RUN}"
+    repository.rows["job::gone/merge"] = f"{FRESH},{RUN}"
+    reasons = repository.verdict(1)["reasons"]
+    assert reasons["no_test"]["first"] == ["job::platform-web-e2e/old"]
+    assert reasons["unclaimed"]["first"] == ["job::gone/merge"]
+
+
+def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
+    repository.write("web/e2e/page.spec.ts", "")
+    del repository.rows[PAGE]
+    assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
+
+
+def test_a_row_of_a_test_no_workflow_runs_is_kept_and_only_its_failure_counts(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
+        repository.rows[row] = run
+        verdict = repository.verdict(0)
+        assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    assert "## Tests no workflow runs, not judged\n\n- `other/`: of another repository" in capsys.readouterr().out
+    assert repository.check("--list", str(listed)) == 0
+    assert row in results.table(listed.read_text(encoding="utf-8"))
+    repository.rows[row] = f"{FRESH},1.000,4,fail"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == "Heavy tests: 1 failed: opens"
+    assert verdict["suites_to_run"] == []
 
 
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
@@ -269,6 +323,9 @@ def test_what_no_suite_claims_is_red(repository: Repository) -> None:
     verdict = repository.verdict(1)
     assert verdict["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
     assert verdict["heavy_tests"]["unit"] == 1
+    # a test of the source is never put aside without a suite
+    repository.definition["outside"][0]["rows"] = ["tests/test_a.py"]
+    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
 
 
 def test_a_source_that_cannot_be_read_is_red_and_says_why(
@@ -279,6 +336,89 @@ def test_a_source_that_cannot_be_read_is_red_and_says_why(
     out = capsys.readouterr().out
     assert out.startswith("Heavy tests: 1 files not readable: tests/test_broken.py\n")
     assert "- `tests/test_broken.py` (SyntaxError: " in out
+
+
+HIDDEN = {
+    "web/tests/unit.test.ts": [
+        "it.each<[() => void]>([[f]])('lost', f);",
+        "it.skip(name, f);",
+        "it.only(name, () => {});",
+        "test.skip(name, () => {});",
+        "it\n  .each([1])('lost %i', f);",
+        "it.each([1]).skip('lost', f);",
+        "it /* why */ ('lost', f);",
+        "it.skip // why\n  ('lost', f);",
+        "it?.('lost', f);",
+        "it['skip']('lost', f);",
+        "(slow ? it.skip : it)('lost', f);",
+        "const each = it.each([1]); each('lost', f);",
+        "it('long', () => <p>(</p>); it('lost', f); const end = <p>)</p>;",
+        "it('long', () => <p>(</p>); it.each([1])('lost', f); const end = <p>)</p>;",
+        "it('long', () => <p>[</p>); it('lost', f);",
+        "import { it as run } from 'vitest'; run('lost', f);",
+        "const run = it.skip; run('lost', f);",
+        "const run: Run = slow ? it : it.skip; run('lost', f);",
+        "it.unknown('lost', f);",
+        "it.extend({ a: 1 })('lost', f);",
+        "it<Context('lost', f);",
+        "it<Context>;",
+    ],
+    "web/e2e/page.spec.ts": [
+        "test.only(name, async () => {});",
+        "const phoneTest = test.extend({ a: 1 }); phoneTest('lost', f);",
+        "const onPhone = base.extend<Fixtures>({ a: 1 }); onPhone.skip('lost', f);",
+        "import { phoneTest } from './fixtures'; phoneTest('lost', f);",
+    ],
+    "tests/test_a.py": [
+        "if LINUX:\n    def test_lost(): ...\n",
+        "if LINUX:\n    pass\nelse:\n    async def test_lost(): ...\n",
+        "try:\n    import a\nexcept ImportError:\n    def test_lost(): ...\n",
+        "match LINUX:\n    case True:\n        with a:\n            def test_lost(): ...\n",
+        "if LINUX:\n    class Child(Base):\n        def test_lost(self): ...\n",
+        "if LINUX:\n    class TestLost(Base): ...\n",
+        "class TestMore:\n    if LINUX:\n        def test_lost(self): ...\n",
+        "class TestMore:\n    class TestInner:\n        def test_lost(self): ...\n",
+    ],
+}
+"""Tests a runner collects and the source reader does not follow."""
+
+
+@pytest.mark.parametrize(("file", "form"), [(file, form) for file, forms in HIDDEN.items() for form in forms])
+def test_a_form_of_a_test_that_is_not_followed_turns_the_check_red(
+    repository: Repository, capsys: pytest.CaptureFixture[str], file: str, form: str
+) -> None:
+    repository.write(file, f"{FILES[file]}{form}")
+    assert list(repository.verdict(1)["reasons"]["source"]["first"]) == [file]
+    listed = repository.root / "tests.csv"
+    listed.write_text("of an earlier run", encoding="utf-8")
+    capsys.readouterr()
+    assert repository.check("--list", str(listed)) == 2
+    assert "tests.csv not written: 1 files not readable" in capsys.readouterr().err
+    assert not listed.exists()
+
+
+@pytest.mark.parametrize("name", ["tests/test_a.py", "web/tests/unit.test.ts"])
+def test_a_test_file_that_cannot_be_opened_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    (repository.root / name).unlink()
+    (repository.root / name).mkdir()  # reading a directory is an OSError for every user, also for root
+    verdict = repository.verdict(2)
+    assert verdict["verdict"] == "error"
+    assert verdict["valid_until"] is None
+    assert verdict["message"].startswith("Not judged: ")
+    assert capsys.readouterr().out == f"{verdict['message']}\n"
+
+
+def test_a_class_that_inherits_one_of_its_own_name_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = "from shared import TestGroup\nclass TestGroup(TestGroup):\n    def test_two(self): ...\n"
+    repository.write("tests/test_a.py", source)
+    verdict = repository.verdict(2)
+    assert (verdict["verdict"], verdict["valid_until"]) == ("error", None)
+    assert verdict["message"].startswith("Not judged: tests/test_a.py: a class that inherits one of its own name")
+    assert capsys.readouterr().out == f"{verdict['message']}\n"
 
 
 def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
@@ -302,7 +442,7 @@ def test_many_reasons_become_one_number(repository: Repository) -> None:
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["t::x"] for reason in check.REASONS})
     text = check.message(crowded)
-    assert text.startswith("Heavy tests: 12 problems, 1 failed: x, x")
+    assert text.startswith("Heavy tests: 13 problems, 1 failed: x, x")
     assert len(text) <= 140
 
 
@@ -319,7 +459,8 @@ def test_the_summary_names_the_suite_that_runs_another_one(
     [
         (f"test,result\n{A},pass\n", "the first line is not"),
         (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n{A},{FRESH},{RUN}\n", "a row twice"),
-        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "Run"),
+        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
+        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n\n", "line 3: a blank line"),
     ],
 )
 def test_a_result_file_out_of_its_form_is_not_judged(
@@ -358,11 +499,14 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["skipped"].append(data["skipped"][0]), "is named twice"),
         (lambda data: data["skipped"][0].update(tests=[]), "tests is no non-empty list"),
         (lambda data: data["suites"][0].update(rows="tests/"), "rows of unit is no non-empty list"),
+        (lambda data: data["suites"][0].update(jobs="merge"), "jobs of unit is no non-empty list"),
+        (lambda data: data["suites"][0].pop("jobs"), "KeyError: 'jobs'"),
         (lambda data: data.update(margin_minutes=72 * 60), "margin_minutes"),
         (lambda data: data.update(margin_minutes=-1), "margin_minutes"),
         (lambda data: data.update(suites=[]), "no names of their own"),
         (lambda data: data["suites"].append(data["suites"][0]), "no names of their own"),
         (lambda data: data["suites"][0].update(name="light"), "no names of their own"),
+        (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
         (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
         (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
     ],
@@ -388,6 +532,9 @@ def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: 
         "web/tests/light.test.ts > a::b > c": "light",
         "web/tests/dark.test.ts > a": None,
         "launcher/internal/a::TestA": "light",
+        "job::unit/any": "unit",
+        "job::other/any": None,
+        "other/a.spec.ts > a": "outside",
     }
     assert {row: loaded.suite_of(row) for row in rows} == rows
 
@@ -412,6 +559,17 @@ class Mixin:
     def test_mixed(self): ...
 class TestBoth(Mixin, other.Unknown):
     async def test_own(self): ...
+class Plain:
+    class Inner:
+        value = 1
+    if value:
+        def helper(self): ...
+try:
+    def helper():
+        def test_inner(): ...
+except ImportError:
+    class Helper:
+        def close(self): ...
 """
     assert [test.name for test in heavy.pytest_tests(source, "f.py")] == [
         "f.py::test_plain",
@@ -446,7 +604,13 @@ class TestBoth(Mixin, other.Unknown):
         ("test.describe('a', () => { test.skip(phone, 'why'); test('b', f); });", ["a > b"]),
         ("it('a', () => { const test = (state) => state; test('no'); }); it('b', f);", ["a", "b"]),
         ("const a = x) + 1; it('yes', f);", ["yes"]),
-        ("it.each(table)\nconst b = 1; it('yes', f); /* open", ["yes"]),
+        ("const b = 1; it('yes', f); /* open", ["yes"]),
+        ("test('a', () => { test.skip(phone, 'why'); test.step('no', f); test.info(); });", ["a"]),
+        ("test.skip(({ phone, wide }) => phone || wide, 'why'); test.fail(); test('b', f);", ["b"]),
+        ("describe.skip(name, () => { it('b', f); });", ["name > b"]),
+        ("tester.it = it; tester.itOnly = it.only; const info = test.info(); info('no', f); it('yes', f);", ["yes"]),
+        ("const wide = test.extend({ a: 1 }); wide.use({ a: 2 }); it('yes', f);", ["yes"]),
+        ("suite.runAll(); makeIt(1, 2); submitTest('one'); expect(it).toBe(test); it('yes', f);", ["yes"]),
     ],
 )
 def test_the_titles_of_vitest_and_playwright(source: str, names: list[str]) -> None:
@@ -461,6 +625,10 @@ def test_the_titles_of_vitest_and_playwright(source: str, names: list[str]) -> N
         ("const a = `x ${f(1`", "line 1: a template without an end"),
         ("const a = `${(1", "line 1: a bracket without an end"),
         ("const a = `\n  it('lost', f);\n`;", "line 2: a test inside of a string or comment"),
+        ("it.each(table)\nconst b = 1;", "line 1: a test without a title"),
+        ("\nconst a = (1];", "line 2: a bracket that closes another one"),
+        ("it('a', () => {\n  test('b', f); });", "line 2: a test inside of a test"),
+        ("\nit.skip(name, f);", "line 2: a skipped or single test with a computed title"),
     ],
 )
 def test_a_file_whose_tests_are_not_certain_is_refused(source: str, text: str) -> None:
@@ -485,6 +653,11 @@ def test_a_title_the_source_does_not_spell_is_a_pattern() -> None:
 
 
 # The definition and the repository.
+
+
+def test_the_definition_asks_for_a_run_of_the_last_72_hours(committed: Any) -> None:
+    """The age is the owner's decision; another one is no edit of a file by the way."""
+    assert (committed.max_age_hours, committed.margin_minutes) == (72, 60)
 
 
 @pytest.fixture(scope="module")
@@ -513,7 +686,16 @@ def test_every_web_test_file_is_readable(committed: Any) -> None:
     web = {kind: place for kind, place in committed.discovery.items() if kind != "pytest"}
     inventory = heavy.tests_of(ROOT, committed._replace(discovery=web))
     assert inventory.unreadable == {}
-    assert {committed.suite_of(test.name) for test in inventory.tests} >= {"platform-web", "platform-web-e2e"}
+    tests = [test.name for test in inventory.tests if not test.name.startswith(heavy.JOB)]
+    assert {committed.suite_of(name) for name in tests} >= {"platform-web", "platform-web-e2e"}
+
+
+def test_the_fixtures_of_the_web_tests_are_named_test() -> None:
+    """A test file is read for `it` and `test`, so a function made with `extend` in another file has such a name."""
+    files = [path for top in ("web/tests", "web/e2e") for path in (ROOT / top).rglob("*.ts*")]
+    texts = [path.read_text(encoding="utf-8") for path in files if path.is_file()]
+    names = {name for text in texts for name in re.findall(r"([\w$]+)\s*=\s*[\w$.]+\.extend\s*[<(]", text)}
+    assert names == {"test"}
 
 
 def test_every_listed_skip_is_a_heavy_test(committed: Any) -> None:
@@ -551,7 +733,7 @@ def workflow(name: str) -> dict[Any, Any]:
 
 def literal(text: str, name: str) -> Any:
     """The value of the constant `name` in Python source, also inside of a workflow."""
-    found = re.search(rf"^( *){name} = (?:frozenset\()?(\{{.*?\}})", text, re.DOTALL | re.MULTILINE)
+    found = re.search(rf"^( *){name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
     assert found is not None, name
     return ast.literal_eval(found.group(2))
 
@@ -565,6 +747,26 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
             assert f"./.github/workflows/{entry.workflow}" in uses
 
 
+WITHOUT_A_ROW = {
+    "test.yml": {"shard", "timing", "cancelled"},
+    "platform-runner.yml": {"plan", "runner", "realhub", "timing", "guest-linux", "cancelled"},
+    "platform-guest-linux.yml": {"guest-linux", "linux-root"},
+    "platform-hub-volume.yml": {"volume"},
+    "platform-web.yml": set(),
+    "platform-web-e2e.yml": {"vitest", "shard", "cancelled"},
+}
+"""Jobs of the heavy suites that need no row: their tests have rows, or the suite's last job, which has one, fails with
+them (`plan`, and `vitest` of platform-web-e2e), or they only post a status (`cancelled`)."""
+
+
+def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> None:
+    for entry in committed.suites:
+        jobs = workflow(entry.workflow)["jobs"]
+        named = {key: job.get("name", key) for key, job in jobs.items() if key not in WITHOUT_A_ROW[entry.workflow]}
+        assert sorted(named.values()) == sorted(entry.jobs), entry.name
+        assert not [key for key in named if "strategy" in jobs[key]], entry.name
+
+
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     started = {suite.workflow: suite.name for suite in committed.suites if not suite.called_by}
     released = {file: name for file, name in started.items() if file not in NOT_ON_THE_RELEASE_HEAD}
@@ -573,8 +775,26 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
     assert literal(gate, "HEAVY") == released
     calls = {job["uses"] for job in workflow("platform-release-suites.yml")["jobs"].values() if "uses" in job}
     assert calls == {f"./.github/workflows/{file}" for file in released}
-    rule = (ROOT / "tests" / "platform" / "test_ci_start_rule.py").read_text(encoding="utf-8")
+    tests = ROOT / "tests" / "platform"
+    rule, release, hold, parity = (
+        (tests / f"test_{name}.py").read_text(encoding="utf-8")
+        for name in ("ci_start_rule", "release_gate", "review_hold", "staging_ci_parity")
+    )
     assert literal(rule, "HEAVY_SUITES") == released.keys()
+    assert literal(release, "HEAVY") == released
+    assert sorted(literal(hold, "HEAVY")) == sorted(released)
+    by_hand = re.search(r'"name", (\[[^\]]*\])\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
+    assert by_hand is not None
+    assert sorted(ast.literal_eval(by_hand.group(1))) == sorted(released)
+    files = {suite.workflow for suite in committed.suites}
+    assert dispatch_status.HEAVY_STEPS.keys() == files - NOT_ON_THE_RELEASE_HEAD
+    for file in files:
+        cells = ci_workflows.WORKFLOWS[file]
+        assert {cells[branch] for branch in ci_workflows.BRANCHES} == {ci_workflows.NONE}, file
+    triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
+    dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
+    assert dispatched is not None
+    assert files <= set(ast.literal_eval(dispatched.group(1)))
     checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
     named = {entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"}
     assert named == {suite.check for suite in committed.suites if suite.check}

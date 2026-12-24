@@ -87,6 +87,14 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
     ("vnc",): "takes over a screen: only the user's own identity (ADR-106 section 1)",
+    # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
+    # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its
+    # routes to an agent paired to a session as well (`agent_hub.credentials.orgkas.admit`). `credentials set-kas` and
+    # `subscriptions org-rotate` are refused only in part (`ORG_KAS_IN_SESSION`)
+    ("credentials", "show-kas"): "reads the organization's KAS login: never in a session, only the person",
+    ("credentials", "reveal-kas"): "shows the password of the organization's KAS login: only the person's own identity",
+    ("credentials", "move-kas"): "moves the person's own KAS login with the person's own key: only the person",
+    ("credentials", "delete-kas"): "removes the organization's KAS login: never in a session, only the person",
     # the computer the tool runs on: in a session the guest's account that holds the agent's keys
     ("claude",): "the Claude Code login and service of this computer: the session's guest has none of its own",
     ("program", "login"): "a program login of this computer: the session's guest has none of its own",
@@ -271,6 +279,8 @@ def not_in_session_next() -> str:
         "base64) for an option that reads one, and the result's `outputs` for an option that writes one, each option "
         "written in full after the command and naming only the file's name; `--config` stays refused. "
         + SELF_REVOCATION
+        + " "
+        + ORG_KAS_IN_SESSION
     )
 
 
@@ -280,6 +290,14 @@ SELF_REVOCATION = (
     "otherwise your user revokes the agent in the web (Settings, agents) (`agent_platform.revoke`)."
 )
 """The refusal of `agent_platform.revoke` in a session, named in the `next` of `not_in_session`."""
+ORG_KAS_IN_SESSION = (
+    "`credentials set-kas` stores your user's own KAS login in a session only while the hub's switch `org_kas` is off; "
+    "the organization's KAS login stays with the person, so with the switch on it is refused, and so is "
+    "`subscriptions org-rotate` of an organization that holds its KAS login (a rotation must seal it again; ADR-418 "
+    "as amended on 2026-12-23)."
+)
+"""The refusals of `agent_platform.orgkas.store` and `agent_platform.orgsubs.org_rotate` in a session (the owner's
+order "never to a session"), named in the `next` of `not_in_session`."""
 
 
 class _Body(httpx.AsyncByteStream):

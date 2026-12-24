@@ -7,7 +7,9 @@ as the route is now and as it was (`test_github_budgets_views.as_it_was`): `PROD
 production reports, with two apps and one owner with an active hook) and the contract's `routes.MAX_BUDGETS`; every
 budget names a session of its window, so every view reads its window's sessions. Each request is measured as ADR-1191
 section 2 says (`HubTime`); its statements are those of the hub's timer line. The bound is asserted for every single
-request of the route as it is now; the figures of both are printed (`pytest -s`).
+request of the route as it is now; the figures of both are printed (`pytest -s`). Then the operator's view
+`GET /v1/platform/github-budgets`, which reads the same `store.views` over every budget the reports stored, is read
+`RUNS` times at the same volume, each request measured by the hub's timer line, and held to the bound as well.
 
 Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
 """
@@ -85,3 +87,33 @@ def test_every_report_holds_the_bound_with_its_views_read_set_based(
             _case("before", watch, hub_time, caplog, body)
         over += [f"budgets={count} {found}" for found in volume.over(_case("now", watch, hub_time, caplog, body))]
     assert not over, f"POST {PATH}: requests over 100 ms: {over}"
+    # the operator's view reads the same `store.views` over every budget the reports above stored, at the same volume
+    viewed = _view(watch, caplog)
+    assert not [ms for ms, _statements in viewed if ms >= 100.0], f"GET {VIEW}: requests over 100 ms: {viewed}"
+
+
+VIEW = "/v1/platform/github-budgets"
+VIEW_LINE = re.compile(rf"hub\.request method=GET route={VIEW} .* ms=([\d.]+) .* statements=(\d+) ")
+"""The hub's timer line of the operator's view (`agent_hub.http.timing`): its time at the hub and its statements."""
+
+
+def _view(watch: Watch, caplog: pytest.LogCaptureFixture) -> list[tuple[float, int]]:
+    """`volume.RUNS` reads of `GET VIEW` by an operator after the reports of the test, each measured at the hub (its
+    timer line, ADR-1191 section 2): the time and the statements of every single request."""
+    operator = admin(watch)
+    caplog.clear()
+    gc.collect()
+    for _ in range(volume.RUNS):
+        answer = operator.browser.get(VIEW)
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["budgets"]
+    matches = [VIEW_LINE.search(line) for line in caplog.messages]
+    found = [(float(match.group(1)), int(match.group(2))) for match in matches if match]
+    assert len(found) == volume.RUNS
+    ordered = sorted(ms for ms, _statements in found)
+    print(
+        f"GET {VIEW}: minutes={volume.COUNT_BUDGETS * volume.COUNT_DAYS * 1440} runs={len(ordered)}"
+        f" statements={max(statements for _ms, statements in found)} p50_ms={statistics.median(ordered):.2f}"
+        f" max_ms={ordered[-1]:.2f}"
+    )
+    return found

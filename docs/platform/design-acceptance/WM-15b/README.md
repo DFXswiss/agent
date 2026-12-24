@@ -1,6 +1,6 @@
 # Design acceptance of work package WM-15b: the rules on the task page
 
-The pictures of rule 8 of [work-management-work-packages.md](../../work-management-work-packages.md) for work package WM-15b ([ADR-906](../../adr/906-work-management.md) section 8, "Automation rules"; section 10, "Navigation and visual design"; the specification is [06-web.md section 12.1h](../../spec/06-web.md)).
+The pictures of rule 8 of [work-management-work-packages.md](../../work-management-work-packages.md) for work package WM-15b ([ADR-906](../../adr/906-work-management.md) section 8, "Automation rules"; section 10, "Navigation and visual design"; the specification is [06-web.md section 12.1i](../../spec/06-web.md)).
 A record of its time: the pictures show the web client as pull request #2577 built it and are not kept up to date afterwards.
 
 **How they were made.**

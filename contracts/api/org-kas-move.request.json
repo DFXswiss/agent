@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-move.request.json",
+  "title": "POST /v1/orgs/{org}/kas/move request",
+  "description": "Move the caller's own kas record from before (PUT /v1/me/credentials/kas, sealed under the caller's CK) to the organization, by an active admin of it (its identity or its own-identity agent; ADR-418 as amended on 2026-12-23): record is the same body, opened by the caller's client with its CK and sealed again under the organization's current credential key epoch, with the ID of the caller's record, the organization as owner, the caller as author and the version of the caller's record + 1; expected_version is the version of the caller's record (409 version_conflict with detail.expected otherwise). In one statement the caller's record becomes the organization's: nothing is lost in between. 404 not_found when the caller holds no kas record; 409 conflict with reason exists while the organization holds one already (nothing changes, the caller's record stays); a repeat of a finished move is answered with the stored version. An admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) gets 403 forbidden with reason human_only after the 404 rule: the KAS login never reaches a session (the owner's order of 2026-12-23).",
+  "type": "object",
+  "properties": {
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record_kas"
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "record",
+    "expected_version"
+  ],
+  "additionalProperties": false
+}

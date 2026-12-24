@@ -25,6 +25,7 @@ from agent_hub.capacity import ci_retry
 from agent_runner import vm_size
 from agent_runner.admission import CI
 from agent_runner.central import buildseams
+from agent_runner.ci import area as area_module
 from agent_runner.ci import central_build
 from agent_runner.ci.area import (
     NOT_READY,
@@ -1244,6 +1245,56 @@ def test_an_order_beyond_the_transport_bound_is_refused(timeout: object) -> None
 def test_cores_out_of_range_are_refused_vm_size_invalid(body: dict[str, Any]) -> None:
     with pytest.raises(LinkRefused, match="vm_size_invalid"):
         cpus_in(body)
+
+
+def test_a_running_check_is_the_assignment_of_its_vm_until_it_ends(world: World, spool: Path) -> None:
+    """FLEET-ASSIGNMENT (Review 1 of #1888): while a check's job runs, its VM carries the check - ID, name and the head
+    it checks - and a job runs in it (`WorkVms.ci_checks`, `WorkVms.executing`); once the check ended (here cancelled
+    while it ran) its VM carries none any more."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[Any, ...]:
+        check_id = (await area.handle("check", {**request(), "head": HEAD}))["check_id"]
+        while area.checks[check_id].job_id is None:
+            await asyncio.sleep(0)
+        vm = area.checks[check_id].workvm_id
+        assert vm is not None
+        carried = dict(area.workvms.ci_checks[vm])
+        running = area.workvms.executing(vm)
+        await area.handle("cancel", {"check_id": check_id, "reason": "closed"})
+        answer = await _ended(area, check_id)
+        return carried, running, answer["state"], dict(area.workvms.ci_checks), area.workvms.executing(vm)
+
+    carried, running, state, after, still = _run(world, body, spool=spool)
+    assert carried == {"check_id": carried["check_id"], "check": "unit", "sha": SHA}
+    assert running is True
+    assert (state, after, still) == ("cancelled", {}, False)
+
+
+@pytest.mark.parametrize("script", [(b"", "exited", 0), (b"boom\n", "exited", 1)])
+def test_a_passed_or_failed_check_leaves_its_vm_without_a_check(
+    world: World, spool: Path, script: tuple[bytes, str, int]
+) -> None:
+    """A check that ended by its own exit code - passed or failed - and a check of an older controller that names no
+    head (no `sha`) leave no assignment behind: none outlives its check."""
+    world.scripts[PASSING] = script
+    seen: list[dict[str, str]] = []
+    real = area_module.assignment_of
+
+    def spied(found: Any) -> dict[str, str]:
+        seen.append(real(found))
+        return seen[-1]
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> tuple[str, dict[str, Any]]:
+        answer = await _ended(area, (await area.handle("check", request()))["check_id"])
+        return answer["state"], dict(area.workvms.ci_checks)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(area_module, "assignment_of", spied)
+        state, after = _run(world, body, spool=spool)
+    assert state == ("passed" if script[2] == 0 else "failed")
+    assert after == {}
+    assert len(seen) == 1
+    assert "sha" not in seen[0]
 
 
 def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:

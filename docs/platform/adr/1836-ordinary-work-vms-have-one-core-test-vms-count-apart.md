@@ -94,3 +94,6 @@ The hub names the scope `run` among the capped scopes, also while `work_vm_one_c
 The VM of one CI check and a login VM keep their sizes as this decision says.
 While only `work_vm_one_core` is on, this decision applies unchanged.
 The lines of `src/agent_hub/sessions/work_cap.py` and `src/agent_runner/workvm/work_cap.py` named above moved with that change; the names stay.
+
+Corrected on 2026-12-24 (#2481): the inclusion of the test VM was a wrong reading of the owner's words, which are about work VMs only.
+Points 2 and 5 of this decision hold again for the test VM of `test.run`, whatever the switches say: the hub names no scope `run`, and a test VM may have more cores ([ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md), "Correction of 2026-12-24").

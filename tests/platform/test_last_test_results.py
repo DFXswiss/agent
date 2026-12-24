@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -52,6 +53,8 @@ def root(tmp_path: Path) -> Path:
     for name in ("tests/platform/hub/test_a.py", "tests/test_old.py", "web/tests/core/a.test.ts"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("", encoding="utf-8")
+    for name in ("heavy-suites.json", "light-consistency.json"):
+        shutil.copy(ROOT / "tests" / "platform" / name, tmp_path / "tests" / "platform" / name)
     (tmp_path / "launcher").mkdir()
     (tmp_path / "launcher" / "go.mod").write_text(f"module {GO}\n\ngo 1.27\n", encoding="utf-8")
     return tmp_path
@@ -61,11 +64,11 @@ def events(*rows: dict[str, object]) -> str:
     return "".join(json.dumps({"Action": "output", "Package": f"{GO}/internal/a", **row}) + "\n" for row in rows)
 
 
-def playwright(**projects: dict[str, object]) -> str:
+def playwright(tests_of: str = "web/e2e", /, **projects: dict[str, object]) -> str:
     tests = [{"projectName": name, **test} for name, test in projects.items()]
     page = {"title": "page", "specs": [{"title": "opens", "file": "a.spec.ts", "tests": tests}]}
     file = {"title": "a.spec.ts", "suites": [page]}
-    return json.dumps({"config": {"rootDir": "/repository/web/e2e"}, "suites": [file]})
+    return json.dumps({"config": {"rootDir": f"/repository/{tests_of}"}, "suites": [file]})
 
 
 def attempt(status: str) -> dict[str, object]:
@@ -220,6 +223,43 @@ def test_go_test_functions_hold_their_subtests(root: Path) -> None:
     }
 
 
+def job(name: str, conclusion: str | None, end: str | None = "2026-12-24T09:00:07Z") -> dict[str, object]:
+    times = {"started_at": AT, "completed_at": end}
+    return {"name": name, "workflow_name": "platform-web", "conclusion": conclusion, **times}
+
+
+@pytest.mark.parametrize("head", ['{"jobs": ', '{\n  "total_count": 3,\n  "jobs": '])
+def test_the_jobs_the_definition_names_have_a_row(head: str) -> None:
+    jobs = [
+        job("web", "success"),
+        job("e2e static", None, None),
+        job("another job", "failure"),
+        job("platform-runner / combine", "failure"),
+        job("platform-runner / guest-linux / guest-linux", "success"),
+        job("test / pytest", "success"),
+        job("test / pytest", "timed_out"),
+        job("platform-web / vitest", "cancelled"),
+        job("platform-web-e2e / e2e merge", "skipped", "2026-12-24T08:59:59Z"),
+    ]
+    report = results.read(head + json.dumps(jobs) + "}", "4")
+    assert report == {
+        ("job::platform-web/web", ""): Run(AT, "7.000", "4", "pass"),
+        ("job::platform-web/e2e static", ""): NEVER,
+        ("job::platform-runner/combine", ""): Run(AT, "7.000", "4", "fail"),
+        ("job::test/pytest", ""): Run(AT, "7.000", "4", "pass"),
+        ("job::test/pytest", "#2"): Run(AT, "7.000", "4", "fail"),
+        ("job::platform-web/vitest", ""): Run(AT, "7.000", "4", ""),
+        ("job::platform-web-e2e/e2e merge", ""): Run(AT, "0.000", "4", ""),
+    }
+    rows = results.claimed(results.rows_of([report]), results.ROOT)
+    assert rows["job::test/pytest"] == Run(AT, "14.000", "4", "fail")
+
+
+def test_a_run_without_a_job_of_the_definition_is_refused() -> None:
+    with pytest.raises(results.ReportError, match="no job of the heavy suites"):
+        results.read(json.dumps({"jobs": [job("another job", "success")]}), "4")
+
+
 def test_the_list_of_pytest(root: Path) -> None:
     text = (
         "hub/test_a.py::test_c[a b]\n"
@@ -257,9 +297,20 @@ def test_a_table_with_another_head_is_refused() -> None:
         results.table("test,result\n")
 
 
+def test_a_file_with_a_line_out_of_its_form_stays_as_it_is(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    table, listed = root / "results.csv", root / "list.txt"
+    listed.write_text("hub/test_a.py::test_c\n", encoding="utf-8")
+    text = results.text_of({"tests/test_old.py::test_c": NEVER})
+    for line, why in (("\n", "a blank line"), ("a,b\n", "2 columns instead of 5")):
+        table.write_text(text + line, encoding="utf-8")
+        assert results.main(["--file", str(table), str(listed)], root) == 1
+        assert capsys.readouterr().err == f"{table}: line 3: {why}\n"
+        assert table.read_text(encoding="utf-8") == text + line
+
+
 @pytest.mark.parametrize(
     ("first", "second", "result"),
-    [("pass", "pass", "pass"), ("pass", "fail", "fail"), ("", "pass", "pass"), ("", "fail", "fail"), ("", "", "")],
+    [("pass", "pass", "pass"), ("pass", "fail", "fail"), ("", "pass", ""), ("", "fail", "fail"), ("", "", "")],
 )
 def test_a_row_folds_its_cases(first: str, second: str, result: str) -> None:
     listed = {("t", "[1]"): NEVER, ("t", "[2]"): NEVER}
@@ -291,6 +342,39 @@ def test_a_test_no_suite_claims_is_refused(root: Path, capsys: pytest.CaptureFix
     assert results.main(["--file", str(table), str(given)], root) == 1
     assert "elsewhere/test_a.py::test_b: neither light nor in a heavy suite" in capsys.readouterr().err
     assert not table.exists()
+    data = json.loads((root / results.heavy_tests.DEFINITION).read_text(encoding="utf-8"))
+    data["outside"].append({"rows": ["elsewhere/"], "reason": "the definition of this root places it"})
+    (root / results.heavy_tests.DEFINITION).write_text(json.dumps(data), encoding="utf-8")
+    assert results.main(["--file", str(table), str(given)], root) == 0
+
+
+def test_a_report_of_every_kind_is_entered(root: Path) -> None:
+    """The definition places the rows of every report `read` knows, whatever suite they come from."""
+    never: dict[str, object] = {"status": "skipped", "results": []}
+    passed: dict[str, object] = {"status": "expected", "results": [attempt("passed")]}
+    started: dict[str, object] = {"Action": "run", "Test": "TestA", "Time": AT}
+    legacy, platform = (
+        f'<testsuite timestamp="{AT}"><testcase classname="{file}" name="test_c" time="1"/></testsuite>'
+        for file in ("tests.test_old", "hub.test_a")
+    )
+    given = {
+        VITEST_ROW: [vitest(root, ("passed", 2))],
+        "launcher/internal/a::TestA": [events(started, {"Action": "pass", "Test": "TestA", "Elapsed": 1})],
+        "tests/test_old.py::test_c": [legacy],
+        "tests/platform/hub/test_a.py::test_c": [platform],
+        "job::platform-web/web": [json.dumps({"jobs": [job("web", "success")]})],
+    }
+    for top in results.PLAYWRIGHT_ROOTS:
+        # with its list, which names the projects: the cases of the test
+        given[f"{top}/a.spec.ts > page > opens"] = [playwright(top, desktop=run) for run in (never, passed)]
+    for number, (row, texts) in enumerate(given.items()):
+        table = root / f"{number}.csv"
+        reports = [root / f"{number}-{place}" for place in range(len(texts))]
+        for report, text in zip(reports, texts, strict=True):
+            report.write_text(text, encoding="utf-8")
+        assert results.main(["--cores", "4", "--file", str(table), *map(str, reports)], root) == 0, row
+        written = results.table(table.read_text(encoding="utf-8"))
+        assert {name: run.result for name, run in written.items()} == {row: "pass"}
 
 
 def test_prune_drops_what_nothing_names() -> None:

@@ -194,6 +194,7 @@
   "mode.list": "List",
   "mode.table": "Table",
   "mode.board": "Board",
+  "mode.situation": "Situation board",
   "column.number": "#",
   "column.title": "Title",
   "column.status": "Ticket status",

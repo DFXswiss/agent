@@ -15,6 +15,27 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - A session never asks for a merge, never sets or revokes a grant and never freezes: ADR-1660 refuses the routes to an agent acting as a session (`modes.choice.session_agent`).
 - The user's hosted orchestrator acts for its user there, like the user's local agents (ADR-1528, ADR-1750): the agent tool in session mode refuses none of these commands and leaves the decision to the hub.
 
+## The card "Merge by the hub" of the web client
+
+- The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
+- It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
+- It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
+- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
+- It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
+
+## The tree of the merge conditions
+
+- `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`, switch `merge_requests`) answers every condition of the hub's merge of the pull request at its current head: at most three levels, at most ten entries per level.
+- The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
+- An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
+- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and the rule is `unknown`, never met.
+- The workgroup's constraints, its switch, the freeze, the queue of the base and the last merge request are the hub's own rows, judged by the executor's own check; the checks and the merge blockers of a review are the rows the hub keeps.
+- A running check says since when it runs and how long its last ten successful runs usually took, in minutes the hub computes, and links to its run; one that waits for a runner says that instead.
+- A required check without a run is `open` and says why: Review 1 is not clean, the hub's start is still to come, sent or failed, or its run waits for earlier steps.
+- A run stopped by its time limit says so and is no failed test; a skipped helper job, whose workflow the trusted configuration ignores, is no check and has no entry.
+- The answer holds codes, numbers, the base branch and the names of the checks: the client has the words for each `kind` and `found.code` in German and English, computes no state and never reads GitHub.
+- A rule of the hub without a place in the tree fails `tests/platform/hub/mergepolicy/test_tree.py`, and a code without words fails `tests/platform/hub/mergepolicy/test_tree_words.py`.
+
 ## The exact target
 
 - The target a person confirms is the hub's own row of the pull request, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (ADR-1137): `base`, `head_sha`, `state`, `draft` and `read_at`.
@@ -41,7 +62,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 ## Fields the clients read
 
 - A request: `id`, `repo`, `number`, `base`, `head_sha`, `reason`, `cancel_requested`, `created_at` and `updated_at`.
-- Who asked a request: `actor_kind` (`user` or `hub`), `actor_id` (a person's only) and `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`).
+- Who or what started it: `actor_kind` (`user` or `hub`), `actor_id` (a person's only) and `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`).
 - Its `state`: `queued`, `running`, `merged`, `refused`, `failed` or `cancelled`; `merge_sha` names the merge commit of a merged one only.
 - A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
 - The freeze: `frozen`, `set_by`, `set_at`.

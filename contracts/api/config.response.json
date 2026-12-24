@@ -281,11 +281,11 @@
         },
         "work_vm_one_core": {
           "type": "boolean",
-          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes unless work_vm_one_core_all is on; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "work_vm_one_core_all": {
           "type": "boolean",
-          "description": "ADR-2054 (contracts/changes/ADR-2054.md): every work VM has exactly one core, the test VM of test.run included (owner decision of 2026-12-22, KONZEPT E-97) - the device state names work_max_cpus 1 with the scope run, and POST /v1/device/work-start ends a start of the kind work above one core with impossible and the reason cap; this rule does not touch CI VMs, which keep their cores; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2054 (contracts/changes/ADR-2054.md): every work VM has exactly one core (owner decision of 2026-12-22, KONZEPT E-97) - the device state names work_max_cpus 1, and POST /v1/device/work-start ends a start of the kind work above one core with impossible and the reason cap; this rule does not touch the test VM of test.run (corrected on 2026-12-24) or CI VMs, which keep their cores; absent from a hub older than the feature, which a client reads as off"
         },
         "merge_requests": {
           "type": "boolean",
@@ -486,6 +486,14 @@
         "pr_outcomes_book": {
           "type": "boolean",
           "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "central_images": {
+          "type": "boolean",
+          "description": "ML-05 of docs/platform/runner-host-inventory.md (ADR-2020 D-2020-8, contracts/changes/ML-05.md): the images of the VMs are built once by the hub's order in a build VM on an eligible runner device, kept by a central executor and fetched by every device by their address and SHA-256 (GET /v1/device/images, POST /v1/device/image-builds/{id}/report, POST /v1/platform/image-builds, GET /v1/platform/images); off, none of these routes exists and every device builds its images as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "org_kas": {
+          "type": "boolean",
+          "description": "ADR-418 and ADR-1892 as amended on 2026-12-23: the KAS login of the mail provider belongs to the organization - every active admin stores, reads, reveals and removes the organization's one kas record and moves an own kas record from before to it (GET, PUT and DELETE /v1/orgs/{org}/kas, POST /v1/orgs/{org}/kas/reveal and /kas/move), and a user's PUT /v1/me/credentials/kas is 403 forbidden with reason org_owned; off, nothing new is stored, moved or shown - the routes do not exist and a user stores a kas record as before - while an organization's kas record stored while it was on stays stored, listed in program_records, sealed again by every rotation and kept from sessions; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
