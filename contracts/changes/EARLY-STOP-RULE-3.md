@@ -17,6 +17,7 @@ It extends `EARLY-STOP.md` and `EARLY-STOP-TURN.md`; everything they say holds u
   A noun or adjective of the stem (Erklärung, Erklärungen, erklärbar, erklärend, erklärlich) and a compound of it never ask for an answer there.
   "Kannst du mir erklären, warum der Test fehlschlägt?" and "Erklärst du mir, warum der Build fehlschlägt?" stay answer-only.
   The English nouns and adjectives "explanation" and "explanatory" do not match the verb "explain" and were work already.
+  The other German answer verb stems are unchanged: in a request form a noun, adjective or compound of them is still read as an answer verb, so "Kannst du den Vorschlag umsetzen?" is answer-only, follow-up work by the owner's decision of 2026-12-24 (ADR-2194, "Early stop" decision 7).
   This is still version 3, for the reason above, and nothing pins a digest of the patterns.
 - A work clause that follows a condition without punctuation - "and if needed fix it", "If so merge it", "und falls nötig behebe ihn" - is not recognised; this leans to answer-only.
 - A work clause that opens with a preposition or a time word - "and after that fix it", "and for now revert the commit", "und nach dem Merge behebe es" - is not recognised; this leans to answer-only, as before version 3.
