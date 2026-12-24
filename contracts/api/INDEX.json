@@ -7372,6 +7372,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-reviews/{owner}/{name}/{head}",
+      "name": "device-core-reviews",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "head": "git_sha"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-reviews.request.json",
+      "response": "api/device-core-reviews.response.json",
+      "read_resource": "device.core_reviews",
+      "streaming": false,
+      "owner": "PULL-RECORDS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
       "section": "4.6",
