@@ -157,7 +157,10 @@ The chart
 
 Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
 logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
-`cpu`, `memory`, `disk` or `slot`; `started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
+`cpu`, `memory`, `disk` or `slot`, or, for a start the hub admits, the reason the hub named last in `held_back` of its
+answer `waiting` (`turn`, `busy`, `disk`; its `refused` keeps the reason of the device's own check; ML-16,
+contracts/changes/ML-16-WORK-START-HELD-BACK.md), as in `runner.workvm start_phases` (13-work-vm.md);
+`started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
 with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s, with
 `granted_s`, the time since the queue's last grant: the runner release's preflight lets a queue that granted within
 900 s pass as normal load (ADR-953).
