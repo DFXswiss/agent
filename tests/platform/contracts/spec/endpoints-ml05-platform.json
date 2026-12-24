@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ML-05 (contracts/changes/ML-05.md; feature central_images): the operator orders the build of an image of the VMs and reads the builds and images (ADR-2020 D-2020-8, 03-api.md section 4.16a).",
+  "rights": [
+    "root"
+  ],
+  "auth": [
+    "root"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/platform/image-builds",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/images",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    }
+  ]
+}

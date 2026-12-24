@@ -37,7 +37,7 @@
   so a person's next Ready click on a held head is held back again. `light_seen`: the reader keeps a run of a light
   check of the head (`hub.core_check`): a check run of one of the repository's light workflows (`light.runs_of`, by
   the workflow name the reader keeps) that was not skipped, in any other state. Any other check run is none - above all
-  the canceller's skipped `cancel older runs (<target>) / nothing to run` that lies on every head of DFXswiss/agent
+  the canceller's skipped `cancel older runs / ... / nothing to run` that lies on every head of DFXswiss/agent
   (ADR-957), which the record's start must never take for a run of the light checks - and so is a commit status, the
   hub's own `agent/hub` among them. A repository whose light workflows `light.RUNS` does not name has no known run, so
   its start is recorded once per head (`plan.record_dispatch`), never held back on a guess.

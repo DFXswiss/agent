@@ -241,6 +241,23 @@ def test_a_listed_skip_passes_without_a_result_but_never_with_a_failure(reposito
     assert repository.verdict(1)["reasons"]["failed"]["first"] == [SKIPPED]
 
 
+def test_a_row_of_a_test_no_workflow_runs_is_kept_and_only_its_failure_counts(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
+        repository.rows[row] = run
+        verdict = repository.verdict(0)
+        assert verdict["message"] == "All 4 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    assert "## Tests no workflow runs, not judged\n\n- `other/`: of another repository" in capsys.readouterr().out
+    assert repository.check("--list", str(listed)) == 0
+    assert row in results.table(listed.read_text(encoding="utf-8"))
+    repository.rows[row] = f"{FRESH},1.000,4,fail"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == "Heavy tests: 1 failed: opens"
+    assert verdict["suites_to_run"] == []
+
+
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
     repository.definition["skipped"] = []
     assert repository.verdict(1)["message"] == "Heavy tests: 1 never ran: test_device"
@@ -269,6 +286,9 @@ def test_what_no_suite_claims_is_red(repository: Repository) -> None:
     verdict = repository.verdict(1)
     assert verdict["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
     assert verdict["heavy_tests"]["unit"] == 1
+    # a test of the source is never put aside without a suite
+    repository.definition["outside"][0]["rows"] = ["tests/test_a.py"]
+    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
 
 
 def test_a_source_that_cannot_be_read_is_red_and_says_why(
@@ -363,6 +383,7 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data.update(suites=[]), "no names of their own"),
         (lambda data: data["suites"].append(data["suites"][0]), "no names of their own"),
         (lambda data: data["suites"][0].update(name="light"), "no names of their own"),
+        (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
         (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
         (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
     ],
@@ -388,6 +409,7 @@ def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: 
         "web/tests/light.test.ts > a::b > c": "light",
         "web/tests/dark.test.ts > a": None,
         "launcher/internal/a::TestA": "light",
+        "other/a.spec.ts > a": "outside",
     }
     assert {row: loaded.suite_of(row) for row in rows} == rows
 

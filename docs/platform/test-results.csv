@@ -8110,7 +8110,7 @@ tests/platform/hub/dfx_app/test_provider.py::test_an_unexpected_or_stale_install
 tests/platform/hub/dfx_app/test_provider.py::test_an_unknown_operation_or_role_is_refused,,,,
 tests/platform/hub/dfx_app/test_provider.py::test_another_app_is_refused,,,,
 tests/platform/hub/dfx_app/test_provider.py::test_another_tenant_is_refused,,,,
-tests/platform/hub/dfx_app/test_provider.py::test_every_operation_works_on_every_selected_repository_with_its_own_narrow_token,,,,
+tests/platform/hub/dfx_app/test_provider.py::test_every_operation_works_on_every_selected_repository_with_the_narrow_token_of_its_permissions,,,,
 tests/platform/hub/dfx_app/test_provider.py::test_graphql_follows_the_operations_rules,,,,
 tests/platform/hub/dfx_app/test_provider.py::test_no_coordinator_writes_a_status_named_like_the_approval_check,,,,
 tests/platform/hub/dfx_app/test_provider.py::test_no_token_or_key_appears_in_a_repr_an_error_a_status_or_a_log_line,,,,

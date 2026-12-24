@@ -13,7 +13,7 @@ It judges against the tip of the base branch now, not the base GitHub recorded w
 When the base branch adds or removes a workflow job its `a38.json` classifies after the branch point, the head fails until it takes the base branch in; this is a known limit that waits for the owner's decision (ADR-871 addendum), not a new reason to merge the base.
 Until the repository is also in `a38.guard_removed`, the guard's status `A38 / report (<base>)` stays required as well: both judge, and a disagreement shows as a red `agent/approval`.
 
-**`DFXswiss/app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` are in `a38.guard_removed`** since the owner retired their guard on 2026-12-18 ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-18): what the next paragraph says of `DFXswiss/agent` holds there as well.
+**`DFXswiss/app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository are in `a38.guard_removed`** since the owner retired their guard on 2026-12-18 ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-18): what the next paragraph says of `DFXswiss/agent` holds there as well.
 Their `.github/pr-guard.json` sets `workflow_approval.enabled` false (or names none): the platform's gate approves their held fork runs after the review rule, and only in a repository whose guard is removed, so it never becomes a second approver beside a guard that still runs.
 
 **`DFXswiss/wdk-protocol-fiat-dfx`, `agent-core` and one private repository are in `a38.guard_removed`** since their guard workflows were retired ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-24): what the next paragraph says of `DFXswiss/agent` holds there as well.
@@ -55,7 +55,7 @@ an older pin must move at least to that revision first.
 If a person re-runs the event signal by hand, the guard may name it in its informational comment about manually started CI.
 
 **No CI before Review 1** ([ADR-902](platform/adr/902-no-ci-before-review-1.md), the owner's rule for every repository of the organization): on a pull request no run that takes a runner starts before a Review 1 comment names its current head, the guard's and the signal's included.
-The one narrow exception is [ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md): a task of agent.dfx.swiss in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the platform has that switched on; the guard's and the signal's runs are not part of it.
+A task of agent.dfx.swiss in the working mode `coordinator` is no exception ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The examples follow it, and an adopter installs them so:
 
 - **The signal only for the release pull requests.** [examples/a38-pr-event.yml](../examples/a38-pr-event.yml) triggers only on pull requests into the release bases (`staging`, `main`) and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, `staging` -> `main`);
