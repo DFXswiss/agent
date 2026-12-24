@@ -2343,6 +2343,7 @@
   },
   "src/agent_hub/workflows/moves.py": {
    "ATTEMPTS_MAX": "retry",
+   "FAILURES_MAX": "retry",
    "PENDING_MAX": "page",
    "PROBES_MAX": "answer",
    "SKIPPED_MAX": "answer"
