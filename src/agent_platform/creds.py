@@ -24,8 +24,8 @@
   the stored list and release stay). The list shows the projects and the released workgroups, never the token or the
   account.
 - `credentials set-kas`, `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`: the organization's KAS login
-  (`agent_platform.orgkas`, ADR-418 as amended on 2026-12-23); on a hub with the switch `org_kas` off `set-kas` stores
-  the user's own record as before (`set_kas`).
+  (`agent_platform.orgkas`, ADR-418 as amended on 2026-12-23); on a hub with `org_kas` or `org_subscriptions` off
+  `set-kas` stores the user's own record as before (`set_kas`).
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -275,10 +275,10 @@ def set_mailbox(account: Account, args: Any, password: str) -> dict[str, Any]:
 
 
 def set_kas(account: Account, args: Any, password: str) -> dict[str, Any]:
-    """`credentials set-kas` on a hub with the switch `org_kas` off: the user's own login of the KAS account at the
-    mail provider that holds the subscriptions' mailboxes (`subscriptions mailbox --from-kas`). The password comes from
-    standard input only, like the password of `set-mailbox`; it is never printed. With the switch on the login is the
-    organization's (`orgkas.store`)."""
+    """`credentials set-kas` on a hub with `org_kas` or `org_subscriptions` off: the user's own login of the KAS
+    account at the mail provider that holds the subscriptions' mailboxes (`subscriptions mailbox --from-kas`). The
+    password comes from standard input only, like the password of `set-mailbox`; it is never printed. With both
+    switches on the login is the organization's (`orgkas.store`)."""
     body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
     if not valid_kas(body):
         body.clear()
@@ -929,12 +929,13 @@ def _register_kas(tree: Tree, group: Any) -> None:
         "set-kas",
         _kas_command,
         "store the organization's login of the KAS account that holds the subscriptions' mailboxes (password on "
-        "stdin; admins; on a hub without org_kas your own as before)",
+        "stdin; admins; on a hub without both org_kas and org_subscriptions on your own as before)",
         writes=True,
         example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
         words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login"
         " organisation firma organization company",
-        # the hint of before, which holds with the switch `org_kas` on and off (`show-kas` is refused while it is off)
+        # the hint of before, which holds with the organization's KAS login on and off (`show-kas` is refused while
+        # it is off: `org_kas` or `org_subscriptions` off)
         then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
     )
     sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")

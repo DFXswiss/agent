@@ -20,6 +20,7 @@ Git merges by line, so two pull requests that add or change different entries or
 - The file is the table header, the separator and the route's one row, exactly as `python scripts/hub_routes.py` prints it, with its state as the last cell.
 - A state names an entry as a link to the entry's file, one directory up: `violation [V22](../V22.md)`, `holds [M40](../M40.md)`, `partly measured [P8](../P8.md)`.
 - A new route adds its file, a removed route removes it, and a measured or repaired call changes the state in its file.
+- After a route file is added or removed, `python3 scripts/response_times.py --routes` adds or removes the route's row in [response-times.csv](../measurements/response-times.csv), which holds the newest measured duration of every route.
 
 ## Coverage
 
