@@ -87,7 +87,7 @@ Release order of part 1, the hub alone:
    A promise the placement made stays whole on its device while the build is live: a build whose VM has not started always, and a started one until a heartbeat with complete figures and a `disk_measured_s` at least 60 seconds after its start; in none of the three cases is it released.
    In the first two cases that promise also blocks every other admission by disk on the device - no work start (it waits with the reason `disk`), placed work VM, placed run or session placement - until it reports complete figures again; in the third case they are admitted by its figures less the whole promise.
    Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build.
-   A usable archive channel has no query or fragment and leaves room for the complete address of an image: the channel, `/archive/v1/images/` and the 64 characters of the SHA-256 within 2,048 characters.
+   A usable archive channel has only the characters of an address (`agent_hub.launcher.models.ADDRESS_CHARS`: no space, quotation mark, backslash, `<`, `>`, `^`, backquote, `{`, `|` or `}`), no query or fragment, and leaves room for the complete address of an image: the channel, `/archive/v1/images/` and the 64 characters of the SHA-256 within 2,048 characters.
    An executor without a usable channel serves no images: the hub logs `images.address unusable executor=<id>` once per change, places no build with it and sends its live builds back to waiting (`executor_lost`); recovery: the executor reports a usable channel.
    An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
 
