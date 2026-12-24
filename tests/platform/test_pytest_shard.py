@@ -465,10 +465,12 @@ RELEASE = ROOT / "tests" / "platform" / "release"
 
 
 def test_the_platform_shards_do_not_collect_each_others_files() -> None:
-    """The real plugin in a real pytest run of a directory of `tests/platform` with two test files and two shards: each
-    shard collects only its own file, so its summary names no deselected test, and both shards hold both files."""
+    """The real plugin in a real pytest run of a directory of `tests/platform` with at least two test files and two
+    shards: each shard collects only its own files, so its summary names no deselected test, each shard holds at least
+    one file, and both shards together hold every file. The directory's number of files is its own (#2230 added a
+    third), so the test needs only enough of them for both shards."""
     files = sorted(path.relative_to(ROOT / "tests" / "platform").as_posix() for path in RELEASE.rglob("test_*.py"))
-    assert len(files) == 2
+    assert len(files) >= 2, files
     found: dict[str, set[str]] = {}
     for index in (1, 2):
         done = subprocess.run(
@@ -497,5 +499,7 @@ def test_the_platform_shards_do_not_collect_each_others_files() -> None:
         assert done.returncode == 0, done.stdout + done.stderr
         assert "deselected" not in done.stdout
         found[str(index)] = {line.split("::")[0] for line in done.stdout.splitlines() if "::" in line}
+    assert found["1"], found
+    assert found["2"], found
     assert found["1"].isdisjoint(found["2"])
     assert found["1"] | found["2"] == set(files)

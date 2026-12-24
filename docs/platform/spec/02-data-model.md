@@ -1038,6 +1038,18 @@ has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value
   - Columns: (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK 1 to 999999999 (the highest key number, `KEY_NUMBER_MAX`), `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`)
   - Notes: every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it
 
+Migration `20261223193552_topic_per_org` (`-- requires: 20261214072649_boards`; ADR-906 §1, "A topic's identity"): a topic ref is unique only within its organization, so a topic's rows are keyed by organization and topic, in one cut.
+`topic_workflow` gets the primary key (`org_id`, `topic_id`), `topic_key_counter` (`org_id`, `topic_id`), `task_key` (`org_id`, `topic_id`, `number`), and the unique index `topic_type_one` becomes (`org_id`, `topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)).
+`board` gets the index `board_org_topic` (`org_id`, `topic_id`, `position`, `id`).
+The trigger functions `task_workflow_status` and `task_key_assign` and the function `board_status_key` read the topic's row of the task's or status's own organization.
+Before a key changes, the migration counts the rows more than one organization shares under the old keys: the rows of a ref whose rows in these four tables belong to more than one organization, and a row naming another organization's workflow or status (`topic_workflow`), own type (`topic_type`) or status (a task, a live row of `board_column_status`).
+If it finds one, it fails with SQLSTATE `HM001` and a message naming each such table and its count (`failed migrate: <message>`, §6), and its transaction changes nothing; otherwise it changes no row.
+Migration `20261224022723_topic_per_org_indexes` (`-- requires: 20261223193552_topic_per_org`, built concurrently)
+gives `task` the indexes `task_org_topic_status` (`org_id`, `topic_id`, `status_id`, `status`, `rank`) INCLUDE
+(`wg_id`) and `task_org_topic_rank` (`org_id`, `topic_id`, `rank`), both WHERE `topic_id` IS NOT NULL: a board reads
+the tasks of its topic in its own organization by them (the cards of a column by the statuses that stand in it, the
+first cards of each column by rank).
+
 `task` gains four columns: `issue_type` text NOT NULL DEFAULT `'task'` CHECK in the six codes (every existing task is
 a Task, by the column's default, without a rewrite of its row), `type_id` uuid NULL FK `issue_type` (CHECK
 `task_type_custom`: set exactly for `custom`; index `task_type_id` WHERE NOT NULL), `parent_id` uuid NULL FK `task`
@@ -3020,6 +3032,7 @@ notices: {<session>: text}}`), not in a table of its own.
   - Guest: the golden image version pins the schema; a new schema needs a new golden image
 - Item: Output
   - Hub: one line: `applied <n>`, `unchanged <n>` or `failed <step>`; for the step `files` followed by the rule and every file that breaks it (`failed files: duplicate: 0106_central_executor.sql 0106_production_logs.sql`, both files of a duplicate; the runner's `migration_invalid` still names one file, its error name being a short identifier); never database error text (legacy rule).
+    The one exception is a migration's own refusal (SQLSTATE `HM001`, `agent_hub.db.migrate.REFUSED`): its message names only tables and counts, never a value of a row, and the run prints it as `failed migrate: <message>` (for example the rows of `20261223193552_topic_per_org` that more than one organization shares).
     `agent-hub migrate --plan` applies nothing (read-only transaction, no lock, no widening): `plan <applied> <pending>`, and with `--list` each pending version on its own line, a late one followed by ` late` (ADR-504 §9)
   - Runner: same (no plan)
   - Guest: log line
