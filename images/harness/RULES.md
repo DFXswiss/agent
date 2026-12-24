@@ -1027,12 +1027,32 @@ head it reviewed (section "Every other action is an operation").
   A verdict refused with `review_record=stale_head` names another head than the one the platform keeps: wait a few
   minutes, check that your review is of the pull request's current head, and give it once more; give it at most twice
   in all, and after the second refusal, as for a head pushed outside the platform, that review stays a comment.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
   The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
   Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
   a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
   merge blocker.
   Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an open
   point for a person.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
+  The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record of the
+  head holds without a merge blocker, it starts the light workflows the repository's trusted `.github/pr-guard.json`
+  names; a repository whose file names none runs its workflows on their own triggers, and no review comment starts
+  them.
+  The hub decides its Ready from the records and its own read of the head: once both records of the head exist without
+  a merge blocker and its checks are green, request `github.update_pull_request` with `draft` false, and the hub marks
+  it ready itself; a refusal names its reason (`ready_rule=<code>`): fix what it names, or wait for the checks with
+  `github.get_checks` and `wait_seconds`, and ask again.
+  The hub also asks its merge executor for the merge itself once the conditions of a core pull request hold at the
+  head, so request no `github.merge` and ask no person for Ready or the merge.
+  Only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does not reach the repository)
+  or `ready_rule=no_checks` (the head has no check at all) does a person mark it ready and merge it: then ask a person
+  with `human.question` and the reason `reserved_approval` once both records of the head exist without a merge
+  blocker, and name the merge as an open point for a person.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories -->
 - A repository its organization lists for the overview only keeps its review comments: the platform answers
   `review_record` `not_core` there, and the review of that pull request stays a comment.
 <!-- switch end -->

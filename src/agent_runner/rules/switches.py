@@ -21,6 +21,9 @@ switch (`agent_guest.harness.switched`). Turning them on stays a change of `src/
   only one on.
 - `hub_self_merge` (the hub marks a finished pull request ready and merges it by itself, docs/pull-request-lifecycle.md,
   "The hub merges by itself") goes the same way only to a guest that also has the change `SELF-MERGE-RULES`.
+- `pull_records_outside_hub` (the hub's own light checks, Ready and merge outside the core repositories,
+  docs/platform/pull-request-records.md, "The hub acts outside the core repositories") goes the same way only to a guest
+  that also has the change `OUTSIDE-HUB-RULES`; a guest without it keeps the rules of a person's Ready and merge there.
 """
 
 from __future__ import annotations
@@ -30,7 +33,13 @@ from typing import Any
 
 from agent_guest.harness import RULE_SWITCHES
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import RECORDS_ALL_RULES, RECORDS_RULES, SELF_MERGE_RULES, current_guest
+from agent_runner.subagents.guest_features import (
+    OUTSIDE_HUB_RULES,
+    RECORDS_ALL_RULES,
+    RECORDS_RULES,
+    SELF_MERGE_RULES,
+    current_guest,
+)
 
 FIELD = "rule_switches"
 """The field of the request's `harness` (`contracts/guest/sessions-create.request.json`)."""
@@ -40,6 +49,9 @@ is closed): sent only to a guest with `RECORDS_ALL_RULES` (`amend`), left out fo
 SELF_MERGE = "hub_self_merge"
 """The switch of the hub's own merge (docs/pull-request-lifecycle.md, "The hub merges by itself"), which a guest
 without `SELF_MERGE_RULES` refuses (its enum is closed): sent only to a guest with that change (`amend`)."""
+OUTSIDE_HUB = "pull_records_outside_hub"
+"""The switch of the hub's own light checks, Ready and merge outside the core repositories, which a guest without
+`OUTSIDE_HUB_RULES` refuses (its enum is closed): sent only to a guest with that change (`amend`)."""
 _HELD: list[frozenset[str]] = [frozenset()]
 """The switches of the newest device state that are on (`take`)."""
 
@@ -74,7 +86,7 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
     switches = _HELD[0]
     if not switches or not await current_guest(context.pool, session.vm_id, RECORDS_RULES):
         return
-    for name, change in ((ALL, RECORDS_ALL_RULES), (SELF_MERGE, SELF_MERGE_RULES)):
+    for name, change in ((ALL, RECORDS_ALL_RULES), (SELF_MERGE, SELF_MERGE_RULES), (OUTSIDE_HUB, OUTSIDE_HUB_RULES)):
         if name in switches and not await current_guest(context.pool, session.vm_id, change):
             switches = switches - {name}
     if switches:

@@ -920,6 +920,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It writes with the writer of the shared provider, which admits such a repository only while the switch acts; with an installation token per organization the provider refuses a repository outside the organization's scope, so nothing merges there.
   The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write), which an admin grants for the Ready already; nothing more is granted.
   Never into `main`, `staging` or a release base: `enqueue_automatic` refuses those for every automatic origin.
+- The session rules (#2665, contract change [OUTSIDE-HUB-RULES](../../contracts/changes/OUTSIDE-HUB-RULES.md)): while `pull_records`, `pull_records_all_repositories` and `pull_records_outside_hub` are on, the rules (`images/harness/RULES.md`) and the coordinator's hand-back (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE_HUB`) say that the hub starts the light checks, decides Ready from the records and asks its merge executor for such a pull request.
+  A session asks no person for Ready or the merge there, except after `not_coordinated` or `no_checks`; with the switch off both texts stay exactly as before.
+  The runner names the switch in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES`, so the guest image and the runner with it are released before the switch is turned on.
 - Not built yet, a later pull request behind the same switch: the installations of further organizations of the same account.
 
 ### The one activation
