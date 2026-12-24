@@ -1,9 +1,10 @@
-"""Charge each automatic job to its originating event, including the jobs it starts in other workflows."""
+"""The limits of the light checks (CONTRIBUTING.md, "Default CI budget"; ADR-1998, amendment of 2026-12-24 on the time
+limits): every light job has 10 minutes on every event, the parts of platform-pr-check run on runners of their own, and
+the measured longest time of each part stays under the 7 minutes at which its run warns."""
 
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -20,54 +21,32 @@ REVIEW = "ci-after-review-1.yml"
 OPEN = "auto-release-pr.yaml"
 SOURCE = "platform-release-source.yml"
 GATE = "platform-release-gate.yml"
-# The Review 1 gate dispatches both jobs for every feature PR (ADR-1921). A release PR reuses its head's
-# push and adds source validation, plus the release judgment for staging -> main.
-FANOUT = {
-    "feature": (REVIEW, CHECK, STATIC),
-    "develop": (CHECK, STATIC, OPEN, SOURCE),
-    "staging": (CHECK, STATIC, OPEN, SOURCE, GATE),
-    "main": (CHECK, STATIC),
-    "merge_group": (CHECK, STATIC),  # both required checks run on the merge result (ADR-1921)
+
+LIGHT_MINUTES = 10
+"""The limit of every light job on every event: the owner's CI concept allows light checks at most 10 minutes, and no
+healthy head may end cancelled by the limit (owner order on #2602). A `timeout-minutes` below it, or an expression
+that lowers it for some event, fails `test_every_light_job_has_ten_minutes_on_every_event`."""
+WARN_SECONDS = 420
+"""A part that took more than 7 minutes warns in its run (its step `The time of this part`), so growth is seen while
+3 minutes are left."""
+PARTS = {"platform": "platform tests", "web": "web checks", "build": "release build"}
+"""The parts of platform-pr-check, each a job on a runner of its own, by ID and name; no name is a required check's or
+starts with `check`, `static` or a required name and ` / ` (ADR-2111 point 6, the hub's `check_matches`)."""
+FINAL = "check"
+"""The job after the parts: the required check, green only when every part that had to run is green."""
+MEASURED: dict[str, tuple[tuple[str, int, str], ...]] = {
+    "platform": (("platform tests", 321, "51580358544"), ("platform tests", 286, "51592347768")),
+    "web": (("web part", 334, "51592347768"), ("web part", 331, "51579094277")),
+    "build": (
+        ("launcher check", 120, "51547383463"),
+        ("launcher check", 88, "51592347768"),
+        ("release build checks", 111, "51547383463"),
+    ),
 }
-LIMIT = 600
-
-
-def standard_minutes(name: str, job: dict[str, Any], *, target: str, manual: bool = False) -> int:
-    """Read the actual job limits. Fail on an unfamiliar expression instead of guessing its upper bound."""
-    value = job["timeout-minutes"]
-    if name in (CHECK, STATIC):
-        pattern = r"\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.extended && (\d+) \|\| "
-        if name == CHECK:
-            pattern += r"github\.event_name == 'push' && github\.ref == 'refs/heads/staging' && (\d+) \|\| "
-            pattern += r"github\.event_name == 'push' && (\d+) \|\| "
-        match = re.fullmatch(pattern + r"(\d+) \}\}", str(value))
-        assert match, value
-        extended, *push, ordinary = map(int, match.groups())
-        assert 0 < extended <= 9
-        assert min(*push, ordinary, extended) > 0
-        if name == STATIC or manual or target not in {"develop", "staging", "main"}:
-            return ordinary
-        staging, release = push
-        return staging if target == "staging" else release
-    if name == GATE:
-        assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
-        return 1  # Only the pull_request event belongs to this push.
-    assert type(value) is int
-    assert value > 0
-    return value
-
-
-def seconds(files: dict[str, Any], event: str) -> int:
-    total = 0
-    for name in FANOUT[event]:
-        jobs = files[name]["jobs"]
-        assert len(jobs) == 1, name
-        job = next(iter(jobs.values()))
-        assert "strategy" not in job, name
-        assert "uses" not in job, name
-        assert not job.get("continue-on-error"), name
-        total += 60 * standard_minutes(name, job, target=event)
-    return total
+"""The longest times measured on GitHub's runners per part, each with its run, while the parts still shared one job
+(seconds of the part itself): the platform tests took 321 s, the web part 334 s; the launcher check 120 s and the
+release build checks 111 s, which now run one after the other in the job `build`. A new measurement that is longer is
+added here, and the sum per job must stay under `WARN_SECONDS`."""
 
 
 @pytest.fixture(scope="module")
@@ -75,48 +54,66 @@ def files() -> dict[str, Any]:
     return {p.name: yaml.safe_load(p.read_text("utf-8")) for p in WORKFLOWS.glob("*.y*ml")}
 
 
-def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
-    spent = {event: seconds(files, event) for event in FANOUT}
-    assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 480, "merge_group": 540}
-    # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
-    # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
-    gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
-    assert gate.index("if already_dispatched(") < gate.index(
-        "    dispatch(repo, workflow, branch, number, head, inputs, reporting)"
-    )
-    assert sorted((CHECK, STATIC, REVIEW)) == sorted(FANOUT["feature"])
-    # Increasing just the PR opener by one minute must exceed the combined staging budget.
-    larger = {**files, OPEN: {"jobs": {"open": {"timeout-minutes": 2}}}}
-    assert seconds(larger, "staging") > LIMIT
+def light_jobs(files: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    return {(name, job_name): job for name in (CHECK, STATIC) for job_name, job in files[name]["jobs"].items()}
 
 
-@pytest.mark.parametrize("branch", ["develop", "staging", "main"])
-def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
-    # A dispatch on develop or main runs the full check; one on staging runs what its push run runs (ADR-1998,
-    # amendment of 2026-12-24) and keeps the same limit. `static` runs the same light targets as on every other run.
-    assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
-    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 2
+def test_every_light_job_has_ten_minutes_on_every_event(files: dict[str, Any]) -> None:
+    """No light job has a limit under 10 minutes, and none depends on the event or the input `extended`, which stays
+    accepted without effect."""
+    jobs = light_jobs(files)
+    assert set(jobs) == {(CHECK, job) for job in (*PARTS, FINAL)} | {(STATIC, "static")}
+    for key, job in jobs.items():
+        assert job["timeout-minutes"] == LIGHT_MINUTES, key
+        assert "strategy" not in job, key
+        assert "uses" not in job, key
+        assert not job.get("continue-on-error"), key
+    for name in (CHECK, STATIC):
+        assert "${{" not in str([job["timeout-minutes"] for job in files[name]["jobs"].values()])
+        assert "inputs.extended" not in (WORKFLOWS / name).read_text("utf-8")
 
 
-STATIC_LIMIT = "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}"
-STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
-"""The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
+def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: dict[str, Any]) -> None:
+    """At most three part jobs at once (the organization has 20 concurrent jobs), none waits for another, and the job
+    `check` starts after all of them, so a run holds at most three runners."""
+    jobs = files[CHECK]["jobs"]
+    assert list(jobs) == [*PARTS, FINAL]
+    assert len(PARTS) <= 3
+    for job_name, name in PARTS.items():
+        assert jobs[job_name]["name"] == name
+        assert "needs" not in jobs[job_name]
+        assert not name.startswith(("check", "static")), name
+        assert " / " not in name, name
+    assert jobs[FINAL]["needs"] == list(PARTS)
+    assert "name" not in jobs[FINAL]
+    assert jobs[FINAL]["if"].startswith("always() && (")
+    assert len(files[STATIC]["jobs"]) == 1
 
 
-@pytest.mark.parametrize(
-    ("target", "check"),
-    [("main", 6), ("develop", 6), ("staging", 5), ("feature", 7), ("merge_group", 7)],
-)
-def test_light_limits_per_event(files: dict[str, Any], target: str, check: int) -> None:
-    """`static` has 2 minutes on every event and 9 for a manual `extended` dispatch (CONTRIBUTING.md, "Default CI
-    budget"): every run does the same work (ADR-1998), and the feature runs stay within that limit. The minute it gave
-    up on a push is the one `check` has more there (ADR-1998, amendment of 2026-12-24): the push run of `check` was
-    cancelled at 4 minutes on staging and at 5 on develop and main without a red test."""
-    static = files[STATIC]["jobs"]["static"]
-    assert static["timeout-minutes"] == STATIC_LIMIT
-    assert standard_minutes(STATIC, static, target=target) == 2
-    assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=target) == check
+def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, Any]) -> None:
+    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns."""
+    for job_name, name in PARTS.items():
+        steps = files[CHECK]["jobs"][job_name]["steps"]
+        start = {"name": "The start of this part", "run": 'echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"'}
+        assert start in steps, job_name
+        assert str(steps[steps.index(start) - 1].get("uses") or "").startswith("actions/checkout@"), job_name
+        last = steps[-1]
+        assert last["name"] == "The time of this part"
+        assert last["env"] == {"PART": name}
+        assert "if" not in last
+        assert f'if [ "$took" -gt {WARN_SECONDS} ]; then' in last["run"]
+        assert "::warning title=${PART}::" in last["run"]
+
+
+@pytest.mark.parametrize("job_name", sorted(MEASURED))
+def test_the_measured_longest_time_of_each_part_stays_under_the_warning(job_name: str) -> None:
+    """The longest measured time of each piece of a part, summed per job, stays under 7 minutes of its 10."""
+    longest: dict[str, int] = {}
+    for piece, took, run in MEASURED[job_name]:
+        assert run.isdigit(), run
+        longest[piece] = max(longest.get(piece, 0), took)
+    assert 0 < sum(longest.values()) < WARN_SECONDS, longest
+    assert sum(longest.values()) < LIGHT_MINUTES * 60
 
 
 def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
@@ -131,6 +128,10 @@ def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
     for moved in ("npm", "light_consistency", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
         assert moved not in commands, moved
     assert not any("setup-node" in str(step.get("uses") or "") for step in steps)
+
+
+STATIC_RUN = "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint"
+"""The only work of `static` on every event (ADR-1998): Python lint, format, migrations, Markdown and types."""
 
 
 def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
@@ -148,11 +149,18 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     assert files[GATE]["permissions"]["actions"] == "read"
     assert "workflow_run.run_attempt == 1" in files[GATE]["jobs"]["gate"]["if"]
     assert "extended" not in (WORKFLOWS / REVIEW).read_text("utf-8")
+    # ADR-1478: the coordinator can start both before Review 1; the gate checks the dispatch history for each and only
+    # starts missing workflows (test_ci_start_rule runs the script)
+    gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
+    assert gate.index("if already_dispatched(") < gate.index(
+        "    dispatch(repo, workflow, branch, number, head, inputs, reporting)"
+    )
     for name in (CHECK, STATIC):
         inputs = ci_workflows.triggers(files[name])["workflow_dispatch"]["inputs"]
         assert inputs["extended"]["type"] == "boolean"
         assert inputs["extended"]["default"] is False
         assert inputs["head"]["required"] is True
+        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it)
         assert files[name]["concurrency"] == {
             "group": name.removesuffix(".yml") + "-${{ github.ref }}",
             "cancel-in-progress": "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}",
@@ -180,3 +188,5 @@ def test_direct_merge_protection_has_no_queue_or_base_update(base: str, checks: 
     params = rule["parameters"]
     assert params["strict_required_status_checks_policy"] is False
     assert params["required_status_checks"] == [{"context": name, "integration_id": 15368} for name in checks]
+    for name in checks:
+        assert name not in PARTS.values()

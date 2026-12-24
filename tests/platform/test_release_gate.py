@@ -2225,8 +2225,11 @@ def test_the_gate_starts_no_workflow_and_checks_out_nothing() -> None:
     assert "EVENT_PR" not in step_env()
 
 
+LIGHT_STATUS_JOBS = set(dispatch_status.LIGHT_CONTEXTS) | set(dispatch_status.LIGHT_START_JOBS.items())
+"""The light jobs that post a status: the job of each light context (its result) and the job that posts `pending`,
+in platform-pr-check its part `platform` (ADR-2111, amendment of 2026-12-24)."""
 STATUS_JOBS = (
-    set(dispatch_status.LIGHT_CONTEXTS)
+    LIGHT_STATUS_JOBS
     | {(name, job) for name, jobs in dispatch_status.HEAVY_STEPS.items() for job in jobs}
     | set(dispatch_status.CALLERS)
     | {("platform-release-suites.yml", Path(target).stem) for target in dispatch_status.HEAVY_STEPS}
@@ -2255,7 +2258,7 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 # a light job also reads its own run for the description of its status (ADR-2111, amendment)
-                light = (name, job_name) in dispatch_status.LIGHT_CONTEXTS
+                light = (name, job_name) in LIGHT_STATUS_JOBS
                 wanted = dispatch_status.LIGHT_PERMISSIONS if light else dispatch_status.PERMISSIONS
                 assert scope == wanted, (name, job_name)
 

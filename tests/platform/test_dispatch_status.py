@@ -34,7 +34,7 @@ HEAD = "a" * 40
 COMMIT = "c" * 40
 
 JOBS = {
-    "platform-pr-check.yml": ["check"],
+    "platform-pr-check.yml": ["platform", "web", "build", "check"],
     "platform-static.yml": ["static"],
     "test.yml": ["shard", "timing", "pytest", "cancelled"],
     "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
@@ -54,7 +54,9 @@ JOBS = {
 }
 """The jobs of every workflow this change touches: the statuses are steps of the existing jobs, except the job
 `cancelled` after the aggregator of a suite (ADR-2111, amendment of 2026-12-23), one short job of a heavy suite, which
-only a person starts (CONTRIBUTING.md, "Default CI budget")."""
+only a person starts (CONTRIBUTING.md, "Default CI budget"). platform-pr-check runs its parts on runners of their own
+and posts its one status from its first part (`pending`) and its last job `check` (the result) (ADR-1998, amendment of
+2026-12-24 on the time limits)."""
 
 
 def load(name: str) -> dict[Any, Any]:
@@ -74,15 +76,22 @@ def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
 
 @pytest.mark.parametrize(("name", "job_name"), sorted(ds.LIGHT_CONTEXTS))
 def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name: str, job_name: str) -> None:
-    job = load(name)["jobs"][job_name]
-    steps = job["steps"]
-    assert steps[0]["name"] == "The event, branch and head are the ones this job may run for"
-    assert steps[1] == ds.light_start(name, job_name)
-    assert steps[-1] == ds.light_final(name, job_name)
-    assert status_steps(job) == [steps[1], steps[-1]]
+    """The first job of a light workflow posts `pending` right after its head check and before the checkout, and the
+    job of `LIGHT_CONTEXTS` posts the result last; in platform-static both are the one job `static`. Every other job
+    of the workflow, a part of platform-pr-check, starts with the same head check and posts nothing."""
+    jobs = load(name)["jobs"]
+    first = jobs[ds.LIGHT_START_JOBS[name]]
+    last = jobs[job_name]
+    assert first["steps"][1] == ds.light_start(name, job_name)
+    assert last["steps"][-1] == ds.light_final(name, job_name)
+    posted = [step for job in jobs.values() for step in status_steps(job)]
+    assert posted == [first["steps"][1], last["steps"][-1]]
     # the checkout comes after the pending post: nothing of the head runs before it
-    assert str(steps[2].get("uses") or "").startswith("actions/checkout@")
-    assert job["permissions"] == ds.LIGHT_PERMISSIONS
+    assert str(first["steps"][2].get("uses") or "").startswith("actions/checkout@")
+    for job_id, job in jobs.items():
+        assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
+        posts = job is first or job is last
+        assert job["permissions"] == (ds.LIGHT_PERMISSIONS if posts else ds.PART_PERMISSIONS), job_id
     assert load(name)["permissions"] == {"contents": "read"}
 
 
@@ -398,15 +407,19 @@ fi
 printf 'read %s\\n' "$2" >> "$FAKE_LOG"
 if [ -n "$FAKE_READ_FAIL" ]; then exit 1; fi
 case "$2" in
-  */jobs) case "$4" in *started_at*) echo "$FAKE_START 77" ;; *) echo "$FAKE_PART" ;; esac ;;
-  */check-runs/77/annotations) echo "$FAKE_LIMIT" ;;
+  */jobs) case "$4" in *started_at*) echo "$FAKE_START ${FAKE_IDS-77}" ;; *) echo "$FAKE_PART" ;; esac ;;
+  */check-runs/*/annotations)
+    want="repos/DFXswiss/agent/check-runs/${FAKE_LIMIT_JOB:-77}/annotations"
+    if [ "$2" = "$want" ]; then echo "$FAKE_LIMIT"; else echo 0; fi
+    ;;
   */runs\\?*) echo "$FAKE_USUAL" ;;
   */git/ref/*) echo "$FAKE_TIP" ;;
 esac
 """
-"""The reads answer with the value the step's `--jq` filter would give: the job's start (epoch seconds) and ID, the
-first failed step, the count of the job's time limit annotations, the usual minutes and the branch's tip; the jq filters
-themselves run on GitHub's runner, shown on #2526."""
+"""The reads answer with the value the step's `--jq` filter would give: the earliest start of the attempt's jobs
+(epoch seconds, or `none`) and the IDs of its jobs (`FAKE_IDS`), the first failed step, the count of a job's time
+limit annotations (`FAKE_LIMIT` for the job `FAKE_LIMIT_JOB`, 0 for every other), the usual minutes and the branch's
+tip; the jq filters themselves run on GitHub's runner, shown on #2526."""
 
 
 def run_light(tmp_path: Path, env: dict[str, str]) -> tuple[int, list[str], str]:
@@ -492,13 +505,58 @@ def test_a_failed_read_only_shortens_the_light_text(tmp_path: Path, result: str)
     code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_READ_FAIL": "1"})
     assert code == 0
     (post,) = _posted(calls)
+    # without a start read the text names no time
     short = {
-        "pending": "running since ",
-        "success": "passed in 0:0",
+        "pending": "running -f",
+        "success": "passed -f",
         "failure": "failed -f",
         "cancelled": "cancelled -f",
     }
     assert f"-f description={short[result]}" in post
+
+
+@pytest.mark.parametrize(("result", "word"), [("pending", "running"), ("success", "passed")])
+@pytest.mark.parametrize("start", ["none", "12x", "9999999999"])
+def test_a_start_that_was_not_read_gives_no_time(tmp_path: Path, result: str, word: str, start: str) -> None:
+    """No job of the attempt has started, the read gave no number or a time after now: the word alone."""
+    code, calls, _output = run_light(tmp_path, {"RESULT": result, "FAKE_START": start})
+    assert code == 0
+    (post,) = _posted(calls)
+    assert f"-f description={word} -f target_url" in post
+
+
+def test_the_failed_part_the_job_check_names_comes_first(tmp_path: Path) -> None:
+    """The job `check` of platform-pr-check names the part that failed (`FAILED_PART`, fixed words); the step then
+    reads no failed step."""
+    env = {"RESULT": "failure", "FAILED_PART": "web checks", "FAKE_PART": "Every part that had to run passed"}
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    assert "-f description=failed: web checks -f" in _posted(calls)[0]
+    assert [call for call in calls if call.startswith("read ")] == [
+        "read repos/DFXswiss/agent/actions/runs/42/attempts/1/jobs"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ids", "job", "description"),
+    [
+        # the time limit of a part, not of the job that posts
+        ("77 78 79", "78", "cancelled by the time limit"),
+        ("77 78 79", "79", "cancelled by the time limit"),
+        ("77 78 79", "80", "cancelled"),
+        # no job IDs read, or text that is no ID: no annotation is read for it, and nothing of it runs
+        ("", "77", "cancelled"),
+        ("$(touch y) 78", "78", "cancelled by the time limit"),
+    ],
+)
+def test_the_time_limit_of_any_job_of_the_attempt_counts(tmp_path: Path, ids: str, job: str, description: str) -> None:
+    env = {"RESULT": "cancelled", "FAKE_IDS": ids, "FAKE_LIMIT_JOB": job, "FAKE_LIMIT": "1"}
+    code, calls, _output = run_light(tmp_path, env)
+    assert code == 0
+    assert f"-f description={description} -f target_url" in _posted(calls)[0]
+    assert not (tmp_path / "y").exists()
+    reads = [call for call in calls if call.startswith("read ") and "/check-runs/" in call]
+    assert all(re.fullmatch(r"read repos/DFXswiss/agent/check-runs/\d+/annotations", read) for read in reads)
 
 
 def test_a_light_text_from_the_reads_is_cut_to_what_github_keeps(tmp_path: Path) -> None:

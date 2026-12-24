@@ -78,7 +78,7 @@ NONE = "—"
 # runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
 # A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
 # measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
-# so they are no evidence about that limit.
+# so they are no evidence about that limit; since the later amendment of 2026-12-24 every light job has 10 minutes.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
     "auto-release-pr.yaml": (
@@ -349,7 +349,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
     # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
     "platform-hub-volume.yml": {**OFF, "digest": "d6a0fac323d05299"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "6d64a006e5dc5dd1"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
         "digest": "ba0615a5522d7f25",

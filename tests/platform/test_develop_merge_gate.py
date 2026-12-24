@@ -83,8 +83,15 @@ def release_gate_workflows(tables: tuple[str, ...] = GATE_TABLES) -> dict[str, s
 
 
 def job_names(workflow: str) -> list[str]:
-    """The check-run names of the jobs of `workflow`: a job's `name`, else its key."""
-    return sorted(str(job.get("name") or key) for key, job in _workflow(workflow)["jobs"].items())
+    """The check-run names of the jobs of `workflow` that no other job of it needs: a job's `name`, else its key. A
+    needed job is a part of the job that needs it, which fails when the part did not pass (in platform-pr-check the
+    parts `platform tests`, `web checks` and `release build` of the job `check`, ADR-1998, amendment of 2026-12-24)."""
+    jobs = _workflow(workflow)["jobs"]
+    needed: set[str] = set()
+    for job in jobs.values():
+        needs = job.get("needs") or []
+        needed |= {needs} if isinstance(needs, str) else set(needs)
+    return sorted(str(job.get("name") or key) for key, job in jobs.items() if key not in needed)
 
 
 def _paths(files: Any) -> list[str]:
@@ -225,15 +232,21 @@ def _env(step: dict[str, Any], event: str, ref: str) -> dict[str, str]:
 
 def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) -> set[str]:
     """The checks the `run` steps run for `event` on `ref`, in bash with the commands stubbed (`STUBS`), in `work`.
-    The parts step of `check` copies the checkout (`GITHUB_WORKSPACE`) into the runner's temporary directory
-    (`RUNNER_TEMP`) and runs its parts at the same time; the stubs are shell functions, so every part logs as well."""
+    The stubs are shell functions, so a command inside a shell function or a subshell of a part logs as well; the
+    start of a part writes into the runner's `GITHUB_ENV`."""
     (work / ".github").mkdir(parents=True)
     (work / ".github" / "config.json").write_text("{}", encoding="utf-8")
     log = work / "log"
     log.write_text("", encoding="utf-8")
     temp = work.with_name(f"{work.name}-temp")
     temp.mkdir()
-    runner = {"PATH": "/usr/bin:/bin", "LOG": str(log), "GITHUB_WORKSPACE": str(work), "RUNNER_TEMP": str(temp)}
+    runner = {
+        "PATH": "/usr/bin:/bin",
+        "LOG": str(log),
+        "GITHUB_WORKSPACE": str(work),
+        "RUNNER_TEMP": str(temp),
+        "GITHUB_ENV": str(work.with_name(f"{work.name}-env")),
+    }
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
@@ -245,11 +258,67 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     return {unit for line in log.read_text(encoding="utf-8").splitlines() if line for unit in _units(line)}
 
 
+def job_runs(condition: Any, event: str, ref: str) -> bool:
+    """Whether a job condition holds for `event` on `ref`, read as GitHub reads it: `==` and `!=` compare without case,
+    `startsWith` as well, and `always()` is true. A condition outside this grammar fails the test."""
+    if condition is None:
+        return True
+    text = " ".join(str(condition).split()).lower()
+    text = text.replace("github.event_name", repr(event.lower())).replace("github.ref", repr(ref.lower()))
+    text = text.replace("&&", " and ").replace("||", " or ").replace("always()", "True")
+
+    def value(node: ast.AST) -> Any:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bool)):
+            return node.value
+        if isinstance(node, ast.BoolOp):
+            parts = [value(item) for item in node.values]
+            return all(parts) if isinstance(node.op, ast.And) else any(parts)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+            same = value(node.left) == value(node.comparators[0])
+            return same if isinstance(node.ops[0], ast.Eq) else not same
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "startswith":
+            subject, prefix = (value(item) for item in node.args)
+            return str(subject).startswith(str(prefix))
+        raise AssertionError(f"a job condition outside the model's grammar: {condition!r}")
+
+    result = value(ast.parse(text, mode="eval").body)
+    assert isinstance(result, bool), condition
+    return result
+
+
 def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
-    """The checks the job of `workflow` runs for `event` on `ref`: every `run` step after the first, which only
-    compares the event, the branch and the head."""
-    ((_job, job),) = _workflow(workflow)["jobs"].items()
-    return _run_steps(job["steps"][1:], event, ref, tmp_path / f"{workflow}-{event}-{ref.rsplit('/', 1)[-1]}")
+    """The checks the jobs of `workflow` run for `event` on `ref`: every `run` step after the first, which only
+    compares the event, the branch and the head, of each job whose condition holds. A job that needs others (the job
+    `check` of platform-pr-check) only judges their results and runs no check; tests/platform/test_light_consistency.py
+    runs its verdict."""
+    found: set[str] = set()
+    for key, job in _workflow(workflow)["jobs"].items():
+        if "needs" in job or not job_runs(job.get("if"), event, ref):
+            continue
+        work = tmp_path / f"{workflow}-{key}-{event}-{ref.rsplit('/', 1)[-1]}"
+        found |= _run_steps(job["steps"][1:], event, ref, work)
+    return found
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "runs"),
+    [
+        ("push", "refs/heads/develop", {"platform"}),
+        ("push", "refs/heads/staging", {"platform"}),
+        ("workflow_dispatch", "refs/heads/staging", {"platform"}),
+        ("workflow_dispatch", "refs/heads/Staging", {"platform"}),
+        ("workflow_dispatch", "refs/heads/main", {"platform", "web", "build"}),
+        ("workflow_dispatch", "refs/heads/feature", {"platform", "web", "build"}),
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"platform", "web", "build"}),
+        ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", set()),
+        ("push", "refs/heads/feature", set()),
+    ],
+)
+def test_the_model_reads_the_conditions_of_the_parts(event: str, ref: str, runs: set[str]) -> None:
+    """The conditions as the model reads them: the parts `web` and `build` skip a push and a dispatch on staging (also
+    `Staging`: GitHub compares without case; the verdict of `check` then counts them as missing)."""
+    jobs = _workflow("platform-pr-check.yml")["jobs"]
+    assert {key for key, job in jobs.items() if "needs" not in job and job_runs(job.get("if"), event, ref)} == runs
 
 
 def _checks_of(event: str, ref: str, tmp_path: Path) -> set[str]:

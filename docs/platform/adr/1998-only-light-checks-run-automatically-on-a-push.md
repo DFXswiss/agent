@@ -14,6 +14,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
+  Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has 10 minutes on every event.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -281,3 +282,42 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Fewer, larger tests in `guest/test_schema.py`, whose 13 190 tests cost more in collecting and reporting than in checking: not done, because it changes the number of tests, which the owner's order excludes.
 - Another worker count or distribution mode: not done, because its effect cannot be measured outside GitHub's runner.
 - A package cache of the whole environment instead of the install: not done without the step times of a push run, which are not measured.
+
+## Amendment of 2026-12-24: the parts of the light check run on runners of their own, with 10 minutes each
+
+### Context
+
+- Green runs of `platform-pr-check` took 237 to 457 s, and at least three healthy runs were cut off at the limit: run 51580358544 at 430 s, the run for `c590b7b4` at 431 s, and run 51592347768 on #2581 at 490 s with `extended`, where the 19063 platform tests had passed in 286 s, the web part in 334 s and the launcher check in 88 s, and only the release build of the web client was unfinished.
+- The limits were 7 minutes, 8 with `extended`, and 6 and 5 on a push; the parts competed for the processor of one runner.
+- The longest parts measured: the platform tests 321 s (run 51580358544), the web part 334 s (run 51592347768), the launcher check 120 s and the release build checks 111 s (run 51547383463).
+
+### Owner decision of 2026-12-24
+
+- In the owner's words: "No risk from a time limit is allowed, a healthy head must never end cancelled by the limit of a light check."
+- The owner's CI concept allows at most 10 minutes for a light check.
+- This supersedes the default CI budget of 10 runner-minutes per push and the limits of decision 6 and of the amendments above.
+
+### Decision
+
+1. The parts of `platform-pr-check` are jobs of the same workflow, each on its own runner: `platform` (`platform tests`: the JSON and Markdown checks and the platform consistency tests), `web` (`web checks`: the web and E2E static checks and the web consistency and UI tests) and `build` (`release build`: the launcher check, then the release build checks).
+   Each keeps its decisions: the comparison with the merge base of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md), which fails closed, and the rule that a push and a dispatch on exactly `refs/heads/staging` run the platform part alone.
+   The jobs `web` and `build` skip such runs by their condition, so they take no runner on a push.
+2. The job `check` starts after the three parts (`needs`, `if: always()`) and is the required check under its unchanged name: it is green only when every part that had to run is green, and red when such a part is missing, skipped, failed or cancelled.
+   GitHub compares the conditions of the parts without case, so a dispatch on a branch `Staging` skips them; `check` compares the ref with case and counts them as missing.
+   So `.github/pr-guard.json`, the rulesets of `staging` and `main`, the release gate, the hub and the gate `ci-after-review-1.yml` read the result as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
+3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
+4. Every light job, the three parts, `check` and `static` of `platform-static.yml`, has 10 minutes on every event; the input `extended` stays accepted and has no effect.
+5. Each part says its time in its last step and warns when it took more than 7 minutes; `tests/platform/test_ci_budget.py` holds that no light job has a limit under 10 minutes and names the measured longest time of each part, each under 7 minutes.
+6. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most three runners at once, of the organization's 20 concurrent jobs.
+
+### Consequences
+
+- The longest part, the web part, took 334 s on a runner it shared; on its own runner it has 600 s, so a healthy head no longer ends at the limit.
+- A dispatched run costs up to four jobs instead of one: each part sets up Python, and `web` and `build` set up Node; the runner time per run grows, the wall time shrinks.
+- A part that fails no longer hides the others: each job shows its own result, and the status names the part that failed (`failed: web checks`).
+
+### Alternatives
+
+- Raise the limit of the one job: the parts would still compete for one runner, and the owner allows at most 10 minutes.
+- More than three parts: the organization has 20 concurrent jobs, and every dispatched run would hold more of them.
+- A matrix job: its check runs would carry `check (...)` names that the hub's `check_matches` does not take for `check`, and a skipped entry would not show which part it is.

@@ -85,10 +85,10 @@ jobs:
       checks: read
       contents: read
       statuses: write
-    # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
-    # 2 on every event, 9 only for a manual `extended` dispatch. Every run does the same work, about 1.5 minutes; the
-    # third minute of a push went to `check` (ADR-1998, amendment of 2026-12-24).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || 2 }}
+    # Every light job has 10 minutes on every event, the owner's limit for light checks (CONTRIBUTING.md, "Default CI
+    # budget", tests/platform/test_ci_budget.py); every run does the same work, about 1.5 minutes, so no healthy run
+    # ends at the limit. The input `extended` stays accepted and has no effect.
+    timeout-minutes: 10
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -145,38 +145,52 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          read -r start job < <(gh api "$jobs" \
-            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+          # the earliest start of the attempt's jobs that ran, and the IDs of all its jobs
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
-          took=$((now - start))
+          took=""
+          if [[ "$start" =~ ^[0-9]+$ ]] && [ "$start" -le "$now" ]; then took=$((now - start)); fi
           case "$RESULT" in
             pending)
-              state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
+              state=pending description=running
+              if [ -n "$took" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
               file="${GITHUB_WORKFLOW_REF%@*}"
               usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
                 --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
                   | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
               if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
               ;;
-            success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+            success)
+              state=success description=passed
+              if [ -n "$took" ]; then description="passed in $((took / 60)):$(printf %02d $((took % 60)))"; fi
+              ;;
             failure)
               state=failure description=failed
-              part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
-                2> /dev/null || true)
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ]; then
+                part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
+                  2> /dev/null || true)
+              fi
               if [ -n "$part" ]; then description="failed: $part"; fi
               ;;
             cancelled)
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
-              if [[ "$job" =~ ^[0-9]+$ ]]; then
-                limit=$(gh api "$api/check-runs/$job/annotations" \
-                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
-              fi
+              read -ra list <<< "${ids:-}" || true
+              for job in "${list[@]}"; do
+                if [[ "$job" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$job/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+              elif [ -n "$limit" ]; then
                 description="cancelled by the time limit"
               fi
               ;;
@@ -226,38 +240,52 @@ jobs:
           api="repos/$GITHUB_REPOSITORY"
           jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
           now=$(date -u +%s)
-          read -r start job < <(gh api "$jobs" \
-            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+          # the earliest start of the attempt's jobs that ran, and the IDs of all its jobs
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
             2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
-          took=$((now - start))
+          took=""
+          if [[ "$start" =~ ^[0-9]+$ ]] && [ "$start" -le "$now" ]; then took=$((now - start)); fi
           case "$RESULT" in
             pending)
-              state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
+              state=pending description=running
+              if [ -n "$took" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
               file="${GITHUB_WORKFLOW_REF%@*}"
               usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
                 --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
                   | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
               if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
               ;;
-            success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+            success)
+              state=success description=passed
+              if [ -n "$took" ]; then description="passed in $((took / 60)):$(printf %02d $((took % 60)))"; fi
+              ;;
             failure)
               state=failure description=failed
-              part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
-                2> /dev/null || true)
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ]; then
+                part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
+                  2> /dev/null || true)
+              fi
               if [ -n "$part" ]; then description="failed: $part"; fi
               ;;
             cancelled)
               state=error description=cancelled
               tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
               limit=""
-              if [[ "$job" =~ ^[0-9]+$ ]]; then
-                limit=$(gh api "$api/check-runs/$job/annotations" \
-                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
-              fi
+              read -ra list <<< "${ids:-}" || true
+              for job in "${list[@]}"; do
+                if [[ "$job" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$job/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
               if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
                 description="cancelled by a newer commit"
-              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+              elif [ -n "$limit" ]; then
                 description="cancelled by the time limit"
               fi
               ;;
