@@ -307,10 +307,10 @@
     },
     "run_vm_lifetime": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "test_run_files": {
