@@ -246,11 +246,15 @@ def drop(
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def reopen(connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime) -> dict[str, Any]:
+def reopen(
+    connection: Connection, task: TaskRow, user: UUID, todo_id: UUID, *, now: datetime, count_contained: bool = False
+) -> dict[str, Any]:
     """A person opens a done or dropped to-do again (`POST .../todos/{todo}/reopen`): the audit lock, then the store's
     `reopen_todo` (the task's row before the to-do's, within `lists.MAX_OPEN_TODOS`), then the audit row naming the
-    person (`task.todo_reopen`); the to-do no longer names who did or dropped it."""
+    person (`task.todo_reopen`); the to-do no longer names who did or dropped it. `count_contained` as of
+    `store.reopen_todo`: with the switch `task_todos` on, the store queues the release count of every repository the
+    task has a link in as its last statement (`agent_hub.records.contained.TASK`), as add, done and drop do."""
     lock_audit(connection)
-    todo = store.reopen_todo(connection, task.org_id, task.id, todo_id, now=now)
+    todo = store.reopen_todo(connection, task.org_id, task.id, todo_id, now=now, count_contained=count_contained)
     _audit(connection, REOPEN, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}

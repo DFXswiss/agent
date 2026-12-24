@@ -14,7 +14,9 @@ a `task.todo_done` and a `task.todo_list` (`operations.replayed`). And the hub's
 open to-dos keep it open (`complete_all` -> `_TODOS_OPEN`, `waiting` `todos_open`), and `POST /v1/device/outbox` with
 the end of a turn of a session that reported the task done (`refresh_task` -> `agent_done` -> `_TODOS_OPEN`), each
 round; then the candidates of the job `contexts.pulls_done` (`pulls_ended`, `_ENDED_TODOS`), timed in the test's own
-call, since the job is no request.
+call, since the job is no request. The measured task is linked to its pull request (`_ours`), so with the switch on
+each person's write - add, done, drop and reopen - ends its store's transaction with the queue of the release count
+(`agent_hub.records.contained.TASK`, #2406), a statement of the route held to the bound like every other.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
 scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in

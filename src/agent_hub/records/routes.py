@@ -286,9 +286,10 @@ async def post_todo_reopen(
 ) -> dict[str, Any]:
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
-        return todos.reopen(connection, found, user, todo_id, now=now)
+        return todos.reopen(connection, found, user, todo_id, now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 

@@ -18,8 +18,8 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import TASK_TODOS
+from agent_hub.records import contained, store
 from agent_hub.records import operations as todo_ops
-from agent_hub.records import store
 from agent_hub.records.store import Finding, NewRecord
 from agent_hub.sessions import taskstate
 from tests.platform import feature_switches
@@ -345,6 +345,41 @@ def test_a_reopen_respects_the_limit_of_open_todos_and_the_rights(ops: Ops) -> N
     state = ops.desk.rows("SELECT state FROM hub.task_todo_item WHERE id = %s", todo["id"])
     assert state == [("dropped",)]
     assert "task.todo_reopen" not in [action for action, _actor, _detail in _audits(ops, task)]
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_reopen_queues_the_release_count_of_a_linked_task_only_while_on(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    """The release count of #2406 (`agent_hub.records.contained`): a person's reopen of a to-do of a task linked to a
+    pull request passes the switch `task_todos` (`contained.on`) through `post_todo_reopen` and `todos.reopen` to the
+    store's `reopen_todo` as `count_contained`, as add, done and drop do. On, the task's repository is queued again;
+    off, the store gets `count_contained` false, so it runs not one statement more
+    (`tests/platform/hub/records/test_contained.py`, `reopen_todo` in `_store_writes`), and the queue's row stays."""
+    task, _session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    writer = ops.scene.writer
+    todo = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]
+    assert writer.browser.post(f"/v1/tasks/{task}/todos/{todo['id']}/drop", json={}).status_code == 200
+    # the add and the drop queued the repository while the switch is on; the job counted it
+    ops.desk.execute("UPDATE hub.release_todos_due SET counted_at = requested_at WHERE repo_id = %s", repo)
+    passed: list[bool] = []
+    original = store.reopen_todo
+
+    def reopen_todo(*args: Any, count_contained: bool = False, **kwargs: Any) -> store.Todo:
+        passed.append(count_contained)
+        return original(*args, count_contained=count_contained, **kwargs)
+
+    def switch(switches: Any) -> bool:
+        return on
+
+    monkeypatch.setattr(store, "reopen_todo", reopen_todo)
+    monkeypatch.setattr(contained, "on", switch)
+    again = _reopen(ops, task, todo["id"])
+    assert again.status_code == 200, again.text
+    assert passed == [on]
+    open_again = ops.desk.rows("SELECT counted_at IS NULL FROM hub.release_todos_due WHERE repo_id = %s", repo)
+    assert open_again == [(on,)]
 
 
 def test_a_person_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
