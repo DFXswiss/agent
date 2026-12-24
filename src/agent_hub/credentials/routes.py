@@ -508,9 +508,10 @@ async def put_device_credential(
             connection, UUID(body.request_id), str(body.record["header"]["id"])
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        if body.request_id is not None and kind in addresses.KINDS:
+        if body.request_id is not None and kind in addresses.KINDS and change.stored:
             # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
-            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
+            # an idempotent repeat of the login stores no version and keeps an address written since
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)

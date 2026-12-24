@@ -23,6 +23,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
 import type { RowProps } from '../lists/WindowedList';
+import { AddressNote } from './AddressOutcomes';
 import { Bar } from './ProviderList';
 import { useTexts } from './texts';
 
@@ -95,6 +96,7 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
         // the address (`title`), then the own name or use as its second line (`detail`)
         const name = title(row);
         const more = detail(row);
+        // below it, why its address was not stored for the members by this page's writes (`AddressNote`)
         return (
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
             <span data-testid="subscriptions.row.name">{name}</span>
@@ -103,6 +105,7 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
                 {more}
               </span>
             )}
+            <AddressNote id={row.key} testId="subscriptions.row.address" />
           </span>
         );
       },
@@ -238,6 +241,7 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
             {more}
           </span>
         )}
+        <AddressNote id={row.key} testId="subscriptions.row.address" />
       </span>
       <StateLabel label={label} tone={tone} testId="subscriptions.row.state" />
       {figure === null ? (

@@ -1416,7 +1416,7 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
     # every figure), every subscription named as the list names it
     titles = {
-        str(item["id"]): str(item["title"])
+        str(item["id"]): subsummary.naming_of(item)
         for group in found["shared"]
         for item in group["subscriptions"]
         if isinstance(item.get("title"), str)

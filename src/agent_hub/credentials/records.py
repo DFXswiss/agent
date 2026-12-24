@@ -204,8 +204,8 @@ class Stored:
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
     the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
-    stored already, which writes no version (`put_record`); `record` the ID of the record a deletion removed
-    (`delete_record`), None otherwise."""
+    stored already, which writes no version (`put_record`, `put_identity`); `record` the ID of the record a deletion
+    removed (`delete_record`), None otherwise."""
 
     version: int
     devices: tuple[UUID, ...]
@@ -767,7 +767,7 @@ def put_identity(
         if kind == GITHUB and github_app(connection, record_id) != app:
             raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
-        return Change(version=row[2], devices=())
+        return Change(version=row[2], devices=(), stored=False)
     current = 0 if row is None else row[2]
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})

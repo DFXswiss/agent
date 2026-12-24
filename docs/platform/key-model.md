@@ -1292,7 +1292,7 @@ bearing on keys).
   - Section: KM-13, KM-34
 - Concept: [E-73](KONZEPT.md#e-73)
   - Bearing on the key model: The hub chooses the model access of every session ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) on metadata it already holds - record IDs, quota readings, limit states, releases, key eligibility - and opens no credential;
-    the runner device opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
+    the runner device opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
     No new key, no new key holder.
   - Status: none
   - Section: –

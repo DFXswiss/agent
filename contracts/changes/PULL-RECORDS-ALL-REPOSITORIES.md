@@ -23,13 +23,20 @@ This step lands in two pull requests; the switch stays off until the second, #23
 - Contract: `api/task-todo-done.request.json`, `ops/objects.json` (`params_task_todo_done`)
   - Added: a to-do is also done by a pull request of a repository the organization does not list at all, when its row names the to-do's task and the named head; else `404 not_found` with the reason `pull` or `409 conflict` with the reason `head`.
   - Off, such a pull request is `404 not_found` with the reason `repo`, as before.
+- Contract: `api/device-operations.response.json` (`review_record`), `ops/objects.json` (`review.verdict` result)
+  - Changed (#2434): a `review.verdict` of such a pull request without a row, or from a session of another task than the row's, is accepted with `review_record` `{refused: not_core}`, no longer `not_kept` or `rejected` `not_reviewer`; the review stays a comment.
+  - `stale_head` stays a rejection there; the session rules say to give the verdict once more after a few minutes, at most twice in all, and then to keep the review a comment.
 
 No body, code or field of an existing answer changes while the switch is off.
 
 ## Hub
 
 - Migration `20261223213000_pull_record_pull` adds `hub.pull_record_pull`, `pull_record.pull_id`, `task_todo_item.pull_id` and `task_todo_item.done_pull_id`, with their checks, indexes and history triggers.
-- Check H3f decides a review of such a pull request against its row (`not_kept`, `stale_head`, `not_reviewer`, `review_recorded`) and stores an accepted record with the row's counts in the same transaction.
+- Check H3f decides a review of such a pull request against its row (`not_core` without a row or for another task, `stale_head`, `review_recorded`) and stores an accepted record with the row's counts in the same transaction.
+- While `finding_classes` and `task_todos` are on, a `task_todo` finding of such a record opens or reopens a to-do of the row's task, on the path of a core repository (#2434): the row's task read by keys without a lock, held with the session's task in the order of their IDs, its facts read before the row, and a row that names another task when it is held is `503 unavailable` with `Retry-After`.
+- With the switch off, check H3f sends exactly the statements it sent before, in the same order (#2434).
+  With the switch on, H3f reads the repository with its listing in one statement in the place of each statement that read it before (`REPO_LISTED` for `REPO`, `RESPONSIBLE_LISTED` for `RESPONSIBLE_OF`).
+  A listed repository so sends as many statements, in the same order, on the same index, and no statement of the outside path; the row's task is read only for a repository the organization does not list at all.
 - Such a record decides nothing of Ready, CI or merge, and no frame `pulls` goes out.
 - A repository the organization lists for the overview only keeps its review comments (`not_core`) and gets no row.
 - All routes stay members only, also for a public repository.

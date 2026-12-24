@@ -14,7 +14,11 @@ reviewed head, the touched files and the open findings; Review 2 stays a full re
 - **Findings** (`findings`): the review comments with defects on other heads of the pull request since that Review 1,
   newest first, at most `FINDINGS_MAX` - a Review 2 that found defects, or a record a person posted; Review 1 posts only
   clean records, so its findings went to the session in the review job and are fixed in the head. Only rows with a
-  comment ID count: a review row whose source is a review record (pull request records) names no comment.
+  comment ID count: a review row whose source is a review record (pull request records) names no comment. While
+  `records_decide` is on the reviewed head is the newest clean Review 1 record (`carry.RECORD_CANDIDATES`) and the
+  findings are the review records with merge blockers on other heads since it, of both runs
+  (`record_findings`, docs/platform/pull-request-records.md, "With the record deciding"): their IDs, runs, heads and
+  counts, never a finding's sealed text, and no comment.
 - **Judged** (`judge`), with the hub's read-only App (ADR-1137): three comparisons, read without the ETag cache
   (`GitHubApp.rest` `keep` false, E-67) - the interdiff (`compare/{reviewed}...{head}`) and the own diff of each head
   against the base branch (`compare/{base}...{sha}`, which names its merge base). The touched files are the files of
@@ -47,13 +51,13 @@ import psycopg
 from agent_hub import github_access
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
-from agent_hub.features import COORDINATOR_REVIEW1_SCOPE
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, RECORDS_DECIDE
 from agent_hub.modes import store as modes
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .machine import FULL, SCOPED, Scope, State
+from .machine import FULL, SCOPED, Found, Scope, State
 
 Connection = psycopg.Connection[Any]
 FILES_MAX = 100
@@ -75,6 +79,12 @@ _FINDINGS = (
 )
 """The review comments with defects (module docstring, "Findings"): rows with a comment ID only - a row with a review
 record as its source (`hub.core_review.record_id`, pull request records) names no comment."""
+RECORD_FINDINGS = (
+    "SELECT id, run, head_sha, blockers FROM hub.pull_record WHERE repo_id = %s AND number = %s AND kind = 'review'"
+    " AND blockers > 0 AND head_sha <> %s AND at >= %s ORDER BY at DESC, id DESC LIMIT %s"
+)
+"""The review records with merge blockers while `records_decide` is on (module docstring, "Findings"): Review 1 and
+Review 2, by `pull_record_by_pull`; their clear facts only, the findings' texts stay sealed."""
 
 
 @dataclass(frozen=True)
@@ -89,6 +99,8 @@ class Due:
     findings: tuple[int, ...]
     org_id: UUID | None = None
     """The task's organization: only its own installation reads for it (`judge_due`, ADR-1778)."""
+    records: tuple[Found, ...] = ()
+    """The earlier review records with merge blockers while the records decide (`record_findings`)."""
 
 
 def findings(connection: Connection, repo_id: UUID, number: int, head: str, since: datetime) -> tuple[int, ...]:
@@ -97,20 +109,42 @@ def findings(connection: Connection, repo_id: UUID, number: int, head: str, sinc
     return tuple(int(row[0]) for row in rows)
 
 
-def due(connection: Connection, limit: int = carry.PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
+def record_findings(
+    connection: Connection, repo_id: UUID, number: int, head: str, since: datetime
+) -> tuple[Found, ...]:
+    """The review records with merge blockers on other heads since `since`, newest first, at most `FINDINGS_MAX`
+    (module docstring, "Findings"; `RECORD_FINDINGS`)."""
+    rows = connection.execute(RECORD_FINDINGS, (repo_id, number, head, since, FINDINGS_MAX)).fetchall()
+    return tuple(Found(str(row[0]), int(row[1]), str(row[2]), int(row[3])) for row in rows)
+
+
+def due(
+    connection: Connection, limit: int = carry.PER_PASS, after: UUID = store.FIRST, *, records: bool = False
+) -> tuple[list[Due], UUID]:
     """The due tasks among at most `limit` tasks from the one after `after` on (module docstring, "Due"), and where the
-    next pass goes on: after the last task looked at when `limit` were looked at, else from the first."""
+    next pass goes on: after the last task looked at when `limit` were looked at, else from the first. With `records`
+    (the switch `records_decide`) the reviewed head and the findings come from the review records."""
     found: list[Due] = []
     rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
         task_id, _state, repo, repo_id, number, head, base, author, org_id = row
         own = {int(run[0]) for run in connection.execute(carry.OWN, (repo_id, number, head)).fetchall()}
-        reviewed = carry.candidates(connection, repo_id, number, head, author).get(1)
+        reviewed = carry.candidates(connection, repo_id, number, head, author, records=records).get(1)
         if reviewed is None or 1 in own:
             continue
-        noted = findings(connection, repo_id, number, head, cast(datetime, reviewed.at))
-        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted, org_id))
+        since = cast(datetime, reviewed.at)
+        noted = () if records else findings(connection, repo_id, number, head, since)
+        kept = record_findings(connection, repo_id, number, head, since) if records else ()
+        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted, org_id, kept))
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
+
+
+def _scope(item: Due, outcome: str, at: Any, **kept: Any) -> Scope:
+    """A scope of `item` naming its reviewed head by comment, or by record while the records decide (`Scope`)."""
+    reviewed = item.reviewed
+    if reviewed.record_id is None:
+        return Scope(outcome, reviewed.head, reviewed.comment_id, at, **kept)
+    return Scope(outcome, reviewed.head, None, at, record_id=str(reviewed.record_id), records=item.records, **kept)
 
 
 def _files(answer: Any) -> list[dict[str, Any]] | None:
@@ -155,13 +189,11 @@ def scoped(
     }
     touched = [entry for entry in interdiff if entry["filename"] in names or entry.get("previous_filename") in names]
     files = tuple(sorted({str(entry["filename"]) for entry in touched}))
-    reviewed = item.reviewed
     if len(files) > FILES_MAX:
-        return Scope(FULL, reviewed.head, reviewed.comment_id, at, reason=WIDE)
-    return Scope(
+        return _scope(item, FULL, at, reason=WIDE)
+    return _scope(
+        item,
         SCOPED,
-        reviewed.head,
-        reviewed.comment_id,
         at,
         base_from=bases[0],
         base_to=bases[1],
@@ -176,7 +208,7 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> Scope | None:
     """The scope of `item` (module docstring, "Judged"); None after a transient failure (nothing is recorded); a failure
     the budget holds is raised."""
     reviewed = item.reviewed
-    full = Scope(FULL, reviewed.head, reviewed.comment_id, now)
+    full = _scope(item, FULL, now)
     prefix, base = f"/repos/{item.repo}/compare/", quote(item.base, safe="")
     try:
         interdiff = await app.rest(f"{prefix}{reviewed.head}...{item.head}", keep=False)
@@ -215,15 +247,17 @@ _after: list[UUID] = [store.FIRST]
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
     """One pass of scopes in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
-    if not context.config.features.enabled(COORDINATOR_REVIEW1_SCOPE):
+    switches = context.config.features
+    if not switches.enabled(COORDINATOR_REVIEW1_SCOPE):
         return 0
     now = store.in_ms(context.clock())
     last = _last[0]
     if last is not None and now.timestamp() - last < carry.PASS_SECONDS:
         return 0
     _last[0] = now.timestamp()
+    records = bool(switches.enabled(RECORDS_DECIDE))
     with transaction(context.pool) as connection:
-        found, _after[0] = due(connection, carry.PER_PASS, _after[0])
+        found, _after[0] = due(connection, carry.PER_PASS, _after[0], records=records)
     kept = 0
     allowed = github_access.scope_of(context)
     for item in found:
