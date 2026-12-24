@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-17); amends [ADR-902](902-no-ci-before-review-1.md) narrowly, [ADR-1259](1259-sessions-start-allowed-workflows.md) (the allowlist gains the light checks, check H4c the fact `light`) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 and §5.
 Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) to the process writes ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the hub also writes the review comments, the label `ci` and the closing comment, and Ready with #1939.
 The dispatch of the light checks is not among them: the statements below that the session starts them hold as they are.
+Amended on 2026-12-24 (section "Amendment of 2026-12-24: the light checks start only after Review 1"): the start on push is no exception to ADR-902 any more; the summary and sections 1 and 2 describe what runs only while the switch `coordinator_light_on_push` is on.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -92,6 +93,17 @@ The hub's own records count what the measurement script of the phase-2 task read
 - Heads that started their light checks on push: a delivered `review_1` job whose `order.light` is not empty; the dispatches themselves are operations `github.workflow_dispatch` of the task (`hub.operation`, audit `operation.*`).
 - Light dispatches refused for a task without the mode: audit `operation.rejected` of type `github.workflow_dispatch` with `rights_denied`.
 - The comparison is per head, with the switch on against off.
+
+## Amendment of 2026-12-24: the light checks start only after Review 1
+
+- On a feature pull request into `develop` the light checks start automatically only once Review 1 of the head has no defect, also for a task in the working mode `coordinator`.
+  The start on push in parallel with Review 1 is no exception to [ADR-902](902-no-ci-before-review-1.md) any more.
+- The switch `coordinator_light_on_push` (`src/agent_hub/features.json`) alone decides whether the code of sections 1 and 2 runs.
+  While it is off, no `review_1` job names light checks, check H4c refuses every light dispatch of a session with `light_not_coordinated`, and a red light check does not end the wait for the reviews.
+- No pull request is left without light checks by that: in a coordinated core repository the hub starts them on the Review 1 record without a merge blocker with its job `prflow.dispatch`, whatever the working mode of the task ([docs/a38.md](../../a38.md#review-records)).
+- A red light check then goes to `fix_checks`, or to `rerun` where ADR-1467 allows it, once both reviews of the head are there ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3).
+- What stays of this ADR: only the hub's check H4c decides on a session's light dispatch, the light checks stay marked in `$defs/light` of `contracts/workflow-dispatch.json`, no fork's branch is ever dispatched, the gate reuses a matching dispatch (section 3), and heavy suites start only by hand.
+- The code of the start on push stays behind the switch; its removal is a change of its own.
 
 ## Later
 
