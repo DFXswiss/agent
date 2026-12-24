@@ -2693,7 +2693,10 @@ user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch
 `next` of `not_in_session` names the KAS commands a session refuses.
 With the switch off, `credentials set-kas` and `subscriptions mailbox --from-kas` read the switch after checking their
 arguments, so a failure of that read is their answer (before: the failure of their next call to the hub); `subscriptions
-org-rotate` names the organization only in `org_key_missing` and `not_in_session`.
+org-rotate` names the organization only in `org_key_missing` and `not_in_session`; `credentials list` reads the switch
+only when it lists your user's own KAS login and keeps its answer of before when that read fails; and `subscriptions
+mailbox --org` without `--from-kas` answers `invalid_argument` with `kas_org_option` (before: the parser refused the
+unknown option).
 Every other answer is as before.
 The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
