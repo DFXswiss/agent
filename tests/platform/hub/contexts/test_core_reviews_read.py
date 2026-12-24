@@ -30,8 +30,7 @@ COMMENTS = {"records": False, "reason": "not_core"}
 
 
 def path(head: str = SHA, number: int | None = NUMBER, repo_name: str = REPO) -> str:
-    owner, name = repo_name.split("/")  # one segment each: `scripts/measure_response_time.py` finds the call by them
-    return f"/v1/device/core-reviews/{owner}/{name}/{head}" + ("" if number is None else f"?number={number}")
+    return f"/v1/device/core-reviews/{repo_name}/{head}" + ("" if number is None else f"?number={number}")
 
 
 def record(ops: Ops, repo_id: str, head: str, run: int, *, defects: int = 0, model: str | None = None) -> str:

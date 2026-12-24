@@ -458,9 +458,12 @@ session or without such rows. As two `EXISTS` the planner read `hub.pr_involveme
 _FOUND_COLUMNS = "l.wg_id, l.epoch, l.tag, l.created_at, l.sealed, l.task_id, l.session_id, l.linked_by"
 _MINE = (
     f"SELECT t.id, n.id AS main, n.state FROM hub.task t JOIN LATERAL ({NEWEST_MAIN.format(task='t.id')}) n ON true"
-    " WHERE t.state <> 'closed' AND n.device_id = %(device)s"
+    " WHERE t.wg_id = ANY(%(wgs)s) AND t.state <> 'closed' AND n.device_id = %(device)s"
 )
-"""The open tasks whose newest main session is on the reading device, with that session."""
+"""The open tasks of the read's workgroups whose newest main session is on the reading device, with that session. The
+workgroups change no row, because a link is always of its task's workgroup (`contexts.store.new_link`, `link_by_user`)
+and `_FOUND` takes only links of these; without them the read looked up the newest main session of every open task of
+the hub."""
 _FOUND = (
     f"SELECT {_FOUND_COLUMNS}, m.main, m.state AS main_state, true AS task_open, false AS pending"
     f" FROM mine m JOIN hub.pr_link l ON l.task_id = m.id WHERE {_SCOPE} AND NOT {_PENDING}"

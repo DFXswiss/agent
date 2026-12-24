@@ -26,8 +26,7 @@ BASE_SHA = "b" * 40
 
 
 def path(session: str, number: int = 7, repo_name: str = REPO) -> str:
-    owner, name = repo_name.split("/")  # one segment each: `scripts/measure_response_time.py` finds the call by them
-    return f"/v1/device/core-pulls/{owner}/{name}/{number}?session={session}"
+    return f"/v1/device/core-pulls/{repo_name}/{number}?session={session}"
 
 
 def kept(ops: Ops, repo_id: str) -> None:

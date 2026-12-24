@@ -32,6 +32,10 @@ beside a thread that computes in Python, received whole (`agent_hub.db.whole`) a
 parts, psycopg's own way, each part of the answer waits for the interpreter's lock again: 16 of 16 executions took 125.2
 to 167.9 ms there on a test VM with 4 cores (test run tr-6cd57c934ba1).
 
+`test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup` adds a workgroup the device does not serve,
+with 5,000 open tasks of 25,000 (`OTHERS`): the same rows, no lookup of their sessions, no compiled plan, and every
+single execution below 100 ms. Without `watch._MINE`'s workgroups the estimate passed `jit_above_cost` there.
+
 `test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
 `autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
 seed with the orders and session turns of `FIXES`. The test of the statements counts that read's on the same seed
@@ -343,6 +347,70 @@ def test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once(
     print("ms per execution beside a busy thread, received whole:", [round(value, 1) for value in took])
     assert rows == expected
     assert len(rows) == hub_watch.ASSIGNED_MAX
+    assert max(took) < BOUND_MS, took
+
+
+FOREIGN = 5_000
+"""Open tasks of a workgroup the measured device does not serve, among five times as many tasks of it (`SEED`'s share
+of open tasks), with one main session each."""
+OTHERS = f"""
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+VALUES (md5('wg-other')::uuid, md5('org')::uuid, false, {WORKGROUPS});
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, closed_at, created_at, state_at, last_activity_at,
+  number, status_at, rank)
+SELECT md5('foreign-' || n)::uuid, md5('org')::uuid, md5('wg-other')::uuid, md5('user')::uuid,
+  CASE WHEN n % 5 = 0 THEN 'idle' ELSE 'closed' END, CASE WHEN n % 5 = 0 THEN 'inProgress' ELSE 'completed' END,
+  CASE WHEN n % 5 = 0 THEN NULL ELSE timestamptz '2026-12-01' + make_interval(secs => n + 3600) END,
+  timestamptz '2026-12-01' + make_interval(secs => n), now(), now(), 100000 + n, now(), 'a'
+FROM generate_series(1, {FOREIGN * 5}) n;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)
+SELECT md5('foreign-s-' || n)::uuid, md5('foreign-' || n)::uuid, md5('org')::uuid, md5('wg-other')::uuid,
+  md5('user')::uuid, md5('device-b')::uuid, 0, CASE WHEN n % 5 = 0 THEN 'idle' ELSE 'stopped' END,
+  timestamptz '2026-12-01' + make_interval(secs => n), now()
+FROM generate_series(1, {FOREIGN * 5}) n
+"""
+
+
+def _buffers(plan: str) -> int:
+    """The shared buffers the whole statement touched: the first `Buffers` line of the plan, that of its top node."""
+    line = next(line for line in plan.splitlines() if "Buffers: shared" in line)
+    return sum(int(part.partition("=")[2]) for part in line.split() if part.startswith(("hit=", "read=")))
+
+
+@pytest.mark.timing
+def test_the_open_tasks_of_other_workgroups_cost_the_assignment_no_lookup(
+    migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """`watch._MINE` reads the open tasks of the read's workgroups only (#2703): with `FOREIGN` open tasks more in a
+    workgroup the device does not serve, the statement answers the same rows, looks up no main session of theirs (each
+    lookup touches at least one buffer) and stays below 100 ms in every single execution."""
+    wgs, measured, _other = seeded
+    parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+    statement = hub_watch._ASSIGNED_ENDS
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        expected = connection.execute(statement, parameters).fetchall()
+        before = _buffers(_plan(connection, statement, parameters))
+    with statement_budget.fixture_setup("others"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for part in OTHERS.split(";"):
+            admin.execute(part)
+    quiet(migrated_db, "hub.task", "hub.session")
+    took: list[float] = []
+    with TimedConnection.connect(migrated_db.writer_url, cursor_factory=TimedCursor) as timed:
+        timed.autocommit = True
+        timed.execute("SET jit = on")
+        with whole_results(timed):  # as the route reads it: never prepared, so every execution has a plan of its own
+            plan = _plan(timed, statement, parameters)
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                rows = timed.execute(statement, parameters).fetchall()
+                took.append((time.perf_counter() - started) * 1000)
+                assert rows == expected
+    touched = _buffers(plan)
+    print(f"\nbuffers: {before} before, {touched} with {FOREIGN} open tasks of another workgroup")
+    print("ms per execution, open tasks of another workgroup:", [round(value, 1) for value in took])
+    assert "JIT:" not in plan, plan
+    assert touched - before < FOREIGN, plan
     assert max(took) < BOUND_MS, took
 
 
