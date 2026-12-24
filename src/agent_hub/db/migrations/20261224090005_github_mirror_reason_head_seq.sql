@@ -1,4 +1,4 @@
--- 20261224090004_github_mirror_reason_head_seq: the index of the reasons that name a commit also holds seq (ADR-2032 S4, follow-up of the second review of #2256)
+-- 20261224090005_github_mirror_reason_head_seq: the index of the reasons that name a commit also holds seq (ADR-2032 S4, follow-up of the second review of #2256)
 -- requires: 20261223164829_github_mirror_checks
 --
 -- The partial index `gh_sync_reason_head` (`20261223164829_github_mirror_checks`) holds the reasons that keep a commit
