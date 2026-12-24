@@ -26,7 +26,7 @@ from agent_hub.pulls.queue import Item, Key
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import facts as supervision_facts
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.pulls.github_double import FakeBranch, FakePull
+from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, comment
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the reader tests' fixtures
     HEAD,
     NAME,
@@ -266,7 +266,8 @@ def test_an_unknown_merge_state_is_read_again_after_the_existing_delays(scene: S
     assert len(scene.github.queries) == count + 2
     pull.mergeable, pull.changed_files = "MERGEABLE", 4
     scene.run(1)
-    assert scene.operations()[count:] == ["merges", "merges", "merges"]
+    # the answer would make #11 ready, which only the full read may say: it reads the CI and the reviews
+    assert scene.operations()[count:] == ["merges", "merges", "merges", "pull"]
     assert scene.pull(11, "mergeable, mergeable_current, mergeable_pending_since, merge_ready") == (
         "clean",
         True,
@@ -329,6 +330,135 @@ def test_a_secondary_limit_ends_the_pass_and_keeps_the_key(scene: Scene, monkeyp
     assert scene.reader.queue.stats() == {"waiting": 1, "reading": 0, "dropped": 0}
 
 
+CURRENT: dict[str, tuple[int, dict[str, Any]]] = {
+    "to-draft": (11, {"draft": True}),
+    "out-of-draft": (12, {"draft": False}),
+    "labels": (11, {"labels": ("superseded",)}),
+    "title": (11, {"title": "01a273cf - Hub pulls: a renamed change"}),
+}
+
+
+@pytest.mark.parametrize(("number", "change"), list(CURRENT.values()), ids=list(CURRENT))
+def test_a_draft_state_title_or_label_changed_without_a_delivery_is_left_to_the_full_read(
+    scene: Scene, number: int, change: dict[str, Any]
+) -> None:
+    """The class and readiness derived with the merge state rest on them: the batch writes nothing for a pull request
+    whose answer names another draft state, title or labels than the row, and the full read of the same pass does."""
+    switch_on(scene)
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[number]
+    pull.mergeable = "CONFLICTING"
+    for name, value in change.items():
+        setattr(pull, name, value)
+    base_moved(scene, number)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges", "pull"]
+    found = scene.pull(number, "draft, title, array_to_string(labels, ','), mergeable, written_by")
+    assert found == (pull.draft, pull.title, ",".join(pull.labels), "conflict", "read")
+
+
+def test_a_merge_state_that_makes_a_pull_request_ready_is_written_only_by_the_full_read(scene: Scene) -> None:
+    """Readiness also rests on the CI and the reviews, which the batch does not read."""
+    switch_on(scene)
+    scene.run()
+    base_moved(scene, 11)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges", "pull"]
+    at = FIXED_NOW + timedelta(seconds=3)
+    assert scene.pull(11, "mergeable_current, merge_ready, class, written_by, read_at") == (
+        True,
+        True,
+        "merge_ready",
+        "read",
+        at,
+    )
+
+
+def test_a_key_a_reconciliation_waits_for_is_read_in_full(scene: Scene) -> None:
+    """A reconciliation still waits for #11, whose `reconcile` mark the full queue refused, and only `base_moved`
+    arrives for it: the batch leaves #11 to the full read, which reads its new comment and alone completes the
+    reconciliation."""
+    switch_on(scene)
+    scene.run()
+    repo = scene.repo()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.mergeable = "CONFLICTING"
+    pull.comments.append(comment(104, "One more thought.", author="dev-three", at="2026-11-21T11:30:00Z"))
+    started = scene.clock() + timedelta(seconds=2)
+    scene.reader.reconciling[repo.id] = reader.Reconciling(started, {Key.pull(repo.id, 11)})
+    base_moved(scene, 11, 12)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges", "pull"]
+    assert merges(scene, count) == [(NAME, [12])]
+    assert scene.pull(11, "comments, mergeable, written_by") == (4, "conflict", "read")
+    assert scene.reader.reconciling == {}
+    assert scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id) == (started,)
+
+
+def test_a_merge_only_write_completes_no_reconciliation(scene: Scene) -> None:
+    """A reconciliation waits for #11 alone; the batch writes #12 and leaves the reconciliation waiting and the
+    repository's mark of its last complete reconciliation where it was."""
+    switch_on(scene)
+    scene.run()
+    repo = scene.repo()
+    reconciled = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)
+    waiting = reader.Reconciling(scene.clock() + timedelta(seconds=2), {Key.pull(repo.id, 11)})
+    scene.reader.reconciling[repo.id] = waiting
+    base_moved(scene, 12)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges"]
+    assert scene.pull(12, "mergeable_current") == (True,)
+    assert scene.reader.reconciling == {repo.id: waiting}
+    assert scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id) == reconciled
+
+
+def test_a_failed_node_is_read_in_full_with_its_pages_and_the_others_are_written(scene: Scene) -> None:
+    """One batch with a node error and two written nodes, on the real full read: only #11 is read in full, over two
+    pages of its comments, and #12 and #13 keep the read marks of their last full read."""
+    switch_on(scene)
+    scene.run()
+    marks = [scene.pull(number, "read_at, written_by") for number in (12, 13)]
+    scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
+    scene.github.node_errors.add(11)
+    scene.github.page = 2
+    base_moved(scene, 11, 12, 13)
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges", "pull", "pull"]
+    assert scene.github.queries[-1][1]["comments"] == "2"
+    assert scene.pull(11, "comments, mergeable, mergeable_current, written_by") == (3, "conflict", True, "read")
+    assert [scene.pull(number, "read_at, written_by") for number in (12, 13)] == marks
+    assert [scene.pull(number, "mergeable_current")[0] for number in (12, 13)] == [True, True]
+    assert scene.reader.queue.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
+def test_a_batch_and_its_full_read_both_refused_store_only_the_read_error(scene: Scene) -> None:
+    switch_on(scene)
+    scene.run()
+    base_moved(scene, 11)
+    stored = rows(scene)
+    scene.github.errors[NAME] = "NOT_FOUND"
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == ["merges", "pull"]
+    assert rows(scene) == stored
+    assert scene.one("SELECT read_error FROM hub.core_repo WHERE id = %s", scene.repo().id) == ("not_installed",)
+
+
+def test_a_key_of_a_repository_the_pass_does_not_read_is_neither_batched_nor_read(scene: Scene) -> None:
+    switch_on(scene)
+    scene.run()
+    scene.reader.queue.enqueue(Key.pull(uuid4(), 5), "base_moved")
+    count = len(scene.github.queries)
+    scene.run(3)
+    assert scene.operations()[count:] == []
+    assert scene.reader.queue.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
 def test_no_query_asks_two_repositories(scene: Scene) -> None:
     switch_on(scene)
     docs = scene.github.repos[DOCS]
@@ -337,11 +467,11 @@ def test_no_query_asks_two_repositories(scene: Scene) -> None:
     scene.run()
     scene.run(60)
     assert scene.one("SELECT count(*) FROM hub.core_pull WHERE number = 21") == (1,)
-    base_moved(scene, 11, 12)
+    base_moved(scene, 12, 13)
     base_moved(scene, 21, repo=DOCS)
     count = len(scene.github.queries)
     scene.run(3)
-    assert sorted(merges(scene, count)) == [(DOCS, [21]), (NAME, [11, 12])]
+    assert sorted(merges(scene, count)) == [(DOCS, [21]), (NAME, [12, 13])]
     assert "pull" not in scene.operations()[count:]
 
 
@@ -380,6 +510,9 @@ def answer(**change: Any) -> merge_state.Answer:
         base_tip=TIP,
         merge_parents=(TIP, HEAD),
         changed_files=1,
+        draft=False,
+        title="An invented change",
+        labels=(),
     )
     return dataclasses.replace(found, **change)
 
@@ -417,10 +550,29 @@ def test_an_answer_of_another_head_base_or_tip_is_never_usable(
     assert not merge_state.usable(answer(**change), head, base, tip)
 
 
+def test_an_answer_counts_only_with_the_stored_draft_state_title_and_labels() -> None:
+    stored: dict[str, Any] = {"draft": False, "title": "An invented change", "labels": None}
+    assert merge_state.same_facts(answer(), stored)
+    assert merge_state.same_facts(answer(labels=("wip",)), {**stored, "labels": ["wip"]})
+    assert not merge_state.same_facts(answer(draft=True), stored)
+    assert not merge_state.same_facts(answer(title="Another change"), stored)
+    assert not merge_state.same_facts(answer(labels=("wip",)), stored)
+
+
+def test_a_key_a_reconciliation_waits_for_is_never_batched() -> None:
+    repo = uuid4()
+    items = [Item(Key.pull(repo, number), frozenset({"base_moved"})) for number in (1, 2)]
+    assert merge_state.batches(items, frozenset({Key.pull(repo, 1)})) == [(repo, [2])]
+    assert merge_state.batches(items, frozenset({Key.pull(repo, 1), Key.pull(repo, 2)})) == []
+
+
 def node(number: int, mergeable: str = "MERGEABLE") -> dict[str, Any]:
     return {
         "number": number,
         "state": "OPEN",
+        "isDraft": False,
+        "title": "An invented change",
+        "labels": {"nodes": []},
         "mergeable": mergeable,
         "headRefOid": HEAD,
         "baseRefName": "develop",
@@ -464,3 +616,5 @@ def test_the_query_asks_one_repository_with_its_rate_limit() -> None:
     assert "rateLimit { remaining resetAt }" in query
     assert query.count("repository(owner: $owner, name: $name)") == 1
     assert merge_state.merge_variables("o", "r", [5, 9]) == {"owner": "o", "name": "r", "n0": 5, "n1": 9}
+    assert "number state isDraft title mergeable" in query
+    assert "labels(first: 100) { nodes { name } }" in query

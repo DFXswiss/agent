@@ -6,12 +6,13 @@ query (H-11 of docs/platform/github-request-inventory/hub.md) but GitHub's merge
 switch is on, the reader (`agent_hub.pulls.reader.Reader._read_queue`) takes such keys out of the pass's keys first:
 
 - **Batches** (`batches`): the keys whose reasons are only those two (`MERGE_ONLY`), grouped by repository in the order
-  the queue gave them, at most `PULLS_MAX` per batch. A batch names one repository only, so one query never asks two
-  repositories, and the reader's client reads it within the scope of the installation it reads that repository with
-  (`agent_hub.github_access`, ADR-1778), as every other read of the reader.
-- **The query** (`merge_query`): per pull request its number, state, GitHub's merge state, its head, its base branch
-  and the base GitHub records on it, the tip of its base branch, the parents of its test merge commit and the count of
-  its changed files, plus `rateLimit`, as every query of the reader asks.
+  the queue gave them, at most `PULLS_MAX` per batch. A key a reconciliation still waits for (`reader.Reconciling`) is
+  never batched: only its full read completes that reconciliation. A batch names one repository only, so one query
+  never asks two repositories, and the reader's client reads it within the scope of the installation it reads that
+  repository with (`agent_hub.github_access`, ADR-1778), as every other read of the reader.
+- **The query** (`merge_query`): per pull request its number, state, draft state, title and labels, GitHub's merge
+  state, its head, its base branch and the base GitHub records on it, the tip of its base branch, the parents of its
+  test merge commit and the count of its changed files, plus `rateLimit`, as every query of the reader asks.
 - **What the reader may weigh** (`answers`): only a node that is present, in form, of the asked number and named by no
   error of the answer. An error outside the asked nodes, or a repository GitHub did not answer, leaves every node of
   the batch out. A hold (the guard's `throttled`, GitHub's `rate_limited`, also a secondary limit) ends the pass as
@@ -21,7 +22,9 @@ switch is on, the reader (`agent_hub.pulls.reader.Reader._read_queue`) takes suc
   hub holds, for exactly that tip. GitHub's `MERGEABLE` counts only when its test merge commit has exactly the head and
   the tip of the base branch of the same answer as its two parents (ADR-1417 addendum); otherwise the full read
   decides. `UNKNOWN` is written as not answered yet, as the full read writes it, and the reader reads the key again
-  after `reader.MERGEABLE_DELAYS`.
+  after `reader.MERGEABLE_DELAYS`. The draft state, title and labels of the answer must equal the stored ones
+  (`same_facts`), and an answer from which the stored row would derive `merge_ready` is never written
+  (`store.write_merge_state`): the CI and the reviews that readiness rests on are read only by the full read.
 
 Every key whose answer was not written - left out, not usable, or a batch that failed - stays in the pass's keys and is
 read in full by the same pass, exactly as without the switch. Nothing here is a new queue, table or comparison.
@@ -29,14 +32,27 @@ read in full by the same pass, exactly as without the switch. Nothing here is a 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from agent_hub.pulls.github_app import GraphQLAnswer
-from agent_hub.pulls.graphql import NUMBER_MAX, AnswerInvalid, _count, _get, _id, _list, _name, _sha, _text
-from agent_hub.pulls.queue import Item
+from agent_hub.pulls.graphql import (
+    MAX_TITLE_CHARS,
+    NUMBER_MAX,
+    AnswerInvalid,
+    _bool,
+    _count,
+    _cut,
+    _get,
+    _id,
+    _list,
+    _name,
+    _sha,
+    _text,
+)
+from agent_hub.pulls.queue import Item, Key
 
 PULLS_MAX = 100
 """The pull requests of one repository one query asks at most."""
@@ -46,7 +62,8 @@ STATES = frozenset({"MERGEABLE", "CONFLICTING", "UNKNOWN"})
 """GitHub's answers whether a pull request can be merged (`MergeableState`)."""
 _FRAGMENT = """
 fragment Merge on PullRequest {
-  number state mergeable headRefOid baseRefName baseRefOid changedFiles
+  number state isDraft title mergeable headRefOid baseRefName baseRefOid changedFiles
+  labels(first: 100) { nodes { name } }
   baseRef { target { oid } }
   potentialMergeCommit { parents(first: 3) { nodes { oid } } }
 }"""
@@ -69,6 +86,11 @@ class Answer:
     merge_parents: tuple[str, ...] | None
     """The parents of the test merge commit; None without one."""
     changed_files: int | None
+    draft: bool
+    title: str
+    """Cut as the full read cuts it (`graphql.parse_pull`)."""
+    labels: tuple[str, ...]
+    """The first 100, each cut as the full read cuts it (`graphql.parse_pull`)."""
 
 
 def merge_only(item: Item) -> bool:
@@ -76,11 +98,14 @@ def merge_only(item: Item) -> bool:
     return item.key.kind == "pull" and bool(item.reasons) and item.reasons <= MERGE_ONLY
 
 
-def batches(items: Iterable[Item], size: int = PULLS_MAX) -> list[tuple[UUID, list[int]]]:
-    """The numbers of the keys `merge_only` takes, by repository in the order of `items`, at most `size` per batch."""
+def batches(
+    items: Iterable[Item], awaited: frozenset[Key] = frozenset(), size: int = PULLS_MAX
+) -> list[tuple[UUID, list[int]]]:
+    """The numbers of the keys `merge_only` takes, by repository in the order of `items`, at most `size` per batch;
+    a key of `awaited` (a reconciliation waits for its full read, `reader.Reconciling`) is never taken."""
     grouped: dict[UUID, list[int]] = {}
     for item in items:
-        if merge_only(item):
+        if merge_only(item) and item.key not in awaited:
             grouped.setdefault(item.key.repo_id, []).append(item.key.number)
     return [
         (repo_id, numbers[start : start + size])
@@ -115,6 +140,7 @@ def parse_answer(node: Any) -> Answer:
     base_ref = _get(node, "baseRef")
     merge = _get(node, "potentialMergeCommit")
     parents = None if merge is None else tuple(_sha(item, "oid") for item in _list(merge, "parents", "nodes"))
+    labels = tuple(_cut(_text(label, "name"), 255) for label in _list(node, "labels", "nodes"))
     return Answer(
         number=_id(node, "number", top=NUMBER_MAX),
         state="open" if state == "OPEN" else state.lower(),
@@ -125,6 +151,9 @@ def parse_answer(node: Any) -> Answer:
         base_tip=None if base_ref is None else _sha(base_ref, "target", "oid"),
         merge_parents=parents,
         changed_files=_count(node, "changedFiles"),
+        draft=_bool(node, "isDraft"),
+        title=_text(node, "title")[:MAX_TITLE_CHARS],
+        labels=labels,
     )
 
 
@@ -173,3 +202,11 @@ def usable(answer: Answer, head_sha: str, base: str, tip: str | None) -> bool:
     if tip is not None and answer.base_tip != tip:
         return False
     return answer.mergeable != "MERGEABLE" or parents_match(answer)
+
+
+def same_facts(answer: Answer, stored: Mapping[str, Any]) -> bool:
+    """Whether the answer names the draft state, title and labels of the stored row (`store.write_merge_state`): the
+    class and readiness derived with the merge state rest on them, so any difference leaves the key to the full
+    read."""
+    labels = tuple(stored["labels"] or ())
+    return answer.draft == stored["draft"] and answer.title == stored["title"] and answer.labels == labels

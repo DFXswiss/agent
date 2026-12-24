@@ -893,9 +893,10 @@ def write_merge_state(
     now: datetime,
 ) -> MergeWritten:
     """GitHub's merge state of the pull requests `answers` names (module docstring, `merge_state`): under each row's
-    lock, only an answer `merge_state.usable` lets through for the stored head, base branch and listed base tip is
-    written; every other one is left to the reader's full read. `one_review_authors` is the waiver list `write_pull`
-    derives with (`reader.Reader._waiver`)."""
+    lock, only an answer `merge_state.usable` lets through for the stored head, base branch and listed base tip, and
+    `merge_state.same_facts` for the stored draft state, title and labels, is written, and only while the row does not
+    derive `merge_ready` from it (`_merge_after`); every other one is left to the reader's full read.
+    `one_review_authors` is the waiver list `write_pull` derives with (`reader.Reader._waiver`)."""
     rows = connection.execute(MERGE_ROWS, (repo.id, sorted(answers))).fetchall()
     tips = {str(name): head for name, head in connection.execute(BRANCH_TIPS, (repo.id,)).fetchall()}
     written: set[int] = set()
@@ -907,25 +908,31 @@ def write_merge_state(
         answer, tip = answers[number], tips.get(before["base"])
         if before["state"] != "open" or not merge_state.usable(answer, before["head_sha"], before["base"], tip):
             continue
-        changed = _write_merge(connection, repo, before, answer, one_review_authors, now=now) or changed
+        if not merge_state.same_facts(answer, before):
+            continue
+        after = _merge_after(repo, before, answer, one_review_authors, now=now)
+        if after is None:
+            continue
+        changed = _write_merge(connection, repo, before, after, now=now) or changed
         written.add(number)
         if answer.mergeable not in ("MERGEABLE", "CONFLICTING"):
             pending.add(number)
     return MergeWritten(frozenset(written), frozenset(pending), changed)
 
 
-def _write_merge(
-    connection: Any,
+def _merge_after(
     repo: Repo,
     before: dict[str, Any],
     answer: merge_state.Answer,
     one_review_authors: Sequence[str],
     *,
     now: datetime,
-) -> bool:
-    """One pull request of `write_merge_state`: the merge state as `write_pull` computes it (`_merge_state`), the
-    changed files of the same answer (`changed_files_of`), and `class` and `merge_ready` derived again from the stored
-    facts with it; True when a value changed. The review columns are read, never written."""
+) -> dict[str, Any] | None:
+    """The columns `_write_merge` writes for one pull request: the merge state as `write_pull` computes it
+    (`_merge_state`), the changed files of the same answer (`changed_files_of`), and `class` and `merge_ready` derived
+    again from the stored facts with it. None when the row would derive `merge_ready`: readiness also rests on the CI
+    and the reviews, which only the full read reads, so only the full read may say ready. The review columns are read,
+    never written."""
     mergeable, merge_head, merge_base, current, pending = _merge_state(answer, before, now)
     files = changed_files_of(answer, before)
     facts = derive.Facts(
@@ -949,7 +956,9 @@ def _write_merge(
         derive.counting_base(repo.branches, repo.default_branch),
         one_review=rules.one_review(before["author"] or "", one_review_authors),
     )
-    after: dict[str, Any] = {
+    if derived.merge_ready:
+        return None
+    return {
         "mergeable": mergeable,
         "mergeable_head_sha": merge_head,
         "mergeable_base_sha": merge_base,
@@ -960,6 +969,10 @@ def _write_merge(
         "class": derived.pull_class,
         "merge_ready": derived.merge_ready,
     }
+
+
+def _write_merge(connection: Any, repo: Repo, before: dict[str, Any], after: dict[str, Any], *, now: datetime) -> bool:
+    """One pull request of `write_merge_state`: the columns `_merge_after` gave; True when a value changed."""
     if all(before[name] == value for name, value in after.items()):
         return False
     connection.execute(MERGE_WRITE, (*after.values(), repo.id, before["number"]))

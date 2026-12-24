@@ -300,6 +300,9 @@ class GitHub:
         return {
             "number": pull.number,
             "state": pull.state,
+            "isDraft": pull.draft,
+            "title": pull.title,
+            "labels": {"nodes": [{"name": name} for name in pull.labels]},
             "mergeable": pull.mergeable,
             "headRefOid": pull.head_sha,
             "baseRefName": pull.base,

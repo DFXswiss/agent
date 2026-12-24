@@ -467,9 +467,12 @@ class Reader:
     ) -> None:
         """The batched merge state reads of ADR-2032 S6a (`merge_state`, switch `pull_merge_state_batched`): the keys
         of `pending` that ask only for the merge state, one query per repository and batch; every key whose answer was
-        written leaves `pending` and is done, every other one stays for the full read of this pass. A hold ends the
-        pass (`Held`), and `_read_queue` puts the keys still in `pending` back with their reasons."""
-        for repo_id, numbers in merge_state.batches(pending):
+        written leaves `pending` and is done, every other one stays for the full read of this pass. A key a
+        reconciliation still waits for (`reconciling`, also one whose `reconcile` mark the full queue refused) is
+        never batched: only its full read completes that reconciliation (`_written`). A hold ends the pass (`Held`),
+        and `_read_queue` puts the keys still in `pending` back with their reasons."""
+        awaited = frozenset(key for waiting in self.reconciling.values() for key in waiting.keys)
+        for repo_id, numbers in merge_state.batches(pending, awaited):
             repo = repos.get(repo_id)
             if repo is None:
                 continue
@@ -482,7 +485,8 @@ class Reader:
     async def _merge_batch(self, context: Any, repo: store.Repo, numbers: list[int], done: set[int]) -> bool:
         """One batched query of the pull requests `numbers` of `repo` and the write of every answer the reader may
         trust (`store.write_merge_state`); `done` takes the numbers written. A written answer GitHub has not computed
-        yet is read again after `MERGEABLE_DELAYS` (`_retry_mergeable`). True when an answer changed."""
+        yet is read again after `MERGEABLE_DELAYS` (`_retry_mergeable`). A merge-only write never completes a
+        reconciliation: it read no CI and no comment. True when an answer changed."""
         assert self.app is not None
         owner, name = _owner_name(repo)
         answer = await self.app.graphql(
@@ -496,7 +500,6 @@ class Reader:
         for number in sorted(written.written):
             key = Key.pull(repo.id, number)
             self._retry_mergeable(key, number in written.pending)
-            self._written(context, repo, key)
             done.add(number)
         return written.changed
 
