@@ -115,6 +115,7 @@ A check of the repository that fails, the coverage measurement among them, still
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
 Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
+The exception is a merge into `develop` of DFXswiss/agent, which Review 2 no longer holds but still follows ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
 
 ## The to-do list of the task
 
