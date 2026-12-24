@@ -339,9 +339,9 @@ other with no preference and no fallback, and with none it waits without a devic
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
 `workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
 that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
-sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
-runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
-(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows. `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself, with the switch on or off (ADR-2431): it queues it on the scheduler's signal
+thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`) and does not wait for it.
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
