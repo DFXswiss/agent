@@ -44,8 +44,8 @@ line names the request.
 
 Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
 `timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
-trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit, `commit_tree`; a
-truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
+trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recursive=1` of each commit,
+`commit_listing`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
 directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the

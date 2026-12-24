@@ -3,13 +3,16 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos}`, 50 by position |
+| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos, review_runs}`, 50 by
+  position, with the run of each review record of the page (#2413) |
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
   to-dos the pull request left, newest first, 50 a page |
 | `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
   `person`) |
 | `POST /v1/tasks/{task}/todos/{todo}/done` | `task:write` | `{repo, number, head_sha}` → `{todo, open_todos}` |
 | `POST /v1/tasks/{task}/todos/{todo}/drop` | `task:write` | `{}` → `{todo, open_todos}`, naming the person |
+| `POST /v1/tasks/{task}/todos/{todo}/reopen` | `task:write` | `{}` → `{todo, open_todos}`, a done or dropped to-do
+  open again, the audit row naming the person |
 
 The text of a person's to-do is the sealed event `task.todo` of the task's workgroup with `ref` = `todo_id`, which the
 client stores through the event routes; the hub never reads it. Records are for members only: the task routes need the
@@ -56,7 +59,7 @@ row of `hub.pull_record_pull` by key (`store.outside_of`, after the one row of `
 range of `pull_record_outside_by_pull`; the first page (no `before`) adds the row as `pull` (`store.Outside.api`:
 repository, number, head, task, the counts `open_blockers` and `todos_left`, its times) and the records of the row's
 head as `head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of
-every other kind, one statement of at most seven rows on `pull_record_outside_head`), so the page shows the reviews of
+every other kind, one statement of at most eight rows on `pull_record_outside_head`), so the page shows the reviews of
 the current head also when they lie beyond the first page. `findings` answers a record of such a pull request only
 while the switch is on and the organization does not list its repository at all (`_shown`: the record's row of
 `hub.pull_record_pull` by key and `outside.listed`, instead of `store.coordinated`), and the to-dos route reads the row
@@ -89,7 +92,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import operations, outside, store, todos
+from agent_hub.records import contained, operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import writable
@@ -121,6 +124,10 @@ class DoneRequest(Strict):
 
 class DropRequest(Strict):
     """Body of `POST /v1/tasks/{task}/todos/{todo}/drop`: nothing; the caller is the person who drops it."""
+
+
+class ReopenRequest(Strict):
+    """Body of `POST /v1/tasks/{task}/todos/{todo}/reopen`: nothing; the audit row names the person who reopens it."""
 
 
 def _invalid(name: str) -> HubError:
@@ -173,7 +180,7 @@ async def get_task_todos(
     position = parse_count(after, 0, 0, POSITION_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
-        return operations.listed(connection, _member_task(connection, user, task_id), position)
+        return operations.listed(connection, _member_task(connection, user, task_id), position, runs=True)
 
     return await asyncio.to_thread(_run, context, work)
 
@@ -226,9 +233,10 @@ def _cursor(text: str) -> UUID:
 async def post_todo(context: Context, principal: CurrentPrincipal, task: str, body: AddRequest) -> dict[str, Any]:
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
     now = context.clock()
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
-        return todos.add(connection, found, user, UUID(body.todo_id), now=now)
+        return todos.add(connection, found, user, UUID(body.todo_id), now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 
@@ -240,6 +248,7 @@ async def post_todo_done(
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
     beyond = outside.on(context.config.features)
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
         return todos.done(
@@ -252,6 +261,7 @@ async def post_todo_done(
             head=body.head_sha,
             now=now,
             beyond=beyond,
+            count_contained=counted,
         )
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
@@ -263,9 +273,24 @@ async def post_todo_drop(
 ) -> dict[str, Any]:
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
+    counted = contained.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
-        return todos.drop(connection, found, user, todo_id, now=now)
+        return todos.drop(connection, found, user, todo_id, now=now, count_contained=counted)
+
+    return await asyncio.to_thread(_write, context, user, task_id, work)
+
+
+@router.post("/v1/tasks/{task}/todos/{todo}/reopen", auth="browser", right="task:write", feature=TASK_TODOS)
+async def post_todo_reopen(
+    context: Context, principal: CurrentPrincipal, task: str, todo: str, body: ReopenRequest
+) -> dict[str, Any]:
+    user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
+    now = context.clock()
+    counted = contained.on(context.config.features)
+
+    def work(connection: Any, found: Any) -> dict[str, Any]:
+        return todos.reopen(connection, found, user, todo_id, now=now, count_contained=counted)
 
     return await asyncio.to_thread(_write, context, user, task_id, work)
 

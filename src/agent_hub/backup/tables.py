@@ -350,6 +350,9 @@ RULES: tuple[TableRule, ...] = (
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
+    # the open requests of the count of a repository's release pull requests (task_todos, migration
+    # 20261224090000_release_todos_due), after the repository (foreign key): a restored request is counted again
+    TableRule("release_todos_due", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),

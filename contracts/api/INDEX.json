@@ -7313,6 +7313,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-local-ci/{owner}/{name}/{number}",
+      "name": "device-core-local-ci",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-local-ci.request.json",
+      "response": "api/device-core-local-ci.response.json",
+      "read_resource": "device.core_local_ci",
+      "streaming": false,
+      "owner": "PULL-RECORDS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-repos",
       "name": "device-core-repos",
       "section": "6.1",
@@ -7348,6 +7369,27 @@
       "read_resource": "device.core_pull",
       "streaming": false,
       "owner": "ADR-1417"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/core-reviews/{owner}/{name}/{head}",
+      "name": "device-core-reviews",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "head": "git_sha"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-reviews.request.json",
+      "response": "api/device-core-reviews.response.json",
+      "read_resource": "device.core_reviews",
+      "streaming": false,
+      "owner": "PULL-RECORDS"
     },
     {
       "method": "GET",
@@ -9861,6 +9903,26 @@
       "request_kind": "body",
       "request": "api/task-todo-drop.request.json",
       "response": "api/task-todo-drop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "TASK-TODOS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/todos/{todo}/reopen",
+      "name": "task-todo-reopen",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "todo": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-todo-reopen.request.json",
+      "response": "api/task-todo-reopen.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "TASK-TODOS"

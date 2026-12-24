@@ -36,7 +36,7 @@ PLATFORM: Mapping[str, object] = {
     "browser.live_max_kbps": 3000,
     "browser.search_url": "",
     "guest_operator_root": True,
-    "default_models.opus": "claude-opus-5-5",
+    "default_models.opus": "claude-opus-5-6",
     "default_models.sonnet": "claude-sonnet-5-5",
     "model_guest_changes": {
         "claude-opus-5-6": "CLI-355-default-models",

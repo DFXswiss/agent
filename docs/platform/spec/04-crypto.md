@@ -641,6 +641,11 @@ plaintext that is not exactly this form (`header_invalid`).
 Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
 under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
 nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
+Each write names the record version the writer opened and that record's signature; the hub refuses another version or
+signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
+under the same ID and version, is never stored.
+A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
+nothing is sealed then, and a record that does not verify or open is never written.
 Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
 Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
 byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,

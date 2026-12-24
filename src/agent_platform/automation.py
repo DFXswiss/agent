@@ -10,7 +10,11 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
 - **`automation catalog`** answers the triggers, actions and fields a rule takes and the three rules the order names,
   ready to save (`--template` of `automation save`).
 - **`automation list`** the rules of the organization with their names (`names_locked`: the newest profile cannot be
-  opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones.
+  opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones; with the
+  hub's figures of that scope (`figures`: switched on, switched off, archived, and `live`, the number not archived -
+  null from a hub of before it; a figure out of form, outside 0 to 2001, is null too) and `full` (the organization
+  holds as many rules as it may, so a new one is refused) with `full_reason` (`live`: 200 not archived, archiving one
+  frees a place; `stored`: 2000 in all, which archiving cannot free); null from a hub of before them.
 - **`automation show`** one rule with its name and description.
 - **`automation save`** creates a rule (an admin of the organization) or replaces it (`--rule`): `--template`, or
   `--trigger` (with `--field` for `field_changed`), `--where` (the hub part of a query as JSON, `query_node`),
@@ -68,6 +72,13 @@ VERSION_MAX = 1_000_000
 """The highest version of a rule (`agent_hub.automation.store.VERSION_MAX`, the CHECK `automation_rule_version` and
 `expected_version` of `org-rule-put` and `org-rule-switch`; a test compares them). A topic's list of types has its own
 bound (`agent_platform.issuetypes.VERSION_MAX`)."""
+FULL_REASONS = ("live", "stored")
+"""The bounds the hub names as `full_reason` of the rules list (`org-rules.response.json`); another value is none."""
+FIGURES = ("enabled", "disabled", "archived", "live")
+"""The figures of the rules list (`org-rules.response.json`, `figures`)."""
+FIGURE_MAX = 2001
+"""The most of each figure: the hub's `STORED_MAX` + 1, the most rows its count reads (`agent_hub.automation.store`,
+the contract's `maximum`; a test compares them)."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -132,23 +143,46 @@ def catalog(account: Account, org: str) -> dict[str, Any]:
     return {"org_id": org, "catalog": _object(account.call("GET", _path(org, "rule-catalog")).get("catalog"))}
 
 
+def _figures(figures: dict[str, Any]) -> dict[str, Any]:
+    """The hub's figures as given, each (`FIGURES`) only as a count from 0 to `FIGURE_MAX`: null when it is out of
+    form, and `live`, the number of the scope's live rules, also null from a hub of before that number - never the sum
+    of the tool's own."""
+
+    def known(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= FIGURE_MAX
+
+    return {**figures, **{name: figures.get(name) if known(figures.get(name)) else None for name in FIGURES}}
+
+
 def rule_list(account: Account, org: str, *, topic: str | None = None, archived: bool = False) -> dict[str, Any]:
-    """`automation list` (module docstring): every rule the filters select, newest first."""
+    """`automation list` (module docstring): every rule the filters select, newest first, with the hub's figures of
+    the scope, its `full` and `full_reason` of the first page (the hub names the same on every page)."""
     params: dict[str, str] = {"limit": "200"}
     if topic is not None:
         params["topic"] = uuid_argument(topic)
     if archived:
         params["archived"] = "true"
     found: list[Any] = []
+    first: dict[str, Any] | None = None
     for _ in range(PAGES_MAX):
         page = _object(account.call("GET", _path(org, "rules") + "?" + urlencode(params)))
+        first = page if first is None else first
         found += [_object(item) for item in page.get("rules") or []]
         before = page.get("next_before")
         if not isinstance(before, str):
             break
         params["before"] = before
     names = profiles(account, org)
-    return {"org_id": org, "rules": [named(item, names) for item in found]}
+    # a hub of before the figures (a rolling deploy) names none: null, never a count of the tool's own
+    told = first or {}
+    figures, full, reason = told.get("figures"), told.get("full"), told.get("full_reason")
+    return {
+        "org_id": org,
+        "figures": _figures(figures) if isinstance(figures, dict) else None,
+        "full": full if isinstance(full, bool) else None,
+        "full_reason": reason if reason in FULL_REASONS else None,
+        "rules": [named(item, names) for item in found],
+    }
 
 
 def rule_show(account: Account, org: str, rule: str) -> dict[str, Any]:

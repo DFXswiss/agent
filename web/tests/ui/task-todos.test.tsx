@@ -4,7 +4,8 @@
 // read while the hub has `task_todos` off; on, the list with its texts taken from the workgroup's events, its states in
 // words, the hub's count of open to-dos, at most ten rows of the first page and "Show all" to the task's full list
 // (`task-todos-page.test.tsx`), and the actions of a person by the rights of the concept's table - add (the text stored through
-// the event route first), done with a pull request and its head, drop behind a confirmation -, none for a reader.
+// the event route first), done with a pull request and its head, drop behind a confirmation, reopen of a done or
+// dropped one after a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -19,6 +20,8 @@ import {
   NUMBER,
   pullAnswer,
   putTodoText,
+  R1,
+  R2,
   REPO,
   reviewTodo,
   TASK,
@@ -93,7 +96,12 @@ describe('the list', () => {
     expect(within(rows[0]!).getByTestId('todos.state')).toHaveTextContent('Open');
     expect(within(rows[1]!).getByTestId('todos.state')).toHaveTextContent('Done');
     expect(within(rows[1]!).getByTestId('todos.origin')).toHaveTextContent('From a review');
-    expect(within(rows[1]!).getByTestId('todos.origin.pull')).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}`);
+    // a review's to-do has no text: its finding links the pull request's page, its origin names it as text
+    expect(within(rows[1]!).getByTestId('todos.finding.pull')).toHaveAttribute(
+      'href',
+      `/github/${REPO}/pull/${NUMBER}`,
+    );
+    expect(within(rows[1]!).getByTestId('todos.origin.name')).toHaveTextContent(`${REPO}#${NUMBER}`);
     // the task view marks nothing as left by a pull request
     expect(rows.every((row) => row.getAttribute('data-left') === 'false')).toBe(true);
     expect(screen.getByTestId('todos.summary')).toHaveTextContent('1 open to-do');
@@ -110,6 +118,64 @@ describe('the list', () => {
     expect(within(row).queryByTestId('todos.origin.pull')).toBeNull();
     expect(within(row).getByTestId('todos.origin.number')).toHaveTextContent('Pull request #7');
     expect(within(row).getByTestId('todos.done_by')).toHaveTextContent(`Done by Pull request #${NUMBER}`);
+  });
+
+  it("names a review's to-do by its run, finding and class with the link to its pull request (#2413)", async () => {
+    const t = await taskWorld();
+    const later = reviewTodo(TODO2, 2, { record_id: R2, finding_position: 5 });
+    t.client.on(TODOS, () => ({ ...todosAnswer([reviewTodo(TODO1, 1), later], 2), review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    const rows = await screen.findAllByTestId('todos.row');
+    expect(within(rows[0]!).getByTestId('todos.finding')).toHaveTextContent('Review 2 · finding 2 · Task to-do');
+    expect(within(rows[0]!).getByTestId('todos.finding.pull')).toHaveAttribute(
+      'href',
+      `/github/${REPO}/pull/${NUMBER}`,
+    );
+    expect(within(rows[0]!).queryByTestId('todos.sealed')).toBeNull();
+    // a record without a run in the answer (an older hub): the finding without the run
+    expect(within(rows[1]!).getByTestId('todos.finding')).toHaveTextContent('Review finding 5 · Task to-do');
+  });
+
+  it("links a review's to-do to its pull request's page exactly once, from its finding (#2413)", async () => {
+    const t = await taskWorld();
+    t.client.on(TODOS, () => ({ ...todosAnswer([reviewTodo(TODO1, 1)], 1), review_runs: { [R1]: 1 } }));
+    feature(t, true);
+    show(t);
+    const row = await screen.findByTestId('todos.row');
+    const href = `/github/${REPO}/pull/${NUMBER}`;
+    const links = within(row).getAllByRole('link');
+    expect(links.filter((link) => link.getAttribute('href') === href)).toEqual([
+      within(row).getByTestId('todos.finding.pull'),
+    ]);
+    // the origin still names the pull request, without a second link
+    expect(within(row).queryByTestId('todos.origin.pull')).toBeNull();
+    expect(within(row).getByTestId('todos.origin.name')).toHaveTextContent(`${REPO}#${NUMBER}`);
+  });
+
+  it("names a review's to-do in German, and without a link when the hub names no repository", async () => {
+    const t = await taskWorld();
+    const outside = reviewTodo(TODO1, 1, { pull: { repo: null, number: 7 } });
+    t.client.on(TODOS, () => ({ ...todosAnswer([outside], 1), review_runs: { [R1]: 1 } }));
+    feature(t, true);
+    show(t, true, 'de');
+    const row = await screen.findByTestId('todos.row');
+    expect(within(row).getByTestId('todos.finding')).toHaveTextContent('Review 1 · Fund 2 · To-do des Tasks');
+    expect(within(row).queryByTestId('todos.finding.pull')).toBeNull();
+  });
+
+  it("names a review's to-do without record, position or pull request by its class, no run or link", async () => {
+    // the hub's constraint task_todo_item_review keeps these together; the web reads such a row without inventing them
+    const t = await taskWorld();
+    const bare = reviewTodo(TODO1, 1, { finding_position: null, pull: null, record_id: null });
+    t.client.on(TODOS, () => ({ ...todosAnswer([bare], 1), review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    const finding = await screen.findByTestId('todos.finding');
+    expect(finding).toHaveTextContent('Review finding · Task to-do');
+    expect(finding).toHaveAttribute('data-run', '');
+    expect(within(finding).queryByTestId('todos.finding.pull')).toBeNull();
+    expect(within(screen.getByTestId('todos.row')).queryByTestId('todos.origin.name')).toBeNull();
   });
 
   it('shows the count of open to-dos the hub keeps, not a count of the loaded rows', async () => {
@@ -280,9 +346,43 @@ describe('the actions of a person', () => {
       number: NUMBER,
       head_sha: HEAD,
     });
-    // a done to-do offers no action, and the count is the one the write answered
-    expect(screen.queryByTestId('todos.actions.more')).toBeNull();
+    // a done to-do offers only to open it again, and the count is the one the write answered
+    fireEvent.click(screen.getByTestId('todos.actions.more'));
+    expect(screen.queryByTestId('todos.done')).toBeNull();
+    expect(screen.queryByTestId('todos.drop')).toBeNull();
+    expect(screen.getByTestId('todos.reopen')).toBeVisible();
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '0');
+  });
+
+  it('opens a done or dropped to-do again after the confirmation and says a refusal in words', async () => {
+    const t = await taskWorld();
+    serve(t, [todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }), todoRow(TODO2, 2)]);
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => {
+      throw new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' });
+    });
+    feature(t, true);
+    show(t);
+    const rows = await screen.findAllByTestId('todos.row');
+    // the open to-do offers done and drop, the dropped one only reopen
+    fireEvent.click(within(rows[1]!).getByTestId('todos.actions.more'));
+    expect(within(rows[1]!).queryByTestId('todos.reopen')).toBeNull();
+    fireEvent.click(within(rows[0]!).getByTestId('todos.actions.more'));
+    fireEvent.click(screen.getByTestId('todos.reopen'));
+    expect(screen.getByTestId('todos.reopen.question')).toHaveTextContent('Open the to-do "Text b1" again?');
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('todos.reopen.dialog.confirm'));
+    expect(await screen.findByTestId('todos.reopen.dialog.error')).toHaveTextContent(
+      'The task already has 200 open to-dos.',
+    );
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () =>
+      writtenAnswer(todoRow(TODO1, 1, { state_at: AT }), 2),
+    );
+    fireEvent.click(screen.getByTestId('todos.reopen.dialog.confirm'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('todos.row').map((row) => row.getAttribute('data-state'))).toEqual(['open', 'open']),
+    );
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`).at(-1)!.body).toEqual({});
+    expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '2');
   });
 
   it('drops a to-do only after the confirmation and says a changed to-do in words', async () => {
