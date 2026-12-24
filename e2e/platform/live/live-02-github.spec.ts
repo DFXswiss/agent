@@ -1,9 +1,12 @@
 // LIVE-02 (07-testing.md sections 2.4 and 6; LVT-01): E2E-21 against a private test repository at the real GitHub.
 // The operator configures the repository (`AGENT_LIVE_GITHUB_REPO`, `owner/name`, a private repository of the test
-// account with a `main` branch, only used by this test) and hands over the token of the test account's existing
-// GitHub login (`E2E_LIVE_GITHUB_TOKEN`; `live/driver.py`, e.g. from `gh auth token`). No GitHub App exists, so the
-// device flow cannot run against GitHub (it stays covered hermetically by E2E-20): the token is deposited directly as
-// the user's `github` credential, sealed in Node (the page never holds it). The runners reach GitHub through the live
+// account with a `main` branch, only used by this test, without a `.github` directory and without a `CONTRIBUTING.md`
+// or `docs/CONTRIBUTING.md` on `main`) and hands over the token of the test account's existing GitHub login
+// (`E2E_LIVE_GITHUB_TOKEN`; `live/driver.py`, e.g. from `gh auth token`); the test account lists at most 100
+// repositories, one page of `GET /user/repos`. No GitHub App exists, so the device flow cannot run against GitHub (it
+// stays covered hermetically by E2E-20): the token is deposited directly as the user's `github` credential, released to
+// the org's workgroup and sealed in Node (the page never holds it); the credential holds no signing key, so the
+// workgroup allows unsigned commits and the session's commit asks for one. The runners reach GitHub through the live
 // bridge (`POST /live/github`: API `<bridge>/live/github`, tarball redirects to codeload through the bridge too);
 // the session is scripted by the model double (this test is about GitHub, not the model).
 //
@@ -20,7 +23,13 @@ import { randomBytes } from 'node:crypto';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext, runnerStore } from '../fixtures/guest.ts';
 import { expectNoCredentialLeak } from '../fixtures/model.ts';
-import { allowRepositories, hubOperations, operationAudit, operationStates } from '../fixtures/github.ts';
+import {
+  allowRepositories,
+  allowUnsignedCommits,
+  hubOperations,
+  operationAudit,
+  operationStates,
+} from '../fixtures/github.ts';
 import {
   expectAnswerInChat,
   home,
@@ -31,6 +40,7 @@ import {
   taskBodies,
   uuid,
 } from '../fixtures/platform.ts';
+import { escape, FRESH_REPO_MS, mismatches, want, type Want } from '../fixtures/routes.ts';
 import { bridgeJournal, depositCredential, GitHub, required, writeResult } from './helpers.ts';
 
 const PREFIX = 'live02/';
@@ -100,7 +110,7 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
         },
       ]),
       step('commit', { tool_result_is_error: false }, [
-        operation('github.commit', { repo, branch, message: `Add the live notes ${marker}.` }),
+        operation('github.commit', { repo, branch, message: `Add the live notes ${marker}.`, signing: 'none' }),
       ]),
       step(
         'push',
@@ -133,116 +143,54 @@ function chainScenario(repo: string, branch: string, existing: string, number: n
   };
 }
 
-interface Call {
-  readonly method: string;
-  readonly path: string;
-  readonly status: number;
-}
-
-/** Calls of one method whose path matches `pattern`, each with one of the statuses, from `min` to `max` in a row. */
-interface Want {
-  readonly method: string;
-  readonly pattern: RegExp;
-  readonly status: readonly number[];
-  readonly min: number;
-  readonly max: number;
-}
-
-const want = (method: string, pattern: string, status: readonly number[], min = 1, max = 1): Want => ({
-  method,
-  pattern: new RegExp(pattern, 'i'),
-  status,
-  min,
-  max,
-});
-
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-
-/** Where `calls` leave `wants`, in order (empty when they match); it names positions and statuses, no path. */
-function mismatches(calls: readonly Call[], wants: readonly Want[]): string[] {
-  const found: string[] = [];
-  let at = 0;
-  for (const [index, wanted] of wants.entries()) {
-    const fits = (call: Call | undefined) =>
-      call !== undefined && call.method === wanted.method && wanted.pattern.test(call.path);
-    let taken = 0;
-    while (taken < wanted.max && fits(calls[at])) {
-      if (!wanted.status.includes(calls[at]!.status)) found.push(`call ${at + 1}: status ${calls[at]!.status}`);
-      at += 1;
-      taken += 1;
-    }
-    if (taken < wanted.min) found.push(`want ${index + 1} (${wanted.method}): missing at call ${at + 1}`);
-  }
-  if (at < calls.length) found.push(`call ${at + 1} (${calls[at]!.method}): not expected`);
-  return found;
-}
-
-/** The reads of the pull request text's rule at `main` (`pull_text.contributing`, the pre-check of
- * `github.create_pull_request`), from the test repository's own layout: the listing of `.github`, the file there only
- * when that listing may name it (`pull_text._named`), then the paths in GitHub's order up to the first that exists.
- * A repeated read may be a `304` of a kept answer. The repository must state no rule of its own for the session's
- * text. */
-async function ruleReads(github: GitHub, repo: string): Promise<Want[]> {
-  const path = (name: string) => `/repos/${repo}/contents/${name}`;
-  const kept = (status: number) => (status === 200 ? [200, 304] : [status]);
-  const listing = await github.call<unknown>('GET', `${path('.github')}?ref=main`);
-  const names = Array.isArray(listing.body)
-    ? listing.body.map((entry: { name?: unknown } | null) => entry?.name)
-    : null;
-  const naming = (name: unknown) => typeof name !== 'string' || name === 'CONTRIBUTING.md';
-  const unnamed = names !== null && names.length < 1000 && !names.some(naming);
-  const reads = [want('GET', `^${escape(path('.github'))}$`, kept(listing.status))];
-  for (const name of ['.github/CONTRIBUTING.md', 'CONTRIBUTING.md', 'docs/CONTRIBUTING.md']) {
-    if (name.startsWith('.github/') && (listing.status === 404 || unnamed)) continue;
-    const file = await github.call<{ content?: string }>('GET', `${path(name)}?ref=main`);
-    reads.push(want('GET', `^${escape(path(name))}$`, kept(file.status)));
-    if (file.status === 404) continue;
-    const text = Buffer.from(file.body.content ?? '', 'base64').toString('utf8');
-    expect(text, 'the test repository states no pull request text rule').not.toMatch(/^Visible summary:/m);
-    break;
-  }
-  return reads;
-}
-
-/** The chain's REST calls at the bridge, E2E-21's sequence at the real GitHub with the account's list after the refused
- * installations and the rule reads of the test repository (`rules`). The repository's own read is sent only when its
- * kept answer is no longer fresh (ADR-798), so each pre-check but the listing may start with it once, `200`, or `304`
- * after its `ETag`. */
-function expectedCalls(repo: string, branch: string, number: number, rules: readonly Want[]): Want[] {
+/** The chain's REST calls at the bridge: E2E-21's sequence at the real GitHub with the account's list after the refused
+ * installations. The checkout reads the repository itself; a later pre-check reads it again only when that answer is no
+ * longer fresh (ADR-798): not at all while the chain stays within the fresh window (`fresh`), else once or not at all
+ * at its start, `200`, or `304` after its `ETag`. The token is no GitHub App user token, so no write checks the
+ * installations' reach (`reach.check_write`). A ref read again may be a `304` of the answer kept at its first read. The
+ * pull request text's rule is read at `main` from a test repository without `.github` and without a `CONTRIBUTING.md`
+ * (`pull_text.contributing`): the listing of `.github`, then `CONTRIBUTING.md` and `docs/CONTRIBUTING.md`, each `404`.
+ * The account's list is one page: the bridge does not rewrite GitHub's `Link`, so the client refuses a next page
+ * outside the bridge's API address. */
+function expectedCalls(repo: string, branch: string, number: number, fresh: boolean): Want[] {
   const r = escape(repo);
   const b = escape(branch);
   const sha = '[0-9a-f]{40}';
-  const repoRead = want('GET', `^/repos/${r}$`, [200, 304], 0);
+  const later = fresh ? [] : [want('GET', `^/repos/${r}$`, [200, 304], 0)];
+  const ref = (name: string) => want('GET', `^/repos/${r}/git/ref/heads/${escape(name)}$`, [200, 304]);
+  const contents = (name: string) => want('GET', `^/repos/${r}/contents/${escape(name)}$`, [404]);
   return [
     want('GET', '^/user$', [200, 304]), // the account of the deposited token, checked once (`identity.check_account`)
     want('GET', '^/user/installations$', [403]),
-    want('GET', '^/user/repos$', [200, 304], 1, 100), // every page of the account's list (`repos._lists`)
-    repoRead,
+    want('GET', '^/user/repos$', [200, 304]), // the account's list (`repos._lists`), one page
+    want('GET', `^/repos/${r}$`, [200, 304]),
     want('GET', `^/repos/${r}/commits/[^/]+$`, [200]),
     want('GET', `^/repos/${r}/tarball/${sha}$`, [302]),
     want('GET', `^/${r}/legacy\\.tar\\.gz/.+$`, [200]),
-    repoRead,
-    want('GET', `^/repos/${r}/git/ref/heads/main$`, [200]),
+    ...later,
+    ref('main'),
     want('POST', `^/repos/${r}/git/refs$`, [422]),
-    repoRead,
-    want('GET', `^/repos/${r}/git/ref/heads/main$`, [200]),
+    ...later,
+    ref('main'),
     want('POST', `^/repos/${r}/git/refs$`, [201]),
-    repoRead,
-    want('GET', `^/repos/${r}/git/ref/heads/${b}$`, [200]),
+    ...later,
+    ref(branch),
     want('GET', `^/repos/${r}/git/trees/${sha}$`, [200]),
     want('POST', `^/repos/${r}/git/trees$`, [201]), // LIVE02.md is a short text: inline, no blob of its own (ADR-798)
-    want('POST', `^/repos/${r}/git/commits$`, [201]),
-    repoRead,
-    want('GET', `^/repos/${r}/git/ref/heads/${b}$`, [200]),
+    want('POST', `^/repos/${r}/git/commits$`, [201]), // unsigned on request, which the workgroup allows
+    ...later,
+    ref(branch),
     want('GET', `^/repos/${r}/compare/.+$`, [200]),
     want('PATCH', `^/repos/${r}/git/refs/heads/${b}$`, [200]),
-    repoRead,
-    ...rules,
+    ...later,
+    contents('.github'),
+    contents('CONTRIBUTING.md'),
+    contents('docs/CONTRIBUTING.md'),
     want('GET', `^/repos/${r}/pulls$`, [200]),
     want('POST', `^/repos/${r}/pulls$`, [201]),
-    repoRead,
+    ...later,
     want('POST', `^/repos/${r}/issues/${number}/comments$`, [201]),
-    repoRead,
+    ...later,
     want('GET', `^/repos/${r}/pulls/${number}$`, [200]),
     want('GET', `^/repos/${r}/pulls/${number}/files$`, [200]),
     want('GET', `^/repos/${r}/issues/${number}/comments$`, [200]),
@@ -277,7 +225,6 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     const number = (await github.lastNumber()) + 1;
     results.pull_request = number;
     await github.createBranch(existing, main!);
-    const rules = await ruleReads(github, repo);
     await orchestrator.loadScenario('model', chainScenario(repo, branch, existing, number, marker));
 
     const device = await platformDevice(orchestrator);
@@ -288,13 +235,19 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     await sendPrompt(page, 'LIVE02-WARM: say ready.');
     await expectAnswerInChat(page, `Ready ${marker}-warm.`);
 
+    const [org] = await orchestrator.hubQuery<{ default_wg: string }>(
+      `SELECT default_wg FROM hub.org WHERE id = '${uuid(onboarded.org)}'`,
+    );
+    const wg = org!.default_wg;
     const account = await github.user();
+    // released to the org's workgroup (`use`, ADR-636), as the settings' release does: no task acts with it otherwise
     const owner = await depositCredential(page, onboarded.recoveryCode, 'github', {
       token,
       login: account.login,
       user_id: account.id,
       scopes: account.scopes,
       created_at: new Date().toISOString(),
+      use: { wgs: [wg] },
     });
     await expect
       .poll(
@@ -308,19 +261,19 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
         { timeout: 120_000 },
       )
       .toBe(1);
-    const [org] = await orchestrator.hubQuery<{ default_wg: string }>(
-      `SELECT default_wg FROM hub.org WHERE id = '${uuid(onboarded.org)}'`,
-    );
-    await allowRepositories(page, onboarded.org, org!.default_wg, [repo]);
+    await allowRepositories(page, onboarded.org, wg, [repo]);
+    await allowUnsignedCommits(page, onboarded.recoveryCode, onboarded.org, wg, [repo]);
 
     await home(page);
     const from = (await bridgeJournal(orchestrator)).length;
+    const started = Date.now();
     const task = await sendPrompt(
       page,
       `LIVE02-CHAIN ${marker}: add live notes to ${repo} and open a draft pull request`,
     );
     const url = `https://github.com/${repo}/pull/${number}`;
     await expectAnswerInChat(page, `Draft pull request #${number} is open: ${url} ${marker}-done.`);
+    const fresh = Date.now() - started < FRESH_REPO_MS;
     await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
 
     // The REST sequence at the real GitHub (through the bridge), E2E-21's with the account's list and the real 422.
@@ -328,7 +281,7 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
       .slice(from)
       .filter((call) => call.upstream === 'github' || call.upstream === 'codeload');
     results.rest = calls.map((call) => `${call.method} ${call.status} ${call.upstream}`);
-    const expected = expectedCalls(repo, branch, number, rules);
+    const expected = expectedCalls(repo, branch, number, fresh);
     expect(mismatches(calls, expected), JSON.stringify(results.rest)).toEqual([]);
 
     // One hub record per operation with its outcome, transitions and audit rows.
