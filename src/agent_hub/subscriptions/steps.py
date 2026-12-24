@@ -52,25 +52,30 @@ NIL = UUID(int=0)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 RECORD_BEFORE = (
-    "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = %(id)s"
-    " AND s.owner_id = %(owner)s AND s.bucket <= %(bucket)s AND s.at < %(at)s ORDER BY s.bucket DESC LIMIT 1"
+    "SELECT p.at, p.reading, p.state, p.fable_state FROM (SELECT s.bucket, s.at, s.reading, s.state, s.fable_state,"
+    " s.owner_id FROM hub.subscription_sample s WHERE s.credential_id = %(id)s AND s.bucket <= %(bucket)s"
+    " AND s.at < %(at)s ORDER BY s.bucket DESC OFFSET 0) p WHERE p.owner_id = %(owner)s"
+    " ORDER BY p.bucket DESC LIMIT 1"
 )
-"""The newest sample of the record and owner before `at` (the bucket of `at` and older, through the primary key): the
-one function of a step's value."""
+"""The newest sample of the record and owner before `at` (the bucket of `at` and older): the one function of a step's
+value. The record's samples come backwards through the primary key and the owner is checked on them (`OFFSET 0` keeps
+the planner from taking the owner's index `subscription_sample_owner`, which holds every record of an owner with many
+and took 9 to 32 ms for an owner of 1,000 records); a record changes its owner rarely, so the scan stops at once."""
 RECORD_AFTER = (
-    "SELECT s.at FROM hub.subscription_sample s WHERE s.credential_id = %(id)s AND s.owner_id = %(owner)s"
-    " AND s.bucket > %(bucket)s ORDER BY s.bucket LIMIT 1"
+    "SELECT p.at FROM (SELECT s.bucket, s.at, s.owner_id FROM hub.subscription_sample s WHERE s.credential_id = %(id)s"
+    " AND s.bucket > %(bucket)s ORDER BY s.bucket OFFSET 0) p WHERE p.owner_id = %(owner)s ORDER BY p.bucket LIMIT 1"
 )
-"""The record and owner's next sample after the bucket of `at`: where the steps of the sample end."""
+"""The record and owner's next sample after the bucket of `at`: where the steps of the sample end (the same way)."""
 READ = " AND (o.entry->>'fetched_at') IS NOT NULL"
 FILE_BEFORE = (
     "SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
-    " AND o.bucket <= %(bucket)s AND o.at < %(at)s{read} ORDER BY o.bucket DESC LIMIT 1"
+    " AND o.bucket <= %(bucket)s AND o.at < %(at)s{read}"
+    " ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1"
 )
 """The newest sample of the device's token file before `at` (`{read}`: the newest read one)."""
 FILE_AFTER = (
     "SELECT o.at FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
-    " AND o.bucket > %(bucket)s{read} ORDER BY o.bucket LIMIT 1"
+    " AND o.bucket > %(bucket)s{read} ORDER BY o.device_id, o.label, o.bucket LIMIT 1"
 )
 ROWS = (
     "unnest(%(steps)s::integer[], %(ts)s::timestamptz[], %(at)s::timestamptz[], %(read)s::boolean[],"
