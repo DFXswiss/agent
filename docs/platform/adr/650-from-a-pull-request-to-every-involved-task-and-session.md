@@ -70,6 +70,8 @@ sealed}` (`device:session`, a subagent's session too).
 Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6 decides that for a pull request of a core repository (the list the device is to read from `GET /v1/device/core-repos`) the request also carries `pull: {repo, number}` in the clear.
 By that decision the hub writes the row as before and the pull request's task also into `hub.core_pull_task`; for every other repository the request stays as above, with the sealed tag only.
 The request described above is the one built until the implementation of ADR-1137 section 6 lands.
+Amended 2026-12-22 (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): `GET /v1/device/core-repos` also names every repository the core organization's installation reaches, so the device sends `pull` for those rows too.
+The hub writes `hub.core_pull_task` only for a listed coordinated core repository, and keeps every sent `pull` with the row's tag in `hub.pr_link_pull`, so a closed task's link of it leaves the open list once the pull request ended; a row of a repository outside the list of `GET /v1/device/core-repos` stays opaque.
 The row's ID is the operation's: the hub checks that the
 operation is the session's, `succeeded` and of a type that allows the role, and takes the time of its end from
 `hub.operation` - no device clock.

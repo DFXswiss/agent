@@ -6,10 +6,10 @@ workflow and every heavy suite reports a dispatched run as a commit status: the 
 `final` the job's result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is
 cancelled, and the step `not_run` of the job `cancelled` after the aggregator posts the same `error` when the
 aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
-context, its `RESULT`, the input `head` of a light workflow, a `working-directory` (in a job whose default directory
-does not exist before the checkout) and the condition of the step `not_run` (`not_run_condition`) differ. The two steps
-of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what is happening (#2526); the
-heavy suites keep `STATUS_RUN`.
+context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a heavy suite, a
+`working-directory` (in a job whose default directory does not exist before the checkout) and the condition of the step
+`not_run` (`not_run_condition`) differ. The two steps of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so
+their description says what is happening (#2526); the heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -56,18 +56,19 @@ url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 api="repos/$GITHUB_REPOSITORY"
 jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
 now=$(date -u +%s)
-# the earliest start of the attempt's jobs that ran, and the IDs of all its jobs
-read -r start ids < <(gh api "$jobs" \
+# the earliest start of the attempt's jobs that ran, this job (by its runner) and the IDs of all its jobs
+read -r start job ids < <(gh api "$jobs" \
   --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-    | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
+    | ([.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | .id][0] // "none") as $j
+    | "\($s) \($j) \([.jobs[].id | tostring] | join(" "))"' \
   2> /dev/null || true) || true
-took=""
-if [[ "$start" =~ ^[0-9]+$ ]] && [ "$start" -le "$now" ]; then took=$((now - start)); fi
+if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
 case "$RESULT" in
   pending)
     state=pending description=running
-    if [ -n "$took" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-    file="${GITHUB_WORKFLOW_REF%@*}"
+    if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
+    file="${GITHUB_WORKFLOW_REF%%@*}"
     usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
       --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
         | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
@@ -75,14 +76,17 @@ case "$RESULT" in
     ;;
   success)
     state=success description=passed
-    if [ -n "$took" ]; then description="passed in $((took / 60)):$(printf %02d $((took % 60)))"; fi
+    if [ -n "$start" ]; then
+      took=$((now - start))
+      description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
+    fi
     ;;
   failure)
     state=failure description=failed
     part="${FAILED_PART:-}"
-    if [ -z "$part" ]; then
-      part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
-        2> /dev/null || true)
+    if [ -z "$part" ] && [ -n "$job" ]; then
+      part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
+        | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
     fi
     if [ -n "$part" ]; then description="failed: $part"; fi
     ;;
@@ -91,9 +95,9 @@ case "$RESULT" in
     tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
     limit=""
     read -ra list <<< "${ids:-}" || true
-    for job in "${list[@]}"; do
-      if [[ "$job" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
-        count=$(gh api "$api/check-runs/$job/annotations" \
+    for one in "${list[@]}"; do
+      if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+        count=$(gh api "$api/check-runs/$one/annotations" \
           --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
           2> /dev/null || true)
         if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
@@ -126,14 +130,16 @@ exit 1
 start at the earliest start of the attempt's jobs that ran, since the result of platform-pr-check is posted by its last
 job `check`, which starts after the parts (ADR-1998, amendment of 2026-12-24 on the time limits). `pending` reads
 `running since HH:MM UTC` and adds `usually about N min`, the median of the last ten successful dispatched runs of the
-workflow, rounded, at least 1; `success` reads `passed in M:SS`; without a start read, both keep the word alone, never a
-time. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: web checks`), else the first
-failed step of the attempt (`failed: <step>`); `cancelled` reads `cancelled by a newer commit` when the tip of the
-branch (`BRANCH`, the run's `github.ref_name`) is no longer the head, `cancelled by the time limit` when GitHub's
-annotation of any job of the attempt says it exceeded its maximum execution time, else `cancelled`; it reads no limit of
-its own, so a change of `timeout-minutes` needs no change here. Every read is `|| true`: a read that fails leaves the
-shorter text, never a failed step. The description is cut to the 140 characters GitHub keeps; the post, its three tries
-and the end are those of `STATUS_RUN`. The context names stay."""
+workflow, rounded, at least 1 (the workflow's file from `GITHUB_WORKFLOW_REF` up to its first `@`, so a branch name with
+`@` keeps it); `success` reads `passed in M:SS`; without a read start both say only `running` or `passed`, never a time
+they could not read. `failure` names the part `FAILED_PART` the job `check` wrote, fixed words (`failed: web checks`),
+else the first failed step of this job (`failed: <step>`, the attempt's job whose runner is this one), never a step of
+another job; `cancelled` reads `cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's
+`github.ref_name`) is no longer the head, `cancelled by the time limit` when GitHub's annotation of any job of the
+attempt says it exceeded its maximum execution time, else `cancelled`; it reads no limit of its own, so a change of
+`timeout-minutes` needs no change here. Every read is `|| true`: a read that fails leaves the shorter text, never a
+failed step. The description is cut to the 140 characters GitHub keeps; the post, its three tries and the end are those
+of `STATUS_RUN`. The context names stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
 """The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs and of
@@ -189,6 +195,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     },
     "platform-guest-linux.yml": {
         "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("start", "final")),
+        "linux-root": ("platform-guest-linux / linux-root (workflow_dispatch)", ("start", "final")),
     },
     "platform-web.yml": {
         "web": ("platform-web / web (workflow_dispatch)", ("start", "final")),
@@ -206,8 +213,8 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
 `merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, posted
 `pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
 cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
-started (`CANCELLED_JOB`). `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start`
-step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
+started (`CANCELLED_JOB`). `platform-web` and `platform-guest-linux` have no aggregator, so each of their jobs has a
+context of its own. A `start` step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
@@ -244,8 +251,8 @@ def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) ->
     `cancel` step on the condition `not_run_condition`."""
     context = HEAVY_STEPS[name][job_name][0]
     if kind != "not_run":
-        return status_step(kind, context, workdir=workdir)
-    step = status_step("cancel", context, workdir=workdir)
+        return status_step(kind, context, workdir=workdir, called=True)
+    step = status_step("cancel", context, workdir=workdir, called=True)
     return {**step, "if": not_run_condition(name)}
 
 
@@ -280,8 +287,11 @@ def release_source_final() -> dict[str, Any]:
     return status_step("final", RELEASE_SOURCE_CONTEXT)
 
 
-def status_step(kind: str, context: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
-    """The exact status step of `kind` for `context`, as the YAML loads it."""
+def status_step(
+    kind: str, context: str, *, head_input: bool = False, workdir: bool = False, called: bool = False
+) -> dict[str, Any]:
+    """The exact status step of `kind` for `context`, as the YAML loads it. A heavy suite (`called`) posts on the commit
+    its caller names (`heavy-results.yml`), which is the one it tests, else on the run's own."""
     name, condition, result = STEPS[kind]
     step: dict[str, Any] = {"name": name, "if": condition}
     if workdir:
@@ -289,7 +299,7 @@ def status_step(kind: str, context: str, *, head_input: bool = False, workdir: b
     env = {"GH_TOKEN": "${{ github.token }}", "CONTEXT": context, "RESULT": result}
     if head_input:
         env["HEAD_INPUT"] = "${{ inputs.head }}"
-    step["env"] = env | {"COMMIT": "${{ github.sha }}"}
+    step["env"] = env | {"COMMIT": "${{ inputs.commit || github.sha }}" if called else "${{ github.sha }}"}
     step["run"] = STATUS_RUN
     return step
 

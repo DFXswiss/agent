@@ -10,13 +10,14 @@ request's (develop -> staging or staging -> main, ADR-957; no review comments by
 job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of a pull request that enters it at its
 merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
-cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
-enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
-on staging, where a person's run on a newer head replaces it). A heavy suite starts only by hand, also on the newest
-staging head: a person starts the release suites there (`RELEASE_SUITES_FILE`, ADR-1065 sections 9 and 11), and no
-push and no gate starts one (`RELEASE_GATE_STARTS` is empty since the amendment of 2026-12-19, section 11, the default
-CI budget); the deploy workflows keep their serialization.
+cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: its one job starts a
+chain of links `ci-cancel-<target>.yml`, each entering the group of one light workflow or heavy suite of the branch and
+calling the next, ending in `ci-cancel-nothing.yml`, whose job is skipped by `if: false`; a heavy suite a person
+started by hand on develop, staging or main runs to its end, except on staging, where a person's run on a newer head
+replaces it). A heavy suite starts only by hand, also on the newest staging head: a person starts the release suites
+there (`RELEASE_SUITES_FILE`, ADR-1065 sections 9 and 11), and no push and no gate starts one (`RELEASE_GATE_STARTS` is
+empty since the amendment of 2026-12-19, section 11, the default CI budget); the deploy workflows keep their
+serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -327,6 +328,8 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
     # every run and attempt ends within its minute and reports on its own head
     "platform-release-source.yml": None,
+    # one run at a time on every branch: two runs would enter results in the same file next to each other
+    "heavy-results.yml": "heavy-results",
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
@@ -658,8 +661,11 @@ def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
     return _matches(include, name)
 
 
-HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
-"""A heavy suite: by hand, or called by the release suites a person started (`RELEASE_SUITES_FILE`)."""
+CALL_TRIGGER = {"inputs": ["commit"]}
+"""The call of a heavy suite; the input is the commit of develop that `heavy-results.yml` tests."""
+HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": CALL_TRIGGER}
+"""A heavy suite: by hand, or called by a workflow a person started, the release suites (`RELEASE_SUITES_FILE`) or
+`heavy-results.yml`."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
@@ -668,9 +674,12 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
-    "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
-    # the volume run of the hub: by hand only, with the ref it measures; no heavy suite of the release suites
-    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}},
+    # by hand only: every heavy suite on one commit of develop, and the pull request with their results
+    "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
+    "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
+    # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`; no heavy suite of
+    # the release suites
+    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
         "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},
@@ -1996,7 +2005,8 @@ def test_every_allowlisted_workflow_exists() -> None:
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
-    """By hand, or called by the release suites, which start only by hand as well (ADR-1065 section 11)."""
+    """By hand, or called by the release suites (ADR-1065 section 11) or by `heavy-results.yml`, which start only by
+    hand as well."""
     for name in sorted(HEAVY_SUITES):
         assert set(triggers(load(WORKFLOWS / name))) == MANUAL, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
@@ -2006,9 +2016,10 @@ def test_the_heavy_suites_start_only_by_hand() -> None:
         for job in data["jobs"].values()
         if _workflow_file(str(job.get("uses") or "")) in HEAVY_SUITES
     }
-    assert set(callers) == {RELEASE_SUITES_FILE}, callers
+    assert set(callers) == {RELEASE_SUITES_FILE, "heavy-results.yml"}, callers
     assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"workflow_dispatch": {}}
-    assert set(triggers(load(WORKFLOWS / RELEASE_SUITES_FILE))) == {"workflow_dispatch"}
+    for name in callers:
+        assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
 
 
 def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> None:
@@ -8104,48 +8115,45 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
     assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
 
 
-DECISION_MUTATIONS: list[tuple[str, str, str, str, dict[str, Any]]] = [
+DECISION_MUTATIONS: list[tuple[str, str, tuple[str, str], dict[str, Any]]] = [
     # the fail-closed branch removed: a failed fetch takes the branch as unchanged
-    ("fetch-failure-skips", "unchanged", '[ -n "$base" ] &&', '[ -z "$base" ] ||', {"origin": False}),
+    ("fetch-failure-skips", "unchanged", ('[ -n "$base" ] &&', '[ -z "$base" ] ||'), {"origin": False}),
     # a diff error taken as "unchanged": only exit 0 may skip
     (
         "diff-error-skips",
         "unchanged",
-        '&& git diff --quiet --no-renames "$base" HEAD -- "$@"',
-        '&& { git diff --quiet --no-renames "$base" HEAD -- "$@" || [ $? -gt 1 ]; }',
+        (
+            '&& git diff --quiet --no-renames "$base" HEAD -- "$@"',
+            '&& { git diff --quiet --no-renames "$base" HEAD -- "$@" || [ $? -gt 1 ]; }',
+        ),
         {"diff_error": True},
     ),
     # the dispatch condition removed: a run of the merge queue would compare and skip
     (
         "queue-compares",
         "merge_base",
-        '[ "$EVENT" != "workflow_dispatch" ]',
-        "false",
+        ('[ "$EVENT" != "workflow_dispatch" ]', "false"),
         {"event": "merge_group", "ref": QUEUE_REF},
     ),
     # the ref conditions removed: a dispatch on develop or main compares and skips
-    ("develop-compares", "merge_base", '|| [ "$REF" = "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
-    ("main-compares", "merge_base", '|| [ "$REF" = "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+    ("develop-compares", "merge_base", ('|| [ "$REF" = "refs/heads/develop" ]', ""), {"ref": "refs/heads/develop"}),
+    ("main-compares", "merge_base", ('|| [ "$REF" = "refs/heads/main" ]', ""), {"ref": "refs/heads/main"}),
 ]
-"""Changes of `merge_base` and `unchanged` that each make a part skip what it has to run."""
+"""Changes of `merge_base` and `unchanged` that each make a part skip what it has to run: the function, the old and the
+new text, and the case that notices it."""
 
 
-@pytest.mark.parametrize(
-    ("name", "old", "new", "case"),
-    [mutation[1:] for mutation in DECISION_MUTATIONS],
-    ids=[mutation[0] for mutation in DECISION_MUTATIONS],
-)
+@pytest.mark.parametrize(("label", "name", "change", "case"), DECISION_MUTATIONS)
 def test_the_tests_catch_each_mutation_of_the_decision(
-    tmp_path: Path, name: str, old: str, new: str, case: dict[str, Any]
+    tmp_path: Path, label: str, name: str, change: tuple[str, str], case: dict[str, Any]
 ) -> None:
     """Each mutation of the decision, in the step of the part `web` or of the part `build`, makes one case of the tests
     of all three parts take the wrong way."""
-    label = old
-    mutated = _in_part(_web_check_step()["run"], name, old, new)
+    mutated = _in_part(_web_check_step()["run"], name, *change)
     base: dict[str, Any] = {"event": DISPATCH, "changed": "docs/a.md"}
     for part in ("web", "launcher", "build"):
         (tmp_path / part).mkdir()
-    web = _in_part(_web_static_step()["run"], name, old, new)
+    web = _in_part(_web_static_step()["run"], name, *change)
     assert run_web_static(tmp_path / "web", web, **case)[0] is False, label
     assert run_launcher_check(tmp_path / "launcher", mutated, **{**base, **case}) is False, label
     assert run_web_check(tmp_path / "build", _web_build_script(mutated), **{**base, **case}) is False, label

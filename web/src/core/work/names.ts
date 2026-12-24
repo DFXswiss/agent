@@ -21,6 +21,9 @@ import { pullEvents, pullOnce, type TasksContext } from '../tasks/pull';
 export const TOPIC_KEY_KIND = 'topic.key';
 export const TYPE_KIND = 'type.profile';
 export const WORKFLOW_KIND = 'workflow.profile';
+/** The names and quick filters of a board (`board.profile`, ref = the board's ID), read and written by
+ *  `core/work/boards.ts`. */
+export const BOARD_KIND = 'board.profile';
 
 /** Pages of each kind pulled at most, newest first (as the topics, `TOPIC_PAGES` of `core/tasks/tickets.ts`). */
 export const NAME_PAGES = 5;

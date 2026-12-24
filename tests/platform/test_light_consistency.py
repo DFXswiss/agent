@@ -149,6 +149,7 @@ LISTED = {
         "tests/platform/test_prerequisites.py",
         "tests/platform/test_pytest_shard.py::test_the_committed_table",
         "tests/platform/test_release_ancestry.py",
+        "tests/platform/test_results_workflow.py",
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
@@ -168,6 +169,7 @@ LISTED = {
     "web": [
         "tests/build/agents-guide.test.ts",
         "tests/build/eslint-i18n.test.ts",
+        "tests/build/live-check.test.ts",
         "tests/build/pwa.test.ts",
         "tests/build/theme-tokens.test.ts",
         "tests/core/config.test.ts",

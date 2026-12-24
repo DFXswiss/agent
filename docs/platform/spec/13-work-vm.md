@@ -125,7 +125,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
   The authenticated session identifies the caller.
   A waiting ticket has no target.
-  While an older request of the same device is due, a younger one leaves the device's local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
+  While an older request of the same device is due, a younger one leaves the device's next local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
+  A device that reports its measured disk (`disk_container_free_mib`, DISK-MEASURED) and its free RAM (`memory_free_mib`) holds several open grants at once, each within its room (ML-15 of runner-host-inventory.md, `starts.several`).
+  A further start there needs its disk to fit now with every grant counted and its reported RAM to cover it and everything booked there, the RAM of the live image builds placed there that its report does not show yet included (`room.covers`, as every room); else it waits with the reason `disk` or `busy`.
+  A device without those figures holds one open grant at a time, since the hub could not count several grants against its disk.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
@@ -136,12 +139,12 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
-  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364).
+  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364); this holds for the first open grant of the device, a further one needs its room as above.
   A grant permits one immediate physical check, and a refusal returns the request to the hub.
   Cancellation and boot completion close the ticket.
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `decisions.queue.workvm_s`, then answers `timeout` (`retryable:true`).
-  A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  A CI check is judged only on its controller device: online, the offered size, no other open grant there (or room beside the open ones, as above) and its room.
   The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
   A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
   While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
@@ -867,6 +870,10 @@ refused address-independently; private ranges are in the table.
   file allows) requires pf enabled, the anchor rules equal to the rendered text for the live egress interface or for
   none, the hook as the first `anchor` line with no `pass quick` before it (`not_hooked` otherwise), our anchor as
   the first child of `com.apple` (`not_first`), no `set skip on lo0`, and the table.
+- A load of the filter while `check` lists the rules cuts the listing off: the kernel swaps the rules in one commit, so every packet is decided by the old or by the new ones, but it refuses the rest of a listing begun before (`EBUSY`), and `pfctl` prints the rules so far, the error on stderr and exits 0.
+  Such a listing of the anchor or of the main ruleset is no result: `check` reads the rules in effect again at once, up to five times, and only a whole listing passes.
+  It fails closed when every listing is cut (`anchor_unread`, `main_unread`), when a cut listing already shows a rule that must not be there, and at the first read when a whole listing deviates or is short without that error.
+- With `anchor_mismatch` the check names what deviates as `<count>*<kind>` of the missing and the additional rules (for example `2*block-return-out-quick-tcp-port_25-slot`), at most six kinds each, without addresses, accounts, ports of the device or interface numbers.
 
 ### 6.3 Egress through the device's Cloudflare client (addendum 3)
 - The operator installs and enrolls the Cloudflare One client on the device (managed preferences, service token,
@@ -925,6 +932,7 @@ refused address-independently; private ranges are in the table.
   problems=<codes>`, audit `runner.alert` (`{alert: workvm_boundary, value: <number of problems>}`, target kind
   `workvm_boundary`, target the first problem), metric `agent_runner_workvm_boundary_ok` 0 (alert rule
   `agent-runner-workvm-boundary`); `runner.workvm boundary_restored` when it holds again.
+  With `anchor_mismatch` the log line also carries `missing=<kinds> additional=<kinds>` (§6.2, `-`: none).
   `doctor` fails
   `workvm_boundary`.
   The refusal tells the session the real reason (the boundary does not hold right now, it is back
@@ -1635,7 +1643,8 @@ it runs on the device whose controller holds its head archive.
   The result's `files_from` names the same runs with `present`, `count`, `missing_count` and `reason`.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
-  Files that do not arrive - a full disk, or a stream that breaks until the hub closes the result - are `not_collected`, and the run keeps the result of its command.
+  Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
+  Files that arrived and cannot be stored are `not_kept`; the parts that wait for the device of their session count for `device_bytes` as well.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 

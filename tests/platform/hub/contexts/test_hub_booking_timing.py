@@ -27,6 +27,13 @@ from tests.platform.hub.contexts.test_hub_outcomes_timing import ENDS, _run
 from tests.platform.hub.contexts.test_pr_watch_pull_timing import JOIN
 from tests.platform.hub.quiet import quiet
 
+CURRENT = """
+UPDATE hub.core_pull SET read_at = %(now)s WHERE org_id = %(org)s;
+UPDATE hub.pr_link SET outcome_seen_at = LEAST(outcome_seen_at, %(now)s) WHERE wg_id = %(wg)s
+"""
+"""The reader read every row at the pass's time, after the hub saw the booked outcomes: every row is current
+(`hub_outcomes.current`), so the pass names as many bookings as before."""
+
 
 def _to_book(connection: psycopg.Connection[Any], now: Any) -> list[tuple[Any, Any]]:
     """The bookings one pass names, read window by window as `hub_outcomes.walk` reads them (nothing is written)."""
@@ -55,9 +62,10 @@ def test_every_booking_of_a_pass_stays_below_100_ms(
     values = {"org": str(scene.org), "wg": str(checkpoints.outbox.desk.wg)}
     _run(JOIN, owner, values)
     _run(ENDS, owner, values)
-    quiet(migrated_db, *SEEDED, "hub.core_repo")
     hub.clock.advance(300)
     now = hub.clock()
+    _run(CURRENT, owner, {**values, "now": now})
+    quiet(migrated_db, *SEEDED, "hub.core_repo")
     took: list[float] = []
     booked = 0
     with migrated_db.connect(migrated_db.writer_role) as connection:

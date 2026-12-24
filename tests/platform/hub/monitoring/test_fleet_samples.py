@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import starts
+from agent_hub.health import restarts
 from agent_hub.monitoring import read
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, routes
+from agent_hub.sessions import work_cap
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -302,6 +304,7 @@ def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeyp
             listed_devices=(devices, False),
             listed_vms=([stray], False),
             waits={},
+            queues={},
             orgs=fleet.org_rows(connection, fleet.device_refs(devices)),
             hidden=[],
         )
@@ -310,16 +313,20 @@ def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeyp
 
 
 def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) -> None:
-    """The route's two parallel sides with their work starts and orgs, joined without a connection, give byte for byte
-    the answer `fleet.overview` reads in one transaction."""
+    """The route's two parallel sides with their work starts, VM queues and orgs, joined without a connection, give
+    byte for byte the answer `fleet.overview` reads in one transaction (with the reader's own `ci_pulls`)."""
     reader = admin(watch)
     ids = scene(watch)
     watch.sample("workvm", CI_WVM, watch.own, age=2, session=ids["session"], cpus=4)
     route = reader.browser.get("/v1/platform/fleet")
     assert route.status_code == 200
     with watch.hub.pool.connection() as connection:
-        sequential = fleet.encode(fleet.overview(connection, watch.now(), watch.hub.config.device_online_seconds))
-    assert route.content == sequential
+        cap = work_cap.work_max_cpus(watch.hub.config.features)
+        body = fleet.overview(connection, watch.now(), watch.hub.config.device_online_seconds, cap)
+        pulls = body.pop(fleet.CI_PULLS)  # no check is listed here: nothing for any reader
+    # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
+    body["hub_starts"] = restarts.STATE.served(watch.now())
+    assert route.content == routes._with_pulls(fleet.encode(body), pulls)
 
 
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
@@ -351,6 +358,7 @@ def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
                 listed_devices=(devices, devices_cut),
                 listed_vms=(vms, cut),
                 waits=waits,
+                queues=fleet.vm_queues(connection, listed, now),
                 orgs=found,
                 hidden=[],
             )

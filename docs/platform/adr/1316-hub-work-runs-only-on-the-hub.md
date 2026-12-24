@@ -178,6 +178,7 @@ The inventory lists them with their items:
   Status of 2026-12-23 (pull request #2242, second slice): behind its own switch `pr_outcomes_book` the comparison's pass books the hub's outcome of a covered link of an open task whose kind is not `same` (`agent_hub.tasks.hub_booking`, `hub.pr_link_outcome_booking`), never over a booked merge the hub does not show.
   The switch runs the comparison's pass by itself, so the comparison keeps running beside it; the device's report stays the fallback for every link the hub has not booked, and its item for a link the hub booked is counted per day as agreeing or differing (`hub.pr_link_outcome_report_day`), not written, until the pass writes that the link left coverage.
   From then on the device's report books such a link again, except over a merge the hub booked.
+  Since #2495 the pass books an end only once the link's watch row shows it, and books only from a reader's row read or reconciled at most `pulls.device_pull.FRESH_S` ago and not older than the booked outcome (`hub_outcomes.current`): a row behind GitHub books nothing over a booked end the hub saw after the row's read, nor over a reopen reported after its read once the comparison keeps the link.
   Next slice: the review facts at the merged head from the hub's state and the merge obligation's instruction as a hub notice (P4); later the links of repositories the hub's reader does not keep (D-2) and the removal of the device code.
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5); P9a, the branch keeper, is done (#1965), except its migration notice to a session, which no hub code replaces yet and stays open (status lines above).
   Status of 2026-12-23 (P9b, pull request #1970): the moved-target check runs as D-5 decided - the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (kind `moved_target`, contracts/changes/ADR-1316-P9b.md); the runner's `github/moved_target.py` is gone, and the task `github_pr_watch` runs only the conflict watch.
@@ -213,6 +214,10 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   ADR-1137 reads only the core repositories.
   Decided: the hub's coordination covers every repository the hub's Apps are installed on.
   The hub stores the repository and the number of every linked pull request in the clear, as ADR-1137 does for the core repositories.
+  Status of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): built only for the end of a linked pull request.
+  The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`) and reads, with its own installation, whether one of a closed task's links ended (`agent_hub.pulls.linked`), so the link leaves the open list.
+  A repository no installation of the hub reaches is not read, and its link stays open.
+  The rest of the coordination of those repositories (merge, text rule, Ready, reviews, the watch's conflict) is not built.
 - **D-3 What of the central executor of ADR-538 moves into the hub.**
   Decided: everything of the central executor that is coordination moves into the hub process: the approval gate, the measuring of quotas and subscriptions, and the audits of webhooks and Apps.
   The custody of credentials for sessions (the model relay, the logins) stays with ADR-538 P4 to P6.

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.credentials import records, routes
+from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -19,6 +20,25 @@ NO_CONTRACT = {"contract": False}
 ROOT = Path(__file__).resolve().parents[4]
 BOT_ID = 123456789
 """The numeric ID of a made-up bot (the number before the colon of its token; no token appears here)."""
+
+
+def _stored_before(desk: Desk, owner: Actor, record: Json) -> None:
+    """`record`, a user's `kas` record of version 1, written as a hub from before the switch `org_kas` stored it."""
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, %s, 'user', %s, true)",
+            (
+                record["header"]["id"],
+                owner.id,
+                canonical(record["header"]).decode("ascii"),
+                b64u_decode(record["ct"]),
+                b64u_decode(record["sig"]),
+                now,
+                now,
+            ),
+        )
 
 
 def _setup(desk: Desk) -> tuple[Actor, dict[str, Json]]:
@@ -125,7 +145,12 @@ def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
         body: Json = {"record": record, "expected_version": 0}
         if kind == records.TELEGRAM_BOT:
             body["bot_id"] = BOT_ID
-        assert writer.browser.put(f"/v1/me/credentials/{kind}", json=body).status_code == 200, kind
+        if kind == records.KAS:
+            # while `org_kas` is on a user stores no `kas` record any more (`org_owned`, ADR-418 as amended on
+            # 2026-12-23); one stored before stays the user's and its rotation carries it
+            _stored_before(desk, writer, record)
+        else:
+            assert writer.browser.put(f"/v1/me/credentials/{kind}", json=body).status_code == 200, kind
         stored[kind] = record
     assert len(stored) == routes.ROTATION_RECORDS
     bot_use = "SELECT credential_id::text, owner_id::text, bot_id FROM hub.telegram_bot_use WHERE owner_id = %s"
