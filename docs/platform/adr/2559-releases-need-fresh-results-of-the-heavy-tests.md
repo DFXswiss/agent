@@ -114,7 +114,7 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 21. No check of a pull request into `develop` reads the results yet, and no ruleset of `develop` requires one.
     The light checks test the logic of the check on small repositories of their own, and of the real result file only its form.
     What such a pull request owes says the rule the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place) names.
-22. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
+22. This decision covers `DFXswiss/agent` only; the other core repositories follow the same rule since 2026-12-24 with checks of their own ([ADR-1065](1065-a38-test-and-review-protocol.md)).
 23. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
     The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) stays in the controller's code, because it serves other repositories and acts only for one whose controller entry names `release=staging>main`.
     So the live entry of `DFXswiss/agent` on the controller's device must not name `release=staging>main`.
