@@ -156,19 +156,24 @@ def test_the_runs_of_a_rule_name_one_workgroup_of_the_organization(desk: Desk) -
     ((foreign,),) = desk.rows("SELECT id::text FROM hub.wg WHERE org_id = %s LIMIT 1", other.id)
     assert _refusal(scene.admin.browser.get(path, params={"workgroup": foreign}))[:2] == (404, "not_found")
     own = second_wg(desk, scene.writer)
-    assert ok(scene.writer.browser.get(path, params={"workgroup": own})) == {"runs": [], "next_before": None}
+    empty: dict[str, Any] = {"runs": [], "next_before": None, "total": 0}
+    assert ok(scene.writer.browser.get(path, params={"workgroup": own})) == empty
 
 
 class _Sent:
-    """A connection that keeps the statement of the runs `store.rule_runs` sends, and passes everything on."""
+    """A connection that keeps the statement of the runs `store.rule_runs` sends with the settings it set before it
+    (`SET LOCAL`), and passes everything on."""
 
     def __init__(self, connection: Any) -> None:
         self.connection = connection
-        self.runs: list[tuple[str, dict[str, Any]]] = []
+        self.runs: list[tuple[str, dict[str, Any], tuple[str, ...]]] = []
+        self.settings: list[str] = []
 
     def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
+        if isinstance(query, str) and query.startswith("SET LOCAL"):
+            self.settings.append(query)
         if isinstance(query, str) and "FROM hub.automation_run " in query:
-            self.runs.append((query, params))
+            self.runs.append((query, params, tuple(self.settings)))
         return self.connection.execute(query, params, **options)
 
     def __getattr__(self, name: str) -> Any:
@@ -183,7 +188,9 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
     walked the primary key backwards with a filter, which at 500,000 runs read every newer run (204.5 ms through the
     served hub). This scene is smaller, so random reads are priced higher for the one transaction of the check
     (`SET LOCAL`) to make the primary key look as cheap as it did there; the statement checked is the one the route
-    sends, with its values, and it answers the newest runs of the workgroup in their order."""
+    sends, with its values and under the settings it sends it with (`store.RUNS_PINNED`: the count of the total, up to
+    10,001 runs, priced so, took a scan of the whole table and a sort), and it answers the newest runs of the workgroup
+    in their order and their total."""
     admin, saved = desk.scene.admin, rule(desk, spec("task_created", DONE))
     newer = str(uuid7())
     # the rule's 3,000 runs in the scene's workgroup are the oldest, its 60,000 runs in another one follow (IDs ordered
@@ -210,13 +217,17 @@ def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
             before=None,
             limit=10,
         )
-        ((statement, values),) = sent.runs
+        ((statement, values, settings),) = sent.runs
+        for setting in settings:
+            connection.execute(setting)
         plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + statement, values, prepare=False))
+    assert settings == (store.RUNS_PINNED,)
     assert "automation_run_rule" in plan, plan
     assert "automation_run_pkey" not in plan, plan
     assert "Sort" not in plan, plan
     newest = [f"00000000-0000-7000-8000-{n:012x}" for n in range(3000, 2990, -1)]
     assert ([item["run_id"] for item in found["runs"]], found["next_before"]) == (newest, newest[-1])
+    assert found["total"] == 3000
 
 
 def test_the_refusals_of_an_answer(desk: Desk) -> None:

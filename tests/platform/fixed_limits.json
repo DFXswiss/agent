@@ -504,7 +504,8 @@
    "MAX_SOURCES": "answer"
   },
   "src/agent_hub/backup/tables.py": {
-   "MAX_BIGINT": "integer"
+   "MAX_BIGINT": "integer",
+   "MAX_INT4": "integer"
   },
   "src/agent_hub/billing/cli.py": {
    "MAX_FILE_BYTES": "size"
@@ -2730,6 +2731,7 @@
    "LIVE_MAX": "open",
    "OFFERS_MAX": "page",
    "RUNS_MAX": "page",
+   "RUNS_TOTAL_MAX": "page",
    "STORED_MAX": "open"
   },
   "src/agent_hub/coordinator/writes.py": {
@@ -5583,9 +5585,14 @@
    "/properties/turn/maximum": "integer"
   },
   "contracts/api/org-rule-runs.response.json": {
-   "/properties/runs/maxItems": "page"
+   "/properties/runs/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/org-rules.response.json": {
+   "/properties/figures/properties/archived/maximum": "integer",
+   "/properties/figures/properties/disabled/maximum": "integer",
+   "/properties/figures/properties/enabled/maximum": "integer",
+   "/properties/figures/properties/live/maximum": "integer",
    "/properties/rules/maxItems": "page"
   },
   "contracts/api/task-offers.response.json": {
@@ -5609,6 +5616,9 @@
    "/properties/position/maximum": "integer"
   },
   "contracts/audit/task.todo_drop.json": {
+   "/properties/position/maximum": "integer"
+  },
+  "contracts/audit/task.todo_reopen.json": {
    "/properties/position/maximum": "integer"
   },
   "contracts/api/org-device-operator-root.response.json": {
@@ -5670,6 +5680,9 @@
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-drop.response.json": {
+   "/properties/open_todos/maximum": "open"
+  },
+  "contracts/api/task-todo-reopen.response.json": {
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-post.response.json": {

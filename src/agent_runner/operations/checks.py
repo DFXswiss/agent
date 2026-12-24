@@ -260,6 +260,12 @@ RECORD_FINDINGS = 100
 more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
 
 
+def _id(value: object) -> bool:
+    """`value` is the text of an ID; anything else is False, never an exception (a malformed `reopens` fails the form
+    check like every other field)."""
+    return isinstance(value, str) and _UUID_RE.fullmatch(value) is not None
+
+
 def _finding(item: object) -> bool:
     return (
         isinstance(item, dict)
@@ -268,7 +274,7 @@ def _finding(item: object) -> bool:
         and isinstance(item["class"], str)
         and item["class"] in FINDING_CLASSES
         and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
-        and ("reopens" not in item or UUID(item["reopens"]))
+        and ("reopens" not in item or _id(item["reopens"]))
     )
 
 
@@ -326,8 +332,10 @@ _VISUAL_PATH_MAX = 1024
 def _visual_file(item: object) -> bool:
     """One changed baseline: its status a str of `VISUAL_STATUSES` (its type first: a list or an object is no member
     and never raises), the path, the previous path of a rename and the blob SHA."""
-    status = item.get("status") if isinstance(item, dict) else None
-    if not isinstance(item, dict) or not isinstance(status, str) or status not in VISUAL_STATUSES:
+    if not isinstance(item, dict):
+        return False
+    status = item.get("status")
+    if not isinstance(status, str) or status not in VISUAL_STATUSES:
         return False
     keys = {"status", "path", "sha"} | ({"previous"} if status == "renamed" else set())
     return (

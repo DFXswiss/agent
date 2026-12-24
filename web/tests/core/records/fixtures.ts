@@ -23,6 +23,8 @@
 //     `…/task-todo-done.response/valid/basic.json`
 //   - `contract/todo-drop-request.json`, `todo-drop.json` = `…/task-todo-drop.request/valid/basic.json`,
 //     `…/task-todo-drop.response/valid/basic.json`
+//   - `contract/todo-reopen-request.json`, `todo-reopen.json` = `…/task-todo-reopen.request/valid/basic.json`,
+//     `…/task-todo-reopen.response/valid/basic.json` (#2411)
 // - The texts: a verified event as the reader stores it (`putEvents`), as the operation tests do: the reader's own
 //   verification is tested where it is written. A review's text is the `operation.params` event of its
 //   `review.verdict`; a person's to-do's text an event `task.todo` of its creator (`PERSON`, the `created_by` of

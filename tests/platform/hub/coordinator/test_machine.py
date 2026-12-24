@@ -1575,8 +1575,10 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
     """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
-    record counts only for its own head; off, the job reads as before. A scope comes only from review comments
-    (`scope._FINDINGS`, `carry` candidates), so its paragraph names their IDs in both states (Review 1 of #2364, F1)."""
+    record counts only for its own head; off, the job reads as before. The text of a scope of review comments
+    (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); a scope of records names records
+    (`test_a_scope_of_records_names_the_records_and_no_comment`). The machine names a scope only in a job of its own
+    source (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
     scope = scoped(findings=(52, 41))
     prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
     assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
@@ -1586,6 +1588,38 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
     assert ("first run agent a38 review-scope" in unscoped) is not records
     classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
     assert ("review-scope with --classes" in classes) is not records
+
+
+RECORD = "0193002d-0000-7000-8000-0000000000a1"
+"""The clean Review 1 record of `OTHER` a scope of records names."""
+BLOCKING = machine.Found("0193002d-0000-7000-8000-0000000000a2", 2, "c" * 40, 2)
+"""A Review 2 record with two merge blockers on an earlier head."""
+
+
+def test_a_scope_of_records_names_the_records_and_no_comment() -> None:
+    """While `records_decide` is on the scope names the reviewed head's Review 1 record and the earlier review records
+    with merge blockers, Review 2 included, by record with run, head and count (ADR-1476 with the records,
+    docs/platform/pull-request-records.md "With the record deciding"); no comment ID and no finding's text."""
+    found = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD, records=(BLOCKING,))
+    prompt = texts.review_prompt(_order("review_1", run=1, scope=found, records=True), REPO, 7)
+    assert f"the last reviewed head is {OTHER} (its Review 1 record {RECORD})." in prompt
+    blockers = f"record {BLOCKING.record_id} (Review 2 of head {'c' * 12}, 2 merge blockers)"
+    assert f"Check that the merge blockers of the earlier review records are fixed: {blockers}." in prompt
+    assert "comment" not in prompt.split("Scope of this Review 1")[1].split("Touched files:")[0]
+    assert machine.Scope.of(found.json()) == found
+    plain = scoped()
+    assert set(plain.json()) == set(machine.Scope.of(plain.json()).json())
+    assert "record_id" not in plain.json()  # a scope of comments keeps its form
+
+
+def test_a_judgement_of_a_record_keeps_its_record_and_one_of_a_comment_its_form() -> None:
+    """`machine.Carry` names the review record it carries while the records decide (`record_id`, no comment); the
+    judgement of a comment is kept in its form from before, without the key."""
+    record = machine.Carry(1, machine.CARRIED, OTHER, None, NOW, machine.TREE, "e" * 40, record_id=RECORD)
+    assert machine.Carry.of(record.json()) == record
+    comment = machine.Carry(1, machine.CARRIED, OTHER, 401, NOW, machine.TREE, "e" * 40)
+    assert "record_id" not in comment.json()
+    assert machine.Carry.of(comment.json()) == comment
 
 
 def _order(kind: str, **params: object) -> Order:
@@ -1685,6 +1719,102 @@ def test_the_texts_name_a_carried_review() -> None:
     assert "102 of head" not in comment
     assert "Review 1" not in comment
     assert "Review 2" not in comment
+    assert texts.MERGED_BY_PERSON not in comment  # a carried comment (the switch off) keeps its text of before
+    plain = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)
+    assert texts.MERGED_BY_PERSON not in plain  # a head reviewed itself names no such wait
+
+
+CARRIED_RECORD = "0193002d-0000-7000-8000-0000000000a3"
+"""The clean review record of `OTHER` a carried review names while `records_decide` is on."""
+
+
+def _judged(run: int, *, record: str | None) -> machine.Carry:
+    """The hub's judgement `carried` of run `run` from `OTHER`: of a comment, or of the review record `record`."""
+    return machine.Carry(run, machine.CARRIED, OTHER, None if record else 300 + run, NOW, "tree", "e" * 40, record)
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+def test_a_judgement_counts_only_from_the_source_the_switch_names(records: bool) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 with the records): while
+    `records_decide` is on a judgement kept in the driver state that names a comment from before the activation does
+    not count - the head waits for its judgement from the records and then gets its own review - and one naming a
+    record counts as a carried review does today; after the way back (switch off) a judgement naming a record does not
+    count and one naming a comment counts as before."""
+    stale = _judged(1, record=None if records else CARRIED_RECORD)
+    fresh = _judged(1, record=CARRIED_RECORD if records else None)
+    found = facts(records=records, carriable=frozenset({1}), light_ran=True)
+    start = observed(stale)
+    assert machine._carried(found, start, 1) is None
+    assert step(found, start) == start  # it waits for a judgement of its source
+    reviewed = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert (cast(Order, reviewed.order).kind, cast(Order, reviewed.order).run) == ("review_1", 1)
+    counted = cast(Review, machine._carried(found, observed(stale, fresh), 1))
+    assert (counted.carried_from, counted.record_id, counted.comment_id) == (
+        OTHER,
+        fresh.record_id,
+        fresh.comment_id,
+    )
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> None:
+    """ADR-1476 with the records: a scope kept in the driver state from the other source - of comments from before the
+    activation while `records_decide` is on, of records after the way back - goes into no job, which reviews the whole
+    diff; a scope of the switch's source goes into the job as before."""
+    of_comments = machine.Scope(machine.SCOPED, OTHER, 401, NOW, files=("src/a.py",))
+    of_records = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD)
+    own, other = (of_records, of_comments) if records else (of_comments, of_records)
+    found = facts(scopable=True, scope_on=True, records=records)
+    assert replace(observed(), scope=other).scoped(records) is None
+    whole = cast(Order, step(found, replace(observed(), scope=other)).order)
+    assert (whole.kind, whole.scope) == ("review_1", None)  # the kept scope of the other source: the whole diff
+    named = cast(Order, step(found, replace(observed(), scope=own)).order)
+    assert (named.kind, named.scope) == ("review_1", own)
+
+
+def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
+    """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
+    head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
+    closing record keeps codes only, so the closing job names it, and a closing comment names it as a fact line."""
+    found = facts(carriable=frozenset({1, 2}), light_ran=True, records=True)
+    both = observed(_judged(1, record=CARRIED_RECORD), _judged(2, record=CARRIED_RECORD))
+    carried = step(replace(found, ci="pending"), both)
+    assert (carried.step, carried.order) == ("checks", None)  # no review job: both reviews carried from records
+    reviewed = {"ci": "success", "records": True, "light_ran": True}
+    closing = step(facts(**reviewed, records_decide=True), carried)
+    order = cast(Order, closing.order)
+    assert (order.kind, order.recorded, order.carried, order.carried_records) == (
+        "closing",
+        True,
+        (OTHER, OTHER),
+        (CARRIED_RECORD, CARRIED_RECORD),
+    )
+    assert Order.of(order.json()) == order
+    prompt = texts.text(order, REPO, 7)
+    assert f"the review record {CARRIED_RECORD} of head {OTHER}" in prompt
+    assert texts.MERGED_BY_PERSON in prompt
+    assert "None" not in prompt
+    hub = step(facts(**reviewed, hub_writes=True), carried)
+    [write] = hub.writes
+    assert machine.Write.of(write.json()) == write
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
+    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
+    assert "comment None" not in comment
+    # a closing comment the hub could not write goes back to the session still naming the record and the merge
+    refused = replace(delivered(hub), writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
+    back = cast(Order, step(facts(**reviewed, hub_writes=True), refused).order)
+    assert (back.kind, back.carried_records) == (machine.WRITE_BACK, (CARRIED_RECORD, CARRIED_RECORD))
+    given = texts.text(back, REPO, 7)
+    assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in given
+    assert texts.MERGED_BY_PERSON in given
+    review2 = texts.text(
+        _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
+        REPO,
+        7,
+    )
+    assert f"0. Review 1 of head {OTHER[:12]} (review record {CARRIED_RECORD}) carries over to this head" in review2
+    assert "carried_records" not in _order("closing", comments=(101, 102)).json()  # a job of comments keeps its form
 
 
 def test_every_question_names_its_reason() -> None:

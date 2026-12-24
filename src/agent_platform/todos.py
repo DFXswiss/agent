@@ -1,7 +1,7 @@
 """The to-do list of a task in the agent tool (docs/platform/pull-request-records.md, "The to-do list of a task"):
-`todo list|add|done|drop` and `todo pull`. A person - and the hosted orchestrator for its person - does here what a
-session does with the operations `task.todo_list`, `task.todo_add` and `task.todo_done`, and drops a to-do, which only a
-person may.
+`todo list|add|done|drop|reopen` and `todo pull`. A person - and the hosted orchestrator for its person - does here what
+a session does with the operations `task.todo_list`, `task.todo_add` and `task.todo_done`, and drops a to-do or opens a
+done or dropped one again, which only a person may.
 
 - **The switch.** Every command asks the hub first (`features.task_todos` of the signed `GET /v1/config`, as
   `agent_platform.milestones` asks for its feature): while it is not true the command ends as `hub_refused` with
@@ -20,9 +20,11 @@ person may.
   --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
-  the one who dropped it. The rows stay at the hub.
+  the one who dropped it; `reopen` opens a done or dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`),
+  within the task's 200 open to-dos. The rows stay at the hub.
 - **Refusals of the hub.** `404 not_found` (no such task, to-do or repository; with `detail.reason` `pull` a pull
-  request that is not the task's), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open),
+  request that is not the task's), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open; for
+  `reopen`: not done or dropped),
   `todo_exists` (the ID is taken) or `head` (not the head the hub knows) is `hub_refused` with that `reason`, `413
   quota_exceeded` (200 open to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it
   is.
@@ -245,6 +247,13 @@ def todo_drop(account: Account, task: str, todo: str) -> dict[str, Any]:
     return {"task_id": task, "todo": answer.get("todo"), "open_todos": answer.get("open_todos")}
 
 
+def todo_reopen(account: Account, task: str, todo: str) -> dict[str, Any]:
+    """`todo reopen`: the person opens a done or dropped to-do again; the hub's audit row names the person."""
+    path = f"/v1/tasks/{segment(uuid_argument(task))}/todos/{segment(uuid_argument(todo))}/reopen"
+    answer = _call(account, "POST", path, {})
+    return {"task_id": task, "todo": answer.get("todo"), "open_todos": answer.get("open_todos")}
+
+
 def todo_pull(account: Account, org: str, pull: str, before: str | None = None) -> dict[str, Any]:
     """`todo pull`: the to-dos a pull request left, newest first, without their texts (module docstring)."""
     repo, number = pulls.parse_ref(pull)
@@ -275,6 +284,10 @@ def _done(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def _drop(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return todo_drop(account, args.task, args.todo)
+
+
+def _reopen(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return todo_reopen(account, args.task, args.todo)
 
 
 def _pull(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -328,6 +341,18 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform todo drop --task <task_id> --todo <todo_id>",
         words=f"todo verwerfen streichen {WORDS} drop discard remove",
+        then="agent-platform todo list --task <task_id>",
+    )
+    sub.add_argument("--task", required=True, help="the task ID")
+    sub.add_argument("--todo", required=True, help="the to-do ID (`todo list`)")
+    sub = tree.command(
+        group,
+        "reopen",
+        command(_reopen),
+        "open a done or dropped to-do of a task again (a person); it counts as open again",
+        writes=True,
+        example="agent-platform todo reopen --task <task_id> --todo <todo_id>",
+        words=f"todo wieder öffnen zurückholen {WORDS} reopen again undo",
         then="agent-platform todo list --task <task_id>",
     )
     sub.add_argument("--task", required=True, help="the task ID")

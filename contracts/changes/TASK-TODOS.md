@@ -58,6 +58,14 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - Fixtures: `tasks-create.request/valid/todos.json`, `invalid/todos-empty.json`, `invalid/todos-not-an-event.json`; `tasks-create.response/valid/todos.json`; `audit/task.create/valid/todos.json`, `invalid/todos-zero.json`.
 - Existing codes only; no new route, kind or type.
 
+## A person reopens a to-do (PR-2411)
+
+- New endpoint `POST /v1/tasks/{task}/todos/{todo}/reopen` (`task-todo-reopen`, owner `TASK-TODOS`, right `task:write` and the membership of the task's organization, as done and drop): `api/task-todo-reopen.request.json` `{}` → `api/task-todo-reopen.response.json` `{todo, open_todos}`, with `valid` and `invalid` fixtures of both.
+- A done or dropped to-do is open again; an open one is `409 conflict` with `detail.reason` `todo_state`, the task at 200 open to-dos `413 quota_exceeded` `open_todos_limit`, a to-do of another task or none `404 not_found`.
+- New audit action `task.todo_reopen` (`{todo_id, position, state}`, the person as actor; never the text), with fixtures.
+- It belongs to the switch `task_todos`: while it is off the route answers `404 not_found` like an unknown path.
+- An older client never names the route; existing codes only; no new operation type, kind or field of another route.
+
 ## The text's event of a to-do of an order (PR-2412)
 
 - `ops/objects.json#/$defs/task_todo` gains the optional `text_event_id`: the ID of the event `task.todo` the creation stored as the text of a to-do of origin `order`, null for every other origin; a column of the to-do's row, which every read and write of a to-do already reads, so no statement is added.

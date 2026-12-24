@@ -8,11 +8,11 @@ request's (ADR-1191 section 3). Seeded: `MERGED` merged pull requests of one rep
 `staging` and `main`, `OUTSTANDING` of them not yet in `main` (half of those not yet in `staging` either), each
 linked to one of `TASKS` tasks with open to-dos; `OPEN` open pull requests; two open release pull requests
 (`develop` into `staging`, `staging` into `main`); and `QUEUED` more repositories with a row of the queue, half of them
-open. Measured,
-every call and never an average: the three statements of the queue (a task, a repository, a device's link), the job's
-read of the open rows, its claim, its count - unchanged, and after a change of a contained task's count, so it writes -
-and its mark. The plans of the count and of the job's read must use the partial indexes `core_pull_open_release`,
-`core_pull_stage_outstanding` and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`.
+open. Measured, every call and never an average: the three statements of the queue (a task, a repository, a device's
+link), the job's read of the open rows, its claim, its count - unchanged, and after a change of a contained task's
+count, so it writes - and its mark, on a row a request opened again before each call, so each mark writes. The plans of
+the count and of the job's read must use the partial indexes `core_pull_open_release`, `core_pull_stage_outstanding`
+and `release_todos_due_open`, and the queue of a task the index `core_pull_task_task`.
 """
 
 from __future__ import annotations
@@ -224,11 +224,21 @@ def test_every_statement_of_the_count_stays_within_100_ms(
     assert read is not None
     requests = int(read[0])
     assert requests == 3 * (CALLS + 1) - 1
-
-    def mark() -> None:
-        with writer.transaction():
-            writer.execute(contained.DONE, {"repo": REPO, "requests": requests, "now": now})
-
-    _each_call("mark", mark)
+    _mark_each_call(writer, requests, now)
     row = writer.execute("SELECT counted_at FROM hub.release_todos_due WHERE repo_id = %s", (REPO,)).fetchone()
     assert row == (now,)
+
+
+def _mark_each_call(writer: psycopg.Connection[Any], requests: int, now: Any) -> None:
+    """The mark on an open row at every call: before each call, outside its time, one more request of the repository
+    raises the counter and opens the row again, so each mark writes its row; the first call warms the plan cache."""
+    marked: list[int] = []
+    for index in range(CALLS + 1):
+        writer.execute(contained.REPO, {"repo": REPO, "now": now})
+        requests += 1
+        started = time.perf_counter()
+        with writer.transaction():
+            marked.append(writer.execute(contained.DONE, {"repo": REPO, "requests": requests, "now": now}).rowcount)
+        took = time.perf_counter() - started
+        assert index == 0 or took <= BOUND, f"mark call {index} took {took * 1000:.1f} ms (ADR-1191)"
+    assert marked == [1] * (CALLS + 1)

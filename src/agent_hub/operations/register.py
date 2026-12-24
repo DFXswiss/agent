@@ -87,11 +87,18 @@ registration runs in one transaction:
      switch `pull_records` is on: a `review.verdict` whose registration names `review_record` is `rejected` with
      `params_invalid` and its reason (`review_record: {refused}`) when the facts break the closed lists and limits, the
      head is not the one the hub keeps, the session's task has no link of the pull request, or a review record of the
-     same run exists for the head; for a repository that is no listed, coordinated core repository of the organization
-     (`not_core`) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as without the field
-     and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
-     answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
-     which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
+     same run exists for the head, and while `finding_classes` and `task_todos` are on when a finding names a to-do to
+     open again that is no done to-do of the responsible task (`finding`) or the to-dos would pass the task's limit
+     (`open_todos_limit`); the responsible task's row is held with the session's task, both in one statement in the
+     order of their IDs (`review_records.responsible`, `agent_hub.records.review.held_tasks`), and when the held row
+     of the pull request then names another responsible task the registration is `503 unavailable` with `Retry-After`
+     (`errors.busy`), stores nothing and is sent again by the runner; for a repository that is
+     no listed, coordinated core repository of the organization (`not_core`) or a pull request the hub keeps no row of
+     (`not_kept`) the verdict is accepted as without the field and answers that reason, storing nothing; an accepted
+     one with a record stores it, its findings and, while both switches are on, the to-dos they open in the list of
+     the task responsible for the pull request (step 5, `agent_hub.records.review.store_review`) and answers
+     `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`), which a
+     repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
    - H3g a local CI record (docs/platform/pull-request-records.md, "The local CI record",
      `agent_hub.operations.local_ci_records`), only while the switches `pull_records` and `pull_records_local_ci` are
@@ -294,12 +301,12 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
-from agent_hub.records import contained, outside
+from agent_hub.records import contained, outside, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
 Connection = psycopg.Connection[Any]
@@ -1324,15 +1331,18 @@ def _device_facts(
     *,
     now: datetime,
     switches: Switches = OFF,
+    responsible: UUID | None = None,
 ) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None, review_records.Decision | None]:
     """The features the parent's device announced (one statement with its runner version), the request as the hub
     decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
-    one of the record the registration names (`_record_decision`), each decided once and reused for the refusal and
-    the answer (ADR-1191)."""
+    one of the record the registration names (`_record_decision`; `responsible` the task H3f holds beside the
+    session's, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
     readied = _ready_decision(connection, decided, task, announced, running)
-    recorded = _record_decision(connection, decided, task, parent, switches=switches, running=running, now=now)
+    recorded = _record_decision(
+        connection, decided, task, parent, switches=switches, running=running, now=now, responsible=responsible
+    )
     return announced, decided, readied, recorded
 
 
@@ -1345,6 +1355,7 @@ def _record_decision(
     switches: Switches,
     running: int | None,
     now: datetime,
+    responsible: UUID | None = None,
 ) -> review_records.Decision | None:
     """The decision on the one record a registration names (`RegistrationRequest.records`), by its kind: H3f
     (`review_records.decide`, a review record, only with `pull_records`), H3g (`local_ci_records.decide`, a local CI
@@ -1364,6 +1375,7 @@ def _record_decision(
             task=task.id,
             session=session,
             now=now,
+            held=responsible,
         ),
         lambda: local_ci_records.decide(
             connection,
@@ -1941,6 +1953,20 @@ def _audit_decision(
     return person, worked
 
 
+def _held_tasks(
+    connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
+) -> tuple[TaskRow, UUID | None]:
+    """The session's task held for the registration, and with it, in one statement in the order of their IDs, the task
+    responsible for a reviewed pull request whose findings open to-dos there (H3f, ADR-2294 point 6;
+    `review_records.responsible`, `review.held_tasks`), with that task's ID (None when none is held beside it)."""
+    responsible = review_records.responsible(
+        connection, request.type, request.review_record, switches=switches, org=session.org_id
+    )
+    own = UUID(str(session.task_id))
+    tasks = lock_tasks(connection, review.held_tasks(own, responsible))
+    return cast(TaskRow, tasks.get(own)), responsible
+
+
 def register(
     connection: Connection,
     device: UUID,
@@ -2000,7 +2026,7 @@ def register(
     if inserted is None:
         return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
-    task = cast(TaskRow, lock_task(connection, session.task_id))
+    task, responsible = _held_tasks(connection, request, session, switches=switches)
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
     marks.refuse_operation(connection, task.id)
     state_row = cast(
@@ -2016,7 +2042,7 @@ def register(
     # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
     # `review2_model`; every check below judges the request on that model
     announced_now, request, readied, recorded = _device_facts(
-        connection, request, task, parent, now=now, switches=switches
+        connection, request, task, parent, now=now, switches=switches, responsible=responsible
     )
     state, error_code, held, by_record = _decide(
         connection,

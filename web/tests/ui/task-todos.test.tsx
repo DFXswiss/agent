@@ -4,7 +4,8 @@
 // read while the hub has `task_todos` off; on, the list with its texts taken from the workgroup's events, its states in
 // words, the hub's count of open to-dos, at most ten rows of the first page and "Show all" to the task's full list
 // (`task-todos-page.test.tsx`), and the actions of a person by the rights of the concept's table - add (the text stored through
-// the event route first), done with a pull request and its head, drop behind a confirmation -, none for a reader.
+// the event route first), done with a pull request and its head, drop behind a confirmation, reopen of a done or
+// dropped one after a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -345,9 +346,58 @@ describe('the actions of a person', () => {
       number: NUMBER,
       head_sha: HEAD,
     });
-    // a done to-do offers no action, and the count is the one the write answered
-    expect(screen.queryByTestId('todos.actions.more')).toBeNull();
+    // a done to-do offers only to open it again, and the count is the one the write answered
+    fireEvent.click(screen.getByTestId('todos.actions.more'));
+    expect(screen.queryByTestId('todos.done')).toBeNull();
+    expect(screen.queryByTestId('todos.drop')).toBeNull();
+    expect(screen.getByTestId('todos.reopen')).toBeVisible();
     expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '0');
+  });
+
+  it('opens a done or dropped to-do again after the confirmation and says a refusal in words', async () => {
+    const t = await taskWorld();
+    serve(t, [todoRow(TODO1, 1, { state: 'dropped', dropped_by: t.me.id }), todoRow(TODO2, 2)]);
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () => {
+      throw new HubError('quota_exceeded', 413, { reason: 'open_todos_limit' });
+    });
+    feature(t, true);
+    show(t);
+    const rows = await screen.findAllByTestId('todos.row');
+    // the open to-do offers done and drop, the dropped one only reopen
+    fireEvent.click(within(rows[1]!).getByTestId('todos.actions.more'));
+    expect(within(rows[1]!).queryByTestId('todos.reopen')).toBeNull();
+    fireEvent.click(within(rows[0]!).getByTestId('todos.actions.more'));
+    fireEvent.click(screen.getByTestId('todos.reopen'));
+    expect(screen.getByTestId('todos.reopen.question')).toHaveTextContent('Open the to-do "Text b1" again?');
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('todos.reopen.dialog.confirm'));
+    expect(await screen.findByTestId('todos.reopen.dialog.error')).toHaveTextContent(
+      'The task already has 200 open to-dos.',
+    );
+    t.client.on(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`, () =>
+      writtenAnswer(todoRow(TODO1, 1, { state_at: AT }), 2),
+    );
+    fireEvent.click(screen.getByTestId('todos.reopen.dialog.confirm'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('todos.row').map((row) => row.getAttribute('data-state'))).toEqual(['open', 'open']),
+    );
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`).at(-1)!.body).toEqual({});
+    expect(screen.getByTestId('todos.summary')).toHaveAttribute('data-open', '2');
+  });
+
+  it("names a review's to-do in the question of the reopen by its run, finding and class (#2413)", async () => {
+    const t = await taskWorld();
+    const done = { repo: REPO, number: NUMBER, head_sha: HEAD, session_id: null, by: t.me.id };
+    const answer = todosAnswer([reviewTodo(TODO1, 1, { state: 'done', done })], 0);
+    t.client.on(TODOS, () => ({ ...answer, review_runs: { [R1]: 2 } }));
+    feature(t, true);
+    show(t);
+    fireEvent.click(await screen.findByTestId('todos.actions.more'));
+    fireEvent.click(screen.getByTestId('todos.reopen'));
+    expect(screen.getByTestId('todos.reopen.question')).toHaveTextContent(
+      'Open the to-do "Review 2 · finding 2 · Task to-do" again?',
+    );
+    expect(t.client.of(`POST /v1/tasks/${TASK}/todos/${TODO1}/reopen`)).toHaveLength(0);
   });
 
   it('drops a to-do only after the confirmation and says a changed to-do in words', async () => {

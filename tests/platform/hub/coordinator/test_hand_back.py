@@ -926,3 +926,25 @@ def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> No
         *texts.HAND_BACK_STEPS[1:],
         texts.HAND_BACK_END,
     ]
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_requests_outside(outside: bool) -> None:
+    """While `agent_hub.records.outside.on` holds, the hand-back adds the step of the records right after the process
+    step (`texts.HAND_BACK_OUTSIDE`); with the switch off its text is that of before, word for word."""
+    order = machine.Order(
+        id=UUID(int=8),
+        kind=machine.HAND_BACK,
+        head="",
+        at=datetime(2026, 12, 24, 12, 0, tzinfo=UTC),
+        reason="not_tied",
+        involved=(("0193002d-0000-7000-8000-000000000043", "created"),),
+    )
+    lines = texts.text(order, None, None, outside=outside).splitlines()
+    before = texts.text(order, None, None).splitlines()
+    if not outside:
+        assert lines == before
+        return
+    assert lines[:3] == before[:3]
+    assert lines[3] == texts.HAND_BACK_OUTSIDE
+    assert lines[4:] == before[3:]

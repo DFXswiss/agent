@@ -489,11 +489,14 @@ def _facts_of(
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
     reads = own and pull[19] == "ok" and pull[20] is None
+    # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"): the
+    # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates are records
+    records = switches is not None and switches.enabled(RECORDS_DECIDE)
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
-        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author, records=records))
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
     newest = newest_main(connection, task_id)
@@ -542,9 +545,7 @@ def _facts_of(
         branch=str(pull[22]),
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
-        # the record decides and the comments end (docs/platform/pull-request-records.md, "When the comments end"):
-        # the jobs ask for records, and the hub writes no label `ci` and no review comment
-        records=switches is not None and switches.enabled(RECORDS_DECIDE),
+        records=records,
         # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
         records_decide=kinds.decides(switches, "closing"),
         review2_unread=unread,
