@@ -468,7 +468,8 @@ def test_the_job_builds_both_modes_of_every_named_organization_and_logs_a_failur
     assert f"access.candidate_rows org_failed org={keys.org} error=RuntimeError" in caplog.text
     assert "boom" not in caplog.text
     [job] = [found for found in jobs.JOBS if found.name == "access.candidate_rows"]
-    assert (job.interval_seconds, job.initial_delay_seconds) == (60.0, 0.0)
+    # its first pass runs at start, before the first request (`at_start`); the loop's next one a minute later
+    assert (job.interval_seconds, job.initial_delay_seconds, job.at_start) == (60.0, 60.0, True)
 
 
 # --- what the decision takes from them ---

@@ -70,9 +70,11 @@ The notification worker builds those lists in a transaction of its own (`candida
 Rebuilding them in the writing transaction instead was measured at 1,000 candidates: a log entry, an epoch or a rotation took 80 to 400 ms instead of 1 to 55 ms, and `PUT` and `DELETE /v1/subscriptions/{id}` 52 to 95 ms instead of 5 to 13 ms (hub call inventory, V25), so it was not chosen.
 The window from the commit until the worker is done, and a decision inside it, which judges the moved candidates in the request, are measured and recorded in the hub call inventory (V7) as part of its known violation.
 
-The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, right after the hub's start and then every minute, which builds every row whose versions or MAC do not hold; it is no job of the start (`at_start`), so it never holds the start up, and a failure of one organization is logged and leaves the others to it.
+The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, at the hub's start and then every minute, which builds every row whose versions or MAC do not hold; a failure of one organization is logged and leaves the others to it.
 What no write can build is left to it: every row after a rotation of the hub's key, and the first list of an organization and mode.
-Until its first pass after the start a decision that meets such a list judges the candidates in the request (the window measured in the hub call inventory, V7).
+Its first pass runs at start, before the hub serves its first request (`at_start`), so no request after a deploy, a restore or a restart judges a list the job could have built.
+The first plan made it a pass right after the start that never held the start up; then the first `POST /v1/tasks` of an admin's private organization built the three lists of its 180 candidates in the request (180 signature checks and three lists written) and took 97 to 123 ms by the hub's measure, against 54 to 91 ms for the requests after it (tr-a09b0f6ef0fb, 2026-12-24), so the pass moved before the first request (ADR-1191 section 4: work only the first request would pay belongs before the hub serves).
+Only a pass that cannot read which lists exist stops the start, as every `at_start` job does.
 
 ### 3. The stored signature verdict
 
