@@ -4,7 +4,9 @@
 The device pulls the scopes it is entitled to by its **verified** logs (`OrgBook.pull_scopes`: the workgroups it is
 assigned to in acting orgs and their org scopes), one cursor per scope (`runner.inbox_cursor`, the highest
 `scope_seq` handled). `pull_all` repeats `GET /v1/device/pull?cursor=<scope>:<seq>&...` until the hub answers
-`more:false` or nothing advances. Triggers: the `events` hint, the `pull` connect hook and every 30 s (task `inbox`).
+`more:false` or nothing advances. Triggers: the `events` hint, the `pull` connect hook, every 30 s (task `inbox`), the
+callers that pull for themselves, and the wakes and the retry series listed under "The pull does not wait for a hint"
+below.
 
 Every event is checked before anything acts on it, in this order:
 
@@ -55,7 +57,9 @@ for it itself. A key a wraps run stored wakes the loop (`keys_stored`, called by
 scope held for it goes on at once. A scope that became pullable - a workgroup the device got during a pull, or one a
 reconcile run's verified logs added or gave back (`scopes_added`, called by `reconcile.engine.Engine.run_once`) - wakes
 it too. A pull that raised, or that left a scope blocked by a failing consumer or begin, is tried again after
-`RETRY_FIRST_S`, then after twice the wait before, up to `PERIOD_S`; a pull without either forgets the wait. A held
+`RETRY_FIRST_S`, then after twice the wait before, up to `PERIOD_S`; a pull without either forgets the wait. That holds
+for every pull, whoever started it (the loop, the connect hook, a start or refresh that pulls for itself): each pull
+sets the loop's next wait from its end (`Inbox.next_wait`) and ends the wait the loop is in (`Inbox.rearm`). A held
 scope (`_Held`, a key the hub has no wrap of yet) and a stopped org do not count: a stored key or a reconcile run wakes
 them. So a failure that lasts is asked about at most once a second at first and then ever more rarely, never faster
 than the `events` hints of a busy workgroup (one pull per 0.6 to 0.75 s before ADR-1191), and the added wait after the
@@ -229,6 +233,10 @@ class Inbox:
         """The newest pull raised or left a scope blocked by a failing consumer or begin (`loop`, module docstring)."""
         self.wait_s: float | None = None
         """The loop's wait after the newest of a series of such pulls; None after a pull without either."""
+        self.next_wait = PERIOD_S
+        """The loop's wait from the end of the newest pull, whoever started it (`_settle`, module docstring)."""
+        self.rearm = asyncio.Event()
+        """Set at the end of every pull: the loop starts its wait again with `next_wait` (`loop`)."""
         self.pulled: frozenset[str] = frozenset()
         """The scopes the newest pull covered (`scopes_added`)."""
 
@@ -257,12 +265,32 @@ class Inbox:
     # --- one pull ----------------------------------------------------------------------------------------------
 
     async def pull_all(self) -> int:
-        """Pull every scope until the hub has nothing more; returns the number of events handled."""
+        """Pull every scope until the hub has nothing more; returns the number of events handled. Every pull, whoever
+        started it, sets the loop's retry series (`_settle`), also when it raises."""
         sync = runtime(self.context)
         if sync is None:
             return 0
+        async with self.lock:
+            try:
+                handled, failed = await self._pull(sync)
+            except Exception:
+                self._settle(failing=True)
+                raise
+            self._settle(failing=failed)
+            return handled
+
+    def _settle(self, *, failing: bool) -> None:
+        """The end of a pull: the retry series goes on or is forgotten (`_wait_after`), and the loop waits `next_wait`
+        from now (module docstring)."""
+        self.failing = failing
+        self.next_wait = self._wait_after()
+        self.rearm.set()
+
+    async def _pull(self, sync: Any) -> tuple[int, bool]:
+        """One pull under the lock: the number of events handled, and whether a scope stayed blocked by a failing
+        consumer or begin."""
         book = book_for(self.context)
-        async with self.lock, session(self.context.pool) as conn:
+        async with session(self.context.pool) as conn:
             async with book.lock:
                 await book.ensure_loaded(conn)
             run = Run(context=self.context, sync=sync, book=book)
@@ -315,14 +343,13 @@ class Inbox:
                 if advanced == 0:
                     break
             self.pulls += 1
-            self.failing = bool(failed)
             now = book.pull_scopes()
             # a workgroup the device got during this pull is begun by the next one, which starts at once (docstring)
             added = {scope_id for scope_id, (_org, kind) in now.items() if kind == WG and scope_id not in present}
             self.pulled = frozenset(now) - added
             if added:
                 self.request()
-            return handled
+            return handled, bool(failed)
 
     async def _page(
         self,
@@ -688,11 +715,15 @@ class Inbox:
 
     # --- loop --------------------------------------------------------------------------------------------------
 
-    async def wait(self, seconds: float, stopping: asyncio.Event) -> None:
+    async def wait(self, seconds: float, stopping: asyncio.Event) -> bool:
+        """Wait `seconds`, a request or `stopping`; True when only the end of another pull (`rearm`) ended it, so the
+        loop waits again with that pull's `next_wait`."""
+        sleeper = asyncio.ensure_future(self.context.host.sleep(seconds))
         waiters = {
             asyncio.ensure_future(self.trigger.wait()),
             asyncio.ensure_future(stopping.wait()),
-            asyncio.ensure_future(self.context.host.sleep(seconds)),
+            asyncio.ensure_future(self.rearm.wait()),
+            sleeper,
         }
         try:
             await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
@@ -700,6 +731,8 @@ class Inbox:
             for waiter in waiters:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
+        slept = sleeper.done() and not sleeper.cancelled()
+        return self.rearm.is_set() and not (slept or self.trigger.is_set() or stopping.is_set())
 
     def _wait_after(self) -> float:
         """The loop's wait after a pull (module docstring): `PERIOD_S` after a pull that neither raised nor left a scope
@@ -713,15 +746,17 @@ class Inbox:
 
     async def loop(self, stopping: asyncio.Event) -> None:
         """Pull every `PERIOD_S` and on request until `stopping`; a failed pull is logged and tried again after a wait
-        that starts at `RETRY_FIRST_S` and doubles up to `PERIOD_S` (`_wait_after`)."""
+        that starts at `RETRY_FIRST_S` and doubles up to `PERIOD_S` (`_wait_after`). A pull another caller started
+        ends the wait, which starts again with that pull's `next_wait` (module docstring)."""
         while not stopping.is_set():
             self.trigger.clear()
             try:
                 await self.pull_all()
             except Exception as exc:
-                self.failing = True
                 self.line(f"pull_failed error={describe(exc)}")
-            await self.wait(self._wait_after(), stopping)
+            self.rearm.clear()  # the loop's own pull: its `next_wait` is the wait below
+            while await self.wait(self.next_wait, stopping):
+                self.rearm.clear()
 
 
 def keys_stored(context: Any) -> None:

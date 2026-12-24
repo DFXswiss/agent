@@ -9,7 +9,7 @@ from typing import Any
 from agent_hub.device import pull
 from agent_hub.events import notify, watched
 from agent_hub.log.events import KIND_RULES
-from agent_hub.stream.publish import EVENTS_UNCONSUMED, Audience, MemoryPublisher
+from agent_hub.stream.publish import UNCONSUMED, Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
 
 
@@ -68,10 +68,11 @@ def test_the_announcement_follows_the_list(
         (org, "event", state.scope_seq),
         (org, "event", output.scope_seq),
     ]
-    hinted = {(item.frame, item.data["scope_seq"]) for item in items if item.audience.kind == "device"}
-    # no device hint for a watched kind; `browser.state`, which no device consumes (`notify.HINTED_KINDS`), only as the
-    # internal hint that reaches runners without `wait.self_pull`
-    assert hinted == {("events", output.scope_seq), (EVENTS_UNCONSUMED, state.scope_seq)}
+    devices = [item for item in items if item.audience.kind == "device"]
+    hinted = {(item.frame, item.data["scope_seq"], UNCONSUMED in item.data) for item in devices}
+    # no device hint for a watched kind; `browser.state`, which no device consumes (`notify.HINTED_KINDS`), marked with
+    # the internal field, so it reaches only runners without `wait.self_pull`
+    assert hinted == {("events", output.scope_seq, False), ("events", state.scope_seq, True)}
     assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state", "session.output"]
     parsed = notify.parse(notify.payload(action))
     assert (parsed.kind, parsed.session_id) == ("browser.action", uuid.UUID(session))

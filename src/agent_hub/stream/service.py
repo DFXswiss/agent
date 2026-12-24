@@ -61,8 +61,8 @@ from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
-    EVENTS_UNCONSUMED,
     LIVE,
+    UNCONSUMED,
     Audience,
     Published,
     hint,
@@ -282,11 +282,12 @@ class StreamService:
             socket = self.devices.get(item.audience.id)
             if socket is None:
                 return
-            if item.frame != EVENTS_UNCONSUMED:
+            if item.frame != "events" or UNCONSUMED not in item.data:
                 socket.offer(item.frame, item.data)
             elif not socket.self_pull:
-                # a kind no device consumes: only a runner without `wait.self_pull` still waits for its hint
-                socket.offer("events", item.data)
+                # a kind no device consumes: only a runner without `wait.self_pull` still waits for its hint, which
+                # it gets without the internal field, as before (`UNCONSUMED`)
+                socket.offer(item.frame, {key: value for key, value in item.data.items() if key != UNCONSUMED})
             return
         for stream in self._browsers(item.audience):
             stream.offer(item)

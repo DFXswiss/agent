@@ -14,6 +14,7 @@ from agent_runner.inbox.pull import PERIOD_S, Inbox, inbox_for, parse_page
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Engine
 from agent_runner.reconcile.reconcile import STEPS
+from agent_runner.sync.http import HubRefusal
 
 from ..reconcile.rig import DEVICE, Env, OrgSpec, Rig, World, pid, prompt, seal, standard_world, wrap_for
 
@@ -645,6 +646,55 @@ def test_a_lasting_failure_is_asked_ever_more_rarely_up_to_the_period(rig: Rig) 
             assert env.clock.sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, PERIOD_S, PERIOD_S, PERIOD_S]
             assert min(env.clock.sleeps) == pull.RETRY_FIRST_S > 0.75
             assert inbox.failing
+
+    asyncio.run(body())
+
+
+def test_a_failed_pull_of_another_caller_shortens_the_loops_wait_to_the_retry(rig: Rig) -> None:
+    """ADR-1191: the retry series holds for every pull, not only the loop's own: while the loop waits `PERIOD_S`, a
+    pull of the connect hook that leaves a scope blocked by a failing consumer ends that wait, and the loop waits
+    `RETRY_FIRST_S` from there; one that raises (the hub refuses) goes on with twice that; the loop's next pull then
+    hands the event over and the period follows."""
+
+    async def body() -> None:
+        world, spec = one_org()
+        async with rig.env(world) as env:
+            recorder = Recorder(fail=1)
+            inbox = await ready(env, recorder)
+            sleeps: list[float] = []
+            gates: list[asyncio.Future[None]] = []
+
+            async def sleep(seconds: float) -> None:  # each wait lasts until the test ends it
+                sleeps.append(seconds)
+                gate = asyncio.get_running_loop().create_future()
+                gates.append(gate)
+                await gate
+
+            async def until(condition: Any) -> None:
+                for _ in range(500):
+                    if condition():
+                        return
+                    await asyncio.sleep(0.01)
+                raise AssertionError("the loop did not get there")
+
+            env.context.host.sleep = sleep
+            looping = asyncio.ensure_future(tasks.run_inbox(env.context))
+            await until(lambda: sleeps == [PERIOD_S])  # the loop's first pull begun the workgroup
+            world.add_event(spec.default_wg, 1, prompt(spec, label="p1"))
+            await connect.pull_now(env.context)  # the consumer fails: the scope stays blocked
+            assert recorder.seen == []
+            await until(lambda: sleeps == [PERIOD_S, pull.RETRY_FIRST_S])
+            env.hub.scripted = [(500, {"error": "unavailable"}, {})]
+            with pytest.raises(HubRefusal):
+                await connect.pull_now(env.context)
+            await until(lambda: sleeps == [PERIOD_S, pull.RETRY_FIRST_S, 2 * pull.RETRY_FIRST_S])
+            gates[-1].set_result(None)  # the retry's wait ends: the loop pulls
+            await until(lambda: len(sleeps) == 4)
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            assert sleeps[-1] == PERIOD_S
+            assert (inbox.failing, inbox.wait_s) == (False, None)
+            env.context.stopping.set()
+            await asyncio.wait_for(looping, 5)
 
     asyncio.run(body())
 

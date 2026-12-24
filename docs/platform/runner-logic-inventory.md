@@ -4106,8 +4106,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57), `RETRY_FIRST_S`, `Inbox._wait_after`
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint, a reconnect, a stored key or a newly pullable scope asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin is tried again after 1 s, doubling up to that period, until a pull ends without either (ADR-1191).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57), `RETRY_FIRST_S`, `Inbox._wait_after`, `Inbox._settle`
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint, a reconnect, a stored key or a newly pullable scope asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period, until a pull ends without either (ADR-1191).
   - Package: -
 - ID: CR-35
   - Risk: low

@@ -275,7 +275,7 @@ runner a run's VM locally; a runner without it obtains its test runs' VMs as bef
 SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
-connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `EVENTS_UNCONSUMED` of
+connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
 MAX_FEATURES = 56

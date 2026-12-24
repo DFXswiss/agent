@@ -501,7 +501,7 @@ def test_a_begin_held_for_its_key_starts_no_retry_series_and_a_stored_key_wakes_
             assert f"runner.inbox key_waiting scope={wg} seq=1 epoch=2" in env.log()
             assert "runner.inbox begin_failed" not in env.log()
             assert not inbox.failing
-            assert inbox._wait_after() == pull.PERIOD_S
+            assert (inbox.next_wait, inbox.wait_s) == (pull.PERIOD_S, None)
             world.wraps.append(wrap_for("alice", "wg", wg, 2))
             inbox.trigger.clear()
             await env.context.reconcile_engine.run_once()
