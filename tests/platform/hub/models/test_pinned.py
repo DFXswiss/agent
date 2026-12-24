@@ -613,9 +613,10 @@ def test_a_served_relayed_pin_gets_no_access_once_the_task_read_production_logs(
 def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     monkeypatch: pytest.MonkeyPatch, logs: bool, asks: list[str], order: Order
 ) -> None:
-    """The rule of the test above on the facts alone (`access.facts_of`), without a database, so the light check runs it
-    as well: once production logs bar the pinned family, neither the owner's record nor the relay is asked while the
-    facts are read, and the order is no access although both would serve the session; before the read both are asked."""
+    """The rule of the test above on the facts alone (`access.facts_of`): it needs no database and runs with its file in
+    the heavy suite. Once production logs bar the pinned family, neither the owner's record nor the relay is asked while
+    the facts are read, and the order is no access although both would serve the session; before the read both are
+    asked."""
     asked: list[str] = []
 
     def answers(name: str) -> Callable[..., bool]:

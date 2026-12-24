@@ -22,7 +22,6 @@
     "tests/platform/hub/core/test_vm_size.py",
     "tests/platform/hub/events/test_hinted_kinds.py",
     "tests/platform/hub/mergepolicy/test_golden.py",
-    "tests/platform/hub/models/test_pinned.py::test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay",
     "tests/platform/hub/outbox/test_cut_bodies.py",
     "tests/platform/hub/outbox/test_cut_transition_schema.py",
     "tests/platform/hub/pulls/test_a38_review_parity.py",
