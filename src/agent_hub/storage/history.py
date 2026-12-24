@@ -612,6 +612,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
+        # the mapping of a GitHub owner to an organization (ADR-2032 S3b, 20261223224127_github_mirror_owner): a
+        # confirmation or an end overwrites its row once
+        "gh_owner_map": (Kept(ORG, ("id",)),),
         # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
         # person, the hub sets reached and cancelled; unlinking and removing end a row, a tick taken back clears it
         # (milestones/service.py); `milestone_transition` is append-only
@@ -763,6 +766,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "state",
                     "state_at",
                     "done_repo_id",
+                    "done_pull_id",
                     "done_number",
                     "done_head_sha",
                     "done_session_id",
@@ -771,6 +775,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
+        # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
+        # deleted; a change of `updated_at` alone keeps nothing
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),

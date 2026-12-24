@@ -15,6 +15,10 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_hub/jobs/runner.py": {
+   "JOB_WORKERS_MAX": "rate",
+   "OFFSET_MAX_SECONDS": "time"
+  },
   "src/agent_hub/tasks/hub_outcomes.py": {
    "MAX_PAGES": "page"
   },
@@ -1341,6 +1345,9 @@
    "MAX_COMPARE_FILES": "external",
    "MAX_PULL_COMMITS": "external"
   },
+  "src/agent_runner/github/review_records.py": {
+   "NUMBER_MAX": "integer"
+  },
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
   },
@@ -2080,6 +2087,9 @@
   },
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
+  },
+  "src/agent_hub/ghmirror/store.py": {
+   "MOVED_MAX": "page"
   },
   "src/agent_hub/ghmirror/checks.py": {
    "RUN_ID_MAX": "integer"
@@ -3575,6 +3585,7 @@
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",
+   "/$defs/pull_record_pull/properties/number/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",
@@ -5318,7 +5329,8 @@
    "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-records.response.json": {
-   "/properties/records/maxItems": "page"
+   "/properties/records/maxItems": "page",
+   "/properties/head_records/maxItems": "answer"
   },
   "contracts/api/pull-record-findings.response.json": {
    "/properties/findings/maxItems": "answer"
@@ -5551,6 +5563,10 @@
   "contracts/api/device-core-pull.response.json": {
    "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/device-core-reviews.response.json": {
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/review/anyOf/0/properties/defects/maximum": "integer"
   },
   "contracts/api/workgroup-pr-links-same-post.request.json": {
    "/properties/places/maxItems": "answer"

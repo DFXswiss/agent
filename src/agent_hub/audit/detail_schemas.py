@@ -974,6 +974,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["position", "rebuilding"],
     },
+    "github_owner.request": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.confirm": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.end": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
     "github.default": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -2456,6 +2477,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "review_ended": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -3193,6 +3215,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
+    "read.device.core_reviews": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},

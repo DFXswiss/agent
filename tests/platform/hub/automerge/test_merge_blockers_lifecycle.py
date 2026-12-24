@@ -1,10 +1,11 @@
 """ADR-2294 through the hub's records and a real PostgreSQL: a Review 1 and a Review 2 record stored by the records
-storage (`agent_hub.records.store.insert_record`) count the open merge blockers of the pull request's head
-(`core_pull.open_blockers`), and the merge executor's assessment (`engine.HubAssessor`, statement `engine._ROW`) and
-the stored decision (`evaluation.decide.decide_switched`, the one path, statements `decide.row_statement` and
-`decide._WRITE` or `decide._WRITE_GUARDED`) read that count only while the switch `finding_classes` is on: then an
-open merge blocker refuses the request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and
-hints never hold a merge. Beside
+storage (`agent_hub.records.store.insert_record`) name the open merge blockers of the pull request's head, and the
+merge executor's assessment (`engine.HubAssessor`, statement `engine._ROW`) and the stored decision
+(`evaluation.decide.decide_switched`, the one path, statements `decide.row_statement` and `decide._WRITE` or
+`decide._WRITE_GUARDED`) count them at the head they read (`engine.HEAD_BLOCKERS`, #2383) only while the switch
+`finding_classes` is on: then an open merge blocker, or no review record of the head at all (an unknown count),
+refuses the request with `merge_blockers` and is a blocker of `hub.core_pull_decision`; to-dos and hints never hold a
+merge. Beside
 the switch `records_decide` (the source of Review 1 and Review 2) each of the four states of both reads its one
 statement, and with both off the statements and the decision are those from before both.
 
@@ -85,7 +86,9 @@ def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> No
         stored = store.insert_record(connection, new)
         if decided:
             switches = Switches("dev", frozenset({RECORDS_DECIDE}))
-            assert store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock()).written
+            store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock())
+            written = connection.execute("SELECT 1 FROM hub.core_review WHERE record_id = %s", (stored.record.id,))
+            assert written.fetchone() is not None  # the record's review row
 
 
 class _Asked:
@@ -160,7 +163,10 @@ def _open_blockers(scene: Scene) -> int:
 
 def test_a_stored_merge_blocker_holds_the_merge_only_with_the_switch_on(scene: Scene, stub_inputs: list[str]) -> None:
     repo, request = _prepared(scene)
-    assert _assessed(scene, request, classes=True).passes is True  # no review record yet: nothing is open
+    # no review record of the head yet: the count is unknown, which holds the merge (#2383)
+    unrecorded = _assessed(scene, request, classes=True)
+    assert (unrecorded.passes, unrecorded.reasons) == (False, ("merge_blockers",))
+    assert _assessed(scene, request, classes=False).passes is True
     _store(scene, 1, Finding("hint"))
     _store(scene, 2, Finding("merge_blocker", harm="data"))
     assert _open_blockers(scene) == 1

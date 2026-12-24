@@ -526,8 +526,24 @@ def test_merge_base_description_names_no_precondition(text: str) -> None:
     assert f"- {described}: merges the base into the pull request's branch" in flat
 
 
+TODO_TYPES = frozenset({"task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"})
+"""The operation types the rules offer only while the switch `task_todos` is on: the hub answers them `unknown_type`
+while it is off (`agent_hub.operations.types.FEATURE_TYPES`; audit of #2291)."""
+
+
+def offered(switches: frozenset[str]) -> list[str]:
+    """The operation types with their example in the rules while exactly `switches` are on, in contract order."""
+    return [name for name in SPEC_OPERATIONS if name not in TODO_TYPES or "task_todos" in switches]
+
+
+def every_rule() -> str:
+    """The rules with every switch on: every operation type has its example there."""
+    return harness.switched(raw(), harness.RULE_SWITCHES)
+
+
 def test_every_operation_type_has_exactly_one_example(text: str) -> None:
-    assert [example["type"] for example in examples(text)] == list(SPEC_OPERATIONS)
+    assert [example["type"] for example in examples(text)] == offered(frozenset())
+    assert [example["type"] for example in examples(every_rule())] == list(SPEC_OPERATIONS)
 
 
 def test_every_mode_of_the_catalogue_has_its_brief(text: str) -> None:
@@ -544,8 +560,8 @@ def test_the_operation_list_is_the_contract_index() -> None:
 
 
 @pytest.mark.parametrize("operation", list(SPEC_OPERATIONS))
-def test_example_parameters_follow_the_operation_rules(text: str, operation: str) -> None:
-    (example,) = [example for example in examples(text) if example["type"] == operation]
+def test_example_parameters_follow_the_operation_rules(operation: str) -> None:
+    (example,) = [example for example in examples(every_rule()) if example["type"] == operation]
     assert set(example) == {"type", "params"}
     required, optional = SPEC_OPERATIONS[operation]
     assert required <= set(example["params"]) <= required | optional
@@ -562,7 +578,7 @@ def test_examples_validate_against_the_operation_contracts(text: str) -> None:
         (path.as_uri(), Resource.from_contents(json.loads(path.read_text(encoding="utf-8")), DRAFT202012))
         for path in (REPO_ROOT / "contracts").rglob("*.json")
     )
-    for example in examples(text):
+    for example in [*examples(text), *(item for item in examples(every_rule()) if item["type"] in TODO_TYPES)]:
         schema = {"$ref": (ops / f"{example['type']}.params.json").as_uri()}
         jsonschema.Draft202012Validator(schema, registry=registry).validate(example["params"])
 
@@ -954,6 +970,12 @@ SWITCHED = {
         "A review reads the list first: what stands open there is known and is not reported again.",
         "Only a person drops a to-do",
         "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
+        # the four operation types answer `unknown_type` while the switch is off, so the list offers them only while
+        # it is on (audit of #2291)
+        "- `task.todo_list` \N{EN DASH} the to-do list of your own task, 50 by position",
+        "- `task.todo_add` \N{EN DASH} add a to-do to your own task, for example a missing test",
+        "- `task.todo_done` \N{EN DASH} mark an open to-do of your task done by a pull request",
+        "- `task.todo_drop` \N{EN DASH} only a person drops a to-do; a session's request is denied",
     ],
     "records_decide": [
         "## Where records decide",
@@ -1219,10 +1241,10 @@ def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozen
     ids=[*sorted(harness.RULE_SWITCHES), "all"],
 )
 def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[str]) -> None:
-    """Every state of the switches keeps one example per operation type, the headings of the modes once and no sentence
-    that tells a session to give up."""
+    """Every state of the switches keeps one example per operation type it offers (the to-do types only while
+    `task_todos` is on), the headings of the modes once and no sentence that tells a session to give up."""
     on = harness.switched(raw(), switches)
-    assert [example["type"] for example in examples(on)] == list(SPEC_OPERATIONS)
+    assert [example["type"] for example in examples(on)] == offered(switches)
     assert on.count("\n## Orchestrator session\n") == 1
     assert on.count("\n## Work your task through to the end\n") == 1
     assert [statement for statement in FORBIDDEN if statement in on] == []

@@ -333,8 +333,8 @@
         },
         "reasons": {
           "type": "array",
-          "maxItems": 40,
-          "description": "Open reasons of the mirror's objects by kind and cause.",
+          "maxItems": 48,
+          "description": "Open reasons of the mirror's objects by kind and cause; `moved` (ADR-2032 S3b): another owner's hook named the repository with a newer fact, so this owner's row is no longer current until its own newer fact or a read.",
           "items": {
             "type": "object",
             "properties": {
@@ -356,7 +356,8 @@
                   "field_missing",
                   "unreadable",
                   "failed",
-                  "future"
+                  "future",
+                  "moved"
                 ]
               },
               "count": {
