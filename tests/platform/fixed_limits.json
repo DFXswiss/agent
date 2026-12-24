@@ -3664,7 +3664,6 @@
   },
   "contracts/api/objects.json": {
    "/$defs/pull_finding/properties/position/maximum": "integer",
-   "/$defs/task_counts/oneOf/1/maxProperties": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
