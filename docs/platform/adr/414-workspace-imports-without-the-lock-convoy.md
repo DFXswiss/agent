@@ -124,5 +124,6 @@ the whole tree at about a minute and a half - the checkout is the next to send o
 
 The hub is the third long-running process with this convoy: a worker thread gives the interpreter lock up at every round trip to the database and waits for it while another thread computes, with its connection lent all the while.
 `agent_hub.cli.serve` therefore sets decision 1's interval for as long as the server runs (`agent_hub.cli.SWITCH_INTERVAL_S`, 0.2 ms).
-The value is the one of the runner and the guest; no measurement of the hub speaks for another one.
+The value is the one of the runner and the guest.
+The only run that can be repeated speaks against it for the hub: with 2 CPUs more requests took over 100 ms at 0.2 ms than at CPython's 5 ms, and the slowest ones were slower.
 The figures at both intervals, the CPU they cost and what is not known for production are in [F-PR2708](../hub-call-inventory/F-PR2708.md).
