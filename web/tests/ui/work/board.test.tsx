@@ -23,7 +23,8 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { servedViews, topicViews } from '../../../src/ui/work/topicViews';
 import '../../../src/core/i18n/lazy/ticketing';
 import { putSealed, sealed, STATUS, TOPIC } from '../../core/work/fixtures';
-import { held, named } from '../task-page/kit';
+import { taskRow } from '../../core/tasks/world';
+import { held, named, titled } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { mountWork, workWorld, type WorkWorld } from './world';
 
@@ -255,6 +256,13 @@ describe('the status board of a topic', () => {
     expect(all).toHaveTextContent('Show all 14');
     expect(all).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/board/columns/${TODO}`);
     expect(within(column(DOING)).queryByTestId('board.column.all')).toBeNull();
+    // the card below the last one shown is not on the board: the hub places a card only by a task the request names,
+    // so "Move down" of the last card shown stays off and says why
+    const down = within(card(B)).getByTestId('board.card.down');
+    expect(down).toHaveAttribute('aria-disabled', 'true');
+    expect(down).toHaveAccessibleName(/is the last card shown: the cards below it are on the full list of the column/);
+    // in a column without more cards, the last card simply has no card below it
+    expect(within(card(C)).getByTestId('board.card.down')).toHaveAccessibleName(/^Move .* down$/);
   });
 
   it('says a failed read with "Try again", and reads again', async () => {
@@ -392,6 +400,71 @@ describe('the swimlanes of a board', () => {
     expect(asked(w).at(-1)).toMatchObject({ lane: 'high' });
   });
 
+  it('names the lanes of an assignee swimlane by the person, and one card in the singular', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'assignee';
+    Object.assign(w.lanes, { [A]: w.t.me.id, [B]: w.t.me.id, [C]: 'none' });
+    await opened(w);
+    const lanes = screen.getAllByTestId('board.lane.item');
+    expect(lanes.map((item) => item.dataset.lane)).toEqual([w.t.me.id, 'none']);
+    expect(lanes[0]).toHaveTextContent('Ada Lovelace');
+    expect(lanes[0]).toHaveTextContent('2 cards');
+    expect(lanes[1]).toHaveTextContent('Nobody');
+    expect(lanes[1]).toHaveTextContent('1 card');
+    expect(lanes[1]).not.toHaveTextContent('1 cards');
+  });
+
+  it('keeps every figure right when two moves in two lanes run side by side', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    Object.assign(w.lanes, { [A]: 'high', [B]: 'none', [C]: 'high' });
+    const first = held<unknown>();
+    const second = held<unknown>();
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => first.promise);
+    w.t.client.on(`PUT /v1/tasks/${B}/fields`, () => second.promise);
+    await opened(w);
+    for (const item of screen.getAllByTestId('board.lane.item')) {
+      fireEvent.click(within(item).getByTestId('board.lane.toggle'));
+    }
+    await waitFor(() => expect(screen.getAllByTestId('board.card')).toHaveLength(3));
+    for (const id of [A, B]) {
+      const handle = within(card(id)).getByTestId('board.card.handle');
+      handle.focus();
+      fireEvent.keyDown(handle, { key: ' ' });
+      fireEvent.keyDown(handle, { key: 'ArrowRight' });
+      fireEvent.keyDown(handle, { key: 'Enter' });
+    }
+    await waitFor(() => expect(w.t.client.of(`PUT /v1/tasks/${B}/fields`)).toHaveLength(1));
+    expect(w.t.client.of(`PUT /v1/tasks/${A}/fields`)).toHaveLength(1);
+    // the second write is answered first, then the first: every part read after the last answer shows the hub's state
+    w.columns[0]!.ids = [A];
+    w.columns[1]!.ids = [B, C];
+    await act(async () => second.resolve({ task: { ...w.rows[B], status: 'inProgress' } }));
+    w.columns[0]!.ids = [];
+    w.columns[1]!.ids = [A, B, C];
+    await act(async () => first.resolve({ task: { ...w.rows[A], status: 'inProgress' } }));
+    await waitFor(() => expect(screen.queryAllByTestId('board.card.pending')).toHaveLength(0));
+    await waitFor(() => {
+      const heads = screen.getAllByTestId('board.column.head');
+      const count = (id: string) =>
+        heads.find((head) => head.dataset.column === id)!.querySelector('[data-testid="board.column.count"]')!
+          .textContent;
+      expect(count(TODO)).toBe('0');
+      expect(count(DOING)).toBe('3');
+    });
+    const lanes = screen.getAllByTestId('board.lane.item');
+    expect(
+      within(lanes[0]!)
+        .getAllByTestId('board.card')
+        .map((item) => item.dataset.task),
+    ).toEqual([A, C]);
+    expect(
+      within(lanes[1]!)
+        .getAllByTestId('board.card')
+        .map((item) => item.dataset.task),
+    ).toEqual([B]);
+  });
+
   it('shows one lane as the board with ?lane=, and every lane again on request', async () => {
     const w = await boardWorld();
     w.swimlane = 'urgency';
@@ -429,8 +502,22 @@ describe('the quick filters of a board', () => {
     expect(pinned).toHaveAttribute('aria-pressed', 'true');
     // a filter with a part only the browser could evaluate is not applied to the hub's figures
     fireEvent.click(screen.getAllByTestId('board.filter').find((item) => item.dataset.filter === F2)!);
-    expect(await screen.findByTestId('board.filters.refused')).toHaveAttribute('data-reason', 'client');
+    const notice = await screen.findByTestId('board.filters.refused');
+    expect(notice).toHaveAttribute('data-reason', 'client');
     await waitFor(() => expect(asked(w).at(-1)!.query).toBeUndefined());
+    // the switches stay the choice of the address (pressed, so a press switches them off), marked as not applied and
+    // described by the notice that says why
+    const rotations = screen.getAllByTestId('board.filter').find((item) => item.dataset.filter === F2)!;
+    for (const item of [pinned, rotations]) {
+      expect(item).toHaveAttribute('aria-pressed', 'true');
+      expect(item).toHaveAttribute('data-applied', 'false');
+      expect(item).toHaveAttribute('aria-describedby', notice.id);
+    }
+    expect(notice.id).not.toBe('');
+    fireEvent.click(rotations);
+    await waitFor(() => expect(screen.queryByTestId('board.filters.refused')).toBeNull());
+    expect(pinned).toHaveAttribute('data-applied', 'true');
+    expect(pinned).not.toHaveAttribute('aria-describedby');
   });
 });
 
@@ -473,7 +560,96 @@ describe('the full list of a column and the list of the lanes', () => {
     const links = screen.getAllByTestId('board.lanes.link');
     expect(links[0]).toHaveTextContent('Urgent');
     expect(links[0]).toHaveAttribute('href', `/o/${w.t.org}/topics/${TOPIC}/board?lane=urgent`);
-    expect(screen.getAllByTestId('board.lanes.count')[1]).toHaveTextContent('1 cards');
+    expect(screen.getAllByTestId('board.lanes.count')[0]).toHaveTextContent('3 cards');
+    expect(screen.getAllByTestId('board.lanes.count')[1]).toHaveTextContent(/^1 card$/);
+  });
+
+  it('names the lanes of an epic: a stored epic and a read one by key and title, read once, and one the reader cannot read with nothing of it', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'epic';
+    const STORED = '0190f000-0000-7000-8000-00000000e0e1';
+    const READ = '0190f000-0000-7000-8000-00000000e0e2';
+    const HIDDEN = '0190f000-0000-7000-8000-00000000e0e3';
+    // the board's lanes name the same epics
+    Object.assign(w.lanes, { [A]: STORED, [B]: READ, [C]: HIDDEN });
+    task(w.t, STORED, { issue_type: 'epic', number: 40, key: { topic_id: TOPIC, number: 40 } }, 'Checkout');
+    // the epic the hub answers on request, its title known; the store does not hold its row yet
+    const readRow = taskRow(w.t, {
+      task_id: READ,
+      topic_id: TOPIC,
+      issue_type: 'epic',
+      number: 41,
+      key: { topic_id: TOPIC, number: 41 },
+    });
+    titled(w.t, READ, 'Onboarding');
+    const answer = held<unknown>();
+    w.t.client.on(`GET /v1/tasks/${READ}`, () => answer.promise);
+    w.t.client.on(`GET /v1/tasks/${HIDDEN}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/lanes`, () => ({
+      lanes: [
+        { key: STORED, count: 2 },
+        { key: READ, count: 1 },
+        { key: HIDDEN, count: 1 },
+        { key: 'none', count: 1 },
+      ],
+      next_cursor: null,
+      total: 4,
+    }));
+    // the list of the lanes opened directly: no other page of the board loaded its texts before
+    mountBoard(w.t, '/lanes');
+    await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(4));
+    const links = () => screen.getAllByTestId('board.lanes.link');
+    expect(links()[0]).toHaveTextContent('SEC-40 Checkout');
+    expect(links()[1]).toHaveTextContent('Loading the epic …');
+    expect(links()[3]).toHaveTextContent('No epic');
+    expect(await screen.findByText('An epic you cannot open')).toBeInTheDocument();
+    expect(links()[2]).toHaveTextContent(/^An epic you cannot open$/);
+    await act(async () => answer.resolve({ task: readRow, sessions: [] }));
+    await waitFor(() => expect(links()[1]).toHaveTextContent('SEC-41 Onboarding'));
+    // each epic is read once for the sign-in, a failed one never again
+    fireEvent.click(screen.getByRole('link', { name: 'Back to the board' }));
+    await waitFor(() => expect(screen.getByTestId('board.body')).toHaveAttribute('data-read', 'true'));
+    const lanes = screen.getAllByTestId('board.lane.item');
+    expect(lanes.map((item) => item.dataset.lane)).toEqual([STORED, READ, HIDDEN]);
+    expect(lanes[1]).toHaveTextContent('SEC-41 Onboarding');
+    expect(lanes[2]).toHaveTextContent('An epic you cannot open');
+    expect(w.t.client.of(`GET /v1/tasks/${READ}`)).toHaveLength(1);
+    expect(w.t.client.of(`GET /v1/tasks/${HIDDEN}`)).toHaveLength(1);
+    expect(w.t.client.of(`GET /v1/tasks/${STORED}`)).toHaveLength(0);
+  });
+
+  it('says on both lists that the quick filters are not applied, as the board does', async () => {
+    const w = await boardWorld();
+    w.swimlane = 'urgency';
+    putSealed(w.t.store, w.t.org, [
+      sealed(w.t.org, 200, BOARD_KIND, BOARD, {
+        name: 'Delivery',
+        quick_filters: [{ id: F2, name: 'Rotations', query: 'title ~ rot', pinned: true }],
+      }),
+    ]);
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`, () => ({
+      tasks: [w.rows[A], w.rows[B]],
+      readers: [],
+      next_cursor: null,
+      total: 2,
+    }));
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/lanes`, () => ({
+      lanes: [{ key: 'high', count: 2 }],
+      next_cursor: null,
+      total: 1,
+    }));
+    const first = mountBoard(w.t, `/columns/${TODO}?qf=${F2}`);
+    expect(await screen.findByTestId('board.filters.refused')).toHaveAttribute('data-reason', 'client');
+    await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
+    expect(screen.getByTestId('board.page.intro')).toContainElement(screen.getByTestId('board.filters.refused'));
+    first.dispose();
+    cleanup();
+    mountBoard(w.t, `/lanes?qf=${F2}`);
+    expect(await screen.findByTestId('board.filters.refused')).toHaveAttribute('data-reason', 'client');
+    await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(1));
+    expect(screen.getByTestId('board.lanes.page.intro')).toContainElement(screen.getByTestId('board.filters.refused'));
   });
 });
 
