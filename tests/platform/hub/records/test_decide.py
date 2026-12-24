@@ -210,11 +210,11 @@ def test_a_changed_class_is_one_change_row(writer: psycopg.Connection[Any], scen
     assert columns(writer, scene)[8] != "draft"
 
 
-def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
+def test_a_listed_author_is_waived_no_review_2_as_the_hand_off_derives_it(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """With the repository's waiver list the author decides the waiver (`handoff.derived`); without it nothing is
-    waived. Both derive from the same kept rows."""
+    """A record derives as the hand-off does (`handoff.derived`): an author `one_review_authors` lists is waived no
+    Review 2 (ADR-1153), so Review 1 alone is not ready to merge, with the list or without it."""
     waived = make_scene(writer)
     writer.execute("UPDATE hub.core_repo SET one_review_authors = ARRAY['DEV-ONE'] WHERE id = %s", (waived.repo,))
     for each in (scene, waived):
@@ -222,9 +222,7 @@ def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
     merge_ready = "SELECT merge_ready FROM hub.core_pull WHERE repo_id = %s"
     plain = writer.execute(merge_ready, (scene.repo,)).fetchone()
     listed = writer.execute(merge_ready, (waived.repo,)).fetchone()
-    assert plain is not None
-    assert listed is not None
-    assert plain[0] is False
+    assert (plain, listed) == ((False,), (False,))
     assert columns(writer, waived)[:4] == columns(writer, scene)[:4]
 
 
@@ -446,7 +444,7 @@ def pull_of(*bodies: str) -> graphql.Pull:
 
 def read(writer: psycopg.Connection[Any], scene: Scene, pull: graphql.Pull, *, records: bool) -> None:
     repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
-    context = pulls.Context(frozenset(), (), records_decide=records)
+    context = pulls.Context(frozenset(), records_decide=records)
     with writer.transaction():
         pulls.write_pull(writer, repo, pull, context, cause="read", now=NOW)
 

@@ -450,7 +450,7 @@ def _read_pull(ops: Ops, repo: str, comment: int, fixture: str, at: datetime, *,
         reader_reset_at=None,
         branches=("develop",),
     )
-    context = pulls_store.Context(frozenset(), (), classes=classes)
+    context = pulls_store.Context(frozenset(), classes=classes)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pulls_store.write_pull(connection, listed, found, context, cause="read", now=at)
 
@@ -488,7 +488,7 @@ def _unflagged(ops: Ops, repo: str) -> bool:
         stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))))[NUMBER]
     if stored.unflagged:
         # the reconciliation reads it once more, whatever GitHub lists (checked before any listed field)
-        assert pulls_reader._differs(stored, cast(Any, None), None, (), lambda _base: None)
+        assert pulls_reader._differs(stored, cast(Any, None), None, lambda _base: None)
     return stored.unflagged
 
 

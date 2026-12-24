@@ -565,7 +565,7 @@ Notes to the verdicts:
 
 20. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
     It compares the tuple `(updated_at, head_sha, ci, comments)` of the stored row with the listed one, where `ci` is the state of the rollup and `comments` the count of comments.
-    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` under the current waiver list, and the Review 2 model of the base.
+    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` its stored facts give, and the Review 2 model of the base.
     `reconcile` itself queues every stored open pull that GitHub no longer lists and writes the repository's facts, the count of open issues and the listed branches.
     The anchor reconciliation must keep every one of these fields.
 21. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.

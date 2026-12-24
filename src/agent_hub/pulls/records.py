@@ -65,7 +65,7 @@ PULL_COLUMNS = (
     "release",
 )
 REPO = (
-    "SELECT r.full_name, r.alias, r.default_branch, r.one_review_authors, ARRAY(SELECT b.name FROM hub.core_branch b"
+    "SELECT r.full_name, r.alias, r.default_branch, ARRAY(SELECT b.name FROM hub.core_branch b"
     " WHERE b.repo_id = r.id AND b.unlisted_at IS NULL ORDER BY b.name) FROM hub.core_repo r WHERE r.id = %s"
 )
 """The repository with its listed branches (primary key of `hub.core_repo`, the branches by the unique index
@@ -93,20 +93,8 @@ def write_reviews(connection: Any, repo_id: UUID, number: int, now: datetime) ->
     if row is None or found is None:
         return False
     old = dict(zip(PULL_COLUMNS, row, strict=True))
-    full_name, alias, default_branch, authors, branches = found
-    repo = store.Repo(
-        repo_id,
-        old["org_id"],
-        full_name,
-        alias,
-        default_branch,
-        None,
-        "ok",
-        None,
-        None,
-        tuple(branches),
-        None if authors is None else tuple(authors),
-    )
+    full_name, alias, default_branch, branches = found
+    repo = store.Repo(repo_id, old["org_id"], full_name, alias, default_branch, None, "ok", None, None, tuple(branches))
     first, second, model = store.recorded_runs(connection, repo, str(old["base"]), number, str(old["head_sha"]))
     facts = derive.Facts(
         state=old["state"],
@@ -124,13 +112,7 @@ def write_reviews(connection: Any, repo_id: UUID, number: int, now: datetime) ->
         review2_result=second.result,
         review2_head_sha=second.head,
     )
-    waiver = handoff.Repo(
-        repo_id,
-        old["org_id"],
-        derive.counting_base(branches, default_branch),
-        frozenset(branches),
-        None if authors is None else frozenset(login.lower() for login in authors),
-    )
+    counting = handoff.Repo(repo_id, old["org_id"], derive.counting_base(branches, default_branch), frozenset(branches))
     new: dict[str, Any] = {
         "review1_count": first.count,
         "review1_result": first.result,
@@ -139,7 +121,7 @@ def write_reviews(connection: Any, repo_id: UUID, number: int, now: datetime) ->
         "review2_result": second.result,
         "review2_head_sha": second.head,
         "review2_model": model,
-        **handoff.derived(facts, waiver, str(old["author"]), old),
+        **handoff.derived(facts, counting),
     }
     if all(old[name] == value for name, value in new.items()):
         return False

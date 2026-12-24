@@ -1050,7 +1050,7 @@ def test_rows_the_real_reader_writes_at_a_merge_open_only_what_the_reviews_owe(c
     assert kept(checkpoints) == []
     with transaction(hub.pool) as connection:
         [listed_repo] = [found for found in store.listed(connection) if found.id == repo]
-        context_of, now = store.Context(frozenset(), ()), hub.clock()
+        context_of, now = store.Context(frozenset()), hub.clock()
         cases: tuple[tuple[int, tuple[Comment, ...]], ...] = ((7, ()), (8, reviewed))
         for number, comments in cases:
             pull = merged_pull(number, comments, at)
