@@ -377,7 +377,15 @@ describe('the acts on a sprint', () => {
     const calls = w.t.client.of(`PUT /v1/orgs/${w.t.org}/sprints/${id}`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.body).toEqual({ board_id: BOARD });
-    await waitFor(() => expect(screen.getAllByTestId('backlog.part')).toHaveLength(4));
+    // the new sprint is a further one: offered in the choice, the page still shows two sprints
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('backlog.further.choice'))
+          .getAllByRole('option')
+          .map((entry) => entry.textContent),
+      ).toEqual(['Sprint 2 (Planned)', 'Sprint 3 (Planned)']),
+    );
+    expect(screen.getAllByTestId('backlog.part')).toHaveLength(3);
   });
 
   it('refuses a goal without a name, and a name of more than one line, before it sends anything', async () => {
