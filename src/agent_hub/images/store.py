@@ -65,11 +65,14 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    device names, a start of it ended since the report (both checked again under the device's queue lock), or a live
    build on the device has the digest of; within a device the images never tried first.
 2. `place_pass`, last: the `PLACE_LIMIT` waiting builds tried longest ago (`checked_at`, so a build that cannot be
-   placed now never holds back the others), in a transaction of its own that does nothing else. It takes the
-   placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free, before it reads what the
-   live builds hold, and holds it through the ranking, the claim and the write of each of its at most `PLACE_LIMIT`
-   builds to its commit, as the central builds rank under that lock; `PLACE_LIMIT` keeps that span short. Under the
-   lock it reads the live builds of every device and executor (`_DEVICE_LOAD`, `_EXECUTOR_LOAD`), so its admission is
+   placed now never holds back the others), in a transaction of its own that does nothing else. Before the
+   placement's lock it reads, under the pass lock, the live builds of every device and executor (`_DEVICE_LOAD`,
+   `_EXECUTOR_LOAD`: only a placement pass makes a build live, and a report or an order only lowers what they hold)
+   and the plan of each build, its workgroup's candidates (`load.candidates`); then it takes the placement's lock
+   (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) only when free and holds it only through the ranking of each
+   plan on what is promised now (the occupancy, the disk reservations, the classes, the bookings and the announced
+   feature, read again after the lock), the claim and the write of each of its at most `PLACE_LIMIT` builds to its
+   commit, so a call that appends an audit row waits for no read of the candidates. Its admission is
    atomic: a build is placed only on a device that holds fewer than `DEVICE_BUILDS` live builds and has room for the
    build's size in its own class - judged as a placed test run's target is (ADR-1776), never by the workgroup's
    session VM: the class offers the size, the disk of its clone fits the measured figures less every promise of disk
@@ -84,7 +87,8 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
    tried, with the reason `UNMEASURED_DISK` and a log line while devices that would take it report no measured disk
    figures (`_waits`). So no device or executor is ever given more builds than its read (`device_view`) names. A pass
-   that finds the lock held places nothing; the next pass places. While the switch is on, every live build counts as a
+   that finds the lock held places nothing; the next pass places. A build none of whose planned candidates fits any
+   more under the lock is marked tried and waits for the next pass, which plans it anew. While the switch is on, every live build counts as a
    work unit on its device in the scheduler's occupancy (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`, ADR-1452).
 
 No request waits for a build's row: a report's claim (`_MINE_LOCKED`, `FOR UPDATE SKIP LOCKED`) skips a row a pass or
@@ -171,6 +175,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
 from agent_hub.launcher import orders
 from agent_hub.launcher.models import ADDRESS_MAX, ADDRESS_PATTERN
+from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy
 from agent_hub.stream import presence
 
@@ -261,10 +266,11 @@ addresses and channels of `GET /v1/device/images` and `GET /v1/platform/images`.
 be as long, so an address built from it can exceed the bound: such a channel is no usable channel (`usable_channel`)."""
 PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
-placement holds the audit lock from its reads of the live builds to its commit and reads the scheduler's candidates of
-the build's workgroup for each build (`ranked_device`), so the bound keeps that span to two rankings; how long one
-takes is not measured (the timing tests of `tests/platform/hub/images/test_images_timing.py` have never run). The
-waiting builds that do not fit wait for the next passes, every 30 s."""
+placement reads the scheduler's candidates of each build's workgroup before it takes the audit lock and holds that lock
+only for the ranking of the plans on what is promised now, the claims and the writes (`place_pass`), so the bound keeps
+that span to two such rankings. The timing tests of `tests/platform/hub/images/` are not run in CI; their figures of a
+test VM with 1 core are no measurement at the hub. The waiting builds that do not fit wait for the next passes, every
+30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
@@ -325,13 +331,14 @@ _DEVICE_LOAD = (
     f"SELECT device_id::text, cpus, count(*) FROM hub.vm_image_build WHERE state IN ({LIVE_SQL})"
     " GROUP BY device_id, cpus"
 )
-"""The live builds of every device by size, read under the placement's lock (the index `vm_image_build_device`; at
-most `DEVICE_BUILDS` per device, so at most that many rows per device)."""
+"""The live builds of every device by size, read under the pass lock before the placement's lock (`place_pass`; the
+index `vm_image_build_device`; at most `DEVICE_BUILDS` per device, so at most that many rows per device)."""
 _EXECUTOR_LOAD = (
     "SELECT executor_id, count(*) FROM hub.vm_image_build WHERE executor_id = ANY(%s::uuid[])"
     f" AND state IN ({LIVE_SQL}) GROUP BY executor_id"
 )
-"""The live builds the serving executors keep, read under the placement's lock (the index `vm_image_build_executor`)."""
+"""The live builds the serving executors keep, read under the pass lock (`place_pass`; the index
+`vm_image_build_executor`)."""
 _UPDATE = (
     "UPDATE hub.vm_image_build SET state = %(state)s, reason = %(reason)s, device_id = %(device)s,"
     " executor_id = %(executor)s, placements = %(placements)s, sha256 = %(sha256)s, size_bytes = %(size)s,"
@@ -1144,7 +1151,8 @@ def run_pass(
 
 @dataclass
 class _Load:
-    """What the live builds hold, read under the placement's lock (`place_pass`): the cores of each live build by
+    """What the live builds hold, read under the pass lock `LOCK` before the placement's lock (`place_pass`: only a
+    placement pass makes a build live, so nothing raises it before the pass's commit): the cores of each live build by
     device, and the live builds each serving executor keeps; the pass adds every build it places."""
 
     devices: dict[str, list[int]]
@@ -1227,45 +1235,60 @@ def _booking(
     return admits
 
 
-def place_pass(connection: Connection, *, now: datetime, online_seconds: int) -> int | None:
-    """The placement of a pass (module docstring, **The job**, point 2), last and in a transaction of its own: the
-    `PLACE_LIMIT` waiting builds tried longest ago to a device with room and an executor, each below `DEVICE_BUILDS`;
-    the number placed, None while another pass runs. The placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the
-    audit lock) is taken only when free, before the reads of the live builds, and held through the ranking, claim and
-    write of each of the at most `PLACE_LIMIT` builds to the commit; the pass never waits for it. A build that is not
-    placed is marked tried, so the next pass tries others first - also while no executor serves or the placement's lock
-    is held, so the scan always moves on; a build whose task is gone ends `failed` (`NO_TASK`). A placed build records
-    the disk and the RAM its device admitted (`disk_mib`, `ranked_device` with `disks`; `memory_mib`, `_booking`) and
-    keeps its refusals; every device that refused the build is left out only within its hold (`_refusing`)."""
-    if not lock(connection):
-        return None
-    read = [_build(row) for row in connection.execute(_WAITING, (PLACE_LIMIT,)).fetchall()]
-    tasks = _tasks(connection, read)
-    for build in read:  # a build whose task is gone ends whether or not an executor serves
-        if build.task_id not in tasks and _claim(connection, build):
-            _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
-    waiting = [build for build in read if build.task_id in tasks]
-    if not waiting:
-        return 0
-    executors = serving(connection, now, online_seconds).executors
-    if not executors or not _try_lock(connection, occupancy.LOCK):
-        for build in waiting:  # tried: the scan moves on to the builds behind them in the next pass
-            if _claim(connection, build):
-                connection.execute(_CHECKED, (now, build.id))
-        return 0
-    load = _Load.read(connection, list(executors))
-    placed = 0
+@dataclass(frozen=True)
+class _Plan:
+    """A waiting build of a placement pass with its workgroup's candidates, read before the placement's lock
+    (`place_pass`, phase A: `load.candidates` without their reservations); empty when no executor had room then or the
+    workgroup has no candidate, so the build needs no ranking under the lock."""
+
+    build: Build
+    wg_id: UUID
+    found: list[Any]
+
+
+def _plans(
+    connection: Connection,
+    waiting: list[Build],
+    tasks: dict[UUID, tuple[UUID, UUID]],
+    load: _Load,
+    *,
+    now: datetime,
+    online_seconds: int,
+) -> list[_Plan]:
+    """Phase A of `place_pass`, without the placement's lock: each waiting build with its workgroup's candidates of
+    `now` (`load.candidates` as the placement of a test run reads them, `run`, without their reservations, which the
+    ranking under the lock reads), read once per build; none while every serving executor keeps `DEVICE_BUILDS`."""
+    room_now = load.executor() is not None
+    found: list[_Plan] = []
     for build in waiting:
-        owner = tasks[build.task_id]
+        wg_id = tasks[build.task_id][1]
+        read = (
+            scheduler_load.candidates(connection, wg_id, now, online_seconds, run=True, reserved_now=False)
+            if room_now
+            else []
+        )
+        found.append(_Plan(build, wg_id, read))
+    return found
+
+
+def _place(connection: Connection, plans: list[_Plan], load: _Load, *, now: datetime, online_seconds: int) -> int:
+    """Phase B of `place_pass`, under the placement's lock whenever a plan has candidates: each build ranked on its
+    plan (`ranked_device` with `found`: the plan's candidates refreshed after the lock, its disk reservations read now
+    by a `diskroom.Reads` of its own, so the second build sees the first one's), claimed and written; a build without a
+    device or an executor is marked tried (`_waits` says why). A plan whose candidates no longer fit is not ranked
+    again: the build waits for the next pass."""
+    placed = 0
+    for plan in plans:
+        build = plan.build
         executor = load.executor()
         device = None
         disks: dict[str, int] = {}
         memories: dict[str, int] = {}
         unmeasured: set[str] = set()
-        if executor is not None:
+        if executor is not None and plan.found:
             device = ranked_device(
                 connection,
-                owner[1],
+                plan.wg_id,
                 build.cpus,
                 DEVICE_FEATURE,
                 now=now,
@@ -1275,6 +1298,7 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
                 disks=disks,
                 unmeasured=unmeasured,
                 admits=_booking(connection, build.cpus, now, memories),
+                found=plan.found,
             )
         if not _claim(connection, build):
             continue  # a report or an order holds it: the next pass tries it
@@ -1297,6 +1321,47 @@ def place_pass(connection: Connection, *, now: datetime, online_seconds: int) ->
         load.take(device, executor, build.cpus)
         placed += 1
     return placed
+
+
+def place_pass(connection: Connection, *, now: datetime, online_seconds: int) -> int | None:
+    """The placement of a pass (module docstring, **The job**, point 2), last and in a transaction of its own: the
+    `PLACE_LIMIT` waiting builds tried longest ago to a device with room and an executor, each below `DEVICE_BUILDS`;
+    the number placed, None while another pass runs.
+
+    Phase A, under the pass lock `LOCK` and without the placement's lock: the waiting builds, the ends of those whose
+    task is gone, the serving executors, what the live builds hold (`_Load.read`: only a placement pass makes a build
+    live and `LOCK` is held for the whole transaction; a report or an order only lowers it) and per build its
+    workgroup's candidates (`_plans`). Phase B: the placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit
+    lock) is only tried, never waited for, and held from there through the ranking of each plan on what is promised now
+    (`ranked_device` with `found`), its claim and its write to the commit (`_place`); a pass whose plans have no
+    candidate takes no lock. The pass takes no task or session row, so it holds none while it tries the audit lock and
+    never waits for a row under it (the claims are `SKIP LOCKED`), the lock order of every request of the hub.
+
+    A build that is not placed is marked tried, so the next pass tries others first - also while no executor serves or
+    the placement's lock is held, so the scan always moves on; a build whose task is gone ends `failed` (`NO_TASK`). A
+    placed build records the disk and the RAM its device admitted (`disk_mib`, `ranked_device` with `disks`;
+    `memory_mib`, `_booking`) and keeps its refusals; every device that refused the build is left out only within its
+    hold (`_refusing`)."""
+    if not lock(connection):
+        return None
+    read = [_build(row) for row in connection.execute(_WAITING, (PLACE_LIMIT,)).fetchall()]
+    tasks = _tasks(connection, read)
+    for build in read:  # a build whose task is gone ends whether or not an executor serves
+        if build.task_id not in tasks and _claim(connection, build):
+            _write(connection, build, state=FAILED, reason=NO_TASK, ended_at=now)
+    waiting = [build for build in read if build.task_id in tasks]
+    if not waiting:
+        return 0
+    executors = serving(connection, now, online_seconds).executors
+    load = _Load.read(connection, list(executors)) if executors else None
+    plans = [] if load is None else _plans(connection, waiting, tasks, load, now=now, online_seconds=online_seconds)
+    ranked = any(plan.found for plan in plans)
+    if load is None or (ranked and not _try_lock(connection, occupancy.LOCK)):
+        for build in waiting:  # tried: the scan moves on to the builds behind them in the next pass
+            if _claim(connection, build):
+                connection.execute(_CHECKED, (now, build.id))
+        return 0
+    return _place(connection, plans, load, now=now, online_seconds=online_seconds)
 
 
 def _retire(connection: Connection, kind: str, now: datetime) -> int:

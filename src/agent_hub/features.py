@@ -591,9 +591,8 @@ build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of
 and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
-`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
-only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
-are not measured."""
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
+marked `timing` and are not run in CI, and their figures of a test VM with 1 core are no measurement at the hub."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
