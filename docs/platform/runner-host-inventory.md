@@ -301,7 +301,7 @@ No package introduces or keeps a start that is possible only on the caller's own
 State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
 - Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
 - Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work as drafts: ML-15 (#2232, defect b), ML-16 (#2233) and #2579 for ML-05 by the task of ADR-2020.
+- In work, each still an open draft on 2026-12-24: ML-15 (#2232, defect b), ML-16 (#2233) and #2579 for ML-05 by the task of ADR-2020.
 - Not started, no pull request: the second part of ML-05, the rest of ML-06, defect a of ML-15 and ML-07 to ML-13.
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
@@ -333,7 +333,7 @@ State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
   - Owner: no; the language is D-2020-1
 - Package: ML-05
   - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
-  - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); open draft #2579 shortens the audit-lock span of its place pass (ADR-1191)
+  - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); open draft #2579 (open on 2026-12-24) shortens the audit-lock span of its place pass (ADR-1191)
   - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`) and the release step ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)); not started
   - Depends on: ML-03; with ADR-538 section 4c and WP-02
   - Release first: yes
@@ -390,14 +390,14 @@ State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: defect b in work, draft #2232 of the task of ADR-2020
+  - State: defect b in work, open draft #2232 of the task of ADR-2020 (still open on 2026-12-24)
   - Left, defect a: the runner gives the disk of an idle work VM to no start, so it needs a runner package (#2232 names it); not started
   - Depends on: none
   - Release first: no, the hub only; a fix of the admission, not behind a switch
   - Owner: no
 - Package: ML-16
   - Title: The reason of a waiting ticket reaches the device's log and the session: the hub names it (`disk`, `memory`, `cores`, with the figures), the device writes it as `held_back`, the session sees it instead of "Waiting for central VM assignment" (defect c)
-  - State: in work, draft #2233 of the task of ADR-2020
+  - State: in work, open draft #2233 of the task of ADR-2020 (still open on 2026-12-24)
   - Depends on: none
   - Release first: yes, a runner release for the log line and the session's message; the hub sends the reason first as an added field
   - Owner: no
