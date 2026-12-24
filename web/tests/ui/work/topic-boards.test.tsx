@@ -19,8 +19,11 @@ import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { BOARD_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { TopicSettingsScreen } from '../../../src/ui/screens/topic-settings/TopicSettingsScreen';
+import { topicViews } from '../../../src/ui/screens/topic-settings/topic-views';
 import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { viewFeature } from '../../../src/ui/work/topicViews';
+import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
@@ -325,6 +328,7 @@ describe('the boards of a topic in its settings', () => {
       ...['points', 'time', 'tasks'].map((unit) => `boards.unit.${unit}`),
       ...['name', 'query', 'order'].map((problem) => `boards.filter-${problem}-problem`),
       'boards.archived-meanwhile',
+      'boards.conflict-unsure',
     ];
     for (const catalog of [en, de] as Record<string, string>[]) {
       for (const key of keys) expect(catalog[key], key).toBeTruthy();
@@ -508,6 +512,95 @@ describe('the boards of a topic in its settings', () => {
       'cannot be read in this browser',
     );
     expect(within(filters).queryByTestId('topicconfig.filters.save')).toBeNull();
+  });
+
+  /** The hub stores the first `PUT` of `BOARD` and its answer is lost; every later one names the version read before,
+   *  which the hub refuses (`409 version_conflict`), as it refuses a board another writer changed. */
+  function lostAnswer(t: World) {
+    const target = `/v1/orgs/${t.org}/boards/${BOARD}`;
+    const request = t.client.request.bind(t.client);
+    let sent = 0;
+    t.client.request = (async (method: string, path: string, options?: { body?: unknown }) => {
+      if (method === 'PUT' && path === target) {
+        sent += 1;
+        if (sent === 1) {
+          await request(method, path, options);
+          throw new HubError('unavailable', 503);
+        }
+        t.client.calls.push({ method, target: path, body: options?.body });
+        throw new HubError('version_conflict', 409, { expected: 4 });
+      }
+      return request(method, path, options);
+    }) as typeof t.client.request;
+  }
+
+  async function unsure(dialog: HTMLElement, testId: string, save: string) {
+    await waitFor(() => expect(within(dialog).getByTestId(testId)).toHaveAttribute('data-code', 'unavailable'));
+    fireEvent.click(within(dialog).getByTestId(save));
+    await waitFor(() =>
+      expect(within(dialog).getByTestId(testId)).toHaveAttribute('data-code', 'version_conflict_unsure'),
+    );
+    const failed = within(dialog).getByTestId(testId);
+    // the first save may have arrived: never "nothing was saved"
+    expect(failed).toHaveTextContent('The earlier save may have arrived, or this board was changed meanwhile');
+    expect(failed).not.toHaveTextContent('so nothing was saved');
+    fireEvent.click(within(failed).getByTestId(`${testId}.reload`));
+    await waitFor(() => expect(within(document.body).queryByTestId(dialog.dataset.testid!)).toBeNull());
+  }
+
+  it('says a repeated change of a board whose first answer was lost as maybe saved, and reads the section again', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    lostAnswer(t);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
+    await unsure(dialog, 'topicconfig.board.failed', 'topicconfig.board.save');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length).toBe(reads + 1));
+    // the section shows the board as the hub holds it: the first change arrived
+    await waitFor(() => expect(screen.getByTestId('topicconfig.board.words')).toHaveTextContent('counts in points'));
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('says a repeated save of the columns whose first answer was lost as maybe saved', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    lostAnswer(t);
+    mount(t);
+    await choose('topicconfig.board.columns');
+    const dialog = await screen.findByTestId('topicconfig.columns.dialog');
+    const columns = within(dialog).getAllByTestId('topicconfig.column');
+    fireEvent.change(within(columns[1]!).getByTestId('topicconfig.column.wip'), { target: { value: '6' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.columns.save'));
+    await unsure(dialog, 'topicconfig.columns.failed', 'topicconfig.columns.save');
+    // the names wait for a row the section knows stored: none is sealed
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('lives only in the view of work management, reads the boards once per visit and nothing without the scope', async () => {
+    // the section's one place is the view `settings`, a view of work management: with the switch off it is the
+    // not-found page and nothing of it is read (e2e/topic-settings.spec.ts, the switch-off test)
+    expect(topicViews.map((view) => [view.id, viewFeature(view)])).toEqual([['settings', WORK_MANAGEMENT]]);
+    const t = await world();
+    boards(t, [computed()], 0);
+    mount(t);
+    await listed();
+    await waitFor(() => expect(screen.getByTestId('topicconfig')).toHaveAttribute('data-read', 'true'));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`)).toHaveLength(1);
+    cleanup();
+    // a reader whose verified log gives no right on the organization's scope reads no board (invariant 16)
+    t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
+    mount(t);
+    expect(await screen.findByTestId('topicconfig.not-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('topicconfig.boards')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`)).toHaveLength(1);
   });
 
   it('says a failed read of the boards in the section while the rest of the page stays', async () => {
