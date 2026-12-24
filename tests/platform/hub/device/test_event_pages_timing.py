@@ -37,7 +37,7 @@ from agent_hub.device.pull import WG_KINDS
 from agent_hub.events import read, watched
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, uuid7
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import World
@@ -51,7 +51,7 @@ LARGE = 60_000
 RUNS = 20
 BOUND_MS = 100.0
 NEWEST = 9_999_999_999_999_999
-TASK, SESSION = str(uuid4()), str(uuid4())
+TASK, SESSION = str(uuid7()), str(uuid7())  # the device pull takes no other version
 HUB_LINE = re.compile(
     r"hub\.request method=GET route=(/v1/scopes/\{scope_id\}/events|/v1/device/pull) kind=plain status=200 ms=([0-9.]+)"
     r" budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
@@ -135,7 +135,9 @@ def _walk(client: Any, scope: str, query: dict[str, Any]) -> tuple[int, int]:
     left, place, requests = int(query["limit"]), query[way], 0
     while left > 0 and place is not None:
         params = {**query, "limit": str(left), way: str(place)}
-        answer = client.get(f"/v1/scopes/{scope}/events", params=params, extensions={"contract": False}).json()
+        response = client.get(f"/v1/scopes/{scope}/events", params=params, extensions={"contract": False})
+        assert response.status_code == 200, (query, response.text)
+        answer = response.json()
         assert answer["events"], (query, requests)
         assert answer.get("short", False) == (answer[following] is not None and len(answer["events"]) < left)
         left, place, requests = left - len(answer["events"]), answer[following], requests + 1
@@ -148,7 +150,9 @@ def _pull(client: Any, scope: str, query: dict[str, Any]) -> tuple[int, int]:
     rest = {name: value for name, value in query.items() if name != "after"}
     while more and requests < 5:
         params = {**rest, "cursor": f"{scope}:{place}"}
-        answer = client.get("/v1/device/pull", params=params, extensions={"contract": False}).json()
+        response = client.get("/v1/device/pull", params=params, extensions={"contract": False})
+        assert response.status_code == 200, (query, response.text)
+        answer = response.json()
         assert answer["events"], (query, requests)
         more, place = answer["more"], answer["events"][-1]["scope_seq"]
         held, requests = held + len(answer["events"]), requests + 1
