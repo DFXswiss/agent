@@ -296,7 +296,7 @@
 
 ### GA-20  Refusing a commit while a prepared merge is open
 - where: `src/agent_runner/github/commit.py` `_prepared` (643), `_check` (718-793), `_marked` (658)
-- names: `agent_runner.github.commit:_prepared`, `agent_runner.github.commit:_marked`, `agent_runner.github.commit:MERGE_PENDING`, `agent_runner.github.commit:MERGE_OUTDATED`
+- names: `agent_runner.github.commit:_prepared`, `agent_runner.github.commit:_marked`, `agent_runner.github.commit:MERGE_PENDING`, `agent_runner.github.commit:MERGE_NOT_PREPARED`, `agent_runner.github.commit:MERGE_MOVED`
 - kind: admit, local-state, policy-check
 - decides: `merge_pending` for a normal commit while a merge preparation exists, `merge_outdated` when the preparation does not match the head, and the conflict-marker check of a merge commit.
 - inputs: `runner.merge_prep` rows on this device, the branch head, the snapshot.
@@ -426,9 +426,9 @@
 
 ### GA-30  The order in which a GitHub identity is resolved for an operation
 - where: `src/agent_runner/github/identity.py` `resolve` (685), `_explicit` (418), `_default` (439), `primary` (460), `resolved` (761)
-- names: `agent_runner.github.identity:resolve`, `agent_runner.github.identity:_explicit`, `agent_runner.github.identity:_default`, `agent_runner.github.identity:primary`, `agent_runner.github.identity:resolved`, `agent_runner.github.identity:Held`
+- names: `agent_runner.github.identity:resolve`, `agent_runner.github.identity:_explicit`, `agent_runner.github.identity:_default`, `agent_runner.github.identity:primary`, `agent_runner.github.identity:resolved`, `agent_runner.github.identity:Held`, `agent_runner.github.identity:_prepared`, `agent_runner.github.identity:_writer`
 - kind: choose, rank, fallback, local-state
-- decides: which identity acts: parameter, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
+- decides: which identity acts: parameter, for a merge commit and its push the identity of the prepared merge, session choice, task choice, workgroup default, organization default, signing-first preference, own primary, operator's account; and which failures hold the operation versus fail it.
 - inputs: `runner.github_selection` and `runner.github_default` (copies of hub state from the desired state), the device's identity and credential cache, the membership book, whether records open with the keys this device holds.
 - hub knows today: the choices, defaults and enablement (it is their source: `agent_hub/github/device_state.py`, `agent_hub/github/identities.py`), and the outcome (`github_identity` in the registration, `agent_hub/operations/register.py`); it cannot see whether a record opens.
 - two devices differ: with different caches, key epochs or a stale desired state the same operation acts with different GitHub accounts: commits, pull requests and comments of one task under different accounts; a security and attribution difference.

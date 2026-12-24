@@ -11,10 +11,12 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    the workspace against the head, so a head moved past it would be undone - also the head of `github.rebase`, until
    a checkout of it, the next step the refusal names; while the runner recorded none
    of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
-   its preparation's head (`merge_outdated` else). `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
-   one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
-   `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
-   listing is `size_exceeded`); the
+   its preparation's head, and the commit acts with the preparation's identity (`identity.resolve`, #2596):
+   `merge_outdated` with `MERGE_NOT_PREPARED` when the session has no pending preparation for the branch, with
+   `MERGE_MOVED` when the branch is no longer at the preparation's head.
+   `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the one the listed entries make, every subtree as
+   listed, `gitobj.listing_root`; GitHub names the commit in the answer's `sha`, and one that is neither the commit nor
+   that tree is `upstream_error`) and the parent's files (a truncated listing is `size_exceeded`); the
    length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
    format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
@@ -213,10 +215,15 @@ MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
 )
-MERGE_OUTDATED = (
-    "No prepared merge of this pull request's branch is current in this session (the branch moved or nothing was"
-    " prepared): call github.merge_base again."
+MERGE_NOT_PREPARED = "This session has no prepared merge of branch {branch} to commit: {found}. Next step: {step}."
+"""`merge_outdated` of a merge commit without a pending preparation (`_not_prepared`); the branch at GitHub was not
+read."""
+MERGE_MOVED = (
+    "The branch of the prepared merge moved: the merge was prepared with {branch} at {prepared}, and in {source}, where"
+    " this commit goes, the branch {state} now. Next step: call github.merge_base again, resolve the conflicts anew and"
+    " commit with merge: true; name the same github_identity in all calls, or none."
 )
+"""`merge_outdated` of a merge commit whose branch is not at the preparation's head (`on_base`)."""
 MOVED = (
     "The branch {branch} is at {head} at GitHub, but the workspace directory {directory} stands on {base}: a commit"
     " would be built against a head the workspace does not hold, so nothing was written. Next step: copy your changes"
@@ -374,6 +381,7 @@ async def on_base(
     branch: str,
     head: str,
     *,
+    source: str,
     prep: merge_prep.Prep | None,
     named: bool,
     log: Callable[[str], None] | None,
@@ -383,11 +391,14 @@ async def on_base(
     a head the workspace does not hold. A checkout of that head by its SHA (the step the refusal names) records it as
     the directory's base on both routes, also for a commit of a fork (GitHub answers it through the repository by its
     SHA). Without a recorded state of the directory the commit goes on, with a log line. A merge commit's
-    workspace stands on its preparation's head (`merge_outdated` else); the parent of a branch that does not exist yet
-    (`named` false) is the checkout's commit itself."""
+    workspace stands on its preparation's head, which the branch in `source` (the repository or the identity's fork)
+    must still be at (`merge_outdated` else, `MERGE_MOVED`); the parent of a branch that does not exist yet (`named`
+    false) is the checkout's commit itself."""
     if prep is not None:
-        if head != prep.head_sha:
-            raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        if not named or head != prep.head_sha:
+            state = f"is at {head}" if named else "does not exist"
+            message = MERGE_MOVED.format(branch=branch, prepared=prep.head_sha, source=source, state=state)
+            raise CheckFailed("merge_outdated", message=message)
         return
     if not named:
         return
@@ -819,8 +830,26 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
             raise CheckFailed("merge_pending", message=MERGE_PENDING)
         return None
     if found is None or found.state != merge_prep.PENDING or found.branch != branch:
-        raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        raise CheckFailed("merge_outdated", message=_not_prepared(found, branch))
     return found
+
+
+def _not_prepared(found: merge_prep.Prep | None, branch: str) -> str:
+    """Why the session's preparation `found` cannot be committed to `branch`, with the next step
+    (`MERGE_NOT_PREPARED`)."""
+    step = "call github.merge_base for the pull request in this session, then commit with merge: true"
+    if found is None:
+        why = (
+            "nothing is prepared here (a merge prepared by another session or before the session moved to another"
+            " device does not count, and a checkout drops it)"
+        )
+    elif found.branch != branch:
+        why = f"the merge prepared last is of branch {found.branch}"
+    else:
+        why = f"the merge prepared last is committed already as {found.commit_sha}"
+        if found.state == merge_prep.COMMITTED:
+            step = "push that commit with github.push"
+    return MERGE_NOT_PREPARED.format(branch=branch, found=why, step=step)
 
 
 async def _marked(
@@ -898,7 +927,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         parent, named = await _parent(github, request, source, branch)
         # the repository's object format (SHA-1 or SHA-256) is the one of its commits: blobs and trees are hashed so
         fmt = gitobj.object_format(parent)
-        await on_base(request, repo, branch, parent, prep=prep, named=named, log=progress.log)
+        await on_base(request, repo, branch, parent, source=source, prep=prep, named=named, log=progress.log)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha, fmt))[1]
         # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the

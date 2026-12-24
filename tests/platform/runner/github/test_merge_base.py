@@ -225,14 +225,23 @@ def test_merge_commit_needs_a_current_preparation(store_dsn: str, start_github: 
     async def body(r: R10) -> None:
         sid = await r.session()
         params: dict[str, Any] = {"repo": REPO, "branch": "feature", "message": "Merge.", "merge": True}
-        assert refused(await r.run(sid, "github.commit", params)) == "merge_outdated"  # nothing prepared
+
+        async def outdated(session_id: str, asked: dict[str, Any]) -> str:
+            op = await r.run(session_id, "github.commit", asked)
+            assert refused(op) == "merge_outdated"
+            text: str = op.answer["error"]["message"]  # type: ignore[index]
+            return text
+
+        assert "nothing is prepared here" in await outdated(sid, params)
         assert (await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})).state == "succeeded"
+        head = repo(github).refs["refs/heads/feature"]
         (root_of(r, sid) / APP).write_text("x = 4\n")
-        other = {**params, "branch": "topic"}
-        assert refused(await r.run(sid, "github.commit", other)) == "merge_outdated"  # another branch
-        assert refused(await r.run(await r.session(2), "github.commit", params)) == "merge_outdated"  # other session
-        advance(github, "feature", {"late.txt": "late\n"})
-        assert refused(await r.run(sid, "github.commit", params)) == "merge_outdated"  # the branch moved
+        assert "the merge prepared last is of branch feature" in await outdated(sid, {**params, "branch": "topic"})
+        assert "nothing is prepared here" in await outdated(await r.session(2), params)  # another session's
+        late = advance(github, "feature", {"late.txt": "late\n"})
+        moved = await outdated(sid, params)
+        assert moved.startswith("The branch of the prepared merge moved")
+        assert f"with feature at {head}, and in {REPO}, where this commit goes, the branch is at {late} now" in moved
 
     run10(store_dsn, github, tmp_path, body)
 

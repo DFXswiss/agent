@@ -81,6 +81,11 @@ MESSAGES = {
         " the owner of the task's GitHub identity: give the GitHub connection access to {fork} ({fork_url}), then"
         " request the operation again."
     ),
+    "head_here": (
+        "The GitHub account {login} may only read {repo} (its rights there: {rights}), and the head branch of pull"
+        " request #{number} is in {repo} itself: the merge commit would go to a fork of {login} and never reach the"
+        " pull request."
+    ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"

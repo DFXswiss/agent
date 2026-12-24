@@ -5,7 +5,8 @@
 after the import (`save`, replacing an earlier row), read by `github.commit` (`latest`), marked `committed` with the
 merge commit (`committed`) and `pushed` by the push of that commit (`pushed`). A later `github.checkout` of the
 repository in the session removes it (`end`): the workspace was replaced. A normal commit is refused while the
-session's row of the repository is `pending` or `committed` (`github.commit`).
+session's row of the repository is `pending` or `committed` (`github.commit`). The merge commit and its push act with
+the GitHub identity the preparation was made with (`acted`, read by `identity.resolve`).
 
 **Workspace digest** (`runner.workspace_state`): SHA-256 over the sorted `path\\0blob\\n` lines of the regular files
 (without protected names and without build artefacts the tree does not track, `digest`) the runner last imported
@@ -139,6 +140,24 @@ async def latest(conn: AsyncConnection[Any], session_id: str, repo: str) -> Prep
     )
     row = await cur.fetchone()
     return None if row is None else _row(row)
+
+
+async def acted(
+    conn: AsyncConnection[Any], session_id: str, repo: str, *, branch: str, commit_sha: str | None
+) -> str | None:
+    """The GitHub identity the session's preparation of `repo` for `branch` was made with: of the pending one
+    (`commit_sha` None, its merge commit) or of the one whose merge commit is `commit_sha` (its push); None without
+    such a preparation. It stands in the pre-check data of the `github.merge_base` that wrote the row (the row's ID is
+    that operation's)."""
+    cur = await conn.execute(
+        "SELECT o.checked->'data'->>'github_identity' FROM runner.merge_prep p"
+        " JOIN runner.operation o ON o.id = p.id"
+        " WHERE p.session_id = %s AND p.repo = %s AND p.branch = %s"
+        " AND CASE WHEN %s::text IS NULL THEN p.state = %s ELSE p.commit_sha = %s END",
+        (session_id, repo.lower(), branch, commit_sha, PENDING, commit_sha),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 async def committed(conn: AsyncConnection[Any], prep_id: str, commit_sha: str) -> None:

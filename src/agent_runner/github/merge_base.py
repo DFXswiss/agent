@@ -4,9 +4,12 @@ commit, no ref update; the merge commit is `github.commit` with `merge: true`.
 
 Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call prepares anew):
 
-1. `GET /repos/{r}` (access: `access.repository`, then where a write goes: `fork.route`, as `access.writable`);
-   `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not merged (else `merge_unsupported`); the head in
-   the same repository or in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
+1. `GET /repos/{r}` (access: `access.repository`); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not
+   merged (else `merge_unsupported`); then where a write goes (`fork.route`, as `access.writable`). The head in the
+   same repository needs an identity that writes the repository itself, not only through its fork (`_writes_here`):
+   without a choice the resolution takes such a one and the pre-check runs again with it, else `repo_read_only` with
+   the next step (`identity.WriterNeeded`, #2596); the merge commit and its push act with the identity of the
+   preparation. Or the head in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
    this task created (`results.own_commits`, the bound of
    `github.rebase`): the merge commit of `github.commit` and the push then go to that fork branch, which the pull
    request is updated on; a head in any other repository (another account's fork, a deleted one) or a fork head the
@@ -94,6 +97,7 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
+    identity,
     merge3,
     merge_prep,
     ops,
@@ -247,6 +251,17 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     if name.lower() != repo.lower():
         found["fork"] = ops.text(name, ops.REPO_RE)
     return found
+
+
+async def _writes_here(github: GitHubClient, repo: str, info: Mapping[str, Any], number: int) -> None:
+    """A head in the repository itself (module docstring, step 1): the acting identity writes the repository, not only
+    through its fork (`fork.route`), else `identity.WriterNeeded`. The merge commit of `github.commit` would otherwise
+    be built on the branch of the same name in that fork, and never reach the pull request."""
+    if fork.app_writes_itself(github) or fork.may_push(info):
+        return
+    login = await fork.login(github)
+    values = {"login": login, "rights": fork.rights(info), "number": str(number)}
+    raise identity.WriterNeeded(fork.read_only(github, repo, "head_here", **values))
 
 
 async def _own_fork(request: PrecheckRequest, routed: Mapping[str, Any] | None, pull: Mapping[str, str]) -> None:
@@ -522,12 +537,15 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        # `access.writable` in two parts, so a failure of `GET /repos/{r}` names that request (module docstring)
+        # `access.writable` in two parts, so a failure of `GET /repos/{r}` names that request (module docstring), and
+        # the head's place is known before the way of a write
         async with _named(request, github, "GET", f"/repos/{repo}"):
             info = await access.repository(github, repo)
-        routed = await fork.route(github, repo, info)
         async with _named(request, github, "GET", f"/repos/{repo}/pulls/{number}"):
             pull = await _pull(github, repo, number)
+        if "fork" not in pull:
+            await _writes_here(github, repo, info, number)
+        routed = await fork.route(github, repo, info)
         if "fork" in pull:
             await _own_fork(request, routed, pull)
         if protected(pull["head_ref"], request.settings.protected_branches):
