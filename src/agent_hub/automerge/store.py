@@ -1909,7 +1909,9 @@ def _ready_failed(
       is told (`NOT_READY`, audited) and the mark is dropped, so the decision wants the Ready again and the hub records
       a new attempt (`readying.ordered`) - after `readying.MAX_ATTEMPTS` of the head it records none any more, and the
       tell of the last one names `READY_STOPPED`, once, because the mark is never set again for that head by
-      auto-merge;
+      auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
+      bound it wants the Ready again at once, and its audited `READIED` names the code of the attempt before; the last
+      failure it leaves to a device's report;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
       had no writer for): wanted again in this decision only when the reporting device announced `ready.hub` or its
@@ -1942,9 +1944,14 @@ def _ready_failed(
         return
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
+    code = READY_CODES.get(found, "upstream_error")
+    if device is None and not exhausted:
+        decision.ready = state.head_key
+        decision.events.append((READIED, None, state.reason, code))
+        return
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None
-    decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
+    decision.events.append((NOT_READY, None, reason, code))
 
 
 def _readied(
