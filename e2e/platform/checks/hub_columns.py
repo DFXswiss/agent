@@ -293,7 +293,10 @@ subscription_step: metrics | credential_id:uuid step:number ts:time owner_id:uui
 operator_step: metrics | device_id:uuid label:operator step:number ts:time at:time read:flag general:number
   fable:number
 subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time records_done:flag device_id:uuid
-  label:operator file_bucket:time file_read:time done:flag
+  label:operator file_bucket:time file_read:time done:flag newest_record:uuid newest_owner:uuid
+  newest_records_done:flag newest_device:uuid newest_label:operator newest_done:flag
+subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:time general:number fable:number
+operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:time general:number fable:number
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time

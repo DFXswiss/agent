@@ -229,6 +229,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_newest": (
+            "entity",
+            "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
+            " record, a former owner's 90 days after its sample (subscriptions.prune_history,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "entity",
+            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
+            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -289,7 +300,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables and the newest figures reached"
+            " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),

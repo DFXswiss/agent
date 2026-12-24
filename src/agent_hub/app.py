@@ -77,6 +77,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
@@ -260,7 +261,13 @@ def create_app(
         own_pool = pool is None
         if pool is None:
             # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            active = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+            # and a database server that just started is read once before a connection is lent (ADR-2721)
+            active = await asyncio.to_thread(
+                open_served_pool,
+                config.database,
+                timeout=POOL_OPEN_TIMEOUT_SECONDS,
+                rehearse=Rehearsal(config, clock),
+            )
         else:
             active = pool
         read_log = ReadLog(active, window=read_log_window, clock=clock)

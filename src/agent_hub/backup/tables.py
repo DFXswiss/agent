@@ -612,6 +612,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
+    TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -634,6 +636,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),

@@ -181,7 +181,8 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
         owner.execute("LOCK TABLE hub.principal IN ACCESS EXCLUSIVE MODE")
         begun = time.perf_counter()
         pool = pool_module._open(
-            parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1, timeout=5.0, name="t", warm=True
+            parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1, timeout=5.0, name="t",
+            warm=pool_module.configure_warm,
         )
         try:
             opened = time.perf_counter() - begun

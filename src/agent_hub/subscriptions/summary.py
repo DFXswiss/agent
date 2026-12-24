@@ -67,14 +67,14 @@ milestones keep the 7 days.
 
 **Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
 `agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
-(now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
-bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
-where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
-in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
-transaction (`read`) and computes afterwards (`compute`). Where the step tables hold the span the course comes in pages
-of subscriptions (`agent_hub.subscriptions.stepcourse`, `agent_hub.subscriptions.coursepages`, ADR-2469): each answer's
-course is that of the subscriptions of its page and the ones before, `history_page` names the cursor of the next page
-(`cursor`) and how many subscriptions are counted of how many, and the last page's course is that of all of them.
+(now for the step that holds now) with their newest measurement then, null for a step in which no subscription of the
+line was measured in the step or at most `STALE_MS` before its end and for a step that starts after now. Every value is
+read from the rows prepared with the samples, never from a sample (`agent_hub.subscriptions.stepcourse`, ADR-2721), for
+the span the prepared rows hold (`stepcourse.held`; `history` names it). The route reads in its transaction (`read`)
+and computes afterwards (`compute`). The course comes in pages of subscriptions (`agent_hub.subscriptions.coursepages`,
+ADR-2469): each answer's course is that of the subscriptions of its page and the ones before, `history_page` names the
+cursor of the next page (`cursor`) and how many subscriptions are counted of how many, and the last page's course is
+that of all of them.
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -608,29 +608,6 @@ def part_free(row: Row, now: int) -> float | None:
     return product if state == "usable" else 0.0
 
 
-def variant_free(row: Row, now: int, fable: bool) -> float | None:
-    """`part_free` of the row as `for_fable` shows it with the switch "Fable" off or on, without copying the row and its
-    reading (the course asks for both figures of every row at every stretch of its sample)."""
-    usage = row.fable_usage if fable else row.usage
-    return _free(row, row.reading, usage, fable_windows=row.fable_windows, now=now, fable=fable)
-
-
-def _free(
-    row: Row,
-    reading: Reading | None,
-    usage: Usage | None,
-    *,
-    fable_windows: tuple[Window, ...] | None,
-    now: int,
-    fable: bool,
-) -> float | None:
-    """`variant_free` of `row` with the reading, the state of the variant and the windows for Fable given apart, so a
-    record's sample needs no copy of the row (`_Figures.at`)."""
-    if unverifiable(row):
-        return None
-    return reading_free(reading, usage, fable_windows=fable_windows, now=now, fable=fable)
-
-
 def reading_free(
     reading: Reading | None,
     usage: Usage | None,
@@ -639,8 +616,8 @@ def reading_free(
     now: int,
     fable: bool,
 ) -> float | None:
-    """`_free` before the row's verdict: what a reading and the state of the variant give at `now`, whatever row shows
-    them (the steps of the course keep it per sample, `agent_hub.subscriptions.steps`)."""
+    """The figure before the row's verdict: what a reading and the state of the variant give at `now`, whatever row
+    shows them (the steps of the course keep it per sample, `agent_hub.subscriptions.steps`)."""
     if reading is None or reading.unreadable:
         return None
     state = None if usage is None else usage.state
@@ -996,23 +973,12 @@ class Series[T: (RecordSample, FileSample)]:
         return self.samples[index - 1] if index > 0 else None
 
 
-def fresh(sample: Sample | None, start: int, end: int) -> bool:
-    """A sample in the step `[start, end)` or at most `STALE_MS` old at its end."""
-    return sample is not None and (sample.at >= start or end - sample.at <= STALE_MS)
-
-
 def state_at(usage: Usage | None, at: int) -> Usage | None:
     """A record's state at `at`: a used-up one whose release has passed by then is usable again (an unknown release
     stays used up)."""
     if usage is not None and usage.state == "exhausted" and usage.release is not None and usage.release <= at:
         return Usage("usable", None, None)
     return usage
-
-
-@dataclass(frozen=True)
-class Course:
-    records: dict[str, list[RecordSample]]
-    files: dict[str, list[FileSample]]
 
 
 class FileSeries:
@@ -1027,60 +993,11 @@ class FileSeries:
         return self.read.before(end) or self.all.before(end)
 
 
-class Source:
-    """Where the measurements of one row come from: a token file's, a record's own, else those of the token file named
-    like it."""
-
-    def __init__(self, own: Series[RecordSample] | None, file: FileSeries | None) -> None:
-        self.own = own
-        self.file = file
-
-    def before(self, end: int) -> Sample | None:
-        found = None if self.own is None else self.own.before(end)
-        if found is None and self.file is not None:
-            return self.file.before(end)
-        return found
-
-
-def sources(course: Course, rows: Sequence[Row]) -> list[Source]:
-    """The source of every row, each built once (the keys of the labels too)."""
-    files = {label: FileSeries(samples) for label, samples in course.files.items()}
-    by_key: dict[str, FileSeries] = {}
-    for label, series in files.items():
-        by_key.setdefault(name_key(label), series)
-    found = []
-    for row in rows:
-        if row.source == "operator":
-            found.append(Source(None, files.get(row.key.removeprefix("operator:"))))
-        else:
-            named = None if row.name is None else by_key.get(row.name)
-            found.append(Source(Series(course.records.get(row.key, [])), named))
-    return found
-
-
-def measured(row: Row, sample: Sample | None, at: int) -> Row:
-    """A row as `sample` measured it, at `at` (None: not measured then)."""
-    if sample is None:
-        return replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
-    if isinstance(sample, FileSample):
-        file = file_row(entry_at(sample, at))
-        return replace(
-            row, reading=file.reading, usage=file.usage, fable_usage=file.fable_usage, fable_windows=file.fable_windows
-        )
-    return replace(
-        row,
-        reading=sample.reading,
-        usage=state_at(sample.usage, at),
-        fable_usage=state_at(sample.fable_usage, at),
-        fable_windows=None,
-    )
-
-
 def sample_free(sample: Sample, at: int, fable: bool) -> float | None:
     """The figure `sample` gives its subscription at `at` with the switch "Fable" off or on, before the verdict of the
-    row that shows it (`unverifiable` leaves a row out at the read): `_Figures.at` of a row that verifies - a record's
-    reading with its state at `at` (`state_at`), a token file's entry at `at` (`entry_at`, `file_row`). The steps of the
-    course keep it per sample and step end (`agent_hub.subscriptions.steps`)."""
+    row that shows it (`unverifiable` leaves a row out at the read): a record's reading with its state at `at`
+    (`state_at`), a token file's entry at `at` (`entry_at`, `file_row`). The prepared rows of the course keep it per
+    sample (`agent_hub.subscriptions.steps`)."""
     if isinstance(sample, RecordSample):
         usage = state_at(sample.fable_usage if fable else sample.usage, at)
         return reading_free(sample.reading, usage, fable_windows=None, now=at, fable=fable)
@@ -1096,13 +1013,6 @@ def file_sample_of(at: int, value: dict[str, Any]) -> FileSample:
         key=lambda pair: pair[0],
     )
     return FileSample(at, value["entry"], tuple(later))
-
-
-def _measurement(sample: Sample | None) -> Sample | None:
-    """A token file's sample of a device that never read it is no measurement."""
-    if isinstance(sample, FileSample) and sample.entry["fetched_at"] is None:
-        return None
-    return sample
 
 
 def thresholds(sample: Sample) -> list[int]:
@@ -1126,113 +1036,6 @@ def thresholds(sample: Sample) -> list[int]:
     return sorted(found)
 
 
-class _Figures:
-    """The figure of every row at a step's end (`_part` of the row as its sample measured it, `measured`), computed
-    once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
-    steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
-
-    def __init__(self, rows: Sequence[Row], variants: tuple[bool, ...] = (False, True)) -> None:
-        self.rows = rows
-        self.variants = variants
-        self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
-        self.marks: dict[int, list[int]] = {}
-
-    def at(self, index: int, sample: Sample | None, at: int, fable: bool) -> float | None:
-        if sample is None:
-            return None
-        marks = self.marks.get(id(sample))
-        if marks is None:
-            marks = self.marks[id(sample)] = thresholds(sample)
-        passed = bisect_left(marks, at + 1)
-        kept = self.kept.get((index, fable))
-        if kept is not None and kept[0] == id(sample) and kept[1] == passed:
-            return kept[2]
-        # both variants of the switch "Fable" at once (the course asks for both at every step), or only the one the
-        # answer computes (`variants`)
-        row = self.rows[index]
-        if isinstance(sample, RecordSample):
-            # a record's sample as `measured` gives it - its reading, its states at `at`, no windows for Fable -
-            # without a copy of the row: a course of 200 subscriptions over 90 days measures 72 200 of them
-            for variant in self.variants:
-                usage = state_at(sample.fable_usage if variant else sample.usage, at)
-                free = _free(row, sample.reading, usage, fable_windows=None, now=at, fable=variant)
-                self.kept[(index, variant)] = (id(sample), passed, free)
-            return self.kept[(index, fable)][2]
-        made = measured(row, sample, at)
-        for variant in self.variants:
-            self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
-        return self.kept[(index, fable)][2]
-
-
-def course_charts(
-    course: Course,
-    rows: Sequence[Row],
-    lines: Sequence[tuple[str, str]],
-    span: history.Query,
-    now: int,
-    *,
-    variants: tuple[bool, ...] = (False, True),
-) -> dict[bool, dict[str, Any]]:
-    """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
-    (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
-    Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
-    its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
-    value."""
-    found = sources(course, rows)
-    figures = _Figures(rows, variants)
-    members: dict[tuple[str, str], list[int]] = {}
-    for index, row in enumerate(rows):
-        members.setdefault((row.category, row.provider), []).append(index)
-    until, step = ms_of(span.until), span.step * 1000
-    x: list[str | None] = []
-    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
-    start = ms_of(span.since)
-    while start < until:
-        at = min(start + step, now)
-        samples = [source.before(at) for source in found]
-        measuring = (
-            set()
-            if start > now
-            else {
-                (row.category, row.provider)
-                for row, sample in zip(rows, samples, strict=True)
-                if fresh(_measurement(sample), start, at)
-            }
-        )
-        x.append(when(start))
-        for fable, made in values.items():
-            for index, line in enumerate(lines):
-                if line not in measuring:
-                    made[index].append(None)
-                    continue
-                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line, ()))
-                counted = [part for part in parts if part is not None]
-                made[index].append(sum(counted) / len(counted) if counted else None)
-        start += step
-    return {
-        fable: {
-            "since": format_time(span.since),
-            "until": format_time(span.until),
-            "step": span.step,
-            "x": x,
-            "lines": [
-                {"category": line[0], "provider": line[1], "values": made[index]} for index, line in enumerate(lines)
-            ],
-        }
-        for fable, made in values.items()
-    }
-
-
-def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
-    """Per record its samples from the rows of `history.own_rows` and `history.shared_rows` (its sample before the
-    span first, then oldest first), each with its reading and both states; the time of a sample is the database's,
-    never formatted and parsed again."""
-    found: dict[str, list[RecordSample]] = {}
-    for record, at, reading, state, fable in rows:
-        found.setdefault(str(record), []).append(record_sample(ms_of(at), reading, state, fable))
-    return found
-
-
 def record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
     """One sample of a record: its reading and both states as the hub stores them."""
     return RecordSample(
@@ -1241,27 +1044,6 @@ def record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable
         _usage(state, fable=False),
         _usage(fable, fable=True),
     )
-
-
-def _read_order(sample: FileSample) -> tuple[int, int]:
-    """By the time of the read (a file never read last), then by the measurement."""
-    read = ms(sample.entry["fetched_at"])
-    return (-1 if read is None else read, sample.at)
-
-
-def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int) -> dict[str, list[FileSample]]:
-    """Per label the newest sample of each step of the granted organizations, oldest first."""
-    newest: dict[str, dict[int, FileSample]] = {}
-    for items in per_org:
-        for item in items:
-            steps = newest.setdefault(item["label"], {})
-            for value in item["samples"]:
-                sample = file_sample_of(ms_of(parse_time(value["at"])), value)
-                index = (sample.at - since) // step
-                known = steps.get(index)
-                if known is None or _read_order(sample) > _read_order(known):
-                    steps[index] = sample
-    return {label: sorted(steps.values(), key=lambda sample: sample.at) for label, steps in newest.items()}
 
 
 # --- the answer ---
@@ -1578,17 +1360,12 @@ def variant(
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
-    database's rows of the samples of the course (`own`: `history.own_rows` and, of the subscriptions of other
-    owners, `history.shared_rows`; `files`: per organization `history.operator_rows`), which `compute` turns into
-    samples outside the transaction."""
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the prepared
+    rows of the course (`steps`)."""
 
     rows: list[Row]
-    own: list[tuple[Any, ...]] | None = None
-    files: list[list[tuple[Any, ...]]] | None = None
     steps: stepcourse.Read | None = None
-    """The course read from the step tables (`agent_hub.subscriptions.stepcourse`) where they hold the span, of the
-    subscriptions of one page (`page`); then `own` and `files` stay None."""
+    """The prepared rows (`agent_hub.subscriptions.stepcourse`) of the subscriptions of one page (`page`)."""
     page: coursepages.Page | None = None
     """The page of the course `steps` holds (`agent_hub.subscriptions.coursepages`, ADR-2469)."""
 
@@ -1602,10 +1379,10 @@ def read(
     *,
     programs: bool = False,
 ) -> Inputs:
-    """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
-    nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
-    subscriptions over 90 days they are 72 000). `programs`: the switch `multi_agent` is on, so the caller's own
-    subscription logins of the second agent program are rows too (`program_rows`); off, they are read not at all."""
+    """The rows and, with a span, the prepared rows of one page of the course (module docstring): the reads of the
+    answer, nothing computed yet (`compute` runs outside the transaction). `programs`: the switch `multi_agent` is on,
+    so the caller's own subscription logins of the second agent program are rows too (`program_rows`); off, they are
+    read not at all."""
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
     rows = subscription_rows(
@@ -1617,27 +1394,18 @@ def read(
     if query.span is None:
         return Inputs(rows)
     span = query.span
-    if stepcourse.readable(connection, span, now):
-        # the steps hold the span: their rows and a probe per subscription of one page of the course instead of every
-        # sample (ADR-1191, ADR-2469)
-        countable = [row for row in rows if not unverifiable(row)]
-        page = coursepages.select(
-            user,
-            query.cursor,
-            span=span,
-            variants=query.variants,
-            names=query.names,
-            countable=countable,
-            lines=lines_of(rows, ms_of(now)),
-            now=now,
-        )
-        found = stepcourse.read(connection, user, page.rows, orgs, span=span, now=page.run.now)
-        return Inputs(rows, steps=found, page=page)
-    files = [history.operator_rows(connection, org, span) for org in orgs]
-    records = history.own_rows(connection, user, span, families=programs)
-    if usable:
-        records += history.shared_rows(connection, [shared.id for shared in usable], span)
-    return Inputs(rows, records, files)
+    page = coursepages.select(
+        user,
+        query.cursor,
+        span=span,
+        variants=query.variants,
+        names=query.names,
+        countable=[row for row in rows if not unverifiable(row)],
+        lines=lines_of(rows, ms_of(now)),
+        now=now,
+    )
+    held = stepcourse.held(span, page.run.now)
+    return Inputs(rows, stepcourse.read(connection, user, page.rows, orgs, span=held, now=page.run.now), page)
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1677,14 +1445,6 @@ def org_requests(connection: Connection, user: UUID, platform: PlatformState | N
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
     every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
     return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
-
-
-def course_of(inputs: Inputs, span: history.Query) -> Course | None:
-    """The samples of the course, built from the database's rows (`Inputs`); None without them."""
-    if inputs.own is None:
-        return None
-    per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
-    return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
 @dataclass(frozen=True)
@@ -1745,10 +1505,9 @@ def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure 
 
 class _CollectorPause:
     """The cyclic garbage collector paused while at least one summary is computed (`compute`), and on again after the
-    last one only if it was on before the first (another pause of the process is kept). A summary of 200 subscriptions
-    over 90 days builds about a million small objects that form no cycle - samples, readings, windows, figures -, and
-    each collection the allocations trigger walks the objects of the process: about half of the summary's time in a
-    test process, more in one that holds more (run 49664884862 measured above 2.5 s for 0.45 s of computing). The
+    last one only if it was on before the first (another pause of the process is kept). A summary builds many small
+    objects that form no cycle - rows, windows, figures -, and each collection the allocations trigger walks the
+    objects of the process: about half of the summary's time in a test process, more in one that holds more. The
     objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
     `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
 
@@ -1784,19 +1543,11 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
-    course = None if query.span is None else course_of(inputs, query.span)
     paged: dict[str, Any] | None = None
     if inputs.steps is not None and inputs.page is not None:
         # the page's figures added to the pages before it (`coursepages`, ADR-2469)
         charts = {**charts, **coursepages.charts(inputs.page, inputs.steps)}
         paged = coursepages.answer(inputs.page)
-    elif course is not None and query.span is not None:
-        countable = [row for row in rows if not unverifiable(row)]
-        charts = {
-            **charts,
-            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
-        }
-        paged = coursepages.whole(countable)
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     found: dict[str, Any] = {
