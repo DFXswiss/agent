@@ -5,8 +5,9 @@ Production measured `_ASSIGNED` alone at 111 to 152 ms in `EXPLAIN ANALYZE` (all
 links, about 150,000 rows of `hub.pr_involvement`): its plan was estimated at about 217,000 (above `jit_above_cost`
 100,000, so PostgreSQL compiled it, about 48 ms) and read `HUB_OUTCOME` as two sequential scans of `hub.pr_involvement`
 (the roles `resolved_conflicts`, and `created` and `adopted`, about 20 ms each). One condition over every link of the
-workgroups made the planner estimate every per-link read for all of them; the statement now takes its candidate links
-by their outcome (`watch._CANDIDATES`).
+workgroups made the planner estimate every per-link read for all of them; #2450 took the candidate links by their
+outcome. Since #2703 the statement finds the links from the reading device (`watch._FOUND`) and reads the told session,
+the waiting notice and the reader's row only for the links of its page, each by its key.
 
 The seed (`SEED`, written by the superuser with `session_replication_role = replica`, so no trigger runs for it, as
 `tests/platform/hub/attention/test_inputs_timing.py` writes its rows): one organization with 11 workgroups, 4,000 tasks
@@ -23,8 +24,13 @@ before (`_develop`, the one condition) on that seed: the same rows in the same o
 another one, a page of `ASSIGNED_MAX` and every link. The timing test (marked `timing`: CI runs it without coverage
 tracing) runs each statement `EXECUTIONS` times on one connection with JIT on, as production runs, with the hub's
 defaults (custom plans, then the generic one) and with `plan_cache_mode = force_generic_plan`: every single execution
-below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement`. It prints the plans with
-their buffers, of the statement of before too.
+below 100 ms, and the plan neither compiled (no `JIT`) nor scanning `hub.pr_involvement` or, per page, every kept pull
+request. It prints the plans with their buffers, of the statement of before too.
+
+`test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once` measures the statement on the hub's timer
+beside a thread that computes in Python, received whole (`agent_hub.db.whole`) as the route reads it since #2703. In
+parts, psycopg's own way, each part of the answer waits for the interpreter's lock again: 16 of 16 executions took 125.2
+to 167.9 ms there on a test VM with 4 cores (test run tr-6cd57c934ba1).
 
 `test_every_execution_of_the_auto_fix_read_stays_below_100_ms` holds auto-fix's read of the same page (#2497,
 `autofix.store._FIXING`: the orders of the page's watching tasks with their turns, one statement) to the bound on that
@@ -45,9 +51,12 @@ import pytest
 from agent_hub.autofix import pulls as autofix_pulls
 from agent_hub.autofix import store as autofix_store
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.db.whole import whole_results
 from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
+from agent_hub.http.timing import TimedConnection, TimedCursor
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_device_record_reads_load import busy
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -296,6 +305,7 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
             print(f"\n{name}:\n{plan}")
             assert "JIT:" not in plan, plan
             assert "Seq Scan on pr_involvement" not in plan, plan
+            assert "Seq Scan on core_pull " not in plan, plan
             for mode in ("auto", "force_generic_plan"):
                 connection.execute(f"SET plan_cache_mode = {mode}")
                 took: list[float] = []
@@ -308,6 +318,32 @@ def test_every_execution_of_the_assignment_stays_below_100_ms_without_jit(
                 print(f"ms per execution, {label}:", [round(value, 1) for value in took])
                 over[label] = [round(value, 1) for value in took if value >= BOUND_MS]
     assert not any(over.values()), over
+
+
+@pytest.mark.timing
+def test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once(
+    migrated_db: HubDatabase, seeded: tuple[list[UUID], UUID, UUID]
+) -> None:
+    """The overruns after #2450 and #2497 (#2703): production's timer read up to 442.6 ms for a statement the server
+    answers in under 20 ms, because every part of its answer waited for the busy interpreter. Received whole, every
+    single execution stays below 100 ms beside the busy thread and answers the rows of a plain connection."""
+    wgs, measured, _other = seeded
+    parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as plain:
+        expected = plain.execute(hub_watch._ASSIGNED_ENDS, parameters).fetchall()
+    took: list[float] = []
+    with TimedConnection.connect(migrated_db.writer_url, cursor_factory=TimedCursor) as connection:
+        connection.autocommit = True
+        with whole_results(connection), busy(1):
+            for _ in range(EXECUTIONS):
+                started = time.perf_counter()
+                cursor = connection.execute(hub_watch._ASSIGNED_ENDS, parameters)
+                took.append((time.perf_counter() - started) * 1000)
+                rows = cursor.fetchall()
+    print("ms per execution beside a busy thread, received whole:", [round(value, 1) for value in took])
+    assert rows == expected
+    assert len(rows) == hub_watch.ASSIGNED_MAX
+    assert max(took) < BOUND_MS, took
 
 
 @pytest.fixture
