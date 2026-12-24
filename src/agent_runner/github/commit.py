@@ -1009,12 +1009,13 @@ async def _upload(
     scratch: Any,
     *,
     tree_sha: str,
-    kinds: Counter[str],
-    sizes: dict[str, int],
+    kinds: Counter[str] | None = None,
+    sizes: dict[str, int] | None = None,
 ) -> None:
     """The new files and the tree of a commit (module docstring, "Executor"): `upload_tree` with the snapshot's files
     (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs.
     `kinds` counts the posted blobs by why (`upload_tree`), `sizes` takes the bytes of every file read by its SHA."""
+    read_sizes: dict[str, int] = {} if sizes is None else sizes
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     upload = data.get("upload")
     new = {entry["sha"] for entry in entries if entry["sha"] is not None and (upload is None or entry["sha"] in upload)}
@@ -1024,7 +1025,7 @@ async def _upload(
             content: bytes = await bulkio.run(snapshot.read_blob, scratch, sha)
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
-        sizes[sha] = len(content)
+        read_sizes[sha] = len(content)
         return content
 
     parent_tree = data["parent_tree"]
