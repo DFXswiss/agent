@@ -25,6 +25,9 @@
    stream handles overflow with `resync` (03-api.md §5).
    Coalescing per push would need a push-level hook of the
    outbox area and is left out in v1 (review finding L7, accepted risk).
+   **Amendment of 2026-12-24: one frame per session and push** (#2517, ADR-1191).
+   Each accepted `usage` item names its session (`agent_hub.usage.outbox.frame_later`), and after the push's commit one call builds the frames of every session of the push at once (`publish_frames`), each with the session's final counters and its task's `task_usage`.
+   A catch-up push therefore sends one frame per session, not one per item, and the coalescing left out above is in place.
 3. **Replay.**
    Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replayed` without running a
    handler; neither `usage_counter` nor `usage_daily` counts twice (tested).
