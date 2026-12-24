@@ -2,15 +2,15 @@
 
 | Route | Right |
 |---|---|
-| `PUT /v1/device/telegram/{owner}` | `device:session` of the newest main session of the user's hosted orchestrator |
+| `PUT /v1/device/telegram/{owner}` | `device:session`: newest main session with a device of the hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
 | `POST /v1/me/telegram/test` | `user`: one test message to the caller's own chats (ADR-1495 section 4, `post_test`) |
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
 also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
 `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`) and the counters of refused and blocked updates
-(`agent_hub.telegram.store.report`). Only the newest main session of that orchestrator
-(`agent_hub.agents.hosted.newest_main`), named as `session_id`, on its device reports; any other device or session, and
+(`agent_hub.telegram.store.report`). Only the newest main session of that orchestrator that has a device
+(`agent_hub.agents.hosted.channel`), named as `session_id`, on that device reports; any other device or session, and
 every device for a user without such a session on a device (also an unknown or malformed ID), is `403
 device_not_assigned` alike (the code of the device request `telegram.link` for a device that does not serve the
 channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner without
@@ -116,7 +116,7 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
     found = store.Report(body.state, body.refused, body.blocked, record, body.bot_id)
 
     def work(connection: Any) -> bool:
-        serving = None if owner_id is None else hosted.newest_main(connection, owner_id)
+        serving = None if owner_id is None else hosted.channel(connection, owner_id)
         if owner_id is None or serving != (session, device):
             raise HubError(NOT_SERVING)
         # an ended newest main session still serves the chat ("not running"), but its device takes no claim
