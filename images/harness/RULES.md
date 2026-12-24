@@ -551,6 +551,10 @@ Operation types and parameter examples:
   Where records decide (section "Where records decide", case (a)), Review 1 and Review 2 name the current head by
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
+<!-- switch: hub_self_merge -->
+  While the hub merges by itself, a pull request into `develop` needs no such request: the hub merges it once its
+  conditions hold (section "Working mode: auto_merge"), and a request changes nothing for it.
+<!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
   A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
@@ -1120,6 +1124,10 @@ Every finding of a review has exactly one class.
 - Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
   names that count as `merge_blockers` in place of `blocks_merge`.
 <!-- switch end -->
+<!-- switch: finding_classes hub_self_merge records_decide -->
+- Into `develop` of DFXswiss/agent the hub's merge and Ready need Review 1 alone without an open merge blocker, and
+  Review 2 of the same head follows the merge (section "Working mode: auto_merge").
+<!-- switch end -->
 <!-- switch: task_todos -->
 
 ## The to-do list of your task
@@ -1486,7 +1494,7 @@ A pull request a person's merge order covers (ADR-1433) needs no class: the plat
 <!-- switch: hub_self_merge -->
 Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
 The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
-Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Into `develop` of DFXswiss/agent, where records decide, the hub merges on a clean Review 1 record and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1517,8 +1525,10 @@ defect, every required check green, no conflict, no protected path changed.
 <!-- switch: hub_self_merge -->
 The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every condition holds
 on exactly its current head: the guard's status `success` (in a repository without the guard, the approval gate's
-`agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent Review 1 without a
-merge blocker alone, as above), every required check green, no conflict, no protected path changed.
+`agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent, where records
+decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
+protected path changed.
+While the hub merges by itself, every finished pull request into `develop` is one the platform merges by itself.
 <!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
