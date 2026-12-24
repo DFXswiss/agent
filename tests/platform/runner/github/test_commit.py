@@ -199,8 +199,20 @@ async def forgotten(r: R10, sid: str) -> None:
         await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
 
 
+def logged(r: R10, monkeypatch: pytest.MonkeyPatch) -> Callable[..., bool]:
+    """Whether the daemon's log stream, which a pre-check writes into (`merge_base.line_writer`), holds a line with
+    every part given, from now on."""
+    stream = io.StringIO()
+    monkeypatch.setattr(r.ok.env.context, "log", stream, raising=False)
+
+    def holds(*parts: str) -> bool:
+        return any(all(part in line for part in parts) for line in stream.getvalue().splitlines())
+
+    return holds
+
+
 def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub, which the runner need not
     have recorded (here `topic`, while the session checked out `main` and the runner holds no state of the directory).
@@ -214,6 +226,7 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
         sid = await r.session()
         root = await checked_out(r, sid)
         await forgotten(r, sid)
+        holds = logged(r, monkeypatch)
         (root / README).write_text("on topic\n")
         start = len(r.journal())
         made = await committed(r, sid, "topic", topic)
@@ -224,7 +237,7 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
-        assert any("commit_base_unknown operation_id=" in line and f"head={topic}" in line for line in r.ok.lines)
+        assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
         await pushed(r, sid, "topic", made)
         found = await tip_of(r, sid)
         assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "topic", None, True)

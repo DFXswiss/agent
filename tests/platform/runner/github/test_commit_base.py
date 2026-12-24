@@ -15,12 +15,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_runner.contexts import gittree
 from agent_runner.github import commit, gitobj
 
 from .conftest import REPO
 from .run10_kit import R10, refused, run10, world
-from .test_commit import files_of, forgotten, repo
+from .test_commit import files_of, forgotten, logged, repo
 from .test_merge_base import advance
 from .test_merge_base import world as pull_world
 from .test_rebase_pipeline import FORK, READER, reader_world
@@ -141,7 +143,7 @@ def test_a_new_branch_stands_on_the_checkout_and_one_newer_than_it_is_refused(
 
 
 def test_without_a_recorded_state_the_commit_goes_on_with_a_log_line(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world())
     topic = repo(github).refs["refs/heads/topic"]
@@ -150,9 +152,10 @@ def test_without_a_recorded_state_the_commit_goes_on_with_a_log_line(
         sid = await r.session()
         await on(r, sid, "main")
         await forgotten(r, sid)
+        holds = logged(r, monkeypatch)
         (root_of(r, sid) / README).write_text("changed\n")
         assert (await made(r, sid, "topic"))["parent_sha"] == topic
-        assert any("commit_base_unknown operation_id=" in line and f"head={topic}" in line for line in r.ok.lines)
+        assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
 
     run10(store_dsn, github, tmp_path, body)
 

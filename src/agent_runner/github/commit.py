@@ -388,7 +388,7 @@ async def on_base(
         return
     if head not in found:
         raise CheckFailed(
-            "non_fast_forward", message=MOVED.format(branch=branch, head=head, directory=directory, base=found[0])
+            "non_fast_forward", message=MOVED.format(branch=branch, head=head, directory=directory, base=found[-1])
         )
 
 
