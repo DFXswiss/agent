@@ -1151,6 +1151,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
         "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
+        "topic_type_list": ("cursor", "the version of a topic's list of types, counted up (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
