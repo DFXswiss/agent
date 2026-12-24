@@ -155,7 +155,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   For the coordinator the hub sends the mode's turn rules in `turns` instead: no turn end is answered (the hub's moved-target decision, `agent_hub.movedtarget.store`, since ADR-1316 P9b), and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
   While the machine drives no open pull request with a change for the task, `turns` is null: the hub answers its turn ends (`agent_hub.movedtarget.store` reads the same condition) and every such end wakes the session, as without the mode (ADR-1417, "The hand-back" and "An early stop no job continues").
   The hub's continuation of an early stop (ADR-2194, `agent_hub.earlystop.store`, the switch `work_through`) reads the same condition.
-  While the machine drives such a pull request, an early stop is `final` `unanswered` only after a job handed to the session since the person's last instruction; every other one is decided like that of any other task, and the machine orders its next job after it.
+  While the machine drives such a pull request, an early stop is `final` `unanswered` only after a job handed to the session since the person's last instruction, or when no person gave one; every other one is decided like that of any other task, and the machine orders its next job after it.
 
 ## 8. The mode `auto_merge`
 
