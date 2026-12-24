@@ -16,7 +16,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
-from agent_hub.pulls import handoff, sync
+from agent_hub.pulls import device_pull, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -362,7 +362,8 @@ def test_check_runs_go_into_core_check_and_a_changed_rollup_reads_the_pull_reque
         reads = hand(writer, "check_run", gh.check_run(double(), run, "completed", when), 4 + number)
     assert reads == [Read(Key.pull(repo, 12), "check", throttled=True)]
     found = row(writer)
-    assert (found["ci"], found["ci_counts"], found["delivery_seq"]) == ("success", {"success": 1, "skipped": 1}, 5)
+    # a check reads no field of the pull request: the row keeps the `seq` of the payload that did
+    assert (found["ci"], found["ci_counts"], found["delivery_seq"]) == ("success", {"success": 1, "skipped": 1}, 1)
     assert checks(writer) == [
         (HEAD, "check_run", "", "lint", "completed", "skipped", 2),
         (HEAD, "check_run", "", "test", "completed", "success", 1),
@@ -618,16 +619,83 @@ def test_a_push_to_a_listed_branch_marks_the_merge_state_of_its_pull_requests_no
         Read(Key.pull(repo, 14), "push"),
     ]
     found = row(writer)
+    # the push reads no field of the pull request: the row keeps the `seq` of the payload that did
     assert (found["mergeable_current"], found["merge_ready"], found["class"], found["delivery_seq"]) == (
         False,
         False,
         "waiting",
-        4,
+        1,
     )
     assert changes(writer)[-1] == ("class", "merge_ready", "waiting", "delivery", 4)
     assert row(writer, 13)["delivery_seq"] == 2  # its merge state was not current: nothing to write
     branch = writer.execute("SELECT head_sha, ci, read_at FROM hub.core_branch WHERE name = 'develop'").fetchone()
     assert branch == (DEVELOP_NEXT, "none", FIXED_NOW)
+
+
+def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
+    writer: Connection,
+) -> None:
+    """A push of the base reads no field of the pull request: its write keeps `read_at`, `written_by` and
+    `delivery_seq` of the payload that did and moves only `changed_at`, so the device's bound (`device_pull._why`) and
+    the supervision (`hub.core_pull.read_at` against the turn end) find the row as old as that payload."""
+    listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true WHERE number = 12")
+    writer.execute("UPDATE hub.core_repo SET reader = 'ok', reconciled_at = NULL, coordinated = true")
+    later = device_pull.FRESH_S + 60
+    pushed = FIXED_NOW + timedelta(seconds=later)
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2, at=later)
+    assert row(writer, columns="mergeable_current, read_at, written_by, delivery_seq, changed_at") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "written_by": "delivery",
+        "delivery_seq": 1,
+        "changed_at": pushed,
+    }
+    kept = writer.execute(device_pull._PULL, (12, ORG, "invented-org/core")).fetchone()
+    assert device_pull._why(kept, pushed, merge=False) == "stale"
+
+
+def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
+    """A check reads no field of the pull request: its CI is written with a change row of the check's delivery, while
+    `read_at`, `written_by` and `delivery_seq` stay; `changed_at` is the time of the new check row (the trigger
+    `hub.core_pull_changed_by()` of `hub.core_check`)."""
+    listed(writer)
+    opened(writer)
+    run = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), run, "completed", 1100), 2, at=600)
+    assert row(writer, columns="ci, read_at, written_by, delivery_seq, changed_at") == {
+        "ci": "failure",
+        "read_at": FIXED_NOW,
+        "written_by": "delivery",
+        "delivery_seq": 1,
+        "changed_at": FIXED_NOW + timedelta(seconds=600),
+    }
+    assert ("ci", "none", "failure", "delivery", 2) in changes(writer)
+
+
+def test_a_check_that_changes_a_derived_column_moves_changed_at_but_not_the_read_marks(writer: Connection) -> None:
+    """A check write that changes `counted` (the counting base moved since the row was written) moves `changed_at`
+    to its time, while `read_at`, `written_by` and `delivery_seq` stay: the derived columns are not quiet. The check
+    row itself changes no status, so its trigger moves nothing."""
+    listed(writer)
+    opened(writer)
+    run = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), run, "completed", 1100), 2)
+    # a stale rollup (a quiet column) and develop no longer listed: the counting base is now the default branch
+    writer.execute("UPDATE hub.core_pull SET ci = 'none' WHERE number = 12")
+    writer.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE name = 'develop'", (FIXED_NOW,))
+    writer.execute("UPDATE hub.core_repo SET default_branch = 'main'")
+    assert row(writer, columns="counted, changed_at") == {"counted": True, "changed_at": FIXED_NOW}
+    hand(writer, "check_run", gh.check_run(double(), run, "completed", 1200), 3, at=600)
+    assert row(writer, columns="ci, counted, read_at, written_by, delivery_seq, changed_at") == {
+        "ci": "failure",
+        "counted": False,
+        "read_at": FIXED_NOW,
+        "written_by": "delivery",
+        "delivery_seq": 1,
+        "changed_at": FIXED_NOW + timedelta(seconds=600),
+    }
 
 
 def test_a_deleted_branch_a_tag_and_another_branch(writer: Connection) -> None:

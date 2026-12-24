@@ -16,7 +16,7 @@ from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
-from agent_hub.prflow import facts, jobs, live, store
+from agent_hub.prflow import facts, jobs, live, plan, store
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.test_conditions import NOW, PASSING
@@ -496,6 +496,37 @@ def test_the_live_re_check_of_a_dispatch_follows_the_switch(
     assert (outcome(comment_only), outcome(record_only)) == ("ci_dispatch", "stale")
     monkeypatch.setattr(review_columns, "_BOUND", [True])
     assert (outcome(comment_only), outcome(record_only)) == ("stale", "ci_dispatch")
+
+
+def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner: psycopg.Connection[Any]) -> None:
+    """The second net with `records_decide` on (the order of #2440: auto-merge and the label `ci` start no gate then).
+    The passes of the shadow job (`jobs.decide` with the assessor `sweep` takes while the switch is on) plan the start
+    of the light checks of a head with a clean Review 1 record and no light run by themselves - also when no record
+    planned it (the record before the switch or before the head's facts) -, and after a start that brought no run
+    within `plan.CI_WAIT_SECONDS` (lost, failed, never carried out) one recovery, then the question to a person
+    (`ask`, `ci_lost`), then nothing more for the head and its cycle. A head reviewed only by a comment gets none."""
+    comment_only, record_only = _record_only(owner)
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"]) for pull in (comment_only, record_only)}
+    start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def planned(pull: store.Pull, waited: int) -> list[tuple[str, str | None]]:
+        now = start + timedelta(seconds=waited)
+        jobs.decide(owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(records=True))
+        rows = owner.execute(
+            "SELECT kind, detail->>'reason' FROM hub.core_pull_intent WHERE repo_id = %s"
+            " AND kind IN ('ci_dispatch', 'ci_recover', 'ask') AND recorded_at = %s ORDER BY kind",
+            (pull.repo_id, now),
+        )
+        return [(str(row[0]), row[1]) for row in rows]
+
+    wait = plan.CI_WAIT_SECONDS
+    assert planned(record_only, 0) == [("ci_dispatch", None)]
+    assert planned(record_only, wait - 1) == []  # the start is waited for
+    assert planned(record_only, wait) == [("ci_recover", None)]
+    assert planned(record_only, 2 * wait) == [("ask", "ci_lost")]
+    assert planned(record_only, 3 * wait) == []  # bounded: once per head and cycle
+    assert planned(comment_only, 0) == []
 
 
 def test_ready_follows_the_switch(owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:

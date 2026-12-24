@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.automerge import hubfacts, review_columns, visual_carry
+from agent_hub.automerge import store as automerge_store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
@@ -33,6 +34,7 @@ from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import report
+from tests.platform.hub.tasks.support import audit_rows
 
 HEAD = "a" * 40
 """The head of the link's pull request as the reader stored it (`support.core`)."""
@@ -227,6 +229,31 @@ def test_with_records_no_build_runs_for_a_repository_out_of_scope(
     scene.run(built())
     assert scene.built == []
     assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts WHERE repo_id = %s", str(scene.repo.id)) == []
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["off", "on"])
+def test_with_records_no_start_of_the_ci_gate_is_ordered(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, records: bool
+) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, the inventory entry of auto-merge's start of the
+    gate): a head with a clean Review 1 and no run of a required light workflow. Off, the hub orders the device to start
+    the CI gate once per head, as before (`test_decision`); on, it orders none and spends nothing of the head
+    (`dispatched` stays empty, no audit `dispatched`): the gate reads the Review 1 comment and would start nothing, and
+    the hub's flow starts the light checks on the Review 1 record (`agent_hub.prflow.plan.record_dispatch`)."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    scene.desk.execute(REVIEWED, str(scene.repo.id))
+    scene.desk.execute(RECORDS, str(scene.repo.id))
+    scene.run(built({**BUILT, "checks": "pending", "light_missing": True}))
+    found = scene.decided()
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "checks", None), found
+    if records:
+        assert found["dispatch"] is None
+    else:
+        assert found["dispatch"]["workflow"] == "ci-after-review-1.yml"
+    [(dispatched,)] = scene.desk.rows("SELECT dispatched FROM hub.auto_merge_state")
+    assert (dispatched is None) is records
+    events = [row[3]["event"] for row in audit_rows(scene.desk, automerge_store.AUDIT)]
+    assert ("dispatched" in events) is not records
 
 
 VISUAL = (
