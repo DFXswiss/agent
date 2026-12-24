@@ -280,17 +280,23 @@ def test_a_main_that_moved_since_the_text_gets_no_review(store_dsn: str) -> None
     refused(run(store_dsn, github, body_of(release())), "review_stale", github)
 
 
-def test_without_an_own_connected_account_nothing_is_written(store_dsn: str) -> None:
-    refused(run(store_dsn, GitHub(), body_of(release()), record={}), "review_not_connected", GitHub())
-    for record in (
-        {**github_body(), "source": "operator"},  # the platform operator's own account
-        {**github_body(), "user_id": 999},  # the token is another account's than the record says
-    ):
-        github = GitHub()
-        refused(run(store_dsn, github, body_of(release()), record=record), "review_not_connected", github)
-    bot = GitHub()
-    bot.user["type"] = "Bot"
-    refused(run(store_dsn, bot, body_of(release())), "review_not_connected", bot)
+@pytest.mark.parametrize(
+    ("record", "kind", "calls"),
+    [
+        pytest.param({}, "User", [], id="no record"),
+        pytest.param({**github_body(), "source": "operator"}, "User", [], id="the platform operator's account"),
+        pytest.param({**github_body(), "user_id": 999}, "User", ["GET /user"], id="another account's token"),
+        pytest.param(None, "Bot", ["GET /user"], id="a bot"),
+    ],
+)
+def test_without_an_own_connected_account_nothing_is_written(
+    store_dsn: str, record: Json | None, kind: str, calls: list[str]
+) -> None:
+    """Each case with a store of its own: after a run without a record the next one would end there as well."""
+    github = GitHub()
+    github.user["type"] = kind
+    refused(run(store_dsn, github, body_of(release()), record=record), "review_not_connected", github)
+    assert github.calls == calls
 
 
 @pytest.mark.parametrize("user", [{"login": "octo-user"}, {"id": 101}, {"id": 101, "login": "no login"}])
