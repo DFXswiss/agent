@@ -73,6 +73,8 @@ OTHER_BRACES = {
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
+    "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
     # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
     # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
     "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
@@ -100,6 +102,8 @@ OTHER_BRACES = {
     "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
     "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
+    # the quantifiers of the release request a device is closed for and of its runner's release commit (#2498)
+    "20261224111851_device_release_pause": "'^[0-9a-f]{40}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

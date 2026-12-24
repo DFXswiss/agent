@@ -5,12 +5,14 @@ old state: there was no such selection, every develop merge into a branch was fo
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = "tests/platform/migrations"
@@ -289,17 +291,18 @@ def test_the_shards_of_a_pull_request_follow_the_measured_seconds(tmp_path: Path
     root = tree(tmp_path)
     (root / "tests/platform/hub/test_long.py").write_text("")
     (root / "tests/platform/hub/test_short.py").write_text("")
-    # one measured file longer than every shard together: a shard of its own, the other file in a second one
-    table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * SCRIPT.MAX_SHARDS, "hub/test_short.py": 1.0}}
+    # one measured file of two and a half shards: three pieces of its tests in three shards (PYTEST_SHARD_SPLIT), the
+    # other file beside one of them
+    table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * 2.5, "hub/test_short.py": 1.0}}
     SCRIPT.SHARD_PLUGIN.write_seconds(root / SCRIPT.TESTS / SCRIPT.SHARD_TABLE, table["files"])
     SCRIPT.importers.cache_clear()
-    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
+    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 3
     found = SCRIPT._test_files(root, ["tests/platform/hub/test_long.py", "tests/platform/absent"])
     assert found == ["hub/test_long.py"]
-    # the log of `plan` names the file to split, and only that one
+    # the log of `plan` names the file dealt out in pieces, and only that one
     [note] = SCRIPT.budget_notes(["tests/platform/hub"], root)
     assert note.startswith("tests/platform/hub/test_long.py holds ")
-    assert "split it" in note
+    assert "its tests run in 3 pieces" in note
     assert SCRIPT.budget_notes(["tests/platform/hub/test_short.py"], root) == []
 
 
@@ -309,18 +312,63 @@ def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
     assert SCRIPT.shard_count(["a.py"], {"a.py": limit}) == 1
     assert SCRIPT.shard_count(["a.py", "b.py"], {"a.py": limit, "b.py": 0.1}) == 2
     assert SCRIPT.shard_count(["a.py", "b.py", "c.py"], {"a.py": limit / 2, "b.py": limit / 2, "c.py": limit}) == 2
-    # a file above the limit: no count splits it, so it gets a shard of its own and nothing joins it
+    # a file above the limit, whole (the parts of the jobs `realhub` and `timing`): a part of its own, nothing joins it
     big = {"a.py": limit + 1, "b.py": limit + 1, "c.py": 0.1}
     assert SCRIPT.oversized(list(big), big) == ["a.py", "b.py"]
     assert SCRIPT.shard_count(["a.py"], big) == 1
     assert SCRIPT.shard_count(list(big), big) == 3
     assert not SCRIPT.fits(list(big), 2, big)
+    # the shards (`split`): such a file in pieces of at most the limit, and no shard above it, also not alone
+    assert SCRIPT.SHARD_PLUGIN.pieces(limit, limit) == 1
+    assert SCRIPT.SHARD_PLUGIN.pieces(limit + 1, limit) == 2
+    assert SCRIPT.SHARD_PLUGIN.pieces(limit * 3, limit) == 3
+    assert SCRIPT.shard_count(["a.py"], big, split=True) == 2
+    assert not SCRIPT.fits(["a.py"], 1, big, split=True)
+    assert not SCRIPT.fits(list(big), 3, big, split=True)  # a piece of a.py and one of b.py would share a shard
+    assert SCRIPT.shard_count(list(big), big, split=True) == 4
+    # without a file above the limit `split` changes nothing
+    small = {"a.py": limit / 2, "b.py": limit / 2, "c.py": limit}
+    assert SCRIPT.shard_count(list(small), small, split=True) == SCRIPT.shard_count(list(small), small) == 2
     # beyond the most shards a run gets: capped, and the count does not fit (`budget_notes` names it)
     files = [f"t{index}.py" for index in range(SCRIPT.MAX_SHARDS + 1)]
     capped = dict.fromkeys(files, limit)
     assert SCRIPT.shard_count(files, capped) == SCRIPT.MAX_SHARDS
     assert not SCRIPT.fits(files, SCRIPT.MAX_SHARDS, capped)
     assert SCRIPT.MAX_SHARDS <= 256  # GitHub's most jobs of one matrix
+
+
+def test_the_shard_count_never_skips_a_count_that_fits() -> None:
+    """Review 2 of #2201 at 16fd001e: `fits` with `split` tolerates `SPLIT_TOLERANCE` above the limit, and the bound
+    `shard_count` starts at uses the same tolerated limit, so at the boundary it returns the fewest count that fits."""
+    limit = SCRIPT.SHARD_SECONDS
+    boundary = {"a.py": 100.0, "b.py": limit - 100.0 + 1e-8}
+    assert sum(boundary.values()) > limit
+    assert SCRIPT.fits(list(boundary), 1, boundary, split=True)
+    assert SCRIPT.shard_count(list(boundary), boundary, split=True) == 1
+    # 517 files of 0.1 s and one of 128.3 s: their float sum is just above 180
+    many = {f"t{index}.py": 0.1 for index in range(517)} | {"big.py": 128.3}
+    assert sum(many.values()) > limit
+    assert SCRIPT.fits(list(many), 1, many, split=True)
+    assert SCRIPT.shard_count(list(many), many, split=True) == 1
+    # beyond the tolerance: two shards, and the bound without `split` stays the exact limit
+    over = {"a.py": 100.0, "b.py": limit - 100.0 + 1e-3}
+    assert not SCRIPT.fits(list(over), 1, over, split=True)
+    assert SCRIPT.shard_count(list(over), over, split=True) == 2
+    assert not SCRIPT.fits(list(boundary), 1, boundary)
+    assert SCRIPT.shard_count(list(boundary), boundary) == 2
+
+
+def test_the_shard_count_counts_with_seconds_of_any_size() -> None:
+    """Review 2 of #2201 at 16fd001e: two files of `1e308` overflowed the bound of `shard_count` (`math.ceil` of
+    infinity), and `pieces` built a count beyond every shard; both are capped, so the plan ends at `MAX_SHARDS`, which
+    `budget_notes` names. The table and the reports refuse such seconds (`pytest_shard.MAX_SECONDS`)."""
+    huge = {"a.py": 1e308, "b.py": 1e308}
+    assert SCRIPT.shard_count(list(huge), huge, split=True) == SCRIPT.MAX_SHARDS
+    assert not SCRIPT.fits(list(huge), SCRIPT.MAX_SHARDS, huge, split=True)
+    assert SCRIPT.shard_count(list(huge), huge) == 2  # whole: a part of its own each
+    assert SCRIPT.SHARD_PLUGIN.pieces(1e30, SCRIPT.SHARD_SECONDS) == SCRIPT.SHARD_PLUGIN.MAX_PIECES
+    # the most a table holds plans without the cap: 480 pieces of 180
+    assert SCRIPT.SHARD_PLUGIN.pieces(SCRIPT.SHARD_PLUGIN.MAX_SECONDS, SCRIPT.SHARD_SECONDS) == 480
 
 
 def test_a_suite_beyond_the_most_shards_is_named(tmp_path: Path) -> None:
@@ -340,37 +388,55 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
     computed on every run (`whole_suite_shards`), so a new test file raises the count instead of crowding the shards.
     A pinned count went stale: on 14 December 388 files the table lacked put 28 shards at up to 672 worker-seconds, and
     every shard of the manual run 49248094058 on develop ran out of its 9 minutes. The files of the job `realhub` are
-    no shard's (`_shard_files`)."""
+    no shard's (`_shard_files`). A file above `SHARD_SECONDS` runs in pieces of its tests (`pytest_shard.deal`, the
+    workflow's `PYTEST_SHARD_SPLIT`), so no shard holds more, also not one with a single file."""
     files = SCRIPT._shard_files(REPO_ROOT, [SCRIPT.TESTS])
     seconds = SCRIPT._seconds(REPO_ROOT)
     count = SCRIPT.whole_suite_shards(REPO_ROOT)
-    assert count == SCRIPT.shard_count(files, seconds)
-    # every test file goes to exactly one of the shards, and every shard of the matrix exists
-    assigned = SCRIPT.SHARD_PLUGIN.assign(files, count, seconds)
-    assert sorted(assigned) == sorted(set(files))
-    assert set(assigned.values()) <= set(range(1, count + 1))
+    assert count == SCRIPT.shard_count(files, seconds, split=True)
+    # every test file goes to its shards, as many as its pieces, and every shard of the matrix exists
+    dealt = SCRIPT.SHARD_PLUGIN.deal(files, count, seconds, SCRIPT.SHARD_SECONDS)
+    assert sorted(dealt) == sorted(set(files))
+    assert {shard for shards in dealt.values() for shard in shards} <= set(range(1, count + 1))
+    for name, shards in dealt.items():
+        assert len(shards) == SCRIPT.SHARD_PLUGIN.pieces(SCRIPT._measured(name, seconds), SCRIPT.SHARD_SECONDS)
+    loads = [0.0] * count
+    for name, shards in dealt.items():
+        for shard in shards:
+            loads[shard - 1] += SCRIPT._measured(name, seconds) / len(shards)
     assert 1 <= count <= SCRIPT.MAX_SHARDS
     if count < SCRIPT.MAX_SHARDS:  # the fewest that fit: one fewer does not
-        assert SCRIPT.fits(files, count, seconds)
-        assert count == 1 or not SCRIPT.fits(files, count - 1, seconds)
-        # files beyond the room the count leaves raise it (the room of the shards that are not a single long file)
-        alone = SCRIPT.oversized(files, seconds)
-        rest = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in set(files) - set(alone))
-        room = (count - len(alone)) * SCRIPT.SHARD_SECONDS - rest
+        assert SCRIPT.fits(files, count, seconds, split=True)
+        assert max(loads) <= SCRIPT.SHARD_SECONDS * (1 + 1e-9)
+        assert count == 1 or not SCRIPT.fits(files, count - 1, seconds, split=True)
+        # files beyond the room the count leaves raise it
+        total = sum(SCRIPT._measured(name, seconds) for name in set(files))
+        room = count * SCRIPT.SHARD_SECONDS - total
         added = [f"new/test_{index}.py" for index in range(int(room // SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) + 1)]
-        assert SCRIPT.shard_count([*files, *added], seconds) > count
+        assert SCRIPT.shard_count([*files, *added], seconds, split=True) > count
+    # the job `runner` starts `SHARD_WORKERS` workers and splits the files above `SHARD_SECONDS` as `plan` counts them
+    workflow = (REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8")
+    assert re.findall(r"-p pytest_shard -n (\d+)\s+--ignore=tests/platform/tool/realhub", workflow) == [
+        str(SCRIPT.SHARD_WORKERS)
+    ]
+    env = yaml.safe_load(workflow)["jobs"]["runner"]["env"]
+    assert float(env[SCRIPT.SHARD_PLUGIN.SPLIT_VARIABLE]) == SCRIPT.SHARD_SECONDS
+    # The bounds below were measured with four workers per shard: a shard's time follows the worker-seconds each worker
+    # holds, so they are checked for a shard of four workers holding as much per worker as one of `SHARD_WORKERS`
+    # (`four`), at most 360 / 4 per worker. The heaviest shard of the plan, a piece of a split file included, keeps
+    # them.
+    per_worker = SCRIPT.SHARD_SECONDS / SCRIPT.SHARD_WORKERS
+    assert per_worker <= 360 / 4
+    four = 4 * per_worker
+    assert 4 * max(loads) / SCRIPT.SHARD_WORKERS <= four * (1 + 1e-9)
     # 10 % below the 360 s of tests estimated on 8 December, by the fit and by the plain ratio of that day
-    assert max(112 + 0.313 * SCRIPT.SHARD_SECONDS, 0.442 * SCRIPT.SHARD_SECONDS) <= 0.9 * 360
+    assert max(112 + 0.313 * four, 0.442 * four) <= 0.9 * 360
     # within the 390 s of tests a 9-minute job leaves after 2.5 minutes of setup, also on the slowest runner of
     # 9 December (0.745 s per worker-second: 467 s for 627 worker-seconds of the table renewed that day)
-    assert 0.745 * SCRIPT.SHARD_SECONDS <= 390
+    assert 0.745 * four <= 390
     # 5 % below the 9 minutes also on the runners of 14 December (run 49291998056: about 1.0 s per worker-second, 465 s
     # for 96 % of a shard of 484, after up to 144 s of setup), where 484 worker-seconds per shard ran out of time
-    assert 144 + 1.0 * SCRIPT.SHARD_SECONDS <= 0.95 * 540
-    # a file above the budget runs alone in a shard of its own (`oversized`) and must fit the same job: at that speed
-    # one file of 489.5 would need about 634 s of the 540, so `tool/hostchrome/` holds three files instead
-    for name in SCRIPT.oversized(files, seconds):
-        assert 144 + 1.0 * seconds[name] <= 0.95 * 540, f"{name} holds {seconds[name]:g} worker-seconds: split it"
+    assert 144 + 1.0 * four <= 0.95 * 540
 
 
 def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -> None:
@@ -433,7 +499,8 @@ def test_the_realhub_parts_of_this_repository_keep_their_budget() -> None:
         assert load <= SCRIPT.REALHUB_SECONDS, (part, load)
     assert SCRIPT.oversized(realhub, seconds, SCRIPT.REALHUB_SECONDS) == []
     assert SCRIPT._shard_files(root, [SCRIPT.TESTS]) == [name for name in every if name not in realhub]
-    assert SCRIPT.whole_suite_shards(root) == SCRIPT.shard_count(SCRIPT._shard_files(root, [SCRIPT.TESTS]), seconds)
+    shard_files = SCRIPT._shard_files(root, [SCRIPT.TESTS])
+    assert SCRIPT.whole_suite_shards(root) == SCRIPT.shard_count(shard_files, seconds, split=True)
 
 
 def test_a_selection_without_realhub_files_has_no_realhub_part(tmp_path: Path) -> None:

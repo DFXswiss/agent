@@ -9,7 +9,7 @@ The parts with one line per call site:
 - [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
-- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-241).
+- [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-248).
 - [webhook-facts.md](github-request-inventory/webhook-facts.md): which delivery carries which fact, checked against GitHub's documentation and schemas, with every cap and omission.
 
 ## 0. The baseline
@@ -143,7 +143,7 @@ Verdicts that hold only once a query on the stored deliveries confirms them; unt
 Readers outside the plan whose facts deliveries carry ([other-components.md](github-request-inventory/other-components.md) section 7):
 
 - The release gate workflow, on a cron every 15 minutes and on four events, reads runs, jobs, comments and statuses with the workflow's own token.
-- The Review 1 gate workflow, the release pull request automation and the monitoring host's exporter of the Actions queue.
+- The Review 1 gate workflow, the release pull request automation, the run of every heavy suite and the monitoring host's exporter of the Actions queue.
 - A workflow cannot read the hub's stored deliveries, so these stay until the platform takes such a job over; they spend no budget of the platform.
 
 ## 3. What a payload omits, and what covers it
@@ -938,6 +938,9 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
 - Status of 2026-12-23 (#2262, switch `rounds_from_hub`): the outcome round takes a covered link's merge, or a recent open state, from the `pull` the hub serves the conflict watch (`ended_at` with `served_until`, only from a reader's row at most `FRESH_S` = 120 s old) instead of B-032.
   A close is read at GitHub as before, and B-033 to B-035 and every uncovered link stay as they are.
 - Beyond what #2262 takes from the hub, the device's reads B-032 and B-033 stay until the device code is removed, since the device still reports every link and the booking of #2242 reads nothing at GitHub.
+- Status of 2026-12-24 (#2495, switch `pr_outcomes_book`): a link the hub covers - its assignment names `covered` - is never read for B-032, a close and a link that left the assignment included; with nothing current the device logs `hub_not_current` and reads nothing; a link still assigned whose reader's state is no longer served is read again, unless the hub named its merge.
+  The review facts of a covered merge (B-035) take its head and base from the hub, with no read of the pull request, and the head, base and rule of the base are read once per merged head for every link; Review 1 and Review 2 of the comments are read again only while the hub asks, and while the review records decide not at all.
+  An uncovered link (a repository outside the coordinated core list, a link watched on another device than the one that opened it) is read as before.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.

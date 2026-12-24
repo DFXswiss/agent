@@ -434,9 +434,12 @@ PR_OUTCOMES_BOOK = "pr_outcomes_book"
 is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
-the device's report takes it again, except over a merge the hub booked). Off, nothing is booked from the hub's state
-and every device report books as before; the bookings kept while it was on stay, and the device's report takes those
-links again."""
+the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
+row shows it.
+On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
+(`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
+booked from the hub's state, no link is named covered and every device report books and every device reads as before;
+the bookings kept while it was on stay, and the device's report takes those links again."""
 HUB_PULL_FACTS = "hub_pull_facts"
 """The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
@@ -550,6 +553,21 @@ start registers the Ready-only writer of the installation's organization (`agent
 `hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
 before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
 writer is registered."""
+ORG_KAS = "org_kas"
+"""The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
+ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
+reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
+record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
+`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
+deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
+admins the organization's key: without it they answer `404 not_found`. Off, nothing new is stored, moved or shown: the
+routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
+stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
+sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
+is held), refuses a company write of a new epoch while its author left (`org_rotate_first`, `records._new_org_epoch`),
+and no device reads it. A person switches it on for an environment in `features.json` only once every admin's agent
+tool and the web client carry this change (ADR-418 as amended) - a tool from before knows only the rule of the current
+readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -679,6 +697,7 @@ FEATURES = (
     GUEST_HUB_LINK,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
