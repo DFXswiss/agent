@@ -291,8 +291,9 @@ SELF_REVOCATION = (
 )
 """The refusal of `agent_platform.revoke` in a session, named in the `next` of `not_in_session`."""
 ORG_KAS_IN_SESSION = (
-    "`credentials set-kas` stores your user's own KAS login in a session only while the hub's switch `org_kas` is off; "
-    "the organization's KAS login stays with the person, so with the switch on it is refused, and so is "
+    "`credentials set-kas` stores your user's own KAS login in a session only while the hub's organization KAS login "
+    "is off (switch `org_kas` or `org_subscriptions` off); the organization's KAS login stays with the person, so with "
+    "both switches on it is refused, and so is "
     "`subscriptions org-rotate` of an organization that holds its KAS login (a rotation must seal it again; ADR-418 "
     "as amended on 2026-12-23)."
 )

@@ -1,31 +1,13 @@
-// The app shell (06-web.md sections 2.4, 2.6, 12.1, 12.5, 12.6): header and sign-in link, guarded routes, the
+// The app shell (06-web.md sections 2.4, 2.6, 12.1, 12.5, 12.6): the sign-in page, the
 // connection banner (offline, reconnecting), the "Sign in again" prompt after `session_expired`, mobile layout, the
-// icon rail of the main navigation from `md` to `lg` and the full sidebar from `lg`.
+// icon rail of the main navigation from `md` to `lg` and the full sidebar from `lg`. What a visitor
+// sees of it is in `shared/shell.spec.ts`.
 import { devices } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { appendPlatform } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
-
-test('anonymous visitors are sent to the sign-in page, and see the sign-in link on the other pages', async ({
-  page,
-}) => {
-  await page.goto('/app');
-  await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByTestId('login.submit')).toBeVisible();
-  // the sign-in page signs in with its own button: no sign-in link in its header
-  await expect(page.getByTestId('shell.brand')).toBeVisible();
-  await expect(page.getByTestId('shell.signin')).toHaveCount(0);
-  await expect(page.getByTestId('shell.settings')).toHaveCount(0);
-  await page.goto('/o/0190f000-0000-7000-8000-000000000000/w/x');
-  await expect(page).toHaveURL(/\/login\?next=%2Fo%2F0190f000-0000-7000-8000-000000000000%2Fw%2Fx$/);
-  await expect(page.getByTestId('shell.signin')).toHaveCount(0);
-  await page.goto('/nowhere');
-  await expect(page.getByTestId('notfound.title')).toBeVisible();
-  await expect(page.getByTestId('shell.header')).toBeVisible();
-  await expect(page.getByTestId('shell.signin')).toBeVisible();
-});
 
 test('the sign-in page fits phone and desktop, and offers recovery only after a failed sign-in', async ({ page }) => {
   await page.goto('/login');

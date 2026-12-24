@@ -29,6 +29,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import policy as merging_policy
+from agent_hub.operations import limits as operation_limits
 from agent_hub.registry import (
     DECISION_FIELDS,
     DEVICE_STATE_SECTIONS,
@@ -102,6 +103,24 @@ def test_static_routes_come_last(hub_config: HubConfig) -> None:
     assert paths[-1] == "/{rest:path}"
     assert paths.index("/v1/health") < paths.index("/assets/{name:path}")
     assert app.openapi_url is None
+
+
+def test_the_registries_of_the_device_calls_are_discovered_at_the_build(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sections of the device state and the budget check are discovered by `create_app`, so the first device calls
+    of a process discover (import) neither (V1, ADR-1191): after the build, a discovery fails."""
+    for module, key in ((device_state, "sections"), (operation_limits, "check")):
+        monkeypatch.delitem(module._state, key, raising=False)
+    create_app(hub_config, run_jobs=False)
+
+    def no_discovery(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a device call discovered a registry")
+
+    for module in (device_state, operation_limits):
+        monkeypatch.setattr(module, "discover", no_discovery)
+    assert device_state.sections()
+    assert callable(operation_limits._state["check"])
 
 
 def test_lifespan_opens_and_closes_its_own_pool(hub_config: HubConfig, clock: FixedClock) -> None:

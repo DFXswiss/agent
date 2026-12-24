@@ -72,7 +72,6 @@ let small: Measurement | null = null;
 let bigResult: Measurement | null = null;
 
 test('scale:chat.1000', async ({ volume }, info) => {
-  test.skip(info.project.name.endsWith('-mobile'), 'the scaling check runs on the desktop (PHONE_EXEMPT, ADR-086 §4)');
   knownGap(info, 'scale:chat.1000');
   small = await openView(
     volume,
@@ -149,7 +148,6 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
 });
 
 test('scale:chat', async ({ volume: _volume }, info) => {
-  test.skip(info.project.name.endsWith('-mobile'), 'the scaling check runs on the desktop (PHONE_EXEMPT, ADR-086 §4)');
   // 10 times the items may cost at most twice the heap and three times the time until usable (or at most a second
   // more: sub-second times are mostly noise of the shared device); both are hard bounds (ADR-086 §4)
   expect(small, 'the 1 000-item chat was measured').not.toBeNull();

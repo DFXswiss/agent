@@ -73,7 +73,7 @@ Smartphone, accessibility, connectivity, error pages and the security page (06-w
    The banner is no live region any more; a separate polite live region
    (`ui/a11y/LiveRegion.tsx`) announces each change of the state.
 9. **Accessibility checks.**
-   The route sweeps (`e2e/responsive.spec.ts` anonymous routes and blocking error pages,
+   The route sweeps (`e2e/shared/responsive.spec.ts` anonymous routes, `e2e/responsive.spec.ts` blocking error pages,
    `e2e/devices/responsive.spec.ts` every signed-in route, every task and session tab, the invitation dialog and the
    "More" sheet) run on the desktop project and on Pixel 7 and iPhone 15 (Chromium emulation).
    Touch targets: every

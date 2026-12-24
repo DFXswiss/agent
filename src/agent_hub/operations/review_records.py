@@ -148,7 +148,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
-from agent_hub.records import hub_records, kinds, lists, outside, review, store
+from agent_hub.records import hub_records, kinds, lists, outside, outside_light, review, store
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -718,7 +718,10 @@ def record(
         # decision of the hub (`store.decide_review` coordinates nothing there) and no frame - `pulls` carries the
         # core pull requests only, and the page of such a pull request reads its records anew. By the owner's decision
         # the step goes first without the hub's own access to those repositories: a person marks Ready and merges
-        # there, and the hub's own way follows later behind a switch of its own
+        # there, and the hub's own way follows later behind a switch of its own. With the switch
+        # `pull_records_outside_hub` a clean Review 1 record of the row's head marks the hub's start of its light checks
+        # (`outside_light.mark`, one statement by the row's primary key); off it writes nothing
+        outside_light.mark(connection, found, switches=switches, now=now)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
