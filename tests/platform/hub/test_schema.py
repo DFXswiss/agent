@@ -232,10 +232,16 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_responsible_now",),
             ("core_pull_title_lock",),
             ("core_pull_title_task",),
+            # the revision of the columns of a core repository the stored decision reads (#2383, migration
+            # 20261223230115_core_repo_decision_revision)
+            ("core_repo_decision_revision",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
             ("device_presence_kept",),
+            # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
+            # 20261224012514_request_binding_kept)
+            ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
@@ -265,14 +271,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_delta",),
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
+            # the current address of a subscription per organization (ADR-1892 section 6c, migration
+            # 20261224090137_subscription_address_head)
+            ("subscription_address_head",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)
             ("subscription_transfer_item_done_seq",),
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("subscription_transfer_item_further",),
-            # no move of a login while its former owner has an open login request without a binding (Review 2 of
-            # #2325, migration 20261223200001_transfer_login_replay_order)
+            # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
+            # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
             ("subscription_transfer_item_login_open",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             # the marks of the kept task counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)

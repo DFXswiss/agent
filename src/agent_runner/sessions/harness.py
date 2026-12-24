@@ -3,7 +3,8 @@
 The guest renders the harness file from its static rules and the `harness.context_markdown` of `POST /v1/sessions`:
 the confidential part only the runner knows (org, workgroup and task names and IDs, task owner display name, the
 owner's rights in the workgroup, the subagent limits of the platform's settings - `unknown` while the hub sends none,
-ADR-088 section 2). `context_markdown` produces exactly the block that
+ADR-088 section 2, and after them, apart, the bounds on a subagent that waits for a device when the hub sends them,
+E-92-V5). `context_markdown` produces exactly the block that
 `agent_guest.harness.context_markdown` documents (the guest package runs in the VM, so the format is copied here; a
 test keeps both equal). Names come from the decrypted profile events (`profiles.names`); a name the device has not
 received yet is shown as `unknown` - the start never waits for it.
@@ -27,11 +28,14 @@ from agent_runner.credentials import cache
 from agent_runner.crypto.log.state import OrgState
 from agent_runner.orgs.db import session
 from agent_runner.sessions.profiles import Names
+from agent_runner.subagents.limits import waiting_phrase
 
 UNKNOWN = "unknown"
-SubagentValues = tuple[int | None, int | None, int | None, int | None]
+SubagentValues = tuple[int | None, ...]
 """Subagent depth, running children per task, children per task, runtime of a child in seconds: the settings of the
-platform (`subagents.limits.values`, ADR-088 section 2; 0 = no limit, None = unknown: an older hub)."""
+platform (`subagents.limits.values`, ADR-088 section 2; 0 = no limit, None = unknown: an older hub); then optionally
+the two bounds on a child that waits for a device, the live sessions of its task and the waiting subagents of its
+parent's device (E-92-V5; None or left out: the hub sends none, and the line names none)."""
 GIB = 1024**3
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 
@@ -100,10 +104,10 @@ def context_markdown(
 
 def subagent_limits(limits: SubagentValues) -> str:
     """The subagent limits in words (copy of `agent_guest.harness.subagent_limits`)."""
-    depth, running, total, runtime = limits
+    depth, running, total, runtime = limits[:4]
     if depth is None or running is None or total is None or runtime is None:
         return UNKNOWN
-    return ", ".join(
+    words = ", ".join(
         [
             f"depth {depth}" if depth else "no depth limit",
             f"{running} running at a time" if running else "no limit of running subagents",
@@ -111,6 +115,10 @@ def subagent_limits(limits: SubagentValues) -> str:
             f"runtime at most {runtime} s" if runtime else "no runtime limit",
         ]
     )
+    # the bounds on a subagent that waits for a device, apart from the limits (E-92-V5), when the hub sends them
+    task_live, device_waiting = (*limits[4:], None, None)[:2]
+    waiting = waiting_phrase(task_live, device_waiting)
+    return words if waiting is None else f"{words}; {waiting}"
 
 
 async def github_login(context: Any, owner_id: str) -> str | None:

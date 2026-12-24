@@ -20,7 +20,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 `YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
 `jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
-array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`).
+array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
+`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range).
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -344,6 +345,9 @@ RULES: tuple[TableRule, ...] = (
     # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
     TableRule("core_pull_stage", ORG_ROWS),
     TableRule("core_pull_revert", ORG_ROWS, append_only=True),
+    # the open requests of the count of a repository's release pull requests (task_todos, migration
+    # 20261224090000_release_todos_due), after the repository (foreign key): a restored request is counted again
+    TableRule("release_todos_due", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -500,6 +504,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
+    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -743,6 +749,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "subscription_address_head": (
+        "the current row of subscription_address per record and organization (migration"
+        " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " again from the restored rows"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
@@ -924,6 +935,7 @@ UUID_TEXT = _UUID_RE
 """The form of a UUID in an export file (lower-case, with dashes); also the org IDs of a hub-wide file's header."""
 _DECIMAL_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 MAX_BIGINT = 2**63 - 1
+MIN_INT4, MAX_INT4 = -(2**31), 2**31 - 1
 
 
 class ValueUnwritable(ValueError):
@@ -1053,6 +1065,9 @@ _ENCODERS: Mapping[str, Encoder] = {
     "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
     # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a; no export carries the mirror's tables)
     "int8[]": (_is_ints, _same),
+    # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
+    # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
+    "int4[]": (_is_ints, _same),
 }
 
 
@@ -1146,6 +1161,14 @@ def _integers(value: object) -> list[int]:
     return [_integer(item) for item in value]
 
 
+def _int4s(value: object) -> list[int]:
+    """An `int4[]`: a JSON array of integers in the signed 32-bit range of its elements."""
+    found = _integers(value)
+    if any(not MIN_INT4 <= item <= MAX_INT4 for item in found):
+        raise _Invalid()
+    return found
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1164,6 +1187,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "text[]": _texts,
     "uuid[]": _uuids,
     "int8[]": _integers,
+    "int4[]": _int4s,
 }
 
 

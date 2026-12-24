@@ -12,6 +12,7 @@ import pytest
 
 from agent_runner.github import gitobj, merge_base
 from agent_runner.github.client import GitHubError
+from agent_runner.operations.extensions import OperationFailed
 
 from .conftest import REPO
 
@@ -28,21 +29,19 @@ LISTING = [
 
 
 class Answers:
-    """A client that lists `entries` for the commit under the ID `named` and answers the commit with the tree `tree`."""
+    """A client that lists `entries` for the commit under the ID `named`."""
 
-    def __init__(self, named: str, entries: list[dict[str, str]], *, truncated: bool = False, tree: str = ROOT) -> None:
-        self.named, self.entries, self.truncated, self.tree = named, entries, truncated, tree
+    def __init__(self, named: str, entries: list[dict[str, str]], *, truncated: bool = False) -> None:
+        self.named, self.entries, self.truncated = named, entries, truncated
         self.paths: list[str] = []
 
     async def request(self, _method: str, path: str, **_: Any) -> Any:
         self.paths.append(path)
-        if "/git/commits/" in path:
-            return SimpleNamespace(data={"sha": COMMIT, "tree": {"sha": self.tree}})
         return SimpleNamespace(data={"sha": self.named, "tree": self.entries, "truncated": self.truncated})
 
 
 def tree_of(client: Any) -> str:
-    return asyncio.run(merge_base.commit_tree(client, REPO, COMMIT, gitobj.SHA1))[0]
+    return asyncio.run(merge_base.commit_tree(client, REPO, COMMIT, gitobj.SHA1))
 
 
 def test_an_answer_that_names_the_commit_gives_the_tree_its_entries_make() -> None:
@@ -51,10 +50,12 @@ def test_an_answer_that_names_the_commit_gives_the_tree_its_entries_make() -> No
     assert client.paths == [f"/repos/{REPO}/git/trees/{COMMIT}"]  # one request, no read of the commit
 
 
-def test_a_cut_listing_reads_the_tree_from_the_commit() -> None:
+def test_a_cut_listing_is_refused_without_another_request() -> None:
     client = Answers(COMMIT, LISTING[:1], truncated=True)
-    assert tree_of(client) == ROOT
-    assert client.paths == [f"/repos/{REPO}/git/trees/{COMMIT}", f"/repos/{REPO}/git/commits/{COMMIT}"]
+    with pytest.raises(OperationFailed) as raised:
+        tree_of(client)
+    assert raised.value.code == "size_exceeded"
+    assert client.paths == [f"/repos/{REPO}/git/trees/{COMMIT}"]
 
 
 @pytest.mark.parametrize(
@@ -63,8 +64,7 @@ def test_a_cut_listing_reads_the_tree_from_the_commit() -> None:
         Answers(COMMIT, [LISTING[0], {**LISTING[1], "sha": "d" * 40}, LISTING[2]]),  # a subtree its entries do not make
         Answers(COMMIT, LISTING[2:]),  # an entry below a directory that is not listed
         Answers("d" * 64, LISTING),  # an ID of another object format
-        Answers(COMMIT, [], truncated=True, tree=COMMIT),  # the commit's own ID as its tree
-        Answers(COMMIT, [], truncated=True, tree="d" * 64),  # a tree of another object format
+        Answers("d" * 40, LISTING),  # neither the commit nor the tree the entries make
     ],
 )
 def test_an_answer_without_a_tree_is_invalid(client: Answers) -> None:

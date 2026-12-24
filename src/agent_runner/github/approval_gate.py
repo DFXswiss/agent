@@ -75,24 +75,39 @@ read alike by the merge's review rule), so the gate judges a repository when the
 reaches it; a name in the inventory never grants access, and no name in code refuses one (`targets_of`).
 
 **State** (`Gate`): what the daemon remembers is bounded (`MAX_KEPT` entries per map, the oldest dropped first).
+
+**Review records** (docs/platform/pull-request-records.md, switch `records_decide`): for a base that asks `a38`
+reviews the gate first reads the hub's review facts of the head (`review_records.read` with the runner's context,
+`judge_repo`). While the hub answers that the review records decide for the repository, the review rule is the hub's
+count of the records of exactly that head (`record_reasons`): a clean Review 1 record and a clean Review 2 record the
+hub counts, and no open review thread (`threads_sync`, the guard's own read); no comment counts and the trusted
+`one_review_authors` waive no Review 2 there, the owner's waiver (`waived`) still lifts a missing Review 2, and a read
+of the hub that failed is a reason (fail closed). The gate's own A38 assessment (`assess_sync`) then leaves out the
+reasons of its review evaluation of the comments (`_without_reviews`); the rest of it stands, and the order of the
+local CI report to Review 1 takes the time of the clean, counting Review 1 record of the head instead of the first
+defect-free Review 1 comment's (`Reviews.review1_at`, the guard's `review_at`): without such a record no report counts
+(`a38_guard.REVIEW1_UNRECORDED`, fail closed). While the hub answers that the comments decide, everything is read as
+above.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import hashlib
 import json
 import os
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from agent_cli import local_ci_gate
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import app, approval_policy, attribution, ops, review_once
+from agent_runner.github import a38_local_ci, app, approval_policy, attribution, ops, review_once, review_records
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.merge import GOOD_CONCLUSIONS, HUB_STATUS, checks_of, checks_state, statuses_of
@@ -126,6 +141,24 @@ MAX_FILES = 3000
 CI_CHANGED = "the pull request changes CI workflows; a person decides (the A38 guard's policy migration)"
 FILES_UNREAD = "the files of the pull request could not be read whole"
 UNREADABLE = "the facts of the head could not be read"
+RECORD1_MISSING = "no clean Review 1 record of the head"
+RECORD2_NOT_CLEAN = "the Review 2 record of the head is not clean or not of the model the rules name"
+RECORDS_UNREAD = "review records unreadable"
+ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
+"""Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
+
+
+def record_reasons(found: review_records.Reviews) -> tuple[str, ...]:
+    """The reasons of the review rule while the review records decide (module docstring, "Review records"); a missing
+    Review 2 is `SECOND_REVIEW_MISSING`, which the owner's waiver lifts."""
+    if found.unread is not None:
+        return (f"{RECORDS_UNREAD}: {found.unread}",)
+    reasons = [] if found.clean(1) else [RECORD1_MISSING]
+    if found.review2 is None:
+        reasons.append(SECOND_REVIEW_MISSING)
+    elif not found.clean(2):
+        reasons.append(RECORD2_NOT_CLEAN)
+    return tuple(reasons)
 
 
 @dataclass(frozen=True)
@@ -404,6 +437,66 @@ def reviews_sync(
     return tuple(str(reason) for reason in reasons), waived(rule, comments, snap.head_sha), snap.head_sha
 
 
+def threads_sync(api: GateApi, repo: str, number: int) -> tuple[str, ...]:
+    """The guard's own reasons of the open review threads of the pull request (`a38_review._load_threads`,
+    synchronous), read while the review records decide (module docstring, "Review records"); any failure of the
+    guard's code is a reason, only a transient GitHub failure is raised."""
+    from agent_cli.a38_review import _load_threads  # noqa: PLC0415
+
+    try:
+        return tuple(str(reason) for reason in _load_threads(api, repo, number))
+    except Transient:
+        raise
+    except Exception as error:  # fail closed, as `reviews_sync`
+        return (f"review threads unreadable: {type(error).__name__}",)
+
+
+async def _record_review(
+    client: GitHubClient, rule: approval_policy.Rule, pull: tuple[str, int, str], found: review_records.Reviews
+) -> tuple[tuple[str, ...], bool]:
+    """The reasons of the review rule and the owner's waiver while the review records decide for the repository of
+    `pull` (`(repo, number, head)`; module docstring, "Review records")."""
+    repo, number, head_sha = pull
+    api = GateApi(client, asyncio.get_running_loop())
+    try:
+        threads = await asyncio.to_thread(threads_sync, api, repo, number)
+    except Transient as transient:
+        raise transient.error from None
+    waiver = False
+    if rule.waiver_accounts:
+        comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=10)
+        waiver = waived(rule, [ops.obj(comment) for comment in comments], head_sha)
+    return (*record_reasons(found), *threads), waiver
+
+
+async def _review_facts(
+    client: GitHubClient,
+    rule: approval_policy.Rule,
+    pull: tuple[str, int, str],
+    *,
+    inline: bool,
+    named: Mapping[str, Any],
+    reviews: ReviewFacts | None,
+) -> tuple[tuple[str, ...], bool, str | None]:
+    """The reasons of the review rule, the owner's waiver and, while the review records decided (module docstring,
+    "What it judges" and "Review records"), the time of the clean, counting Review 1 record of the head
+    (`Reviews.review1_at`, '' without one; None while the comments decide) of `pull` (`(repo, number, head)`);
+    `HeadMoved` when the guard judged another head."""
+    repo, number, head_sha = pull
+    found = review_records.COMMENTS if reviews is None else await reviews(repo, head_sha, number)
+    if found.records:
+        reasons, waiver = await _record_review(client, rule, pull, found)
+        return reasons, waiver, found.review1_at()
+    api = GateApi(client, asyncio.get_running_loop())
+    try:
+        reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline, **named)
+    except Transient as transient:
+        raise transient.error from None
+    if judged is not None and judged != head_sha:
+        raise HeadMoved
+    return reasons, waiver, None
+
+
 PATTERNS_VARIABLE = "A38_ATTRIBUTION_PATTERNS"
 """The Actions variable the guard workflows hand the guard its attribution patterns in; the gate adds it to its
 trusted patterns where it can read it (`patterns_of`)."""
@@ -464,21 +557,48 @@ async def patterns_of(client: GitHubClient, repo: str, covered: str | None = Non
     return attribution.merged(None)
 
 
+def _without_reviews(found: Any) -> tuple[str, ...]:
+    """The reasons of the guard's assessment `found` without those of its review evaluation of the comments, while the
+    review records decide (module docstring, "Review records"): none when it passed or its report gate passed
+    (`report_gate_ok`, taken before the review evaluation), else its other reasons or its status."""
+    if found.ok or getattr(found, "report_gate_ok", False) is True:
+        return ()
+    left = set(getattr(found, "review_reasons", None) or ())
+    reasons = tuple(str(reason)[:300] for reason in found.reasons if reason not in left)
+    return reasons or (f"{REPORT_GATE_UNNAMED}: status {found.status}",)
+
+
 def assess_sync(
-    api: GateApi, repo: str, number: int, patterns: str | None, *, classes: bool = False
+    api: GateApi,
+    repo: str,
+    number: int,
+    patterns: str | None,
+    *,
+    classes: bool = False,
+    local_ci: local_ci_gate.Records | None = None,
+    records: bool = False,
+    review_at: str | None = None,
 ) -> tuple[tuple[str, ...], str | None]:
     """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
     nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
     attribution scan with `patterns`, the reviews - against the current base (`current_pull`: the guard workflow
     judges against the base GitHub recorded for the head, which stays behind when the base branch moves), and the head
     it judged (ADR-871 section 7: the gate takes over the guard's judgment before the guard workflows go); `classes`
-    the hub's switch `finding_classes`, given to the guard as it is, so the guard reads none of its own. Its
-    reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a transient GitHub
-    failure is raised."""
+    the hub's switch `finding_classes`, given to the guard as it is, so the guard reads none of its own; `local_ci`
+    the hub's local CI records of the head while they decide (`a38_local_ci.read`, switch `records_decide`), which the
+    guard judges instead of the author's report comment. Its reasons, none when it passes; any failure of the guard's
+    code is a reason, never a pass; only a transient GitHub failure is raised. `records`: the review records decide,
+    so the reasons of its review evaluation of the comments are left out (`_without_reviews`); `review_at` the time of
+    their clean, counting Review 1 record of the head ('' without one), after which the report's run must have started
+    (`assess_pull` `review_at`), None while the comments decide."""
     from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
     named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
+    if local_ci is not None:  # only named while the records decide
+        named["local_ci"] = local_ci
+    if review_at is not None:  # only named while the review records decide
+        named["review_at"] = review_at
     with _PATTERNS_LOCK:
         before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
         os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
@@ -505,6 +625,8 @@ def assess_sync(
             else:
                 os.environ[ATTRIBUTION_PATTERNS_ENV] = before
     head = found.head_sha or None
+    if records:
+        return _without_reviews(found), head
     if found.ok:
         return (), head
     reasons = tuple(str(reason)[:300] for reason in found.reasons) or (f"status {found.status}",)
@@ -571,14 +693,32 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
 
 
 async def _assessed(
-    client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None, *, classes: bool = False
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    head_sha: str,
+    covered: str | None,
+    *,
+    classes: bool = False,
+    context: Any = None,
+    records: bool = False,
+    review_at: str | None = None,
 ) -> tuple[str, ...]:
-    """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`): its
-    reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then).
-    `HeadMoved` when the guard judged another head."""
+    """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`) and, on
+    a device with a hub connection (`context`), the hub's local CI records of the head while they decide
+    (`a38_local_ci.read`): its reasons, with the reason of an unverifiable pattern source added (the trusted patterns
+    alone never pass then). `HeadMoved` when the guard judged another head. `records`: the review records decide, and
+    `review_at` is the time of their clean Review 1 record of the head (`assess_sync`)."""
     patterns = await patterns_of(client, repo, covered)
+    local_ci = await a38_local_ci.read(context, repo, number, head_sha)
     api = GateApi(client, asyncio.get_running_loop())
-    named = {"classes": True} if classes else {}
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    if local_ci is not None:  # only named while the records decide
+        named["local_ci"] = local_ci
+    if records:
+        named["records"] = True
+    if review_at is not None:
+        named["review_at"] = review_at
     try:
         a38, assessed = await asyncio.to_thread(assess_sync, api, repo, number, patterns.value, **named)
     except Transient as transient:
@@ -602,11 +742,15 @@ async def read_facts(
     accounts: frozenset[str] = frozenset(),
     covered: str | None = None,
     classes: bool = False,
+    context: Any = None,
+    reviews: ReviewFacts | None = None,
 ) -> Facts:
     """The facts of pull request `number` (module docstring, "What it judges"); `covered`: the policy's
     acknowledgement of an unreadable organization variable (`patterns_of`); `classes`: the hub's switch
-    `finding_classes` the guard's code reads the review comments with (`review_once.held`, ADR-2294)."""
-    named = {"classes": True} if classes else {}
+    `finding_classes` the guard's code reads the review comments with (`review_once.held`, ADR-2294); `context`: the
+    daemon's, whose hub connection reads the local CI records while they decide (`_assessed`); `reviews`: the hub's
+    review facts of a head (module docstring, "Review records"), None: the comments."""
+    named: dict[str, Any] = {"classes": True} if classes else {}
     data = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
     head_sha = ops.text(head.get("sha"), ops.SHA_RE)
@@ -647,18 +791,18 @@ async def read_facts(
     sharing = await _open_numbers(client, f"/repos/{repo}/commits/{head_sha}/pulls")
     reasons: tuple[str, ...] = ()
     waiver = False
+    review_at: str | None = None
     ci_changed: bool | None = False
     base_rule = rule.base(base_ref)
     if base_rule is not None and base_rule.reviews == "a38":
         ci_changed = await changes_ci(client, repo, number)
-        api = GateApi(client, asyncio.get_running_loop())
-        try:
-            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline, **named)
-        except Transient as transient:
-            raise transient.error from None
-        if judged is not None and judged != head_sha:
-            raise HeadMoved
-    a38 = await _assessed(client, repo, number, head_sha, covered, **named) if inline else ()
+        pull = (repo, number, head_sha)
+        reasons, waiver, review_at = await _review_facts(
+            client, rule, pull, inline=inline, named=named, reviews=reviews
+        )
+    if review_at is not None:  # the review records decide: the guard orders the report after their Review 1
+        named = {**named, "records": True, "review_at": review_at}
+    a38 = await _assessed(client, repo, number, head_sha, covered, context=context, **named) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -873,11 +1017,16 @@ async def judge(
     repo: str,
     number: int,
     classes: bool = False,
+    context: Any = None,
+    reviews: ReviewFacts | None = None,
 ) -> Decision:
     """Read, judge, release held runs and publish for one pull request; `classes` the hub's switch `finding_classes`
-    (`review_once.held`)."""
+    (`review_once.held`); `context` the daemon's, for the local CI records (`read_facts`); `reviews` the hub's review
+    facts of a head (module docstring, "Review records")."""
     inline, removed = policy.a38_for(repo)
     named: dict[str, Any] = {"classes": True} if classes else {}  # only named while the switch is on
+    if reviews is not None:
+        named["reviews"] = reviews
     facts = await read_facts(
         client,
         rule,
@@ -888,6 +1037,7 @@ async def judge(
         guard_removed=removed,
         accounts=policy.a38_accounts,
         covered=policy.a38_org_covered,
+        context=context,
         **named,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
@@ -1042,10 +1192,12 @@ async def judge_repo(
         targets |= await _swept(client, gate, repo)
     judged = 0
     # the hub's switch `finding_classes` of the newest device state (ADR-2294); off, the calls are those of before
-    switch = {"classes": True} if review_once.held() else {}
+    switch: dict[str, Any] = {"classes": True} if review_once.held() else {}
+    if review_records.published() is not False:  # pull request records (module docstring, "Review records")
+        switch["reviews"] = functools.partial(review_records.read, context)
     for number in sorted(targets):
         try:
-            decision = await judge(client, gate, policy, rule, repo=repo, number=number, **switch)
+            decision = await judge(client, gate, policy, rule, repo=repo, number=number, context=context, **switch)
         except HeadMoved:
             _line(context, f"head_moved repo={repo} number={number}")
             gate.wanted.add((repo, number, None))  # the next round judges the new head on consistent facts

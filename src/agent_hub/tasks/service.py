@@ -83,12 +83,12 @@ from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
-from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.handling import task as handling_task
@@ -102,6 +102,7 @@ from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.records import store as todo_store
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
 from agent_hub.sessions import prompts, recovery, rows
@@ -116,6 +117,8 @@ from agent_hub.watchers import changes as watched
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "prompt")
+TODO_KIND = "task.todo"
+"""The kind of the sealed text of each to-do of origin `order` a creation carries (`todos`, switch `task_todos`)."""
 CONTROL_HINT = "session.control"
 PROMPT_HINT = "prompt"
 # The first key of the two-key advisory lock (its key space never meets the one-key locks such as the audit lock);
@@ -150,6 +153,45 @@ def check_event(event: object, index: str, kind: str, task_id: UUID, wg_id: UUID
     for name, value in expected.items():
         if header.get(name) != value:
             raise HubError("request_invalid", detail={"pointers": [f"{index}/header/{name}"]})
+
+
+def event_id(event: dict[str, Any], pointer: str) -> UUID:
+    """The header ID of an event whose header `check_event` checked: a UUIDv7 (`400 request_invalid` at
+    `<pointer>/header/id` otherwise), read before any lookup of the event."""
+    found = event["header"].get("id")
+    if not is_uuid7(found):
+        raise HubError("request_invalid", detail={"pointers": [f"{pointer}/header/id"]})
+    return UUID(found)
+
+
+def order_todo_ids(todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID) -> list[tuple[UUID, UUID]]:
+    """The to-dos of origin `order` a creation carries (`todos`, switch `task_todos`), each as the pair of the to-do's
+    ID and the ID of its text's event: each item is the sealed `task.todo` of the task in its workgroup scope
+    (`check_event`) with a UUIDv7 as its header `id` (`event_id`), and its header `ref` is the to-do's ID, a UUIDv7
+    named once in the list (`400 request_invalid` at `/todos/<i>/header/ref` otherwise). Only the clear header is
+    read; the text stays sealed."""
+    found: list[tuple[UUID, UUID]] = []
+    for position, event in enumerate(todos):
+        pointer = f"/todos/{position}"
+        check_event(event, pointer, TODO_KIND, task_id, wg_id)
+        text_event = event_id(event, pointer)
+        ref = event["header"].get("ref")
+        if not is_uuid7(ref) or any(UUID(ref) == todo for todo, _ in found):
+            raise HubError("request_invalid", detail={"pointers": [f"{pointer}/header/ref"]})
+        found.append((UUID(ref), text_event))
+    return found
+
+
+def _one_run(results: Sequence[dict[str, Any]]) -> bool:
+    """The events of a repeated creation are the ones its one `append_events` stored: one workgroup scope and
+    consecutive positions in the order of the request (that call holds the scope's head until its commit, so its
+    events take consecutive positions). With the text events bound by `text_event_id`, a prompt or `task.meta`
+    stored later for the task cannot take the place of the creation's own."""
+    first = results[0]
+    return all(
+        item["scope_id"] == first["scope_id"] and item["scope_seq"] == first["scope_seq"] + offset
+        for offset, item in enumerate(results)
+    )
 
 
 def new_session_id(now: datetime) -> UUID:
@@ -242,8 +284,16 @@ def _replayed_create(
     events: Sequence[dict[str, Any]],
     *,
     given: Given,
+    todos: Sequence[dict[str, Any]] = (),
+    todo_ids: Sequence[tuple[UUID, UUID]] | None = None,
 ) -> dict[str, Any]:
-    """The answer to a repeated `POST /v1/tasks` (module docstring), `409 id_conflict` for other content."""
+    """The answer to a repeated `POST /v1/tasks` (module docstring), `409 id_conflict` for other content. `todos` are
+    the sealed texts of the to-dos of origin `order` the request carries and `todo_ids` their pairs of to-do ID and
+    text event ID (`order_todo_ids`), None while the switch `task_todos` is off: while it is on the repetition names
+    exactly the task's to-dos of origin `order` with the events the creation stored as their texts, in their order
+    (`records.store.order_todos`, none for a task created without them), and its events and texts are the ones the
+    creation stored in its one `append_events`, one run of consecutive positions of the workgroup scope in the order
+    of the request (`_one_run`); anything else is `409 id_conflict` before an event is read, and nothing is written."""
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
@@ -271,10 +321,12 @@ def _replayed_create(
         raise HubError("id_conflict")
     if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
         raise HubError("id_conflict")
-    if _was_imported(connection, task_id) != given.imported:
+    if _was_imported(connection, task_id) != given.imported or (
+        todo_ids is not None and todo_store.order_todos(connection, task_id) != list(todo_ids)
+    ):
         raise HubError("id_conflict")
     results = []
-    for event in events:
+    for event in [*events, *todos]:
         stored = stored_event(connection, str(event["header"]["id"]))
         if stored is None or stored[0]["header"].get("task") != str(task_id):
             raise HubError("id_conflict")
@@ -283,13 +335,16 @@ def _replayed_create(
         except CryptoError as error:
             raise hub_error(error) from None
         results.append({"id": event["header"]["id"], "scope_id": stored[1], "scope_seq": stored[2], "replayed": True})
+    if todos and not _one_run(results):
+        raise HubError("id_conflict")
     first = _first_main(connection, task_id)
     if given.start and first is None:
         raise HubError("id_conflict")  # a captured task repeated with `start`: its answer would name no session
     return {
         "task": rows.task_json(connection, task_id),
         "session": None if first is None else _session_answer(connection, first),
-        "events": results,
+        "events": results[: len(events)],
+        **({"todos": results[len(events) :]} if todos else {}),
         "replayed": True,
     }
 
@@ -353,10 +408,12 @@ def _create_detail(
     orchestrator: bool,
     imported: bool,
     handling: str | None = None,
+    todos: int = 0,
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured (ADR-107) or imported task (ADR-455), the handling the person chose (ADR-1012 section 1) and the
-    initial ticket fields."""
+    scope, a captured (ADR-107) or imported task (ADR-455), the handling the person chose (ADR-1012 section 1), the
+    count of to-dos of origin `order` the creation wrote (switch `task_todos`; absent without one) and the initial
+    ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
@@ -364,6 +421,7 @@ def _create_detail(
         detail["captured"] = True
     detail.update({"imported": True} if imported else {})
     detail.update({} if handling is None else {"handling": handling})
+    detail.update({"todos": todos} if todos else {})
     return {**detail, **fields.initial(*ticket.stored())}
 
 
@@ -473,6 +531,7 @@ def create_task(
     imported: bool = False,
     handling: str | None = None,
     combination: pinning.Requested = pinning.NONE,
+    todos: Sequence[dict[str, Any]] = (),
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -497,7 +556,13 @@ def create_task(
     row; a task with its prompt or `start` and no `model_id` stores the organization's role model. `combination`
     (ADR-1027, only while the feature `multi_agent` is on; the route refuses it otherwise): the task's agent program,
     provider family and access kind, else its workgroup's default - stored with the task and kept for its whole life
-    (`agent_hub.agents.pinning`)."""
+    (`agent_hub.agents.pinning`). `todos` (switch `task_todos`; the route refuses the field while it is off): the sealed
+    `task.todo` texts of the task's first to-dos, origin `order` (docs/platform/pull-request-records.md, "How the
+    to-do list is built"), stored with the task's events in the one `append_events` and as to-dos at positions 1 to n
+    in this transaction (`order_todo_ids`, `records.store.add_order_todos`: `created_by` the signing `author`,
+    `text_event_id` the text's event); an ID of an existing to-do is
+    `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
+    `todos`."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -527,9 +592,14 @@ def create_task(
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
+        todo_ids = _order_todos(events, todos, task_id, wg_id, switches)
         known = connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone()
         if known is not None:
-            return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
+            return Outcome(
+                body=_replayed_create(
+                    connection, user, task_id, wg_id, events, given=given, todos=todos, todo_ids=todo_ids
+                )
+            )
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
@@ -563,16 +633,25 @@ def create_task(
         _lock_and_check_fields(connection, org_id, fields_given)
         stored = append_events(
             connection,
-            list(events),
+            [*events, *todos],
             author or str(user),
             now=now,
             root_key=context.config.platform_root_key,
             created_tasks={str(task_id): str(wg_id)},
         )
-        if any(item.replayed for item in stored):
-            if not all(item.replayed for item in stored):
-                raise HubError("id_conflict")
-            return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
+        again = _stored_again(
+            connection,
+            stored,
+            user=user,
+            task_id=task_id,
+            wg_id=wg_id,
+            events=events,
+            given=given,
+            todos=todos,
+            todo_ids=todo_ids,
+        )
+        if again is not None:
+            return Outcome(body=again)
         # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4). Decided
         # after `append_events`: the placement counts the occupancy under the audit lock (ADR-1452), which comes last in
         # the one lock order, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`)
@@ -629,10 +708,16 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
-        _store_pin(connection, task_id, pinned, now)
+        _store_pin_and_todos(connection, (task_id, org_id, UUID(author or str(user))), pinned, todo_ids, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(
-            checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported, handling=named
+            checked,
+            fields_given,
+            captured=captured,
+            orchestrator=orchestrator,
+            imported=imported,
+            handling=named,
+            todos=len(todo_ids or ()),
         )
         audit(connection, actor, "task.create", task, now, detail=detail)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
@@ -648,7 +733,7 @@ def create_task(
             outcome.body = {
                 "task": rows.task_json(connection, task_id),
                 "session": None,
-                "events": [item.result() for item in stored],
+                **_event_results(stored, len(events)),
             }
             return outcome
         session_id = new_session_id(now)
@@ -666,7 +751,7 @@ def create_task(
         outcome.body = {
             "task": rows.task_json(connection, task_id),
             "session": _session_answer(connection, str(session_id)),
-            "events": [item.result() for item in stored],
+            **_event_results(stored, len(events)),
         }
     return outcome
 
@@ -742,6 +827,69 @@ def _store_pin(connection: Connection, task_id: UUID, pinned: Combination | None
     """Store the pinned combination of a new task (ADR-1027); nothing for a task without a pin."""
     if pinned is not None:
         pinning.store(connection, task_id, pinned, now)
+
+
+def _store_pin_and_todos(
+    connection: Connection,
+    new: tuple[UUID, UUID, UUID],
+    pinned: Combination | None,
+    todo_ids: Sequence[tuple[UUID, UUID]] | None,
+    now: datetime,
+) -> None:
+    """The rows a new task `(task, organization, signing author)` gets after its own: its pinned combination
+    (`_store_pin`) and its to-dos of origin `order` (`records.store.add_order_todos`, switch `task_todos`; nothing
+    without one), each with the ID of its text's event and, as `created_by`, the author who signed the creation and
+    every one of its events (the person, or the person's agent with its own identity, ADR-082), so the text of each
+    is the event its `text_event_id` names, whose author is its `created_by`; the responsible person stays the task's
+    owner."""
+    task_id, org_id, signer = new
+    _store_pin(connection, task_id, pinned, now)
+    if todo_ids:
+        todo_store.add_order_todos(connection, org_id, task_id, todo_ids, by=signer, now=now)
+
+
+def _order_todos(
+    events: Sequence[dict[str, Any]], todos: Sequence[dict[str, Any]], task_id: UUID, wg_id: UUID, switches: Switches
+) -> list[tuple[UUID, UUID]] | None:
+    """The to-dos of origin `order` the creation carries while the switch `task_todos` is on (`order_todo_ids`), None
+    while it is off. While it is on, the header ID of every event is checked before any lookup (`event_id`: `400
+    request_invalid` at `/events/<i>/header/id`). The route refuses the field `todos` while the switch is off as an
+    unknown field; a caller that hands texts all the same gets the same answer (`400 request_invalid`)."""
+    if switches.enabled(TASK_TODOS):
+        for position, event in enumerate(events):
+            event_id(event, f"/events/{position}")
+        return order_todo_ids(todos, task_id, wg_id)
+    if todos:
+        raise HubError("request_invalid", detail={"pointers": [""]})
+    return None
+
+
+def _stored_again(
+    connection: Connection,
+    stored: Sequence[StoredEvent],
+    *,
+    user: UUID,
+    task_id: UUID,
+    wg_id: UUID,
+    events: Sequence[dict[str, Any]],
+    given: Given,
+    todos: Sequence[dict[str, Any]],
+    todo_ids: Sequence[tuple[UUID, UUID]] | None,
+) -> dict[str, Any] | None:
+    """The answer of a repeated creation whose events `append_events` found stored already (`_replayed_create`), None
+    when it stored them now; `409 id_conflict` when it found only some of them."""
+    if not any(item.replayed for item in stored):
+        return None
+    if not all(item.replayed for item in stored):
+        raise HubError("id_conflict")
+    return _replayed_create(connection, user, task_id, wg_id, events, given=given, todos=todos, todo_ids=todo_ids)
+
+
+def _event_results(stored: Sequence[StoredEvent], count: int) -> dict[str, Any]:
+    """The event results of a new task's answer: `events` of its own `count` events and, after them, `todos` of the
+    sealed texts of its to-dos of origin `order` (absent without one)."""
+    results = [item.result() for item in stored]
+    return {"events": results[:count], **({"todos": results[count:]} if len(results) > count else {})}
 
 
 def waits_for_device(decision: Decision) -> bool:

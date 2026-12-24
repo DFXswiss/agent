@@ -1059,9 +1059,9 @@ def test_a_wait_for_the_hand_over_is_not_decided_again_on_the_same_build(
     built: list[Any] = []
     decide_facts = store._facts
 
-    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None) -> None:
+    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None, **options: Any) -> None:
         built.append(found)
-        decide_facts(decision, link, found, now, unread)
+        decide_facts(decision, link, found, now, unread, **options)  # `records` since #2440
 
     monkeypatch.setattr(store, "_facts", counted)
     held = {"state": "waiting", "reason": "executor_unavailable", "attempt": None}

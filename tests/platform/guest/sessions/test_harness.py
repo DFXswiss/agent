@@ -122,12 +122,14 @@ def test_malformed_blocks_make_no_rules(tmp_path: Path, text: str) -> None:
 
 
 def test_the_rules_of_the_image_load_with_their_blocks(repo_root: Path) -> None:
-    """The version of the rules is the SHA-256 of the file, whichever switches are on."""
+    """The version of the rules is the SHA-256 of the file, whichever switches are on; each switch changes the rules,
+    `pull_records_all_repositories` together with `pull_records`, which it acts with."""
     path = repo_root / "images" / "harness" / "RULES.md"
     rules = harness.load_rules(str(path))
     assert rules.version == hashlib.sha256(path.read_bytes()).hexdigest()
     for name in sorted(harness.RULE_SWITCHES):
-        assert harness.switched(rules.text, frozenset({name})) != harness.switched(rules.text), name
+        base = frozenset({"pull_records"}) if name == "pull_records_all_repositories" else frozenset()
+        assert harness.switched(rules.text, base | {name}) != harness.switched(rules.text, base), name
 
 
 def test_render_has_rules_then_the_fixed_context_structure() -> None:
@@ -367,6 +369,21 @@ def test_context_markdown_of_the_runner() -> None:
     )
     assert "- Workgroup: Research (`w`)" in other
     assert "- Subagent limits (settings of the platform): unknown" in other.splitlines()
+    # the bounds on a subagent that waits for a device (E-92-V5), apart from the limits and only when sent
+    waiting = harness.context_markdown(
+        org=("o", "O"),
+        workgroup=("w", "W", True),
+        task=("t", "T"),
+        owner="B",
+        rights="read",
+        limits=(5, 0, 0, 0, 20, 100),
+    )
+    assert waiting.splitlines()[5] == (
+        "- Subagent limits (settings of the platform): depth 5, no limit of running subagents, no limit per task, no"
+        " runtime limit; a subagent waits for a device only below 20 live sessions of its task and 100 waiting"
+        " subagents of its parent's device"
+    )
+    assert harness.subagent_limits((5, 0, 0, 0, None, None)) == harness.subagent_limits((5, 0, 0, 0))
 
 
 def test_write_is_atomic_with_fixed_modes(tmp_path: Path) -> None:

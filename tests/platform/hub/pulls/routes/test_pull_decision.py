@@ -105,9 +105,9 @@ def test_with_either_switch_off_the_answer_has_no_decision_and_the_statement_is_
     asked: list[bool] = []
     real = read.pull
 
-    def spy(*args: Any, decision: bool = False) -> dict[str, Any]:
+    def spy(*args: Any, decision: bool = False, **rest: Any) -> dict[str, Any]:
         asked.append(decision)
-        return real(*args, decision=decision)
+        return real(*args, decision=decision, **rest)
 
     monkeypatch.setattr(read, "pull", spy)
     body = get(desk, "/dfxswiss/agent/1")

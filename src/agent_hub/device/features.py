@@ -150,6 +150,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.device import row as device_row
+
 Connection = psycopg.Connection[Any]
 HEADER = "agent-features"
 LOG_ADMIT = "log.admit"
@@ -332,15 +334,38 @@ def outdated_devices(connection: Connection, devices: Iterable[str], feature: st
 
 
 def announced(connection: Connection, device_id: object, feature: str) -> bool:
-    """The device announced `feature` on its last connection."""
+    """The device announced `feature` on its last connection (the row `agent_hub.device.row` keeps, when kept)."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return feature in kept.features
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
+
+
+OTHER_ANNOUNCED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.device d ON d.id = a.device_id"
+    " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND a.device_id <> %s AND d.state = 'active'"
+    " AND %s = ANY(d.features))"
+)
+"""The statement of `other_announced`, with the workgroup, the device to leave out and the feature as parameters."""
+
+
+def other_announced(connection: Connection, wg_id: object, device_id: object, feature: str) -> bool:
+    """Whether another active device assigned to the workgroup than `device_id` announced `feature` - online or not,
+    with room or not: whether an attempt after a refusal could ever start somewhere (`subagent.retry`,
+    `agent_hub.sessions.child_retry.other_device`). A first child that waits asks more of such a device
+    (`agent_hub.operations.placement.other_mover`, `agent_hub.scheduler.load.other_structural`)."""
+    row = connection.execute(OTHER_ANNOUNCED, (wg_id, device_id, feature)).fetchone()
+    return bool(row is not None and row[0])
 
 
 def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     """Every feature the device announced on its last connection, in one statement (a probe of the primary key): a
     route that needs several flags of the same device reads them here once instead of one `announced` per flag
-    (ADR-1191)."""
+    (ADR-1191); the row `agent_hub.device.row` keeps, when kept."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.features
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
 

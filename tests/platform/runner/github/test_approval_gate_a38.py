@@ -12,12 +12,13 @@ import asyncio
 import base64
 import json
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from agent_cli import a38_guard
+from agent_cli import a38_guard, local_ci_gate
 from agent_cli.a38 import report_outcome_lines, report_table_lines
 from agent_cli.a38_errors import GuardError
 from agent_cli.a38_guard import LOCAL_CI_BEGIN, LOCAL_CI_END, REVIEW1_LATER, REVIEW1_MISSING
@@ -28,7 +29,7 @@ from agent_cli.a38_review import (
     render_review_record,
 )
 from agent_cli.local_ci import parse_comment
-from agent_runner.github import approval_gate, approval_policy, attribution
+from agent_runner.github import a38_local_ci, approval_gate, approval_policy, attribution
 from agent_runner.github.client import GitHubError
 
 REPO = "DFXswiss/agent"
@@ -933,3 +934,113 @@ def test_the_gate_needs_no_git_worktree_of_the_guard(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(a38_guard, "resolve_runtime_revision", installed)
     assert judged(meeting_a38())[0] == "success"
+
+
+# -- pull request records: the local CI record decides (switch `records_decide` of the hub) ----------------------------
+
+
+PYTEST_DIGEST = local_ci_gate.job_digest("pytest", "Pytest", "pytest", 600)
+"""The digest of the definition of the policy's job `pytest` (`a38_policy`)."""
+
+
+def pytest_job(result: str = "pass", exit_code: int = 0, timeout_ms: int = 600_000) -> local_ci_gate.Job:
+    """The record's job `pytest`, run with the policy's definition."""
+    return local_ci_gate.Job("pytest", result, exit_code, 1000, timeout_ms, PYTEST_DIGEST)
+
+
+def ci_record(**change: Any) -> local_ci_gate.Record:
+    """The hub's local CI record of the head that meets the gate: run on `RECORDED` after Review 1, `pytest` passed."""
+    fields: dict[str, Any] = {
+        "ran_at": datetime(2026, 12, 2, 1, 0, tzinfo=UTC),
+        "base_sha": RECORDED,
+        "private": False,
+        "omitted": None,
+        "jobs": (pytest_job(),),
+    }
+    fields.update(change)
+    return local_ci_gate.Record(**fields)
+
+
+def deciding(monkeypatch: pytest.MonkeyPatch, found: local_ci_gate.Records) -> World:
+    """`meeting_a38` without the author's report comment, while the hub answers `found` for the head
+    (`a38_local_ci.read`)."""
+
+    async def read(_context: Any, repo: str, number: int, head: str) -> local_ci_gate.Records:
+        assert (repo, number, head) == (REPO, NUMBER, HEAD)
+        return found
+
+    monkeypatch.setattr(a38_local_ci, "read", read)
+    world = meeting_a38()
+    world.comments = [comment for comment in world.comments if comment["id"] != 300]
+    return world
+
+
+def test_while_the_records_decide_the_record_takes_the_place_of_the_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate judges the hub's record instead of a report comment: a record that meets every rule approves the
+    head without any report comment, also as the second of two records."""
+    world = deciding(monkeypatch, local_ci_gate.Records(records=(ci_record(),)))
+    assert judged(world) == ("success", f"{APPROVED}\n{FOOTER}")
+    failed = ci_record(jobs=(pytest_job("fail", 1),))
+    world = deciding(monkeypatch, local_ci_gate.Records(records=(failed, ci_record(base_sha=TIP))))
+    assert judged(world)[0] == "success"
+
+
+def test_while_the_records_decide_a_report_comment_counts_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = deciding(monkeypatch, local_ci_gate.Records())
+    world.comments.insert(1, report_comment(world, base=RECORDED))
+    assert refused(world) == [f"- A38: {local_ci_gate.NONE_RECORDED}"]
+
+
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        (ci_record(ran_at=datetime(2026, 12, 1, 23, 0, tzinfo=UTC)), REVIEW1_LATER),
+        (ci_record(jobs=(pytest_job("fail", 1),)), "pytest: result is fail"),
+        (ci_record(jobs=(pytest_job(timeout_ms=300_000),)), "pytest: timeout_s does not match policy"),
+        (ci_record(jobs=()), "required ids do not match policy"),
+        # a run of another definition of the job: its digest is not the policy's
+        (ci_record(jobs=(replace(pytest_job(), digest="f" * 64),)), "pytest: name does not match policy"),
+        (ci_record(jobs=(replace(pytest_job(), digest="f" * 64),)), "pytest: command does not match policy"),
+        (ci_record(base_sha=UNRELATED), "report outcome does not match the pull request"),
+        (ci_record(private=True), "private does not match expected"),
+        (ci_record(omitted="markdown"), "markdown-only omission is not independently confirmed"),
+    ],
+)
+def test_while_the_records_decide_a_record_that_breaks_a_rule_blocks(
+    monkeypatch: pytest.MonkeyPatch, record: local_ci_gate.Record, reason: str
+) -> None:
+    world = deciding(monkeypatch, local_ci_gate.Records(records=(record,)))
+    assert reason in [line.removeprefix("- A38: ") for line in refused(world)]
+
+
+def test_while_the_records_decide_an_unread_record_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = deciding(monkeypatch, local_ci_gate.Records(unread=a38_local_ci.UNREACHABLE))
+    assert refused(world) == [f"- A38: {local_ci_gate.UNREAD.format(why=a38_local_ci.UNREACHABLE)}"]
+
+
+@pytest.mark.parametrize(
+    ("review_at", "reasons"),
+    [
+        (REVIEW1_AT, []),
+        ("", [f"- A38: {a38_guard.REVIEW1_UNRECORDED}"]),
+        ("2026-12-02T03:00:00.000Z", [f"- A38: {a38_guard.REVIEW1_RECORD_LATER}"]),
+    ],
+    ids=["after-the-record", "no-clean-record", "before-the-record"],
+)
+def test_while_the_review_records_decide_the_report_is_ordered_after_the_review_1_record(
+    monkeypatch: pytest.MonkeyPatch, review_at: str, reasons: list[str]
+) -> None:
+    """The time of the clean, counting Review 1 record of the head (`Reviews.review1_at`, which `_review_facts` names
+    while the review records decide) takes the place of the first Review 1 comment's: the local CI record's run must
+    have started after it (`REVIEW1_RECORD_LATER`, which names the record, not a comment), and without such a record
+    no report counts (`REVIEW1_UNRECORDED`), also when a Review 1 comment of the head exists."""
+
+    async def facts(*_args: Any, **_named: Any) -> tuple[tuple[str, ...], bool, str]:
+        return (), False, review_at
+
+    monkeypatch.setattr(approval_gate, "_review_facts", facts)
+    world = deciding(monkeypatch, local_ci_gate.Records(records=(ci_record(),)))
+    if reasons:
+        assert refused(world) == reasons
+    else:
+        assert judged(world)[0] == "success"

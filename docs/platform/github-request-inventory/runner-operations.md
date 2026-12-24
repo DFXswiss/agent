@@ -239,7 +239,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
 | R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Not sent since #2313 (note 22). | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
-| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22). | write, `github.commit`, core | The parent's tree (the answer's `sha`) and file list. | None; immutable. |
+| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{parent}?recursive=1` | Same | Once per commit and key, then cached (note 22); none on the device's own commit, whose listing it kept. | write, `github.commit`, core | The parent's file list and its tree, the one the listed entries make. | None; immutable. |
 | R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase (the keeper until ADR-1316 P9a) | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
@@ -329,12 +329,12 @@ Notes:
     Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
 22. 2026-12-23 (ADR-2032, #2313), always: a commit's tree and its file list come from one request, `GET /repos/{r}/git/trees/{commit}?recursive=1` (`merge_base.commit_tree`).
     Asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (seen on 2026-12-24); the double answers the same way.
-    The tree is the one the listed entries make (`gitobj.listing_root`); a listing GitHub cut (`truncated`) is followed by R-084's or R-095's request.
-    Otherwise R-084 and R-095 are no longer sent; R-085 and R-103 take the commit's SHA in place of the tree's.
+    The tree is the one the listed entries make (`gitobj.listing_root`); a listing GitHub cut (`truncated`) is `size_exceeded`, without another request.
+    R-084 and R-095 are no longer sent; R-085 and R-103 take the commit's SHA in place of the tree's.
     So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
     The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
-    An answer whose `sha` is the commit's own ID or of another object format names no tree and is `upstream_error`; nothing is written on it.
-    `github.commit` takes the answer's `sha` as the parent's tree only when the listed entries make that tree, every subtree as listed (`gitobj.listing_root`); another tree is `upstream_error` as well, so an empty commit keeps exactly the parent's tree (#2342).
+    An answer whose `sha` has another object format is `upstream_error`; nothing is written on it.
+    One whose `sha` is neither the commit nor the tree the listed entries make, every subtree as listed, is `upstream_error` as well, so an empty commit keeps exactly the parent's tree (#2342).
 21. 2026-12-23 (ADR-2032, #2299), always: `github.get_pull_request` asks GitHub for the pull request once per operation (R-026 or R-027), also while GitHub computes `mergeable`.
     A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
 
@@ -744,7 +744,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-082 | `c-content` | Content. | The pack fetch. | - |
 | R-083 | `a` | `push` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
 | R-084 | `c-content` | Content: the tree the commit is built on. | Not sent (note 22). | - |
-| R-085 | `c-content` | Content: the file list the commit is built on. | One read per commit, kept. | - |
+| R-085 | `c-content` | Content: the file list the commit is built on. | One read per commit, kept; none after an own commit. | - |
 | R-086 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-087 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-088 | `write` | `push` confirms it once the branch moves. | The write. | - |
@@ -847,6 +847,20 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   Removed by #2106 (2026-12-22): `checks_rule.py` is gone, so R-115 and R-117 are gone and `automerge.trusted_config` (R-116) has no caller in `src`; its removal is a follow-up.
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
+
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- R-040, R-041: end; replaced by the uniqueness of the record (`review_once`).
+- R-042 to R-049: end; the reads of review and report comments and of their checks, replaced by the records of `review.verdict` and `local_ci`.
+- R-050 to R-052: end; the label `ci` around a Review 1 comment, replaced by nothing.
+- R-055, R-056: end; replaced by the Review 1 record (`label_ci`).
+- R-061: ends; `review_rule.facts` takes the hub's records first.
+- R-058: ends for a pull request in the records' scope; it serves only the start of the CI gate the hub no longer orders there (B-028).
+- R-067: ends for a pull request in the records' scope; `pull_update.start_gate` sends nothing while the records decide.
+- R-053: ends in part; only the post of a review or report comment ends.
 
 ### Counts
 

@@ -197,8 +197,10 @@ python3() { echo "python3 $*" >> "$LOG"; }
 make() { echo "make $*" >> "$LOG"; }
 npm() { echo "npm $*" >> "$LOG"; }
 git() { return 1; }
+nice() { shift 2; "$@"; }
 """
-"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check."""
+"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check, and
+`nice -n <level>` runs the stub of the command it is given."""
 
 
 def _units(line: str) -> set[str]:
@@ -222,17 +224,22 @@ def _env(step: dict[str, Any], event: str, ref: str) -> dict[str, str]:
 
 
 def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) -> set[str]:
-    """The checks the `run` steps run for `event` on `ref`, in bash with the commands stubbed (`STUBS`), in `work`."""
+    """The checks the `run` steps run for `event` on `ref`, in bash with the commands stubbed (`STUBS`), in `work`.
+    The parts step of `check` copies the checkout (`GITHUB_WORKSPACE`) into the runner's temporary directory
+    (`RUNNER_TEMP`) and runs its parts at the same time; the stubs are shell functions, so every part logs as well."""
     (work / ".github").mkdir(parents=True)
     (work / ".github" / "config.json").write_text("{}", encoding="utf-8")
     log = work / "log"
     log.write_text("", encoding="utf-8")
+    temp = work.with_name(f"{work.name}-temp")
+    temp.mkdir()
+    runner = {"PATH": "/usr/bin:/bin", "LOG": str(log), "GITHUB_WORKSPACE": str(work), "RUNNER_TEMP": str(temp)}
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
         if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
             continue
-        env = {"PATH": "/usr/bin:/bin", "LOG": str(log), **_env(step, event, ref)}
+        env = {**runner, **_env(step, event, ref)}
         script = STUBS + str(step["run"])
         subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=work, env=env, check=True)
     return {unit for line in log.read_text(encoding="utf-8").splitlines() if line for unit in _units(line)}
