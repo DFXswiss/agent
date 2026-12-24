@@ -65,7 +65,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   - Result: `{released, workvm_id?, in_use?}`
   - Dedupe: none (idempotent: nothing to release is `released:false`)
 - Type: `test.run` (KOR-43, §12)
-  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus` is a size of a class table (`vm_cpus`), any other value is `vm_size_invalid` with the sentence `message` of the catalogue; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
+  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus` is a size of a class table (`vm_cpus`), any other value is `vm_size_invalid`, naming the sizes; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
   - Size: the test VM is no work VM of the one-core rule (§12.0b); it takes the larger of `cpus` and the declaration of `command`; a size the device's class does not offer is `vm_size_invalid`, one above the limit of the device `limit_exceeded`, and one that is not free now waits in the admission
   - Result: `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0)
   - Dedupe: none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12)
@@ -1372,7 +1372,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–5280,
   default 3600; 5280 is the work time of the run VM, §12.2b: a larger value is `params_invalid` with the sentence of
   `agent_guest.run_timeout`, which names the limit, at the guest and again at the runner, never cut),
-  `cpus` (optional, `vm_cpus`: the cores of the run VM, a size of the class table of the device it runs on, §12.0b; any other number and a `size` are `vm_size_invalid` with the catalogue's `message`, never rounded; more than the device physically has is `limit_exceeded`; with neither it nor a declaration of `command` the run gets exactly 1 core, §2), `vault` (ADR-904
+  `cpus` (optional, `vm_cpus`: the cores of the run VM, a size of the class table of the device it runs on, §12.0b; any other number and a `size` are `vm_size_invalid`, naming the sizes, never rounded; more than the device physically has is `limit_exceeded`; with neither it nor a declaration of `command` the run gets exactly 1 core, §2), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
   obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;

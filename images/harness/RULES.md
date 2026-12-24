@@ -452,8 +452,9 @@ Operation types and parameter examples:
   Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
   script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
   number a suite needs, and more only for a suite that uses them.
-  A size no device class has is refused with `vm_size_invalid`, one above what the device physically has with
-  `limit_exceeded` and the largest it gives, and one that is not free right now waits:
+  Not every device class offers every one of these sizes: a number the class of the device does not offer is refused
+  with `vm_size_invalid`, one above what the device physically has with `limit_exceeded` and the largest it gives, and
+  one that is not free right now waits:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:

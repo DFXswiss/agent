@@ -10,8 +10,8 @@ of the owner's words, corrected on 2026-12-24 ("test vm sollen beliegib viele ke
 of the class tables (``TEST_SIZES``), 1 core when none is named.
 The size names ``standard``, ``large`` and ``xlarge`` are gone from every input. The guest checks what it can see before
 it forwards a call, so the session gets the one error ``vm_size_invalid`` with the fixed sentence (``SENTENCE``, the
-work-VM sentence ``work_vm.message`` of the catalogue; ``TEST_SENTENCE``, its class sentence ``message``, for
-``test.run``) and one short reason at once:
+work-VM sentence ``work_vm.message`` of the catalogue; ``TEST_SENTENCE``, which names every size of
+the class tables, for ``test.run``) and one short reason at once:
 
 - ``size`` named at all: ``size names are gone: <name>``;
 - ``cpus`` that is no size on offer (a boolean is no integer): ``cores not offered: <v>``.
@@ -45,9 +45,11 @@ SENTENCE = (
 )
 """The fixed sentence of ``vm_size_invalid`` of a work VM: ``work_vm.message`` of the catalogue, word for word."""
 TEST_SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
+    "A test VM has 1, 2, 4, 8, 12 or 16 CPU cores, as the class of its device offers them; RAM and disk follow from the"
+    " cores."
 )
-"""The fixed sentence of ``vm_size_invalid`` of a ``test.run``: ``message`` of the catalogue, word for word."""
+"""The fixed sentence of ``vm_size_invalid`` of a ``test.run``: it names every size of ``TEST_SIZES`` (``message`` of
+the catalogue names only those of the class sold, without 16)."""
 TEST_RUN = "test.run"
 SIZED_OPERATIONS = frozenset({"workvm.request", TEST_RUN})
 SIZED_TOOLS = frozenset({"workvm_exec", "workvm_browse"})

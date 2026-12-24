@@ -1296,14 +1296,15 @@ def source_max(db: room.Connection, device: UUID) -> int | None:
 
 def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
     """The answer `impossible` with the reason `disk` (module docstring): the disk the size needs and the most the
-    session's device gives one VM, and a message that says what the requester can do."""
+    session's device gives one VM, and a message that says what the requester can do; it says VM, since the start may be
+    that of a work VM or of a test VM."""
     most = "" if max_mib is None else f"; its device gives one VM at most {max_mib // 1024} GiB"
     return {
         "state": IMPOSSIBLE,
         "reason": DISK,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A work VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
+        "message": f"A VM of {cpus} cores needs {need // 1024} GiB of disk, which no device this session may use"
         f" can ever hold{most}. Ask for fewer cores.",
     }
 
@@ -1324,7 +1325,7 @@ def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: st
         "reason": WAIT,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A work VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
+        "message": f"A VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
         " session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later.",
     }
 

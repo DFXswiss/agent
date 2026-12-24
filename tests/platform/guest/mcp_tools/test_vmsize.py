@@ -3,8 +3,8 @@ catalogue `contracts/vm/packages.json`, the single source (owner decision of 202
 VM has exactly 1 core and no larger one is offered): `cpus` 1 is the only size input; a size name or any other `cpus` is
 `vm_size_invalid` with the work-VM sentence and one reason, before anything is forwarded (`workvm_exec`,
 `workvm_browse`) or as the local check of `request_operation` (`workvm.request`). The test VM of `test.run` is no work
-VM (ADR-2054 as corrected on 2026-12-24): it takes every size of a class table, and its refusal names the class
-sentence. No size is typed here: they all come from the catalogue."""
+VM (ADR-2054 as corrected on 2026-12-24): it takes every size of a class table, and its refusal names every
+one of them. No size is typed here: they all come from the catalogue."""
 
 from __future__ import annotations
 
@@ -35,7 +35,11 @@ CLASS_SIZES = tuple(sorted({int(size["cpus"]) for found in CATALOGUE["classes"].
 NOT_OFFERED = tuple(cpus for cpus in range(1, max(CLASS_SIZES) + 1) if cpus not in SIZES)
 """Every size up to the largest of a class table that a work VM is not offered: 2 to 16, also 2, 4, 8, 12 and 16."""
 SENTENCE = str(CATALOGUE["work_vm"]["message"])
-TEST_SENTENCE = str(CATALOGUE["message"])
+TEST_SENTENCE = (
+    f"A test VM has {', '.join(map(str, CLASS_SIZES[:-1]))} or {CLASS_SIZES[-1]} CPU cores, as the class of its device"
+    " offers them; RAM and disk follow from the cores."
+)
+"""It names every size a `test.run` may ask for, also 16, which the catalogue's sentence leaves out."""
 TEST_RUN = {"kind": "unit", "command": "pytest tests/test_x.py"}
 REQUEST = {"command": "bash scripts/ci.sh"}
 REFUSED: list[tuple[dict[str, Any], str]] = [
@@ -82,7 +86,7 @@ def test_the_guest_is_the_catalogue() -> None:
     assert {2, 4, 8, 12, 16} <= set(NOT_OFFERED)
     assert str(CATALOGUE["message"]) != vmsize.SENTENCE
     assert "1, 2, 4" not in vmsize.SENTENCE
-    # the test VM of test.run: every size of a class table, refused with the class sentence
+    # the test VM of test.run: every size of a class table, refused with the sentence that names them all
     assert set(CLASS_SIZES) == vmsize.TEST_SIZES
     assert vmsize.TEST_SENTENCE == TEST_SENTENCE
 

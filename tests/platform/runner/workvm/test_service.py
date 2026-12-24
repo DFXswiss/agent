@@ -856,7 +856,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.settings == Settings(
         slots=2,
         max_cpus=8,
-        run_max_cpus=2,  # the RAM of 8400 MiB above the reserve holds no VM of 4 cores with its host share
+        run_max_cpus=4,  # 8500 MiB above the reserve hold the 8192 MiB of 4 cores with their host share of 208
         idle_seconds=14400,
         queue_seconds=900,
         ssh_port_base=47200,
