@@ -1562,21 +1562,25 @@ that reports token files counts as one that opens one; when no candidate opens o
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
 switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
 access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
-(`ON_DEVICE` over all candidates in one statement) with the volume bound over each device's set
-(`shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's own accesses).
+(`ON_DEVICE` over all candidates in one statement) with the volume bound counted once over the union of the devices'
+sets (`shared.withheld_sets`, fail closed: a union above it leaves every device with the private organization's own
+accesses; a union within it holds every device's set within it).
 Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
 private organization and of the admin organizations served on that device, and the owner's own records as above; for
 a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
 record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
-the operator's token files.
+the operator's token files, and on a device whose runner opens further records (`model.program_records`, ADR-1882)
+also the further records of the private organization and of those admin organizations (`shared.org_further`,
+`shared.admin_further`).
 The served records are read once over the private organization and the union of the organizations served on any
 candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
 union is over it, the placement falls back to the private organization's own releases (fail closed, the former
 placement).
 When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
 program not at all).
-Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, every session reads
-its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`) instead.
+Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, a session with an
+owner and two or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it
+is private (`load.PRIVATE_ORG_OF`) instead (V6).
 A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
 the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
 the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
@@ -6343,6 +6347,8 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+The hub applies the leading `metrics` items before the batch's events, so the batch does not hold the scope heads for them (`agent_hub.outbox.process.early_items`, ADR-1191).
+The answer is that of the request order, and after a reseal no later item is applied.
 Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
 raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
 holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
