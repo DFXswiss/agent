@@ -646,6 +646,61 @@ describe('a reason of the hub that is no refusal', () => {
   });
 });
 
+describe('an ordered request whose key counts no more', () => {
+  const NOW_MERGING = 'Approved: the hub merges this pull request now.';
+  const UNMERGED = 'Approved, but the hub ended the merge without merging this pull request.';
+
+  it.each([
+    [null, null, NOW_MERGING, 'key_retired'],
+    ['queued', null, NOW_MERGING, 'key_retired'],
+    ['running', null, NOW_MERGING, 'key_retired'],
+    ['merged', null, 'Approved: the hub merged this pull request.', null],
+    ['refused', 'release_unapproved', UNMERGED, 'release_unapproved'],
+    ['failed', 'release_untrusted', UNMERGED, 'release_untrusted'],
+    ['cancelled', null, UNMERGED, null],
+  ])('stays approved and follows the merge request (%s)', async (state, why, sentence, shown) => {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const ended = state !== null && !['queued', 'running'].includes(state);
+    const merge = state && {
+      id: '0193002d-0000-7000-8000-0000000000c1',
+      repo: 'dfxswiss/agent',
+      number: 2274,
+      base: 'main',
+      head_sha: '2'.repeat(40),
+      actor_kind: 'user',
+      actor_id: made.t.me.id,
+      origin: 'release',
+      grant_id: '0193002d-0000-7000-8000-000000000081',
+      order_id: null,
+      policy_version: null,
+      idempotency_key: `release-${'a'.repeat(48)}`,
+      attempts: 1,
+      ended_at: ended ? '2026-12-19T10:01:00.000Z' : null,
+      state,
+      reason: why,
+      created_at: '2026-12-19T10:00:00.000Z',
+      updated_at: '2026-12-19T10:01:00.000Z',
+    };
+    // as the hub answers it: the reason of a refused or failed merge request, else why the stored approval lapsed
+    made.hub.approvals.push({
+      ...answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }], 'ordered', merge),
+      count: 0,
+      reason: why ?? 'key_retired',
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent('0/2');
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent(sentence);
+    expect(screen.getByTestId('release.approve.merge')).toHaveAttribute('data-state', state ?? '');
+    if (shown === null) expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+    else expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', shown);
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+  });
+});
+
 describe('what the action offers instead', () => {
   it('shows the key steps inline with fewer than two keys, then the request', async () => {
     const made = await setup({ keys: 2 });

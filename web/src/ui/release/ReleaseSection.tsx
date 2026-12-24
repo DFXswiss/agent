@@ -17,13 +17,16 @@
 //   second valid approval with a distinct key is the merge order: the card then says that the hub merges now, with the
 //   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
 //   never an approval. Before the click the section shows what the release brings, and a locked button names the one
-//   reason that holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12). A key is "registered", never "ready", since nobody here confirms that it is allowlisted; and the
-//   page never says that two devices or two people are needed - two distinct keys are.
+//   reason that holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12). A key is
+//   "registered", never "ready", since nobody here confirms that it is allowlisted; and the page never says that two
+//   devices or two people are needed - two distinct keys are.
+// - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
+//   request (merging, merged, ended without a merge).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
-import { reasonKey } from '../../core/merges/model';
+import { isLive, reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
@@ -549,7 +552,13 @@ function Ready({
   // state, count and reason are the hub's as it answered them (a request it voided counts 0, ADR-1821 section 6)
   const state = approval?.state ?? 'open';
   const count = approval?.count ?? 0;
-  const reason = approval?.reason ?? null;
+  const merge = approval?.mergeRequest ?? null;
+  const ended = state === 'ordered' && merge !== null && !isLive(merge);
+  // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
+  // once that ended only the merge request's own reason is shown, not that a key no longer counts
+  const told = !ended ? state : merge.state === 'merged' ? 'merged' : 'unmerged';
+  const named = approval?.reason ?? null;
+  const reason = ended && named !== merge.reason ? null : named;
   // the one reason that locks an open request (`lockOf`): what the page sees itself - a closed pull request, a request
   // past its not-after, another head -, then the hub's own; it never relabels the hub's state or count
   const { overview } = read;
@@ -563,7 +572,6 @@ function Ready({
   const red = wanted && open && !proposal.expired && overview?.lock === CHECKS_RED && overview.head === head;
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
-  const merge = approval?.mergeRequest ?? null;
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
   const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
   return (
@@ -597,13 +605,15 @@ function Ready({
         data-state={state}
       >
         <StateLabel
-          label={t('release.approve.count', { count: String(count) })}
+          label={
+            state === 'ordered' ? t('release.approve.given') : t('release.approve.count', { count: String(count) })
+          }
           ring={state === 'ordered' ? 'done' : state === 'void' ? 'cancel' : 'wait'}
           code={state}
           wrap
         />
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
-          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${state}`)}
+          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${told}`)}
         </p>
         {reason !== null && (
           <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>
