@@ -4,11 +4,9 @@
 # of CONTRIBUTING.md it is a heavy suite and runs only on an explicit manual start (`workflow_dispatch`), never on a
 # pull request, a label, ready for review, a push or a schedule. Start it with
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
-# person asks for it; each of its jobs has a limit of 9 minutes. They run side by side: `web` (release checks,
-# lint, types, build), `vitest` (the Vitest suite with its coverage thresholds) and `e2e static` (below). In one
-# job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
-# run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
-# all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
+# person asks for it. A heavy suite has no time limit of its own: each job names the 360 minutes GitHub allows a job.
+# The jobs run side by side: `web` (release checks, lint, types, build), `vitest` (the Vitest suite with its coverage
+# thresholds) and `e2e static` (below). The Playwright suite against the real hub with the merged browser
 # coverage gate is platform-web-e2e.yml, also only by hand. On the newest staging head a person starts both through the
 # release suites (platform-release-suites.yml, ADR-1065 section 11).
 # Since the owner decision of 2026-12-22 (ADR-1998) it is also where the release head gets the web and E2E static
@@ -38,8 +36,9 @@ permissions:
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
   # of the release suites into the caller's group
-  group: platform-web-${{ github.ref }}
-  cancel-in-progress: true
+  # Only heavy-results.yml gives `commit`: its suites have a group of their own and are never cancelled by another start
+  group: platform-web-${{ inputs.commit && 'heavy-results' || github.ref }}
+  cancel-in-progress: ${{ !inputs.commit }}
 
 jobs:
   web:
@@ -47,7 +46,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 9
+    timeout-minutes: 360
     defaults:
       run:
         working-directory: web
@@ -139,7 +138,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 9
+    timeout-minutes: 360
     env:
       # web/vitest.config.ts writes the report here, below web/
       VITEST_RESULTS: node_modules/vitest-results.json
@@ -192,11 +191,11 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run test:coverage
-      # the report for heavy-results.yml, also of failed tests
+      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-vitest
+          name: results-vitest-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
           path: web/node_modules/vitest-results.json
           if-no-files-found: warn
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
@@ -244,7 +243,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 9
+    timeout-minutes: 360
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status

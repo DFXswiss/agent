@@ -279,7 +279,8 @@ def test_the_list_of_pytest(root: Path) -> None:
         ("no report", "no report or list"),
         ("hub/test_gone.py::test_a\n", "no such test file"),
         (PYTEST.replace("hub.test_a", "hub.test_gone"), "no such test file"),
-        (PYTEST.replace("tests.test_old", ""), "not collected"),
+        # a directory whose conftest did not load
+        (PYTEST.replace('"tests.test_old" name="test_fails"', '"" name="hub"'), "no such test file"),
     ],
 )
 def test_what_it_cannot_place_is_refused(root: Path, text: str, message: str) -> None:
@@ -375,6 +376,67 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
         assert results.main(["--cores", "4", "--file", str(table), *map(str, reports)], root) == 0, row
         written = results.table(table.read_text(encoding="utf-8"))
         assert {name: run.result for name, run in written.items()} == {row: "pass"}
+
+
+def unloaded(name: str, inner: str = '<error message="collection failure"/>', at: str = AT) -> str:
+    """The report of a shard: one test that passed, one that failed, and the file `name` that pytest did not load."""
+    return (
+        f'<testsuites><testsuite name="pytest" timestamp="{at}">'
+        f'<testcase classname="" name="{name}" time="0.000">{inner}</testcase>'
+        '<testcase classname="hub.test_a" name="test_c" time="1"/>'
+        '<testcase classname="hub.test_a" name="test_d" time="2"><failure message="no"/></testcase>'
+        "</testsuite></testsuites>"
+    )
+
+
+@pytest.mark.parametrize(("inner", "result"), [('<error message="x"/>', "fail"), ('<skipped message="x"/>', "")])
+def test_a_file_that_did_not_load_fails_its_tests_and_keeps_the_rest_of_the_report(
+    root: Path, inner: str, result: str
+) -> None:
+    table, report, named = root / "results.csv", root / "report.xml", root / "named.csv"
+    held = {"tests/test_old.py::test_held": Run("2026-12-23T09:00:00Z", "1.000", "4", "pass")}
+    table.write_text(results.text_of(held), encoding="utf-8")
+    listed = ("tests/test_old.py::TestA::test_listed", "tests/platform/hub/test_a.py::test_c")
+    named.write_text(results.text_of(dict.fromkeys(listed, NEVER)), encoding="utf-8")
+    report.write_text(unloaded("tests.test_old", inner), encoding="utf-8")
+    assert results.main(["--cores", "4", "--file", str(table), str(report), str(named)], root) == 0
+    rows = results.table(table.read_text(encoding="utf-8"))
+    assert rows == {
+        "tests/platform/hub/test_a.py::test_c": Run(AT, "1.000", "4", "pass"),
+        "tests/platform/hub/test_a.py::test_d": Run(AT, "2.000", "4", "fail"),
+        "tests/test_old.py::TestA::test_listed": Run(AT, "0.000", "4", result),
+        "tests/test_old.py::test_held": Run(AT, "0.000", "4", result),
+    }
+
+
+def test_a_later_run_of_a_test_outlives_the_file_that_did_not_load() -> None:
+    marker, later = Run(AT, "0.000", "4", "fail"), Run(LATER, "1.000", "4", "pass")
+    earlier = Run("2026-12-24T08:00:00Z", "1.000", "4", "pass")
+    found = {"a.py::": marker, "a.py::test_b": later, "a.py::test_c": earlier, "b.py::test_d": earlier}
+    assert results.spread(found, ["a.py::test_e", "b.py::test_f"]) == {
+        "a.py::test_b": later,
+        "a.py::test_c": marker,
+        "a.py::test_e": marker,
+        "b.py::test_d": earlier,
+    }
+    # a file skipped as a whole here may have run elsewhere
+    skipped = Run(LATER, "0.000", "4", "")
+    assert results.spread(found | {"a.py::": skipped, "a.py::test_g": NEVER}, []) == {
+        "a.py::test_b": later,
+        "a.py::test_c": earlier,
+        "a.py::test_g": skipped,
+        "b.py::test_d": earlier,
+    }
+
+
+def test_a_file_that_did_not_load_and_whose_tests_nothing_names_is_refused(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    table, report = root / "results.csv", root / "report.xml"
+    report.write_text(unloaded("tests.test_old"), encoding="utf-8")
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root) == 1
+    assert "tests/test_old.py: did not load, and nothing names its tests" in capsys.readouterr().err
+    assert not table.exists()
 
 
 def test_prune_drops_what_nothing_names() -> None:

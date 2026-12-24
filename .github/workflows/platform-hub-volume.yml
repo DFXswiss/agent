@@ -32,8 +32,9 @@ permissions:
 
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name
-  group: platform-hub-volume-${{ github.ref }}
-  cancel-in-progress: true
+  # Only heavy-results.yml gives `commit`: its suites have a group of their own and are never cancelled by another start
+  group: platform-hub-volume-${{ inputs.commit && 'heavy-results' || github.ref }}
+  cancel-in-progress: ${{ !inputs.commit }}
 
 jobs:
   volume:
@@ -93,11 +94,11 @@ jobs:
         env:
           PYTEST_ADDOPTS: --junitxml=results.xml
         run: GITHUB_SHA="$(git rev-parse HEAD)" make platform-volume
-      # the report for heavy-results.yml, also of failed tests
+      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-hub-volume
+          name: results-hub-volume-attempt-${{ github.run_attempt }}-${{ inputs.commit || 'ref' }}
           path: results.xml
           if-no-files-found: warn
       # also after a failed or timed-out test: the reports name every call's figures and the machine baseline

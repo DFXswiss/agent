@@ -931,16 +931,17 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 ## 8. CI definitions
 
 All jobs run on GitHub-hosted runners (this repository is public: its required checks run on GitHub Actions,
-[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
-suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
+[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)).
+Every light job stays under ten minutes.
+A heavy suite has no duration limit: each of its jobs names the 360 minutes GitHub allows a job on its hosted runners (only the job `cancelled`, which posts a status, has 2).
+A long suite runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, except that the job `runner` of `platform-runner` deals a file above
 `PYTEST_SHARD_SPLIT` out in pieces of its tests to several shards, the files dealt out by their measured seconds in
 `tests/platform/shard_seconds/` (one file per test file), the longest first to the shard with the fewest seconds, and with
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
-`shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
-at most 7)
-and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
-same branch normally cancels the older run in the same workflow.
+`shard-times.json`).
+A newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the same workflow.
+The suites `heavy-results.yml` calls have groups of their own (`<suite>-heavy-results`), so no other start cancels them.
 For light checks on `develop` the running job finishes and the newest push replaces the waiting run (ADR-957).
 Only the current commit counts for release.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
@@ -1010,7 +1011,7 @@ pull request.
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
 `tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four
 workers held when a shard of 360 took at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
-worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
+worker-second on 14 December, 504 s with the longest setup seen; the size stays, although a shard has no limit of 9 minutes any more).
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
 the scripts.
@@ -1048,14 +1049,14 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes),
+  - Jobs: `plan`: what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes, on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took the whole 9 minutes a shard had then),
     two xdist workers each (`SHARD_WORKERS`; four until the release suites of staging 43e2a805 pushed hub statements past their 100 ms budget), service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing` and those of `tests/platform/tool/realhub` (`--ignore`; the shard plugin deals them to no shard, `pytest_shard.REALHUB`, and the shard count leaves them out), uploads `.coverage.*`;
     `realhub`: the tests of `tests/platform/tool/realhub`, which serve a hub, the agent tool and device doubles in one test process, in the parts `plan` computes
     (`realhub_parts`: their files dealt out by `tests/platform/shard_seconds/` within `REALHUB_SECONDS` of 180 worker-seconds, a shard's 90 per worker times two, so a part takes no longer than a shard; no file of that directory may hold more: `test_affected_tests.py` fails for one, and the log of `plan` names it to be split),
     two xdist workers each beside the service, with the setup, service, observability and markers of a shard (in a shard four such processes beside PostgreSQL on four CPUs made hub statements wait for a CPU, run 51161075853), a part that collects nothing fails as a shard does, uploads `.coverage.*` as `coverage-runner-realhub-<part>`;
-    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
+    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
@@ -1068,7 +1069,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `linux-root`: ubuntu-24.04, root via sudo, the tests with that marker outside of `tests/platform/guest_linux` (the terminal over a real sshd and tmux, the installation block for a new user), with PostgreSQL and without coverage
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
-  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` and opens the pull request with that file (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
+  - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit and opens the pull request with that file (CONTRIBUTING, "Heavy test suites"); at most 12 hosted jobs at once
 - Workflow: `platform-release-suites.yml` (`release suites`)
   - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
   - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`,
@@ -1085,7 +1086,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state only the automation's dispatch judges the head (without it, a missing required check blocks), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
   - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs side by side, each 9 minutes at most, so the runners' spread in speed fits into each (in one job run 50208265573 was cancelled at 9 minutes, about 35 % slower in every step):
+  - Jobs: a heavy suite (4 to 7 minutes measured; ADR-889 cites the runs) of three jobs side by side:
     `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run build`; `vitest`: Node 24, `npm ci`, `npm run test:coverage` (Vitest thresholds; one worker per core); `e2e static`: Python 3.12 and Node 24, `npm ci --prefix web`, `make platform-static-e2e-js platform-static-e2e-py` ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
     On the release head these jobs hold the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client (`npm run build:check` in `web`) that no push runs, and the release gate requires all three.
     The job `e2e static` also runs the check of the launcher (`make launcher-check`), which no push runs since the amendment of 2026-12-24 to ADR-1998.
@@ -1095,21 +1096,21 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
       It is no job of `REQUIRED_JOBS`, since it tests nothing, but it must succeed like every job of the run.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.
-    - `vitest` (15 minutes): `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
-    - `shard` (60 minutes each, side by side): one runner per shard with its own `postgres:16` container in the host network on 127.0.0.1:55432 (no service container, so no Docker port proxy copies its round trips) and its own hubs: the lanes its projects need, so no lane shares a runner with a lane of another shard
+    - `vitest`: `npm run build:check`, `npm run test:coverage`; uploads the raw Vitest coverage for `merge`
+    - `shard` (side by side): one runner per shard with its own `postgres:16` container in the host network on 127.0.0.1:55432 (no service container, so no Docker port proxy copies its round trips) and its own hubs: the lanes its projects need, so no lane shares a runner with a lane of another shard
     - A shard names Playwright projects and, for a lane too long for one runner, a part of them (`--shard=i/n`, each part with its own hub and, for a volume lane, its own data set); the time to interactive runs alone with `--no-deps` on a quiet runner.
     - Limits stay those of `playwright.config.ts` on a four-core runner: test and expect timeouts, workers per lane (the formula of `WORKERS`), no retries, `VOLUME_READY_MS`, the page budgets and the 100 ms gates.
     - `node e2e/shards/run.ts <shard>` runs `playwright test` with the shard's arguments and a JSON report; its global teardown (`WEB_E2E_SHARD`) keeps the browser coverage and volume files, and the job uploads them with the report, also after failed tests
-    - `merge` (15 minutes; runs unless cancelled, fails when `vitest` or a shard did not pass): `node e2e/shards/merge.ts shards` fails for a shard of the plan without output, for any test of `playwright test --list` of the whole suite that no shard or more than one shard ran, for a shard without browser coverage, and for a failed test.
+    - `merge` (runs unless cancelled, fails when `vitest` or a shard did not pass): `node e2e/shards/merge.ts shards` fails for a shard of the plan without output, for any test of `playwright test --list` of the whole suite that no shard or more than one shard ran, for a shard without browser coverage, and for a failed test.
     - Exempt from browser coverage are the time to interactive and the volume shards: their projects open their pages without the coverage fixture (`WITHOUT_COVERAGE` of `e2e/shards/plan.ts`).
     - Every other shard's coverage must be readable by the merged gate: every `coverage-*.json` an object with its `type` and `data` (a page whose scripts the entry filter drops leaves empty `data`), every source file parseable, and at least one coverage file with coverage data (`coverageState`); only such outputs reach the gate.
     - A volume shard proves its data set only by a `seed-<project>.json` with the data set's `counts` (`validSeed`), the same files that are merged; another `seed-*` file proves nothing, and a `seed-*.json` that is no seed fails.
     - It then runs the gates of a whole run (`e2e/fixtures/gates.ts`, the same function the global teardown runs without shards) over the merged data: the volume gate over every shard's measurements and seeds (a volume shard without a valid seed file fails), the calm-page guard and the merged monocart gate of Vitest and every shard's browser coverage.
-    - Wall time: about 5 minutes of setup and up to 55 minutes of tests per shard, then about 5 minutes of `merge`: at most 80 minutes for the run, below the 90 minutes of the single job before.
+    - Wall time: at most ten shards run at once (`max-parallel`), and the others wait for a free place; no job has a limit below GitHub's 360 minutes.
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)
-  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
+  - Jobs: `shard`: four shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
     `cancelled` (2 minutes): needs `pytest`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on

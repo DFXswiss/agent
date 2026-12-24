@@ -8,6 +8,7 @@ rights of the workflow token and GitHub's signature on the commit.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 import yaml
 
+from agent_runner.github import text_rules
 from tests.platform import dispatch_status as ds
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +41,9 @@ SUITES = (*CALLED.values(), "platform-guest-linux.yml")
 DEFINITION = ROOT / "tests" / "platform" / "heavy-suites.json"
 RESULTS = "docs/platform/test-results.csv"
 HEADER = "test,last_run,duration_seconds,cpu_cores,result"
+LONGEST = 360
+"""The minutes GitHub allows a job on its hosted runners: a heavy suite has no limit of its own below them."""
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def load(name: str) -> dict[Any, Any]:
@@ -50,6 +55,20 @@ def step(job: str, start: str) -> dict[str, Any]:
     """The one step of `job` whose name starts with `start`."""
     [found] = [step for step in load(NAME)["jobs"][job]["steps"] if str(step.get("name") or "").startswith(start)]
     return dict(found)
+
+
+def needs_jq() -> None:
+    if subprocess.run(["bash", "-c", "command -v jq"], capture_output=True, check=False).returncode:
+        pytest.skip("needs jq, as the runner images have it")
+
+
+def stand_in(cwd: Path, name: str, script: str) -> str:
+    """The program `name` for a step: the `PATH` that finds `script` first."""
+    tools = cwd / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / name).write_text(script, encoding="utf-8")
+    (tools / name).chmod(0o755)
+    return f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}"
 
 
 def bash(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -82,7 +101,7 @@ WAITS = {
 
 def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_none() -> None:
     jobs = load(NAME)["jobs"]
-    assert list(jobs) == ["commit", *CALLED, "enter"]
+    assert list(jobs) == ["commit", *CALLED, "enter", "open"]
     for name, file in CALLED.items():
         volume = name == "platform-hub-volume"
         assert jobs[name] == {
@@ -96,7 +115,56 @@ def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_non
     enter = jobs["enter"]
     assert enter["needs"] == ["commit", *CALLED]
     assert enter["if"] == "${{ !cancelled() && needs.commit.result == 'success' }}"
-    assert enter["permissions"] == {"actions": "read", "contents": "write", "pull-requests": "write"}
+    opens = jobs["open"]
+    assert opens["needs"] == ["commit", "enter"]
+    # `success()` alone would skip it after a failed suite
+    assert opens["if"] == "${{ !cancelled() && needs.enter.result == 'success' }}"
+
+
+def test_the_job_that_runs_the_tested_commit_cannot_write_and_the_one_that_writes_runs_none_of_it() -> None:
+    jobs = load(NAME)["jobs"]
+    assert jobs["enter"]["permissions"] == {"actions": "read", "contents": "read"}
+    assert jobs["open"]["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert [name for name, job in jobs.items() if "write" in (job.get("permissions") or {}).values()] == [
+        *(name for name in CALLED if name != "platform-hub-volume"),
+        "open",
+    ]
+    [download, script] = jobs["open"]["steps"]
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert download["with"] == {"name": "${{ needs.enter.outputs.artifact }}", "path": "entered"}
+    assert not re.search(r"python|npm|npx|pip|\bgit (clone|fetch|checkout)|scripts/", script["run"])
+    [upload] = [one for one in jobs["enter"]["steps"] if str(one.get("uses")).startswith("actions/upload-artifact@")]
+    assert upload["with"]["name"] == jobs["enter"]["outputs"]["artifact"]
+    # nothing of an expression stands in a script: each value reaches it through the environment
+    for job in ("commit", "enter", "open"):
+        assert not any("${{" in str(one.get("run") or "") for one in jobs[job]["steps"]), job
+
+
+def test_no_heavy_suite_has_a_time_limit_below_the_one_of_github() -> None:
+    for name in (*SUITES, NAME):
+        for job_name, job in load(name)["jobs"].items():
+            if "uses" in job:
+                continue
+            small = {"cancelled": 2} | ({"commit": 2, "open": 10} if name == NAME else {})
+            assert job["timeout-minutes"] == small.get(job_name, LONGEST), (name, job_name)
+
+
+@pytest.mark.parametrize("name", sorted(CALLED.values()))
+def test_a_suite_of_a_run_shares_no_group_with_another_start(name: str) -> None:
+    """The run itself goes one at a time (above), so its suites never meet in their own group."""
+    concurrency = load(name)["concurrency"]
+    key = "${{ inputs.commit && 'heavy-results' || github.ref }}"
+    assert concurrency == {
+        "group": f"{name.removesuffix('.yml')}-{key}",
+        "cancel-in-progress": "${{ !inputs.commit }}",
+    }
+
+
+def test_contributing_says_what_a_second_start_does_and_how_long_a_run_takes() -> None:
+    text = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert "A running heavy run is never cancelled: a second start waits for its end, and a third start " in text
+    assert "no job of a heavy suite has a time limit below the 360 minutes" in text
+    assert f"At most {MOST_JOBS} hosted jobs of one run go at the same time" in text
 
 
 def most_jobs(name: str) -> int:
@@ -203,6 +271,11 @@ def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
 # --- the reports of the suites --------------------------------------------------------------------------------------
 
 
+def of_the_run(name: str, commit: str = "github.sha") -> str:
+    """The name of a report's artifact: which attempt of the run and which commit it is of."""
+    return f"{name}-attempt-${{{{ github.run_attempt }}}}-${{{{ inputs.commit || {commit} }}}}"
+
+
 def report_uploads() -> dict[str, tuple[str, dict[str, Any], dict[str, Any]]]:
     """Every upload of a report for `heavy-results.yml` by its name: the workflow file, the job and the step."""
     found: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {}
@@ -216,25 +289,31 @@ def report_uploads() -> dict[str, tuple[str, dict[str, Any], dict[str, Any]]]:
     return found
 
 
-def test_every_job_that_runs_pytest_or_vitest_uploads_its_report_also_after_a_failure() -> None:
+def test_every_job_that_runs_tests_uploads_its_report_also_after_a_failure() -> None:
     uploads = report_uploads()
     assert {name: file for name, (file, _job, _step) in uploads.items()} == {
-        "results-test-${{ matrix.shard }}": "test.yml",
-        "results-test-timing": "test.yml",
-        "results-runner-${{ matrix.shard }}": "platform-runner.yml",
-        "results-runner-realhub-${{ matrix.part }}": "platform-runner.yml",
-        "results-timing-${{ matrix.part }}": "platform-runner.yml",
-        "results-guest-linux": "platform-guest-linux.yml",
-        "results-linux-root": "platform-guest-linux.yml",
-        "results-vitest": "platform-web.yml",
-        "results-hub-volume": "platform-hub-volume.yml",
+        of_the_run("results-test-${{ matrix.shard }}"): "test.yml",
+        of_the_run("results-test-timing"): "test.yml",
+        of_the_run("results-runner-${{ matrix.shard }}"): "platform-runner.yml",
+        of_the_run("results-runner-realhub-${{ matrix.part }}"): "platform-runner.yml",
+        of_the_run("results-timing-${{ matrix.part }}"): "platform-runner.yml",
+        of_the_run("results-guest-linux"): "platform-guest-linux.yml",
+        of_the_run("results-linux-root"): "platform-guest-linux.yml",
+        of_the_run("results-vitest"): "platform-web.yml",
+        of_the_run("results-e2e-${{ matrix.shard }}"): "platform-web-e2e.yml",
+        # by hand it tests a ref a person names, whose name may hold what an artifact's may not
+        of_the_run("results-hub-volume", "'ref'"): "platform-hub-volume.yml",
     }
     for name, (_file, job, entry) in uploads.items():
         assert entry["if"] == "always()", name
         assert entry["with"]["if-no-files-found"] == "warn", name
         runs = "\n".join(f"{one.get('run')}\n{one.get('env')}" for one in job["steps"] if one.get("run"))
-        if name == "results-vitest":
+        if name.startswith("results-vitest-"):
             assert f"web/{job['env']['VITEST_RESULTS']}" == entry["with"]["path"]
+        elif name.startswith("results-e2e-"):
+            # where `web/e2e/shards/run.ts` writes it
+            assert entry["with"]["path"] == "web/shard-out/report.json"
+            assert "node e2e/shards/run.ts" in runs
         else:
             assert f"--junitxml={entry['with']['path']}" in runs, name
 
@@ -327,6 +406,19 @@ def test_the_tested_commit_is_the_newest_of_develop_or_the_given_one(
     assert output == f"commit={origin[tested]}\n"
 
 
+def test_the_reports_are_those_of_the_attempt_that_fixed_the_commit() -> None:
+    """A re-run of the failed jobs keeps the outputs of the passed job `commit`, so also its attempt."""
+    jobs = load(NAME)["jobs"]
+    assert jobs["commit"]["outputs"] == {
+        "commit": "${{ steps.commit.outputs.commit }}",
+        "attempt": "${{ github.run_attempt }}",
+    }
+    enter = jobs["enter"]
+    assert enter["env"]["ATTEMPT"] == "${{ needs.commit.outputs.attempt }}"
+    [download] = [one for one in enter["steps"] if str(one.get("uses")).startswith("actions/download-artifact@")]
+    assert download["with"]["pattern"] == "results-*-attempt-${{ needs.commit.outputs.attempt }}-*"
+
+
 @pytest.mark.parametrize("given", ["feature", "develop", "0" * 40, "$(touch x)"])
 def test_a_commit_that_is_not_on_develop_is_refused(tmp_path: Path, origin: dict[str, str], given: str) -> None:
     done, output = fix_commit(tmp_path, origin.get(given, given))
@@ -338,6 +430,71 @@ def test_a_commit_that_is_not_on_develop_is_refused(tmp_path: Path, origin: dict
 
 # --- the job `enter` ------------------------------------------------------------------------------------------------
 
+FAKE_JOBS = """#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
+[ "$(wc -l < "$CALLS")" -gt "$FAILS" ] || exit 1
+cat "$PAGES"
+"""
+
+
+def read_jobs(cwd: Path, pages: Any, fails: int = 0) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    needs_jq()
+    (cwd / "pages").write_text(json.dumps(pages), encoding="utf-8")
+    (cwd / "reports").mkdir()
+    env = {
+        "PATH": stand_in(cwd, "gh", FAKE_JOBS),
+        "CALLS": str(cwd / "calls"),
+        "FAILS": str(fails),
+        "PAGES": str(cwd / "pages"),
+        "REPORTS": str(cwd / "reports"),
+        "RUNNER_TEMP": str(cwd),
+        "GITHUB_REPOSITORY": "DFXswiss/agent",
+        "GITHUB_RUN_ID": "7",
+        "ATTEMPT": "2",
+    }
+    stand_in(cwd, "sleep", "#!/bin/sh\n")
+    done = bash(step("enter", "The jobs of this run")["run"], cwd, env)
+    return done, (cwd / "calls").read_text(encoding="utf-8").splitlines()
+
+
+def job(name: str, conclusion: str) -> dict[str, str]:
+    at = "2026-12-24T09:00:00Z"
+    return {"name": name, "workflow_name": "", "started_at": at, "completed_at": at, "conclusion": conclusion}
+
+
+PAGES = [
+    {"total_count": 3, "jobs": [job("test / pytest", "success"), job("the tested commit", "success")]},
+    {"total_count": 3, "jobs": [job("platform-runner / combine", "failure")]},
+]
+
+
+def test_the_jobs_are_read_in_small_pages_again_after_an_error_and_the_script_knows_them(tmp_path: Path) -> None:
+    """With the real script: the file the step writes is a list of jobs to it, not a report of tests."""
+    done, calls = read_jobs(tmp_path, PAGES, fails=2)
+    assert done.returncode == 0, done.stderr
+    [url] = {call.split()[-1] for call in calls}
+    assert (len(calls), url) == (3, "repos/DFXswiss/agent/actions/runs/7/attempts/2/jobs?per_page=30")
+    table = tmp_path / "table.csv"
+    script = [sys.executable, str(ROOT / "scripts" / "last_test_results.py"), "--cores", "4", "--file", str(table)]
+    entered = subprocess.run([*script, str(tmp_path / "reports" / "jobs.json")], capture_output=True, check=False)
+    assert entered.returncode == 0, entered.stderr
+    at = "2026-12-24T09:00:00Z"
+    assert table.read_text(encoding="utf-8").splitlines() == [
+        HEADER,
+        f"job::platform-runner/combine,{at},0.000,4,fail",
+        f"job::test/pytest,{at},0.000,4,pass",
+    ]
+
+
+@pytest.mark.parametrize(("pages", "fails"), [(PAGES, 9), (PAGES[:1], 0)])
+def test_without_the_whole_list_of_jobs_the_reports_are_still_entered(tmp_path: Path, pages: Any, fails: int) -> None:
+    done, calls = read_jobs(tmp_path, pages, fails)
+    assert done.returncode == 0, done.stderr
+    assert len(calls) == 4
+    assert "::warning::the jobs of the run cannot be read" in done.stdout
+    assert not list((tmp_path / "reports").iterdir())
+
+
 FAKE_ENTRY = """import sys
 arguments = sys.argv[1:]
 with open("calls", "a") as calls:
@@ -345,127 +502,265 @@ with open("calls", "a") as calls:
 if any("bad" in argument for argument in arguments):
     sys.exit("a report the script refuses")
 """
+FAKE_CHECK = """import json, pathlib, sys
+arguments = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+if "--list" in arguments:
+    pathlib.Path(arguments["--list"]).write_text("named")
+{before}
+print({line!r}, "# Heavy results check", sep="\\n\\n")
+if "--json" in arguments:
+    pathlib.Path(arguments["--json"]).write_text(json.dumps({{"verdict": {verdict!r}, "message": {message!r}}}))
+sys.exit({code})
+"""
+MESSAGE = "Heavy tests: 1 failed"
+
+
+def fake_check(verdict: str = "failed", code: int = 1, line: str = MESSAGE, before: str = "") -> str:
+    return FAKE_CHECK.format(verdict=verdict, code=code, line=line, before=before, message=MESSAGE)
+
+
+def fake_scripts(cwd: Path, check: str) -> None:
+    (cwd / "scripts").mkdir()
+    (cwd / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
+    (cwd / "scripts" / "heavy_results_check.py").write_text(check, encoding="utf-8")
+
+
+def enter_reports(cwd: Path, reports: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+    """The step `Enter the reports` over empty files of these names, for the attempt 2 of the commit `SHA`."""
+    folder, lists = cwd / "reports", cwd / "lists"
+    for name in reports:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).touch()
+    lists.mkdir()
+    (lists / "legacy.txt").touch()
+    env = {"RESULTS": RESULTS, "REPORTS": str(folder), "LISTS": str(lists), "RUNNER_TEMP": str(cwd)}
+    return bash(step("enter", "Enter the reports")["run"], cwd, env | {"ATTEMPT": "2", "COMMIT": SHA})
 
 
 def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_path: Path) -> None:
-    reports, lists = tmp_path / "reports", tmp_path / "lists"
-    good = [
-        "e2e-shard-main-1/report.json",
+    end = f"-attempt-2-{SHA}"
+    good = (
         "jobs.json",
-        "results-test-1/results.xml",
-        "results-vitest/vitest-results.json",
-    ]
-    for name in (*good, "results-bad/results.xml", "e2e-shard-main-1/coverage/other.json"):
-        (reports / name).parent.mkdir(parents=True, exist_ok=True)
-        (reports / name).touch()
-    lists.mkdir()
-    (lists / "legacy.txt").touch()
-    (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
+        f"results-e2e-main-1{end}/report.json",
+        f"results-test-1{end}/results.xml",
+        f"results-vitest{end}/vitest-results.json",
+    )
+    fake_scripts(tmp_path, fake_check())
     file = tmp_path / RESULTS
     file.parent.mkdir(parents=True)
     launcher = "launcher/cmd::TestRuns,2026-12-01T00:00:00Z,0.1,4,pass"
     outside = "e2e/platform/specs/a.spec.ts > opens,2026-12-01T00:00:00Z,0.1,4,pass"
     older = "tests/test_a.py::test_b,2026-12-01T00:00:00Z,0.1,4,pass"
     file.write_text(f"{HEADER}\n{outside}\n{launcher}\n{older}\n", encoding="utf-8")
-    env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "RUNNER_TEMP": str(tmp_path)}
-    done = bash(step("enter", "Enter the reports")["run"], tmp_path, env)
+    done = enter_reports(tmp_path, (*good, f"results-bad{end}/results.xml", f"results-test-1{end}/other.json"))
     assert done.returncode == 0, done.stderr
     assert file.read_text(encoding="utf-8") == f"{HEADER}\n{outside}\n{launcher}\n"
     assert done.stdout.count("::warning::") == 1
-    assert "::warning::results-bad/results.xml cannot be entered" in done.stdout
+    assert f"::warning::results-bad{end}/results.xml cannot be entered" in done.stdout
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    # all at once, each one alone, then those the script takes; always with the lists
+    # all at once, each one alone, then those the script takes; always with the lists and the tests of the source
     assert len(calls) == 1 + len(good) + 1 + 1
-    assert all(call.startswith("--cores ") and call.endswith("/lists/legacy.txt") for call in calls)
-    entered = [word.removeprefix(f"{reports}/") for word in calls[-1].split()[2:-1]]
+    named = f"/lists/legacy.txt {tmp_path / 'named.csv'}"
+    assert all(call.startswith("--cores ") and call.endswith(named) for call in calls)
+    entered = [word.removeprefix(f"{tmp_path / 'reports'}/") for word in calls[-1].split()[2:-2]]
     assert entered == sorted(good)
     assert not any("other.json" in call for call in calls)
 
 
-FAKE_CHECK = """import pathlib, sys
-if "--list" in sys.argv:
-    pathlib.Path(sys.argv[-1]).touch()
-print("Heavy tests: 1 failed")
-sys.exit({code})
+@pytest.mark.parametrize("other", [f"-attempt-1-{SHA}", f"-attempt-2-{'f' * 40}", f"-attempt-12-{SHA}", ""])
+def test_a_report_of_another_attempt_or_commit_is_never_entered(tmp_path: Path, other: str) -> None:
+    fake_scripts(tmp_path, fake_check())
+    (tmp_path / RESULTS).parent.mkdir(parents=True)
+    (tmp_path / RESULTS).write_text(f"{HEADER}\n", encoding="utf-8")
+    own = f"results-test-1-attempt-2-{SHA}/results.xml"
+    done = enter_reports(tmp_path, (own, f"results-test-2{other}/results.xml"))
+    assert done.returncode == 0, done.stderr
+    assert f"::warning::results-test-2{other} is of another attempt or commit" in done.stdout
+    [call] = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert own in call
+    assert "results-test-2" not in call
+
+
+FAKE_PYTHON = """#!/bin/sh
+echo "a list of $*"
+exit "$CODE"
 """
 
 
-@pytest.mark.parametrize(("code", "ends"), [(0, 0), (1, 0), (2, 1)])
-def test_a_red_verdict_is_a_result_but_a_file_that_cannot_be_judged_is_not(
-    tmp_path: Path, code: int, ends: int
-) -> None:
-    (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "last_test_results.py").write_text(FAKE_ENTRY, encoding="utf-8")
-    (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK.format(code=code), encoding="utf-8")
+@pytest.mark.parametrize(("code", "ends"), [(0, 0), (2, 0), (1, 1), (4, 4)])
+def test_a_test_file_that_does_not_load_leaves_the_other_tests_listed(tmp_path: Path, code: int, ends: int) -> None:
+    """Exit code 2 of pytest is an error while collecting; any other failure is one of the job."""
+    (tmp_path / "web").mkdir()
+    stand_in(tmp_path, "npx", "#!/bin/sh\n")
+    path = stand_in(tmp_path, "python", FAKE_PYTHON)
+    env = {"PATH": path, "CODE": str(code), "LISTS": str(tmp_path / "lists"), "REPORTS": str(tmp_path / "reports")}
+    done = bash(step("enter", "The lists of the tests")["run"], tmp_path, env)
+    assert done.returncode == ends, done.stderr
+    assert done.stdout.count("::warning::a test file of the list") == (3 if code == 2 else 0)
+    if ends == 0:
+        written = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "lists").iterdir()}
+        assert set(written) == {"legacy.txt", "platform.txt", "volume.txt"}
+        assert all("--collect-only -q" in text for text in written.values())
+
+
+CRASH = "if '--list' not in arguments: raise RuntimeError('Python ends with exit code 1')"
+
+
+@pytest.mark.parametrize(
+    ("check", "ends"),
+    [
+        (fake_check("passed", 0), 0),
+        (fake_check(), 0),
+        (fake_check("error", 2), 1),
+        (fake_check(code=2), 1),
+        (fake_check("passed", 1), 1),
+        (fake_check(line="Traceback (most recent call last):"), 1),
+        (fake_check(line=""), 1),
+        ("import sys\nsys.exit(1)\n", 1),
+        # the first call writes a verdict, the second one crashes
+        (fake_check(before=CRASH), 1),
+    ],
+)
+def test_a_red_verdict_is_a_result_but_a_check_without_a_verdict_is_not(tmp_path: Path, check: str, ends: int) -> None:
+    needs_jq()
+    fake_scripts(tmp_path, check)
+    (tmp_path / RESULTS).parent.mkdir(parents=True)
+    (tmp_path / RESULTS).write_text(f"{HEADER}\n", encoding="utf-8")
     summary = tmp_path / "summary"
-    env = {"RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
+    env = {"RESULTS": RESULTS, "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
     done = bash(step("enter", "Drop the rows")["run"], tmp_path, env)
     assert done.returncode == ends, done.stderr
-    if ends == 0:
-        assert (tmp_path / "calls").read_text(encoding="utf-8") == f"--prune {tmp_path / 'source.csv'}\n"
-        assert summary.read_text(encoding="utf-8") == "Heavy tests: 1 failed\n"
+    if ends:
+        assert "::error::the heavy results check gave no verdict" in done.stdout
+        assert not (tmp_path / "entered").exists()
+        return
+    assert (tmp_path / "calls").read_text(encoding="utf-8") == f"--prune {tmp_path / 'source.csv'}\n"
+    assert summary.read_text(encoding="utf-8").startswith(f"{MESSAGE}\n")
+    entered = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "entered").iterdir()}
+    assert entered == {"test-results.csv": f"{HEADER}\n", "verdict.txt": f"{MESSAGE}\n"}
 
+
+# --- the job `open` -------------------------------------------------------------------------------------------------
 
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
   "pr create"*) echo https://github.com/DFXswiss/agent/pull/9 ;;
-  "pr list"*) printf '5 heavy-results/6-1\\n9 heavy-results/7-1\\n11 heavy-results-run\\n' ;;
+  *"/pulls?state=open"*) cat "$PULLS" ;;
+  *DELETE*) exit "$DELETED" ;;
 esac
 """
+BOT = "github-actions[bot]"
+RUN = "https://github.com/DFXswiss/agent/actions/runs/7"
 
 
-def test_it_opens_one_draft_with_the_result_file_alone_and_closes_the_older_one(tmp_path: Path) -> None:
-    if subprocess.run(["bash", "-c", "command -v jq"], capture_output=True, check=False).returncode:
-        pytest.skip("needs jq, as the runner images have it")
-    file = tmp_path / RESULTS
-    file.parent.mkdir(parents=True)
-    file.write_text("before\n", encoding="utf-8")
-    git(tmp_path, "init", "--quiet")
-    git(tmp_path, "add", RESULTS)
-    git(tmp_path, "commit", "--quiet", "-m", "tested")
-    commit, blob = git(tmp_path, "rev-parse", "HEAD"), git(tmp_path, "rev-parse", f"HEAD:{RESULTS}")
-    file.write_text("after\n", encoding="utf-8")
-    (tmp_path / "check.md").write_text("Heavy tests: 1 failed\n\n# Heavy results check: not passed\n", "utf-8")
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    (tools / "gh").write_text(FAKE_GH, encoding="utf-8")
-    (tools / "gh").chmod(0o755)
-    run = "https://github.com/DFXswiss/agent/actions/runs/7"
-    env = {
-        "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "CALLS": str(tmp_path / "calls"),
-        "COMMIT": commit,
-        "RESULTS": RESULTS,
-        "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-        "GITHUB_RUN_ID": "7",
-        "GITHUB_RUN_ATTEMPT": "1",
-        "GH_REPO": "DFXswiss/agent",
-        "RUN_URL": run,
+def pull(number: int, head: str, title: str, login: str = BOT, repo: str = "DFXswiss/agent") -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": title,
+        "user": {"login": login},
+        "head": {"ref": head, "repo": {"full_name": repo}},
     }
-    done = bash(step("enter", "Open the pull request")["run"], tmp_path, env)
+
+
+def open_pull(cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0) -> subprocess.CompletedProcess[str]:
+    needs_jq()
+    (cwd / "entered").mkdir(exist_ok=True)
+    if not (cwd / "entered" / "test-results.csv").exists():
+        (cwd / "entered" / "test-results.csv").write_text(f"{HEADER}\n", encoding="utf-8")
+    (cwd / "entered" / "verdict.txt").write_text(f"{MESSAGE}\n", encoding="utf-8")
+    (cwd / "pulls").write_text(json.dumps(pulls), encoding="utf-8")
+    env = {
+        "PATH": stand_in(cwd, "gh", FAKE_GH),
+        "CALLS": str(cwd / "calls"),
+        "PULLS": str(cwd / "pulls"),
+        "DELETED": str(deleted),
+        "COMMIT": SHA,
+        "ATTEMPT": "1",
+        "BLOB": "b" * 40,
+        "RESULTS": RESULTS,
+        "RUNNER_TEMP": str(cwd),
+        "GITHUB_STEP_SUMMARY": str(cwd / "summary"),
+        "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": "2",
+        "GH_REPO": "DFXswiss/agent",
+        "RUN_URL": RUN,
+    }
+    return bash(step("open", "Open the pull request")["run"], cwd, env)
+
+
+TITLE = f"{SHA[:8]} - Heavy test results of develop (run 7)"
+
+
+def test_it_opens_one_draft_with_the_result_file_alone(tmp_path: Path) -> None:
+    done = open_pull(tmp_path, [[]])
     assert done.returncode == 0, done.stderr
-    title = f"Heavy test results of develop {commit[:8]} (run 7)"
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    assert calls[0] == f"api repos/DFXswiss/agent/git/refs -f ref=refs/heads/heavy-results/7-1 -f sha={commit}"
+    assert calls[0] == f"api repos/DFXswiss/agent/git/refs -f ref=refs/heads/heavy-results/7-2 -f sha={SHA}"
     assert calls[1] == f"api -X PUT repos/DFXswiss/agent/contents/{RESULTS} --input {tmp_path / 'commit.json'}"
-    assert json.loads((tmp_path / "commit.json").read_text(encoding="utf-8")) == {
-        "message": title,
-        "branch": "heavy-results/7-1",
-        "sha": blob,
-        "content": "YWZ0ZXIK",
+    written = json.loads((tmp_path / "commit.json").read_text(encoding="utf-8"))
+    assert base64.b64decode(written.pop("content")).decode() == f"{HEADER}\n"
+    assert written == {
+        "message": f"Enter the heavy test results of develop {SHA[:8]} (run 7).",
+        "branch": "heavy-results/7-2",
+        "sha": "b" * 40,
     }
     body = tmp_path / "body.md"
-    head = "--base develop --head heavy-results/7-1"
-    assert calls[2] == f"pr create --draft {head} --title {title} --body-file {body}"
-    assert calls[3].startswith("pr list --state open --base develop ")
-    # the older one of this kind alone, neither its own nor another branch
-    assert [call.split()[2] for call in calls[4:]] == ["5"]
-    assert calls[4].startswith("pr close 5 --comment ")
+    head = "--base develop --head heavy-results/7-2"
+    assert calls[2] == f"pr create --draft {head} --title {TITLE} --body-file {body}"
+    assert len(calls) == 4
     text = body.read_text(encoding="utf-8")
-    assert commit in text.splitlines()[0]
-    assert f"- Run: {run} (attempt 1)\n" in text
-    assert "- Verdict of the heavy results check: Heavy tests: 1 failed\n" in text
-    assert text.index("## Production impact") < text.index("## Depends on") < text.index("<details>")
+    assert f"- Tested commit: {SHA}\n- Run: {RUN} (attempt 1)\n" in text
+    assert f"- Verdict of the heavy results check: {MESSAGE}\n" in text
+
+
+def test_its_title_and_text_keep_the_rule_of_every_pull_request(tmp_path: Path) -> None:
+    """`github.merge` refuses a pull request whose title or text breaks the rule of `CONTRIBUTING.md`, and only the
+    release pull requests are exempt from it (`pull_text.release_of`)."""
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 0, done.stderr
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    assert rule.title_prefix
+    assert rule.sections
+    text = (tmp_path / "body.md").read_text(encoding="utf-8")
+    assert text_rules.pull_request(TITLE, text, rule, markdown_only=False, release=False) == []
+
+
+@pytest.mark.parametrize("deleted", [0, 1])
+def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_branches(
+    tmp_path: Path, deleted: int
+) -> None:
+    ours = "0a1b2c3d - Heavy test results of develop (run 6)"
+    pulls = [
+        [
+            pull(9, "heavy-results/7-2", TITLE),
+            pull(5, "heavy-results/6-1", ours),
+            pull(11, "heavy-results/6-1", ours, login="someone"),
+            pull(12, "heavy-results/6-1", ours, repo="someone/agent"),
+            pull(13, "heavy-results/6-1-more", ours),
+            pull(14, "heavy-results/6-1", "0a1b2c3d - The heavy results run"),
+        ],
+        [pull(4, "heavy-results/3-1", "Heavy test results of develop 0a1b2c3d (run 3)")],
+    ]
+    done = open_pull(tmp_path, pulls, deleted)
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()[4:]
+    comment = "--comment Closed: https://github.com/DFXswiss/agent/pull/9 holds the results of a newer run."
+    delete = "api -X DELETE repos/DFXswiss/agent/git/refs/heads"
+    assert calls == [
+        f"pr close 5 {comment}",
+        f"{delete}/heavy-results/6-1",
+        f"pr close 4 {comment}",
+        f"{delete}/heavy-results/3-1",
+    ]
+    assert done.stdout.count("::warning::the branch") == 2 * deleted
+
+
+def test_a_file_that_is_no_result_file_opens_nothing(tmp_path: Path) -> None:
+    (tmp_path / "entered").mkdir()
+    (tmp_path / "entered" / "test-results.csv").write_text("something else\n", encoding="utf-8")
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 1
+    assert "::error::the job enter handed over no result file" in done.stdout
+    assert not (tmp_path / "calls").exists()

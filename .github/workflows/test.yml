@@ -1,7 +1,7 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
-# the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
-# 7, pytest 2).
+# the job `pytest` combines their coverage and checks `fail_under`. A heavy suite has no time limit of its own:
+# each job names the 360 minutes GitHub allows a job (only `cancelled`, which posts a status, has 2).
 # ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
@@ -27,19 +27,19 @@ permissions:
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
   # of the release suites into the caller's group
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
+  # Only heavy-results.yml gives `commit`: its suites have a group of their own and are never cancelled by another start
+  group: test-${{ inputs.commit && 'heavy-results' || github.ref }}
+  cancel-in-progress: ${{ !inputs.commit }}
 
 jobs:
   shard:
-    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
-    # four keep every job well within its 7.
+    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes each (about three times a 16-CPU machine).
     name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 7
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
@@ -128,11 +128,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]" "pytest-xdist>=3.8"
       - run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing" --junitxml=results.xml
-      # the report for heavy-results.yml, also of failed tests
+      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-test-${{ matrix.shard }}
+          name: results-test-${{ matrix.shard }}-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
           path: results.xml
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -181,7 +181,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 7
+    timeout-minutes: 360
     services:
       postgres:
         image: postgres:16
@@ -244,11 +244,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]"
       - run: pytest -m timing --junitxml=results.xml
-      # the report for heavy-results.yml, also of failed tests
+      # the report for heavy-results.yml, also of failed tests; the name says which attempt and commit it is of
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: results-test-timing
+          name: results-test-timing-attempt-${{ github.run_attempt }}-${{ inputs.commit || github.sha }}
           path: results.xml
           if-no-files-found: warn
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
@@ -294,7 +294,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
-    timeout-minutes: 2
+    timeout-minutes: 360
     steps:
       - name: Every shard and the timing tests passed
         if: needs.shard.result != 'success' || needs.timing.result != 'success'

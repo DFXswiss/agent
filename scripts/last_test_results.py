@@ -26,6 +26,9 @@ template of the same file fits is a case of that row. No value is guessed. Of th
 `job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
 `<caller> / <job>`, and the calling job has the name of the suite it calls.
 
+A test file pytest could not load is a failure of each of its tests that a list or a table names; the rest of its report
+counts.
+
 `tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
 workflow runs. A test it does not place is refused, so no row is unknown to the heavy results check
 (`scripts/heavy_results_check.py`), whose `--list` writes the tests of the source as a file for `--prune`.
@@ -152,9 +155,8 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             result = "fail" if bad else "" if case.find("skipped") is not None else "pass"
             run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
             classname, name = case.get("classname", ""), case.get("name", "")
-            if not classname:
-                raise ReportError(f"{name}: not collected, so the report names no test")
-            key = pytest_junit(classname, name, root)
+            # a file that did not load is a case without a class, named like the file: the row `<file>::` (`spread`)
+            key = pytest_junit(classname or name, name if classname else "", root)
             # a failed test with an error in its teardown has two test cases
             if key not in cases or result == "fail":
                 cases[key] = run
@@ -391,6 +393,24 @@ def text_of(rows: Rows) -> str:
     return out.getvalue()
 
 
+def spread(found: Rows, named: Iterable[str]) -> Rows:
+    """`found` with the run of a file that did not load (`<file>::`) as the run of every test of it that `found` or
+    `named` names. A failure gives way to a later run of the test, a skip of the whole file to every run."""
+    files = {row: run for row, run in found.items() if row.endswith("::")}
+    rows = {row: run for row, run in found.items() if row not in files}
+    known: set[str] = set()
+    for name in {*rows, *named}:
+        file = name.partition("::")[0] + "::"
+        if file in files:
+            known.add(file)
+            run = rows.get(name, NEVER)
+            if run == NEVER or (files[file].result == "fail" and run.last_run <= files[file].last_run):
+                rows[name] = files[file]
+    if unknown := files.keys() - known:
+        raise ReportError(f"{min(unknown)[:-2]}: did not load, and nothing names its tests")
+    return rows
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description="Merge test reports into the file with the last result of every test.")
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
@@ -409,10 +429,11 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
                 tables.append(table(text))
             else:
                 cases.append(read(text, args.cores, root))
-        where = ""
-        found = [claimed(rows, root) for rows in (*tables, rows_of(cases))]
         where = f"{args.file}: "
         old = table(args.file.read_text(encoding="utf-8")) if args.file.exists() else {}
+        where = ""
+        named = {name for rows in (old, *tables) for name in rows}
+        found = [claimed(rows, root) for rows in (*tables, spread(rows_of(cases), named))]
     except ReportError as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1

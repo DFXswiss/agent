@@ -591,7 +591,7 @@ A failure of the hub's measurement itself (`Timings.failures`) fails the test.
 It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
 The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
-A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
+A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands), but never the one that `heavy-results.yml` called.
 The job runs at most 360 minutes, the limit of GitHub's hosted runner, which may end a full run before every test file of `tests/platform/hub/volume` finished.
 What it is not: a hosted runner is shared with other work, so a red run of it names the code or the machine, and it is not the dedicated runner ADR-1191 section 7 asks for.
 A person runs the test, with `make platform-volume` or this workflow, before a merge that changes a call of its table.
@@ -639,6 +639,7 @@ A manual run of `check` on staging runs what the push run of staging runs: the J
 A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.
 A manual run of `check` on develop or main still runs every part, since no gate requires the release suites on such a head.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
+A suite that `heavy-results.yml` calls runs in a group of its own, which no commit and no other start cancels.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite except `platform-hub-volume` on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
 There a person starts them as the called workflows of `release suites` ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9), which does not call `platform-hub-volume`.
@@ -676,7 +677,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); on the release head it holds the checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
-  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
+  - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs, then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 - Suite: `platform-hub-volume`
   - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
@@ -695,10 +696,18 @@ The workflow `heavy-results.yml` runs all of these suites on one commit of devel
 A person starts it by hand: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow).
 It tests the newest commit of develop at its start, or the one given with `-f commit=<full SHA>`, whatever branch it was started on, and refuses a commit that is not on develop.
 At most 12 hosted jobs of one run go at the same time, so the light checks of every repository keep the others of the organization's 20: every matrix has a `max-parallel` and the suites go in turn, which `tests/platform/test_results_workflow.py` computes from the workflow files.
+The price is time: the parts of a matrix above its `max-parallel` wait, and a suite waits for the one before it, so the run takes several hours, which is accepted.
+The same `max-parallel` bounds the matrices of `release suites` and of a suite started alone, so these take longer as well than with free parallelism; `release suites` starts its suites side by side and is not held to the 12.
+A heavy suite has no duration limit: no job of a heavy suite has a time limit below the 360 minutes GitHub allows a job on its hosted runners (only `cancelled`, which posts a status and tests nothing, has 2).
 One suite started alone takes up to 11 (`platform-runner`, `platform-web-e2e`), 5 (`test`), 3 (`platform-web`), 2 (`platform-guest-linux`) or 1 (`platform-hub-volume`).
-A failed suite stops no other one: a failed test is entered as failed, and a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
-It opens one draft pull request into develop that changes only that file, names the commit and the run, and closes an older open one of its kind; a person merges it.
-Only one run goes at a time, and a second one waits.
+A failed suite stops no other one: a failed test is entered as failed, and a test without a report, for example because its job ended without one, is entered without a result and never keeps an older pass.
+A test file that did not load is entered as a failure of each of its tests.
+A report counts only for the attempt of the run and the commit in the name of its artifact.
+"Re-run failed jobs" keeps the first attempt's reports, so it repeats a failed `enter` or `open` and turns no failed test into a passed one; "Re-run all jobs" or a new run measures again.
+When GitHub does not give the list of the run's jobs, the rows `job::...` stay without a result, which is no pass, and the reports are entered all the same.
+The job `enter` runs code of the tested commit without a write right; the job `open` runs none of it and opens one draft pull request into develop that changes only that file and names the commit and the run.
+`open` then closes the older open pull requests this workflow opened, by author, branch and title, and deletes their branches; a person merges the new one.
+A running heavy run is never cancelled: a second start waits for its end, and a third start replaces the waiting one, which GitHub ends as cancelled.
 
 ### Default CI budget
 
@@ -910,6 +919,8 @@ A pull request that changes any other file must not claim `none — docs only`.
 Details go in `<details>`.
 
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
+
+The pull request of `heavy-results.yml` has no session and carries the first eight characters of the tested commit in the place of the session id; every other rule of this section holds for it.
 
 Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 

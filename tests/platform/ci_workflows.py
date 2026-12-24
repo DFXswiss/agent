@@ -344,7 +344,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
     "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
     # every heavy suite on one commit of develop, by hand only
-    "heavy-results.yml": {**OFF, "digest": "c1e7b9ac5a7266b5"},
+    "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
     # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},

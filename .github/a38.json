@@ -188,7 +188,12 @@
     {
       "workflow": ".github/workflows/heavy-results.yml",
       "job": "enter",
-      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv and opens the pull request with that file; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+      "reason": "Enters the reports of the heavy suites in docs/platform/test-results.csv, without a write right, and hands the file to the job open; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
+    },
+    {
+      "workflow": ".github/workflows/heavy-results.yml",
+      "job": "open",
+      "reason": "Opens the pull request with the result file the job enter made and runs no code of the tested commit; only when a person starts that workflow (workflow_dispatch), never on a pull request, a label, a push, a comment or a schedule; tests nothing itself."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
@@ -268,7 +273,7 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "vitest",
-      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",

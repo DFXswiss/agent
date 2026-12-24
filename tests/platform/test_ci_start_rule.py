@@ -724,15 +724,24 @@ def _job_name(job_name: str, job: dict[str, Any]) -> str:
     return str(job.get("name") or job_name)
 
 
+HEAVY_KEY = "${{ inputs.commit && 'heavy-results' || github.ref }}"
+HEAVY_CANCEL = "${{ !inputs.commit }}"
+"""The group's key and the cancel of a heavy suite. Only `heavy-results.yml` gives the input `commit`: its suites run in
+a group of their own that no other start joins and that cancels nothing, and its own group lets one run go at a time."""
+
+
 def _group(data: dict[Any, Any]) -> str | None:
     concurrency = data.get("concurrency")
     return normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
 
 
 def _resolved_group(data: dict[Any, Any]) -> str | None:
-    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name."""
+    """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name, and the key of a
+    heavy suite is the ref in every run but one `heavy-results.yml` calls (`HEAVY_KEY`)."""
     group = _group(data)
-    return None if group is None else group.replace("${{ github.workflow }}", str(data.get("name")))
+    if group is None:
+        return None
+    return group.replace("${{ github.workflow }}", str(data.get("name"))).replace(HEAVY_KEY, "${{ github.ref }}")
 
 
 def light_group(data: dict[Any, Any]) -> str:
@@ -769,12 +778,13 @@ def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
 def _heavy_group_breaches(name: str, data: dict[Any, Any], group: str | None, cancel: Any) -> list[str]:
     """A heavy suite's group names it in words: in a run the release suites call, `github.workflow` is the caller's
     name, which would put all four suites into one group with the caller (a deadlock, and suites that cancel each
-    other); by hand it is the same group as `REF_GROUP`, the one the canceller of its branch joins."""
-    want = f"{data.get('name')}-${{{{ github.ref }}}}"
+    other); by hand it is the same group as `REF_GROUP`, the one the canceller of its branch joins. Called by
+    `heavy-results.yml` it is `<suite>-heavy-results`, so that run and another start never cancel each other."""
+    want = f"{data.get('name')}-{HEAVY_KEY}"
     if group != normal(want):
         return [f"{name}: concurrency group is not {want}"]
-    if cancel is not True:
-        return [f"{name}: concurrency without cancel-in-progress: true"]
+    if cancel != HEAVY_CANCEL:
+        return [f"{name}: concurrency without cancel-in-progress: {HEAVY_CANCEL}"]
     return []
 
 
@@ -1272,7 +1282,9 @@ def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> Non
         assert not push_starts_a_run(on["push"], f"refs/heads/{branch}")
     assert "none-" not in canceller_group(workflows, name)
     assert "github.run_id" not in canceller_group(workflows, name)
-    assert workflows[name]["concurrency"]["cancel-in-progress"] == (LIGHT_CANCEL if name in LIGHT_FILES else True)
+    assert workflows[name]["concurrency"]["cancel-in-progress"] == (
+        LIGHT_CANCEL if name in LIGHT_FILES else HEAVY_CANCEL
+    )
 
 
 @pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
@@ -2398,6 +2410,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "test.yml",
         lambda d: d["concurrency"].update({"group": REF_GROUP}),
         "concurrency group is not",
+    ),
+    (
+        "K-heavy-group-shared-with-heavy-results",
+        "test.yml",
+        lambda d: d["concurrency"].update({"group": "test-${{ github.ref }}"}),
+        "concurrency group is not",
+    ),
+    (
+        "K-heavy-cancels-heavy-results",
+        "test.yml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
+        "without cancel-in-progress",
     ),
     (
         "D-release-source-into-develop-too",
