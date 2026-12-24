@@ -24,7 +24,10 @@ active admin of `ADMIN_ORGS` organizations that release `ADMIN_RELEASED` subscri
 Measured as well: the rule per device (`shared.admin_orgs_by_device`, one statement over every candidate with the
 count of the volume bound), what such a session may run on by device (`reach.admin_subscriptions`), the devices that
 open none of it (`reach.lacking`) and the whole check with the switch on (`load.with_reach`). Its rows are seeded after
-the figures above are taken, so those keep timing the estate they always timed."""
+the figures above are taken, so those keep timing the estate they always timed. Each admin organization also holds one
+further record of the second program's subscription and every candidate opens such records (`model.program_records`),
+so a task pinned to it reads them as well (`reach._further_admin`, Review 2 of #2397 at 008f614); the releases and
+those records are the volume bound together."""
 
 from __future__ import annotations
 
@@ -34,8 +37,9 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.agents import combinations
 from agent_hub.credentials.eligibility import owners_by_device
-from agent_hub.device.features import ADMIN_PRIVATE
+from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
@@ -182,9 +186,14 @@ FROM d, generate_series(1, %(count)s) i
 """The refusals of the writer's own records by the refusing devices at the incident's rate over the last two hours."""
 ADMIN_ORGS = 3
 """#2397: the organizations the writer is an active admin of beside its private organization (`_admin_private`)."""
-ADMIN_RELEASED = shared.ADMIN_PRIVATE_LIMIT // ADMIN_ORGS
-"""Further subscriptions of the writer released for each of them: together the volume bound
-(`shared.ADMIN_PRIVATE_LIMIT`), the most a private organization that is not withheld reaches."""
+ADMIN_RELEASED = (shared.ADMIN_PRIVATE_LIMIT - ADMIN_ORGS) // ADMIN_ORGS
+"""Further subscriptions of the writer released for each of them: with the one further record of the second program
+each of them holds (`_ADMIN_PROGRAM`) together the volume bound (`shared.ADMIN_PRIVATE_LIMIT`), the most a private
+organization that is not withheld reaches."""
+PROGRAM = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+"""The second program's subscription: the pin of the further walk measured (`_admin_figures`)."""
+PROGRAM_KIND = "openai_subscription"
+"""Its credential kind (`combinations.Combination.credential_kind`)."""
 _ADMIN_ORGS = """
 INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)
 SELECT x.o, x.o = %(private)s, x.w, %(writer)s, %(now)s, 0, 'h' FROM unnest(%(orgs)s::uuid[], %(wgs)s::uuid[]) x(o, w)
@@ -220,6 +229,14 @@ INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
 SELECT c.id, %(writer)s, false, jsonb_build_array(n.o), %(now)s FROM c JOIN n ON n.id = c.id
 """
 """`ADMIN_RELEASED` further subscriptions of the writer per admin organization, each released for that one."""
+_ADMIN_PROGRAM = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,
+  created_at, is_primary)
+SELECT {V7}, o, %(program)s, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day', 'org',
+  %(now)s - interval '1 day', false FROM unnest(%(admin)s::uuid[]) o
+"""
+"""One further record of the second program's subscription per admin organization (ADR-1882): what the placement
+counts on a device whose runner opens such records (`reach._further_admin`, Review 2 of #2397 at 008f614)."""
 SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
 ADMIN_SEEDED = (
     "hub.org",
@@ -287,11 +304,13 @@ def _admin_private(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str
         "admin": admin,
         "admin_wgs": admin_wgs,
         "wg": desk.wg,
-        "features": [ADMIN_PRIVATE],
+        "features": [ADMIN_PRIVATE, PROGRAM_RECORDS],
         "count": ADMIN_RELEASED,
+        "program": PROGRAM_KIND,
     }
+    seeds = (_ADMIN_ORGS, _ADMIN_WGS, _ADMIN_MEMBERS, _ADMIN_ASSIGNED, _ADMIN_FEATURE, _ADMIN_RELEASES, _ADMIN_PROGRAM)
     with owner.transaction():
-        for statement in (_ADMIN_ORGS, _ADMIN_WGS, _ADMIN_MEMBERS, _ADMIN_ASSIGNED, _ADMIN_FEATURE, _ADMIN_RELEASES):
+        for statement in seeds:
             owner.execute(statement, values)
     return private, private_wg
 
@@ -312,6 +331,12 @@ def _admin_figures(
     assert len(found.released) == ADMIN_ORGS * ADMIN_RELEASED
     assert len(reach.lacking(connection, devices, found, now)) < len(devices)
     assert reach.preference(connection, None, writer) is not None  # `load.with_reach` below judges the session
+    assert PROGRAM is not None
+    further = reach.Walk(PROGRAM.kind, PROGRAM)
+    pinned = reach.admin_subscriptions(connection, private, writer, devices, further)
+    assert pinned is not None
+    assert len(pinned.released) == ADMIN_ORGS  # each admin organization's further record, none withheld
+    assert all(pinned.counts(device, record) for device in devices for record, _org in pinned.released)
     union = sorted({org for orgs in served.values() for org in orgs})
     figures = {
         "shared.withheld_sets": _slowest(lambda: shared.withheld_sets(connection, private, [tuple(union)])),
@@ -326,6 +351,12 @@ def _admin_figures(
         ),
         "reach.lacking (admin's private organization)": _slowest(
             lambda: reach.lacking(connection, devices, found, now)
+        ),
+        "reach.admin_subscriptions (second program, further records)": _slowest(
+            lambda: reach.admin_subscriptions(connection, private, writer, devices, further)
+        ),
+        "reach.lacking (second program, further records)": _slowest(
+            lambda: reach.lacking(connection, devices, pinned, now)
         ),
     }
     settings.bind(desk.hub.config)
