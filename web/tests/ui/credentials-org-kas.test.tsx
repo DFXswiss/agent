@@ -575,16 +575,19 @@ describe('every state of the card and the move', () => {
   it('says that the read failed with "Reload" when only the key read fails, never "replace or delete it"', async () => {
     const w = await kasWorld();
     await seedOrgKas(w);
+    // only the card's read of the organization's keys fails, once; every other read is the double's own
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
     let failures = 1;
-    w.t.client.on('GET /v1/wraps', () => {
-      if (failures > 0) {
+    w.t.client.on('GET /v1/wraps', (body, target) => {
+      if (failures > 0 && target.includes(`scope_id=${w.t.org}`)) {
         failures -= 1;
         throw new HubError('unavailable', 503);
       }
-      return { wraps: w.t.hub.wraps };
+      return wraps(body, target);
     });
     show(w);
     const failed = await screen.findByTestId('orgkas.load-failed');
+    expect(failures).toBe(0);
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('orgkas.unverifiable')).toBeNull();
     expect(page()).not.toContain('Replace or delete it');

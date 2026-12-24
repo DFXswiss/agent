@@ -1098,11 +1098,34 @@ def test_the_kas_failures_of_an_organization_name_it_inside_their_commands() -> 
     own = str(PlatformError("kas_refused", reason="kas_password_incorrect").to_json()["next"])
     assert "`agent-platform credentials set-kas --login <login>`" in own
     assert "--org" not in own
-    assert "`agent-platform subscriptions mailbox --from-kas --id <subscription_id>`" in str(
-        PlatformError("kas_incomplete").to_json()["next"]
-    )
     reasoned = PlatformError("hub_refused", reason="kas_takeover_running", org_id=org).to_json()["next"]
     assert reasoned == errors.NEXT_FOR_REASON[("hub_refused", "kas_takeover_running")].replace("<org_id>", org)
+
+
+# The texts of the user's own path on develop before this change (`errors.NEXT` at 8ca3a37), copied byte for byte:
+# ORG-KAS.md promises them unchanged, so the organization's reasons and commands live in `errors.NEXT_FOR_ORG` alone.
+OWN_KAS_REFUSED = (
+    "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
+    "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
+    "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
+    "the provider could not be reached: run the command again later."
+)
+OWN_KAS_INCOMPLETE = (
+    "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+    "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+    'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+    "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
+    "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+    "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+    "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
+)
+
+
+def test_the_kas_failures_of_the_users_own_path_keep_their_texts_of_before() -> None:
+    assert errors.NEXT["kas_refused"] == OWN_KAS_REFUSED
+    assert errors.NEXT["kas_incomplete"] == OWN_KAS_INCOMPLETE
+    assert PlatformError("kas_refused", reason="kas_password_incorrect").to_json()["next"] == OWN_KAS_REFUSED
+    assert PlatformError("kas_incomplete", failed=1, subscriptions=[]).to_json()["next"] == OWN_KAS_INCOMPLETE
 
 
 # --- the move ---

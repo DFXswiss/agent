@@ -751,13 +751,15 @@ describe('the reservation of a running takeover of the agent tool (contracts/cre
       until: new Date(w.t.context.now() + 600_000).toISOString(),
     };
     await seedOrgKas(w, { ...KAS, takeover: live }, { author: w.cara });
+    // only the read of the organization's keys fails, once; every other read is the double's own
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
     let failures = 1;
-    w.t.client.on('GET /v1/wraps', () => {
-      if (failures > 0) {
+    w.t.client.on('GET /v1/wraps', (body, target) => {
+      if (failures > 0 && target.includes(`scope_id=${w.t.org}`)) {
         failures -= 1;
         throw new HubError('unavailable', 503);
       }
-      return { wraps: w.t.hub.wraps };
+      return wraps(body, target);
     });
     const error = await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS));
     expect(error).toBeInstanceOf(HubError);
@@ -773,13 +775,15 @@ describe('a failed read of the hub is no unreadable record', () => {
   it('throws the failure of the key read after a successful read of the record, never unverifiable', async () => {
     const w = await kasWorld();
     await seedOrgKas(w);
+    // only the read of the organization's keys fails, once; every other read is the double's own
+    const wraps = w.t.client.routes.get('GET /v1/wraps')!;
     let failures = 1;
-    w.t.client.on('GET /v1/wraps', () => {
-      if (failures > 0) {
+    w.t.client.on('GET /v1/wraps', (body, target) => {
+      if (failures > 0 && target.includes(`scope_id=${w.t.org}`)) {
         failures -= 1;
         throw new HubError('unavailable', 503);
       }
-      return { wraps: w.t.hub.wraps };
+      return wraps(body, target);
     });
     const error = await failure(loadOrgKas(w.t.context, w.t.org));
     expect(error).toBeInstanceOf(HubError);

@@ -10,24 +10,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-_KAS_REFUSED = (
-    "The KAS API of the mail provider refused the {whose}stored KAS login or answered in a form this tool does not "
-    "read (see `reason`), so nothing was changed. Check the login with `{check}` and store it again with `{store}` "
-    "(password on stdin); `unreachable` means the provider could not be reached: run the command again later.{org}"
-)
-_KAS_INCOMPLETE = (
-    "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
-    "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
-    'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
-    "provider may have replaced it already, run the command again for that subscription to set a known one. "
-    "`store_failed`: the password was replaced at the provider but not stored, run the command again for that "
-    "subscription. `reread_failed`, `takeover_lost` (the run lost its reservation of the organization's login) or "
-    "`reservation_check_failed` (the run could not read or renew that reservation, see `error` and `hub_error`; it "
-    "stopped before the next subscription): nothing was sent for it, run the command again. The command again for "
-    "one subscription is `{again}`. `check_failed` or `check_unfinished`: the mailbox is stored but a device could "
-    "not sign in to it yet; check it with `agent-platform subscriptions mailbox --id <subscription_id> --check`.{org}"
-)
-
 NEXT: dict[str, str] = {
     "not_paired": (
         "Run `agent-platform pair --hub <url>` on the computer where the user's browser runs (add `--remote` when "
@@ -209,11 +191,12 @@ NEXT: dict[str, str] = {
         "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
         "Automation, then try again; `open` names the command that opens the window by hand."
     ),
-    "kas_refused": _KAS_REFUSED.format(
-        whose="",
-        check="agent-platform credentials list",
-        store="agent-platform credentials set-kas --login <login>",
-        org=" On an organization's path the answer names `org_id` and its own commands.",
+    # the user's own path keeps its text of before (ORG-KAS.md); the organization's is `NEXT_FOR_ORG`
+    "kas_refused": (
+        "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
+        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
+        "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
+        "the provider could not be reached: run the command again later."
     ),
     "telegram_refused": (
         "Telegram refused the sign-in (see `reason`), so nothing was stored. `code`: the code was wrong or ran out, "
@@ -230,24 +213,42 @@ NEXT: dict[str, str] = {
         "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
         "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
     ),
-    "kas_incomplete": _KAS_INCOMPLETE.format(
-        again="agent-platform subscriptions mailbox --from-kas --id <subscription_id>",
-        org=" On an organization's path the answer names `org_id` and the command with it.",
+    # the user's own path keeps its text of before (ORG-KAS.md); the organization's is `NEXT_FOR_ORG`
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
+        "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+        "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+        "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
 }
 CODES = frozenset(NEXT)
-# The next step of a code for a failure of one organization's command (`org_id`, `for_org`): the same text with
+# The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
 # `--org <org_id>` inside every command it names, so the command runs as printed once `<org_id>` is filled in
-# (`PlatformError.to_json`); a text of `NEXT_FOR_REASON` for the failure's reason still comes first.
+# (`PlatformError.to_json`); a text of `NEXT_FOR_REASON` for the failure's reason still comes first. The reasons only an
+# organization's run has (`reread_failed`, `takeover_lost`, `reservation_check_failed`) are named here alone.
 NEXT_FOR_ORG: dict[str, str] = {
-    "kas_refused": _KAS_REFUSED.format(
-        whose="organization's ",
-        check="agent-platform credentials show-kas --org <org_id>",
-        store="agent-platform credentials set-kas --org <org_id> --login <login>",
-        org="",
+    "kas_refused": (
+        "The KAS API of the mail provider refused the organization's stored KAS login or answered in a form this tool "
+        "does not read (see `reason`), so nothing was changed. Check the login with `agent-platform credentials "
+        "show-kas --org <org_id>` and store it again with `agent-platform credentials set-kas --org <org_id> --login "
+        "<login>` (password on stdin); `unreachable` means the provider could not be reached: run the command again "
+        "later."
     ),
-    "kas_incomplete": _KAS_INCOMPLETE.format(
-        again="agent-platform subscriptions mailbox --from-kas --org <org_id> --id <subscription_id>", org=""
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again for that subscription to set a known one. "
+        "`store_failed`: the password was replaced at the provider but not stored, run the command again for that "
+        "subscription. `reread_failed`, `takeover_lost` (the run lost its reservation of the organization's login) or "
+        "`reservation_check_failed` (the run could not read or renew that reservation, see `error` and `hub_error`; it "
+        "stopped before the next subscription): nothing was sent for it, run the command again. The command again for "
+        "one subscription is `agent-platform subscriptions mailbox --from-kas --org <org_id> --id <subscription_id>`. "
+        "`check_failed` or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
 }
 # A different next step for one reason of a code (the texts are fixed here as well).

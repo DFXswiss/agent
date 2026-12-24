@@ -2436,8 +2436,8 @@ agent-platform vnc --login <request_id>   # the user takes the screen of a check
 agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
-printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the organization's KAS login (admins; --org <org_id> among several)
-agent-platform credentials show-kas   # the organization's KAS login: login, version, last change (never the password; never a session)
+printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
+agent-platform credentials show-kas   # with org_kas: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
 agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
@@ -2603,8 +2603,9 @@ it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
-`subscriptions org-rotate --org`; it seals every record of the organization again - its KAS login too, and then the
-answer counts them by kind (`kinds`).
+`subscriptions org-rotate --org`.
+It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
+(`kinds`).
 In a session the rotation of an organization that holds its KAS login is refused (`not_in_session`): the hub never
 gives a session that login, so your user rotates.
 A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
@@ -2630,9 +2631,10 @@ A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
 `subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
-own is refused, `owner_only`).
-The KAS login belongs to the organization (ADR-418 as amended on 2026-12-23), on a hub whose `GET /v1/config` names
-`org_kas` on: an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
+own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
+sealed like every credential; `credentials list` shows the login only).
+On a hub whose `GET /v1/config` names `org_kas` on, the KAS login belongs to the organization instead (ADR-418 as
+amended on 2026-12-23): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
@@ -2680,8 +2682,7 @@ computers compare its time with their own clocks, so keep them synchronised.
 A refusal of a command of one organization names it (`org_id`) and puts `--org` with it into every command of its
 `next` (also `kas_refused`, `kas_incomplete` and the `org_key_missing` of `subscriptions org-rotate`): run the
 follow-up exactly so, never without `--org`, which would take another organization of your user.
-On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
-shows the login only): nothing of the organization's is stored, moved or shown.
+On a hub without `org_kas` nothing of the organization's is stored, moved or shown.
 An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a
 session gets none of it (and its rotation of that organization stays refused), `github connect --org` answers
 `org_rotate_first` while its author has left, and `subscriptions org` names it.
