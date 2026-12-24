@@ -261,9 +261,9 @@ POST /v1/device/run-placements/report,0,0
 POST /v1/device/sessions/{session}/browser/live,3.6,2026-12-24T20:57:14.800Z
 GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z
 GET /v1/device/state,10.3,2026-12-24T20:18:59.262Z
-GET /v1/device/subscriptions,3.0,2026-12-24T20:17:41.967Z
-GET /v1/device/subscriptions/{id},2.0,2026-12-24T20:19:12.994Z
-PUT /v1/device/subscriptions/{id},0,0
+GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z
+GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z
+PUT /v1/device/subscriptions/{id},19.1,2026-12-24T20:31:54.118Z
 GET /v1/device/tasks/{task},8.5,2026-12-24T20:17:50.006Z
 GET /v1/device/tasks/{task}/ci,342.0,2026-12-24T08:53:51.571Z
 PUT /v1/device/tasks/{task}/modes/{mode},0,0
