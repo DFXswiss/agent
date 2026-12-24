@@ -954,12 +954,12 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   1. The conflict watch reads the title and text the hub asks for from the round's query (#2442), `core`: at most about 498, (1 902 + 91) / 4, an upper bound until the split by caller is measured.
   2. The outcome rounds' state from the hub (switch `rounds_from_hub`, B-032), `core`: about 144, (1 114 - 2 x 269) / 4; the code caps it at 240 per device.
   3. S9b to S9e on the routes of #2255, for the ref read of `github.commit` (R-083), `core`: about 129, (290 + 226) / 4.
-  4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`), `core`: at most about 128, 1 025 / 2 / 4; it needs the hand-off correction of #2427 first.
-  5. S11, the remaining device rounds, `core` and `graphql`: about 260 after steps 1 and 2, (2 454 - 1 902 - 91 + 576) / 4; it needs the whole mirror.
-  6. The installation scope from deliveries (#2251), after S5b: 0 on the installation's `core`, because its rows count against the App's own bucket.
+  4. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`), `core`: at most about 128, 1 025 / 2 / 4; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
+  5. S11, the remaining device rounds, `core` and `graphql`: about 115 after step 1, (2 454 - 1 902 - 91) / 4, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve, `watch.served_outcome`); it needs the whole mirror.
 
   - Not built: the batched read of the merge state (#2385, closed without merge), because it saves only `graphql` requests and the full read H-11 it replaced makes only GraphQL requests.
   - Not built for now: S7, because the pull reader and its reconciliation (H-10, H-11) read only with GraphQL.
+  - Not built: the installation scope from deliveries (#2251): 0 on the installation's `core`, because its rows count against the App's own bucket; deferred with the comparison drafts.
   - Not built, each with its reason in ADR section 9: the event-scoped watch rounds, `github.update_pull_request` without R-062, `github.push` without R-090 and `github.commit` without R-085.
   - Not avoidable: the comparison R-090 of `github.push`, one per push (517 for 517), which also gives the verification of every pushed commit.
   - Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request of a core repository, at most about 170, (269 + 142 + 269) / 4, the reads of B-033 and B-034, which stay with the records.
