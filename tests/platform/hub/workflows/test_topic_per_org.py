@@ -144,6 +144,36 @@ def test_the_keys_of_a_topic_stay_with_its_organization(desk: Desk) -> None:
     }
 
 
+def test_a_start_of_keys_gives_no_number_a_kept_key_holds(desk: Desk) -> None:
+    """The repair of migration `20261223193552_topic_per_org` ends a key the other organization's task was numbered with
+    from our counter and keeps it as that organization's row (`test_topic_per_org_migration.py`), here inserted as the
+    repair leaves it. The other organization's start of its topic's keys gives none of those numbers again: naming one
+    is `400` at the item's number, and the tasks it numbers follow after the highest of them."""
+    subject = topic(desk)
+    other = _other(desk)
+    _same_topic(other, subject)
+    tasks = [_in_topic(other, subject) for _ in range(3)]
+    for task, number in ((tasks[0], 1), (tasks[1], 4)):
+        other.execute(
+            "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
+            " VALUES (%s, %s, %s, %s, now() - interval '1 day', now() - interval '1 day')",
+            subject,
+            number,
+            task,
+            other.org,
+        )
+    named = start(other, subject, [{"task_id": tasks[2], "number": 4}])
+    assert refusal(named) == (400, "request_invalid", {"pointers": ["/items/0/number"]})
+    answer = start(other, subject, [{"task_id": tasks[2], "number": 2}])
+    assert answer.status_code == 200, answer.text
+    assert [keys(other, task) for task in tasks] == [
+        [(subject, 1, False), (subject, 5, True)],
+        [(subject, 4, False), (subject, 6, True)],
+        [(subject, 2, True)],
+    ]
+    assert keys(other, _in_topic(other, subject)) == [(subject, 7, True)]
+
+
 def test_the_boards_of_a_topic_stay_with_their_organization(desk: Desk) -> None:
     subject = topic(desk)
     board_of(desk, subject)
