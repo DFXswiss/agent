@@ -44,7 +44,13 @@ No preparation of the whole answer fixes the bytes: 10.4 MB cannot be read and s
 
 ## Decision
 
-The decision of 2026-12-24, relayed by the orchestrator for part 3 of the subscription step table (#2469): "paging as #2200 defines it. It keeps the table of #2448 and every point, adds no second format, and is the known pattern. Set the page size by the cold measurement with a margin: every single request and every statement within 100 ms with 200 shared subscriptions; not a bare 100. The client loads the pages one after another and shows what it has; it never shows a partial history as complete. No cap that silently drops subscriptions."
+The decision of 2026-12-24, relayed by the orchestrator for part 3 of the subscription step table (#2469):
+
+> paging as #2200 defines it.
+> It keeps the table of #2448 and every point, adds no second format, and is the known pattern.
+> Set the page size by the cold measurement with a margin: every single request and every statement within 100 ms with 200 shared subscriptions; not a bare 100.
+> The client loads the pages one after another and shows what it has; it never shows a partial history as complete.
+> No cap that silently drops subscriptions.
 
 So option 2 of section 1 holds, as section 2 defines it: the page size is set by measurement (section 2.4), the course is paged from the step table of #2448 and not prepared in a second format (section 2.1, ADR-2469), a client never shows a part of the list or of the course as all of it (sections 2.4 and 2.7), and nothing is capped.
 Whether the hub may store the name keys (section 2.6, the open case of PR 898) is not part of this decision and stays open as the owner's decision.
