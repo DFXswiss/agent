@@ -4,10 +4,18 @@
 # ADR-889). It works the same from every branch, because it tests the input `commit` (default: the newest commit of
 # develop when the run starts) and not the branch it was started on; only the workflow files come from that branch.
 #
-# The suites run side by side and none waits for another one, so a failed suite stops nothing. The job `enter` then
-# enters what the reports say: a failed test as failed, and a test without a report - its part was cut off by a limit,
-# or never started - without a result, never with an older one. It opens one draft pull request into develop that
-# changes only the result file; a person merges it. A pull request the workflow token opens starts no workflow.
+# At most 12 hosted jobs of one run go at the same time: the organization has 20 for all its repositories, and the
+# light checks need the others. `strategy.max-parallel` bounds every matrix of the suites, and the suites go in turn:
+# first platform-runner (11), then test (5) with platform-web (3), then platform-web-e2e (11), and platform-hub-volume
+# (1) next to all of them. GitHub allows no shared number for these limits, so
+# tests/platform/test_results_workflow.py computes the most jobs at once from the workflow files and holds it to the 12.
+# A suite a person starts alone takes the number named here (platform-guest-linux alone 2), next to whatever else runs.
+# The run takes longer for it, which is accepted.
+#
+# A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
+# `enter` then enters what the reports say: a failed test as failed, and a test without a report - its part was cut off
+# by a limit, or never started - without a result, never with an older one. It opens one draft pull request into develop
+# that changes only the result file; a person merges it. A pull request the workflow token opens starts no workflow.
 name: heavy-results
 
 on:
@@ -61,16 +69,8 @@ jobs:
 
   # A job is named like the suite it calls. A called workflow gets no more rights than its caller: `statuses` is for the
   # suites' commit statuses (ADR-2111), which stand on the tested commit.
-  test:
-    needs: [commit]
-    permissions:
-      contents: read
-      statuses: write
-    uses: ./.github/workflows/test.yml
-    with:
-      commit: ${{ needs.commit.outputs.commit }}
   platform-runner:
-    # with platform-guest-linux, which platform-runner.yml calls
+    # with platform-guest-linux, which platform-runner.yml calls: at most 11 jobs at once
     needs: [commit]
     permissions:
       contents: read
@@ -78,8 +78,19 @@ jobs:
     uses: ./.github/workflows/platform-runner.yml
     with:
       commit: ${{ needs.commit.outputs.commit }}
+  test:
+    # at most 5 jobs at once, next to the 3 of platform-web
+    needs: [commit, platform-runner]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/test.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
   platform-web:
-    needs: [commit]
+    needs: [commit, platform-runner]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
       contents: read
       statuses: write
@@ -87,7 +98,9 @@ jobs:
     with:
       commit: ${{ needs.commit.outputs.commit }}
   platform-web-e2e:
-    needs: [commit]
+    # at most 11 jobs at once
+    needs: [commit, test, platform-web]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
     permissions:
       contents: read
       statuses: write
@@ -95,6 +108,7 @@ jobs:
     with:
       commit: ${{ needs.commit.outputs.commit }}
   platform-hub-volume:
+    # one job of up to 6 hours, next to all the others
     needs: [commit]
     permissions:
       contents: read
@@ -105,7 +119,7 @@ jobs:
   enter:
     # also after failed suites; a run a person cancelled enters nothing
     name: enter the results
-    needs: [commit, test, platform-runner, platform-web, platform-web-e2e, platform-hub-volume]
+    needs: [commit, platform-runner, test, platform-web, platform-web-e2e, platform-hub-volume]
     if: ${{ !cancelled() && needs.commit.result == 'success' }}
     # the image and the size of the runners the tests ran on, whose cores the rows name
     runs-on: ubuntu-24.04
@@ -183,8 +197,9 @@ jobs:
         run: |
           set -euo pipefail
           # Every suite ran in this run, so every row comes from it or stays empty: a test whose part was cut off keeps
-          # no older pass. Only the rows of the launcher stay, whose light check writes no report.
-          rows=$(grep -E '^(test,last_run,|launcher/)' "$RESULTS")
+          # no older pass. Only the rows of the launcher stay, whose light check writes no report, and those of
+          # e2e/platform, which no workflow runs.
+          rows=$(grep -E '^(test,last_run,|launcher/|e2e/platform/)' "$RESULTS")
           printf '%s\n' "$rows" > "$RESULTS"
           enter() { python3 scripts/last_test_results.py --cores "$(nproc)" "$@" "$LISTS"/*; }
           mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name 'vitest-results.json' \

@@ -681,6 +681,8 @@ It starts no test, and no workflow requires it yet.
 The workflow `heavy-results.yml` runs all of these suites on one commit of develop and enters their results in `docs/platform/test-results.csv`.
 A person starts it by hand: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow).
 It tests the newest commit of develop at its start, or the one given with `-f commit=<full SHA>`, whatever branch it was started on, and refuses a commit that is not on develop.
+At most 12 hosted jobs of one run go at the same time, so the light checks of every repository keep the others of the organization's 20: every matrix has a `max-parallel` and the suites go in turn, which `tests/platform/test_results_workflow.py` computes from the workflow files.
+One suite started alone takes up to 11 (`platform-runner`, `platform-web-e2e`), 5 (`test`), 3 (`platform-web`), 2 (`platform-guest-linux`) or 1 (`platform-hub-volume`).
 A failed suite stops no other one: a failed test is entered as failed, and a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
 It opens one draft pull request into develop that changes only that file, names the commit and the run, and closes an older open one of its kind; a person merges it.
 Only one run goes at a time, and a second one waits.

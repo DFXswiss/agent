@@ -42,6 +42,8 @@ jobs:
     timeout-minutes: 7
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     services:

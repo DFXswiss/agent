@@ -156,6 +156,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 5
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
@@ -331,6 +333,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 1
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.realhub_parts) }}
     services:
@@ -494,6 +498,8 @@ jobs:
     timeout-minutes: 9
     strategy:
       fail-fast: false
+      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
+      max-parallel: 3
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
     services:

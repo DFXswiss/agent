@@ -2258,7 +2258,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
                     continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
-                assert scope == dispatch_status.PERMISSIONS, (name, job_name)
+                # a light job also reads its own run for the description of its status (ADR-2111, amendment)
+                light = (name, job_name) in dispatch_status.LIGHT_CONTEXTS
+                wanted = dispatch_status.LIGHT_PERMISSIONS if light else dispatch_status.PERMISSIONS
+                assert scope == wanted, (name, job_name)
 
 
 def job_name_breaches(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:

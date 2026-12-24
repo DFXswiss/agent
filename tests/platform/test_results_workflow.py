@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +24,12 @@ from tests.platform import dispatch_status as ds
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "heavy-results.yml"
+MOST_JOBS = 12
+"""The most hosted jobs one run of `heavy-results.yml` takes at the same time; the organization has 20 for all of its
+repositories, and the light checks need the others. The one place of the number besides the texts that state it."""
 CALLED = {
-    "test": "test.yml",
     "platform-runner": "platform-runner.yml",
+    "test": "test.yml",
     "platform-web": "platform-web.yml",
     "platform-web-e2e": "platform-web-e2e.yml",
     "platform-hub-volume": "platform-hub-volume.yml",
@@ -68,13 +72,22 @@ def test_only_a_person_starts_it_and_one_run_goes_at_a_time() -> None:
     assert data["permissions"] == {"contents": "read"}
 
 
-def test_it_calls_every_heavy_suite_at_the_one_commit_and_none_waits_for_another() -> None:
+WAITS = {
+    "test": ["platform-runner"],
+    "platform-web": ["platform-runner"],
+    "platform-web-e2e": ["test", "platform-web"],
+}
+"""The order of the suites: each waits for the end of these, never for their success."""
+
+
+def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_none() -> None:
     jobs = load(NAME)["jobs"]
     assert list(jobs) == ["commit", *CALLED, "enter"]
     for name, file in CALLED.items():
         volume = name == "platform-hub-volume"
         assert jobs[name] == {
-            "needs": ["commit"],
+            "needs": ["commit", *WAITS.get(name, [])],
+            **({"if": "${{ !cancelled() && needs.commit.result == 'success' }}"} if name in WAITS else {}),
             # a called workflow gets no more rights than its caller; the volume suite posts no commit status
             "permissions": {"contents": "read"} if volume else ds.PERMISSIONS,
             "uses": f"./.github/workflows/{file}",
@@ -86,10 +99,77 @@ def test_it_calls_every_heavy_suite_at_the_one_commit_and_none_waits_for_another
     assert enter["permissions"] == {"actions": "read", "contents": "write", "pull-requests": "write"}
 
 
+def most_jobs(name: str) -> int:
+    """The most jobs of the workflow file `name` on hosted runners at the same time: the largest sum over jobs of which
+    none waits for another one. A matrix counts with its `max-parallel`, a call with the most jobs of its workflow."""
+    jobs = load(name)["jobs"]
+    size: dict[str, int] = {}
+    for job_name, job in jobs.items():
+        limit = 1
+        if "strategy" in job:
+            limit = job["strategy"].get("max-parallel", 0)
+            # GitHub takes an absent limit, and a 0, as none
+            assert isinstance(limit, int), (name, job_name)
+            assert limit > 0, f"{name}/{job_name}: a matrix without max-parallel"
+        uses = job.get("uses")
+        size[job_name] = limit * (most_jobs(uses.removeprefix("./.github/workflows/")) if uses else 1)
+
+    def before(job_name: str) -> set[str]:
+        needs = jobs[job_name].get("needs") or []
+        direct = {needs} if isinstance(needs, str) else set(needs)
+        return direct.union(*(before(one) for one in direct))
+
+    earlier = {job_name: before(job_name) for job_name in jobs}
+
+    def largest(left: list[str]) -> int:
+        if not left:
+            return 0
+        first, *others = left
+        beside = [one for one in others if one not in earlier[first] and first not in earlier[one]]
+        return max(size[first] + largest(beside), largest(others))
+
+    return largest(list(jobs))
+
+
+def test_a_run_leaves_hosted_jobs_for_the_light_checks() -> None:
+    """GitHub has no shared number for the limits of several matrices, so this computes what they add up to."""
+    alone = {name: most_jobs(name) for name in SUITES}
+    assert alone == {
+        "platform-runner.yml": 11,
+        "test.yml": 5,
+        "platform-web.yml": 3,
+        "platform-web-e2e.yml": 11,
+        "platform-hub-volume.yml": 1,
+        "platform-guest-linux.yml": 2,
+    }
+    assert most_jobs(NAME) == MOST_JOBS
+    comment = (WORKFLOWS / NAME).read_text(encoding="utf-8").partition("\nname: ")[0].replace("\n# ", " ")
+    assert f"At most {MOST_JOBS} hosted jobs of one run go at the same time" in comment
+    for name, count in alone.items():
+        assert re.search(rf"{name.removesuffix('.yml')}(?: alone)? \(?{count}\b", comment), name
+
+
+def test_the_most_jobs_are_counted_along_the_needs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOWS", tmp_path)
+    matrix = {"max-parallel": 3, "matrix": {"part": "${{ fromJSON(needs.plan.outputs.parts) }}"}}
+    inner: dict[str, Any] = {"plan": {}, "parts": {"needs": "plan", "strategy": matrix}, "end": {"needs": ["parts"]}}
+    outer = {
+        "first": {"uses": "./.github/workflows/inner.yml"},
+        "second": {},
+        "third": {"needs": ["second"], "strategy": {"max-parallel": 2}},
+        "last": {"needs": ["first", "third"], "strategy": {"max-parallel": 4}},
+    }
+    (tmp_path / "inner.yml").write_text(json.dumps({"jobs": inner}), encoding="utf-8")
+    (tmp_path / "outer.yml").write_text(json.dumps({"jobs": outer}), encoding="utf-8")
+    assert (most_jobs("inner.yml"), most_jobs("outer.yml")) == (3, 5)
+    del matrix["max-parallel"]
+    (tmp_path / "inner.yml").write_text(json.dumps({"jobs": inner}), encoding="utf-8")
+    with pytest.raises(AssertionError, match="inner.yml/parts: a matrix without max-parallel"):
+        most_jobs("outer.yml")
+
+
 def test_the_called_suites_are_the_ones_of_the_definition() -> None:
-    """`tests/platform/heavy-suites.json` comes with another pull request; from then on it is the one list."""
-    if not DEFINITION.exists():
-        pytest.skip("the definition of the heavy suites is not on this commit yet")
+    """`tests/platform/heavy-suites.json` is the one list."""
     suites = json.loads(DEFINITION.read_text(encoding="utf-8"))["suites"]
     assert {suite["name"]: suite["workflow"] for suite in suites if suite["called_by"] is None} == CALLED
     assert {suite["workflow"] for suite in suites} == set(SUITES)
@@ -285,11 +365,13 @@ def test_a_refused_report_holds_back_only_itself_and_no_older_result_stays(tmp_p
     file = tmp_path / RESULTS
     file.parent.mkdir(parents=True)
     launcher = "launcher/cmd::TestRuns,2026-12-01T00:00:00Z,0.1,4,pass"
-    file.write_text(f"{HEADER}\n{launcher}\ntests/test_a.py::test_b,2026-12-01T00:00:00Z,0.1,4,pass\n", "utf-8")
+    outside = "e2e/platform/specs/a.spec.ts > opens,2026-12-01T00:00:00Z,0.1,4,pass"
+    older = "tests/test_a.py::test_b,2026-12-01T00:00:00Z,0.1,4,pass"
+    file.write_text(f"{HEADER}\n{outside}\n{launcher}\n{older}\n", encoding="utf-8")
     env = {"RESULTS": RESULTS, "REPORTS": str(reports), "LISTS": str(lists), "RUNNER_TEMP": str(tmp_path)}
     done = bash(step("enter", "Enter the reports")["run"], tmp_path, env)
     assert done.returncode == 0, done.stderr
-    assert file.read_text(encoding="utf-8") == f"{HEADER}\n{launcher}\n"
+    assert file.read_text(encoding="utf-8") == f"{HEADER}\n{outside}\n{launcher}\n"
     assert done.stdout.count("::warning::") == 1
     assert "::warning::results-bad/results.xml cannot be entered" in done.stdout
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
