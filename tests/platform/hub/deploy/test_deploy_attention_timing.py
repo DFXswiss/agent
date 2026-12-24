@@ -9,13 +9,14 @@ and 200 deploy records of the measured reader.
 
 Measured around the hub app's whole ASGI stack (`Timer` of `tests/platform/hub/auth/test_approval_passkeys_timing.py`,
 ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page and a
-later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records), the two device writes that
-derive a target's records (`POST .../proposals`, `PUT .../status`), and the two member writes that derive them since
-#1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is held to
-the same bound per statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, `_OPEN`
-and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand (`attention.refresh`), each
-timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms, and the suite's statement
-guard holds every statement to the same bound.
+later one), `GET /v1/orgs/{org}/attention/summary` (with the count of the deploy records) and
+`GET /v1/me/attention/summary` (the same counters for every org of the caller, the violation V14), the two device
+writes that derive a target's records (`POST .../proposals`, `PUT .../status`), and the two member writes that derive
+them since #1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is
+held to the same bound per statement: the three statements of its look for due targets (`attention.due`:
+`_EXPIRED`, `_OPEN` and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand
+(`attention.refresh`), each timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms,
+and the suite's statement guard holds every statement to the same bound.
 """
 
 from __future__ import annotations
@@ -209,6 +210,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         "GET /v1/orgs/{org}/attention/summary": lambda: ok(
             scene.reader.browser.get(f"/v1/orgs/{org}/attention/summary")
         ),
+        "GET /v1/me/attention/summary": lambda: ok(scene.reader.browser.get("/v1/me/attention/summary")),
         "POST /v1/deploy-targets/{id}/proposals": lambda: ok(
             bench.post_entry("proposal", device, target, state["proposal"]), 201
         ),

@@ -589,6 +589,34 @@ def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, mon
         assert max(durations) < BOUND_SECONDS, path
 
 
+DEPLOYS_PAGE = "/o/0193002d-0000-7000-8000-000000000001/deploys"
+"""The full list of the reader's open deploy requests (ADR-849 section 7) that #1925 added to `SPA_ROUTES`."""
+
+
+@pytest.mark.timing
+def test_the_page_of_the_open_deploy_requests_answers_within_100_ms(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
+    the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests first, then `CALLS` measured ones;
+    the figures are printed for the inventory (M-PR1925)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for _ in range(WARM):
+        web.anon.get(DEPLOYS_PAGE)
+    gc.collect()
+    before = len(timer.seen)
+    for _ in range(CALLS):
+        response = web.anon.get(DEPLOYS_PAGE)
+        assert response.status_code == 200
+        assert response.content == INDEX_HTML
+    durations = timer.seen[before:]
+    assert len(durations) == CALLS
+    slowest, p99, median = figures(durations)
+    print(f"DEPLOYS-PAGE {DEPLOYS_PAGE}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+    assert max(durations) < BOUND_SECONDS
+
+
 WORK_STARTS_PAGE = "/platform/fleet/work-starts"
 """The sub-page of the central work starts of the platform overview (WORK-DISK, 06-web.md section 7.6) in
 `SPA_ROUTES`."""
