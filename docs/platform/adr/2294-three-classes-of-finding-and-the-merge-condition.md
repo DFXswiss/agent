@@ -64,12 +64,17 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
    After a push the column `open_blockers` keeps the count of the older head until a review record of the new head arrives, so an earlier version of this point, which read the column, held a new head behind the older head's blockers and let a new head pass on the older head's 0 until its own record came; that version did not fail closed.
    The count at the assessed head corrects it: a new head without a record is unknown and holds, and only its own records decide.
 6. To-dos: the registration of a review record (`operations.review_records.record`) stores a review record through `agent_hub.records.review.store_review`, which calls `records.store.insert_record`, and then calls `records.store.decide_review`, which writes the review columns while `records_decide` is on; neither calls the stored decision, which the job's next pass takes.
-   While the switch is on, a `task_todo` finding goes to the task responsible for the pull request (`hub.core_pull.responsible_task`, which the database keeps from `hub.core_pull_task` by the rule of ADR-1137 section 6), and a finding that names a done to-do of that task opens it again (`Finding.reopens`).
-   Check H3f decides it before anything is written (`records.review.todo_facts` and `todo_refusal`): it reads the responsible task by the pull request's key and holds its row before the pull request's row (the lock order of every writer of both), and reads which named to-dos are done to-dos of it.
+   Findings open to-dos only while this switch and the switch `task_todos` are both on (`records.review.classes`).
+   Then a `task_todo` finding goes to the task responsible for the pull request (`hub.core_pull.responsible_task`, which the database keeps from `hub.core_pull_task` by the rule of ADR-1137 section 6), and a finding that names a done to-do of that task opens it again (`Finding.reopens`).
+   The responsible task may be a task of another workgroup of the organization than the reviewing session's task, and its to-dos go there all the same, because ADR-1137 section 6 decides the responsible task by the pull request's links, not by workgroup.
+   Check H3f decides it before anything is written: the registration reads the responsible task by the pull request's key without a lock (`records.review.responsible_of`).
+   It holds that task's row where it holds the row of the session's task, both rows in one statement in the order of their IDs (`records.review.held_tasks`, `sessions.taskstate.lock_tasks`), and the pull request's row after them.
+   The decision then reads the held task's count of open to-dos and which named to-dos are done to-dos of it (`records.review.todo_facts`, `todo_refusal`).
    It refuses with `finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a list that would pass 200 open to-dos.
    The registration then passes the task it held to `store_review`, so an accepted registration never meets a refusal of the storage.
-   A pull request without a responsible task, and a pull request outside the core repositories, keeps its `task_todo` findings in the record and opens no to-do.
-   While the switch is off, the findings are stored without their `reopens`, no task is given and nothing is read first, so the statements are those of before the switch.
+   A pull request without a responsible task, and a pull request outside the core repositories, keeps its `task_todo` findings in the record and opens no to-do; one that names a to-do to open again there is refused with `finding`.
+   No field of the answer says that no to-do was opened: the finding itself stays visible on the pull request's page.
+   While either switch is off, the findings are stored without their `reopens`, no task is given and nothing is read first, so the statements are those of before the switches.
    In both states the storage refuses a merge blocker without its harm (`params_invalid`, reason `harm_missing`).
 
 ## Consequences
@@ -84,5 +89,8 @@ It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md)
   Independently of the to-dos, a head without a review record has an unknown merge-blocker count, and the rule `merge_blockers` holds its merge.
 - The Ready rule (ADR-1298, `prflow.facts`, `operations.readying`) is not the merge assessment and keeps reading the comments' `defects`; since `defects` counts only merge blockers while the switch is on, its refusal `review2_defects` already counts merge blockers for such a comment, and moving it onto the records is a follow-up.
 - The legacy coordinator of `agent_cli` (`coordinator_a38.py`) knows no hub switch and writes `blocks_merge`; every finding it reports stays a defect, which is stricter, and its comments are valid only while the switch is off.
-- The statements of the Agent API are unchanged; two new statements run in the registration of a review record while the switch is on and a finding is a `task_todo`, and `tests/platform/hub/operations/test_review_records_timing.py` measures them.
-  They are `records.review.RESPONSIBLE_HELD`, a point read by the key `core_pull_repo_id_number_key` and the task's primary key, and `records.review.DONE`, at most 50 probes of the primary key of `hub.task_todo_item`.
+- The statements of the Agent API are unchanged; three new statements run in the registration of a review record while both switches are on and a finding is a `task_todo`, and `tests/platform/hub/operations/test_review_records_timing.py` measures them.
+  They are `records.review.RESPONSIBLE_OF`, point reads by the keys `core_repo_listed_name` and `core_pull_repo_id_number_key` and the task's primary key, `records.review.OPEN_TODOS`, one probe of the task's primary key, and `records.review.DONE`, at most 50 probes of the primary key of `hub.task_todo_item`.
+  The statement that held the session's task holds the responsible task with it, two rows by the primary key in the order of their IDs.
+- The registration holds the task rows after the audit lock, as it held the session's task before this change, while the writers of `agent_hub.workitems.store.LOCK_ORDER` take a task's row before the audit lock.
+  Both orders exist in the hub already (for example `operations.register` and the to-do routes of `records.todos` take the audit lock first), so this change keeps the place of the existing lock and adds no order the hub's writers do not use already; aligning the hub's writers to one order is a change of its own.

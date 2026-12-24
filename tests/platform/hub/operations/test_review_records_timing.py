@@ -9,10 +9,11 @@ record while `records_decide` is on (`store.decide_review`: the repository's sco
 `hub.core_review` `INSERT_REVIEW`, and `agent_hub.pulls.records.write_reviews` - the pull request's row `PULL`, the
 repository `REPO`, the review rows of the head's records `HEAD_REVIEWS`, their counts `RECORD_COUNTS`, the update of
 the review columns `WRITE` and its change rows `CHANGE`); nothing compares it with the review comment of the head.
-With `finding_classes` on (ADR-2294 point 6, `agent_hub.records.review`) a record with a `task_todo` finding also reads
-the responsible task and holds its row (`RESPONSIBLE_HELD`), counts the done to-dos it names (`DONE`), and stores the
-to-dos it opens or opens again (`store.insert_record`: `COUNT_OPEN`, `TODOS_OWNED`, `REOPEN_DONE`, `NEXT_POSITION`,
-`INSERT_TODOS`).
+With `finding_classes` and `task_todos` on (ADR-2294 point 6, `agent_hub.records.review`) a record with a `task_todo`
+finding also reads the responsible task by keys (`RESPONSIBLE_OF`), holds its row with the session's task in the order
+of their IDs (`taskstate.lock_tasks`, the statement that held the session's task alone before), reads its count of open
+to-dos (`OPEN_TODOS`), counts the done to-dos it names (`DONE`), and stores the to-dos it opens or opens again
+(`store.insert_record`: `COUNT_OPEN`, `TODOS_OWNED`, `REOPEN_DONE`, `NEXT_POSITION`, `INSERT_TODOS`).
 For a Review 1 without a merge blocker, while `hub_pr_orchestration` is on
 and the repository has a release chain, `decide_review` also plans and records the dispatch of the head's light checks
 (`agent_hub.prflow.jobs.plan_record`: the pull request `prflow.store.read_pull` and the assessment of its head

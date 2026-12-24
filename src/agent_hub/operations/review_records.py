@@ -37,17 +37,20 @@ runner's dedupe tag of repository, number, head and session) is the `duplicate` 
 (`agent_hub.tasks.store.lock_task`), the lock order of every writer of both: a second review record of the head waits
 and then finds the first.
 
-**To-dos from findings** (switch `finding_classes`, ADR-2294 point 6, `agent_hub.records.review`). While it is on, a
-`task_todo` finding of an accepted review record opens a to-do in the list of the task responsible for the pull request
-(`hub.core_pull.responsible_task`), or opens the done to-do it names (`reopens`) again. The decision reads what the
-storage would check before anything is written, so an accepted registration never meets a refusal of the storage: when
-a finding could open a to-do (`review.opens`), the responsible task with its count of open to-dos, its row held before
-the pull request's row (`review.RESPONSIBLE_HELD`: the task's row, then the pull request's row), and the named to-dos
-that are done to-dos of it (`review.DONE`); after `review_recorded` it refuses with `finding` a to-do to open again
-without a responsible task, of another task or not done, and with `open_todos_limit` a list that would pass 200 open
-to-dos (`review.todo_refusal`). A pull request without a responsible task, and one outside the core repositories, keeps
-its `task_todo` findings in the record and opens nothing. Off, the findings are stored without their `reopens`, nothing
-is read for them, and the statements are those of before the switch. A repetition stores nothing again: the same
+**To-dos from findings** (switches `finding_classes` and `task_todos`, ADR-2294 point 6, `agent_hub.records.review`).
+While both are on (`review.classes`), a `task_todo` finding of an accepted review record opens a to-do in the list of
+the task responsible for the pull request (`hub.core_pull.responsible_task`), or opens the done to-do it names
+(`reopens`) again. The decision reads what the storage would check before anything is written, so an accepted
+registration never meets a refusal of the storage. When a finding could open a to-do (`review.opens`), the registration
+reads the responsible task by keys without a lock (`responsible`) and holds its row with the session's task, both in
+one statement in the order of their IDs (`review.held_tasks`, at the place the registration holds the session's task,
+`agent_hub.operations.register`); the decision then reads that task's count of open to-dos and the named to-dos that
+are done to-dos of it (`review.todo_facts`), before the pull request's row. After `review_recorded` it refuses with
+`finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a
+list that would pass 200 open to-dos (`review.todo_refusal`). A pull request without a responsible task, and one
+outside the core repositories, keeps its `task_todo` findings in the record and opens nothing. With either switch off
+the findings are stored without their `reopens`, nothing is read for them, and the statements are those of before the
+switch. A repetition stores nothing again: the same
 operation ID answers from its audit row, the same verdict under a new ID is the dedupe slot's `duplicate`, and a second
 record of the run and head is `review_recorded`.
 
@@ -164,8 +167,8 @@ REASONS = (
     "visual_recorded",
 )
 """Every reason H3f names (module docstring); the facts first, `finding` of a to-do to open again and
-`open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while `finding_classes` is
-on); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment."""
+`open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while findings open to-dos,
+`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment."""
 ACCEPTING = ("not_core", "not_kept")
 """The reasons that store no record and refuse nothing: the verdict is accepted (module docstring)."""
 REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
@@ -223,8 +226,8 @@ class RecordFacts(Strict):
         self, *, org: UUID, wg: UUID, repo: UUID, session: UUID, task: UUID, at: datetime, todos: bool = False
     ) -> store.NewRecord:
         """The record the hub stores, its findings in their order: with their `reopens` while findings open to-dos
-        (`todos`, switch `finding_classes`, `agent_hub.records.review.given`), without them while they do not, so the
-        record is stored as before the switch."""
+        (`todos`, `agent_hub.records.review.classes` and `given`), without them while they do not, so the record is
+        stored as before the switches."""
         return store.NewRecord(
             org=org,
             wg=wg,
@@ -362,6 +365,19 @@ def visual_decides(switches: Switches) -> bool:
     return kinds.ends(switches, VISUAL_KIND)
 
 
+def responsible(
+    connection: Connection, operation_type: str, facts: RecordFacts | None, *, switches: Switches, org: UUID
+) -> UUID | None:
+    """The task responsible for the reviewed pull request, whose row the registration holds together with the
+    session's task, both in the order of their IDs (`review.held_tasks`; module docstring, "To-dos from findings"): only
+    for a review record H3f takes (`taken`) whose findings open to-dos there (`review.responsible_of`, one statement by
+    keys, no lock); None without a statement otherwise."""
+    if operation_type != TYPE or facts is None or not taken(switches):
+        return None
+    given = facts.given_findings()
+    return review.responsible_of(connection, given, switches=switches, org=org, repo=facts.repo, number=facts.number)
+
+
 def decide(
     connection: Connection,
     operation_type: str,
@@ -373,9 +389,11 @@ def decide(
     task: UUID,
     session: UUID,
     now: datetime,
+    held: UUID | None = None,
 ) -> Decision | None:
     """The decision of check H3f (module docstring), None for every other type, for a registration without
-    `review_record` and while `pull_records` is off."""
+    `review_record` and while `pull_records` is off. `held` is the responsible task the registration holds
+    (`responsible`), None when it holds none."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
     repo = connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone()
@@ -384,7 +402,9 @@ def decide(
         if outside.on(switches):
             return _decide_outside(connection, facts, org=org, wg=wg, task=task, session=session, now=now, todos=todos)
         return Decision(reason="not_core")
-    return _decide(connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now, todos=todos)
+    return _decide(
+        connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=held
+    )
 
 
 def decide_visual(
@@ -473,8 +493,8 @@ def _decide_visual(
 def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     """The reason the facts break the closed lists and limits (`store.check`), None when they hold. The check runs
     once, on the complete record with the findings as given - each with its `reopens`, so its rules hold (at most once,
-    only on a `task_todo`) also while the record is stored without them (switch `finding_classes` off,
-    `RecordFacts.new_record`)."""
+    only on a `task_todo`) also while the record is stored without them (`finding_classes` or `task_todos`
+    off, `RecordFacts.new_record`)."""
     try:
         store.check(replace(new, findings=facts.given_findings()))
     except HubError as error:
@@ -493,17 +513,19 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     session: UUID,
     now: datetime,
     todos: bool,
+    held: UUID | None = None,
 ) -> Decision:
     """H3f for a listed coordinated core repository `repo` (module docstring). While findings open to-dos (`todos`,
-    switch `finding_classes`) the facts of their to-dos are read, and the responsible task's row is held, before the
-    pull request's row (`review.todo_facts`), and judged after `review_recorded` (`review.todo_refusal`)."""
+    `review.classes`) the facts of their to-dos are read of the responsible task the registration holds (`held`,
+    `responsible`) before the pull request's row is held (`review.todo_facts`), and judged after `review_recorded`
+    (`review.todo_refusal`)."""
     new = facts.new_record(org=org, wg=wg, repo=repo, session=session, task=task, at=now, todos=todos)
     refused = _facts_refused(facts, new)
     if refused is not None:
         return Decision(reason=refused)
     found = review.NO_TASK
     if todos:
-        found = review.todo_facts(connection, new.findings, org=org, repo=repo, number=facts.number)
+        found = review.todo_facts(connection, new.findings, org=org, responsible=held)
     params = {"org": org, "repo": repo, "number": facts.number, "task": task}
     pull = connection.execute(PULL_HELD, params).fetchone()
     if pull is None:
@@ -602,8 +624,8 @@ def record(
     connection: Connection, decision: Decision | None, *, switches: Switches, now: datetime, effects: Effects
 ) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the to-dos they open while `finding_classes` is on (`records.review.store_review`, "To-dos
-    from findings") and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
+    record, its findings, the to-dos they open while findings open to-dos (`records.review.store_review`,
+    "To-dos from findings") and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
     the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed;
     nothing compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
     and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
@@ -617,9 +639,9 @@ def record(
     if decision.record.kind != "review":
         store.insert_record(connection, decision.record)
         return
-    # the review record with the to-dos of its findings (`records.review.store_review`): while `finding_classes` is on
-    # the task the decision held (`todo_task`, None when no finding opens a to-do) and the findings with their
-    # `reopens`; off neither, and the statements are those of before the switch
+    # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
+    # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the
+    # findings with their `reopens`; off neither, and the statements are those of before the switches
     stored = review.store_review(connection, decision.record, switches=switches, todo_task=decision.todo_task)
     found = stored.record
     if found.outside:

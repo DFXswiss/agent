@@ -3,23 +3,27 @@ does with the list"; ADR-2294), the one function the registration of a review re
 (`agent_hub.operations.review_records.record`), and the decision of what its findings open, which the registration
 takes before it holds the pull request's row (check H3f, `agent_hub.operations.review_records`).
 
-- Switch `finding_classes` on: a `task_todo` finding goes to the task responsible for the pull request, the task the
+- Switches `finding_classes` and `task_todos` both on (`classes`): a `task_todo` finding goes to the task responsible
+  for the pull request, the task the
   database keeps for it in `hub.core_pull.responsible_task` from its rows of `hub.core_pull_task` (the rule of
   ADR-1137 section 6, `agent_hub.pulls.tasks.responsible`; migration `20261222190503_core_pull_responsible_task`). A
   finding that names a done to-do of that task opens it again (`store.Finding.reopens`); every other `task_todo`
   finding opens a new one. A pull request without a responsible task, and a pull request outside the core repositories,
   opens none: its findings stay in the record without a to-do, and one that names a to-do to open again is refused
   (`params_invalid`, reason `finding`), because no task is there to hold it.
-- Switch off: the record is stored without a task for to-dos (`todo_task` None) and without the `reopens` of its
-  findings, so it opens none and nothing is read first; the statements are those of before the switch.
+- Either switch off: the record is stored without a task for to-dos (`todo_task` None) and without the `reopens` of
+  its findings, so it opens none and nothing is read first; the statements are those of before the switch.
 
-The registration decides before it writes (`todo_facts`, `todo_refusal`): it reads the responsible task by the pull
-request's key and holds that task's row (`RESPONSIBLE_HELD`, before the pull request's row, the lock order of every
-writer of `hub.task` and `hub.core_pull`), reads how many of the named to-dos are done to-dos of that task (`DONE`), and
-refuses what the storage would refuse - a to-do to open again without a responsible task, of another task or not done
-(`finding`), a list that would pass `lists.MAX_OPEN_TODOS` (`open_todos_limit`) - so an accepted registration never
-meets a refusal of the storage. It then passes the task it held to `store_review` (`todo_task`), which reads nothing
-again. The decisions that need no database are pure functions of the given facts (`given`, `opens`, `todo_refusal`,
+The registration decides before it writes. Where it holds the session's task, under the audit lock it took first
+(`agent_hub.operations.register`), it reads the responsible task without a lock (`responsible_of`) and holds both task
+rows in one statement in the order of their IDs (`held_tasks`, `agent_hub.sessions.taskstate.lock_tasks`), the order
+of every writer that holds several tasks; the pull request's row comes after them, the lock order of every writer of
+`hub.task` and `hub.core_pull`. The decision then reads the held task's count of open to-dos (`OPEN_TODOS`)
+and how many of the named to-dos are done to-dos of it (`DONE`), and refuses what the storage would refuse - a to-do to
+open again without a responsible task, of another task or not done (`finding`), a list that would pass
+`lists.MAX_OPEN_TODOS` (`open_todos_limit`) - so an accepted registration never meets a refusal of the storage. It then
+passes the task it held to `store_review` (`todo_task`), which reads nothing again. The decisions that need no
+database are pure functions of the given facts (`classes`, `held_tasks`, `given`, `opens`, `todo_refusal`,
 `todo_task_of`), tested without PostgreSQL (`tests/platform/hub/records/test_review_plan.py`).
 
 Either way the storage checks the record (`store.insert_record`): a merge blocker without its harm is refused with
@@ -34,22 +38,25 @@ from dataclasses import dataclass
 from typing import Any, Final, LiteralString
 from uuid import UUID
 
-from agent_hub.features import FINDING_CLASSES, Switches
+from agent_hub.features import FINDING_CLASSES, TASK_TODOS, Switches
 from agent_hub.records import lists, store
 
 RESPONSIBLE: LiteralString = (
     "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = %s AND org_id = %s"
 )
 """The task responsible for the pull request of the organization, by the pull request's key (module docstring)."""
-RESPONSIBLE_HELD: LiteralString = (
-    "SELECT t.id, t.open_todos FROM hub.core_pull p"
+RESPONSIBLE_OF: LiteralString = (
+    "SELECT p.responsible_task FROM hub.core_repo r"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.org_id = r.org_id AND p.number = %(number)s"
     " JOIN hub.task t ON t.id = p.responsible_task AND t.org_id = p.org_id"
-    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s FOR NO KEY UPDATE OF t"
+    " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The task responsible for the pull request of the organization and its count of open to-dos, the task's row held to
-the end of the registration (`FOR NO KEY UPDATE`, the row lock of every writer of a task,
-`agent_hub.sessions.taskstate.ROW_LOCK`); the pull request's row is read without a lock (key
-`core_pull_repo_id_number_key`, then the task's primary key). No row: no pull request, or none responsible."""
+"""The task of the organization responsible for the pull request `owner/name#number` of a listed coordinated core
+repository, read without a lock before the registration holds any task row (`responsible_of`): one probe of
+`core_repo_listed_name`, one of `core_pull_repo_id_number_key` and one of the task's primary key. No row: no such
+repository or pull request, or none responsible."""
+OPEN_TODOS: LiteralString = "SELECT open_todos FROM hub.task WHERE id = %(task)s AND org_id = %(org)s"
+"""The count of open to-dos of the responsible task, whose row the registration holds already (primary key)."""
 DONE: LiteralString = (
     "SELECT count(*) FROM hub.task_todo_item WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND org_id = %(org)s"
     " AND state = 'done'"
@@ -81,8 +88,16 @@ NO_TASK = TodoFacts(None)
 
 
 def classes(switches: Switches) -> bool:
-    """Whether findings open to-dos (switch `finding_classes`)."""
-    return switches.enabled(FINDING_CLASSES)
+    """Whether findings open to-dos: only while both `finding_classes` and `task_todos` are on (ADR-2294 point 6);
+    with either off a review record is stored as before the switch."""
+    return bool(switches.enabled(FINDING_CLASSES) and switches.enabled(TASK_TODOS))
+
+
+def held_tasks(task: UUID, responsible: UUID | None) -> list[UUID]:
+    """The task rows the registration of a review record holds in one statement, in the order of their IDs
+    (`agent_hub.sessions.taskstate.lock_tasks`): the session's task and the task responsible for the pull request when
+    the record's findings open to-dos there (`responsible_of`), each once."""
+    return sorted({task} if responsible is None else {task, responsible})
 
 
 def given(findings: Sequence[store.Finding], *, on: bool) -> tuple[store.Finding, ...]:
@@ -126,21 +141,35 @@ def todo_task_of(findings: Sequence[store.Finding], facts: TodoFacts) -> UUID | 
     return facts.responsible if opens(findings) else None
 
 
-def todo_facts(connection: Any, findings: Sequence[store.Finding], *, org: UUID, repo: UUID, number: int) -> TodoFacts:
-    """The facts of `todo_refusal` for a pull request of a listed core repository, read before its row is held (module
-    docstring): one statement by key that holds the responsible task's row (`RESPONSIBLE_HELD`) and, only when a
-    finding names a to-do to open again, one by the to-dos' keys (`DONE`); nothing when no finding opens a to-do."""
-    if not opens(findings):
+def responsible_of(
+    connection: Any, findings: Sequence[store.Finding], *, switches: Switches, org: UUID, repo: str, number: int
+) -> UUID | None:
+    """The task responsible for the pull request `repo#number` whose row the registration holds beside the session's
+    task (`held_tasks`, module docstring), read before any task row is held: only while findings open to-dos
+    (`classes`) and one of `findings` could open one (`opens`), else None without a statement. A pull request without a
+    responsible task, or of a repository the organization does not coordinate, has none (`RESPONSIBLE_OF`)."""
+    if not classes(switches) or not opens(findings):
+        return None
+    row = connection.execute(RESPONSIBLE_OF, {"org": org, "repo": repo, "number": number}).fetchone()
+    return None if row is None or row[0] is None else UUID(str(row[0]))
+
+
+def todo_facts(connection: Any, findings: Sequence[store.Finding], *, org: UUID, responsible: UUID | None) -> TodoFacts:
+    """The facts of `todo_refusal` for the task `responsible` the registration holds already (`held_tasks`, module
+    docstring), read before the pull request's row is held: its count of open to-dos (`OPEN_TODOS`, primary key) and,
+    only when a finding names a to-do to open again, how many of them are done to-dos of it (`DONE`); nothing without a
+    responsible task or when no finding opens a to-do. No statement takes a lock."""
+    if responsible is None or not opens(findings):
         return NO_TASK
-    row = connection.execute(RESPONSIBLE_HELD, {"repo": repo, "number": number, "org": org}).fetchone()
+    row = connection.execute(OPEN_TODOS, {"task": responsible, "org": org}).fetchone()
     if row is None:
         return NO_TASK
-    task, count = UUID(str(row[0])), int(row[1])
+    count = int(row[0])
     again = reopened(findings)
     if not again:
-        return TodoFacts(task, count)
-    done = connection.execute(DONE, {"ids": again, "task": task, "org": org}).fetchone()
-    return TodoFacts(task, count, int(done[0]))
+        return TodoFacts(responsible, count)
+    done = connection.execute(DONE, {"ids": again, "task": responsible, "org": org}).fetchone()
+    return TodoFacts(responsible, count, int(done[0]))
 
 
 def responsible(connection: Any, new: store.NewRecord) -> UUID | None:
