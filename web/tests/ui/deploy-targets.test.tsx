@@ -4,6 +4,7 @@
 // fingerprints, reader line and people to ask; the people to ask in the shared searchable picker; a retirement behind
 // the confirmation; every failure in words; a reader of the workgroup gets no control.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { uuid7 } from '../../src/core/encoding/ids';
@@ -28,11 +29,13 @@ async function setup() {
 function show(t: TaskWorld, writer = true, members: readonly string[] = [t.me.id]) {
   const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id, config: {} });
   return render(
-    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-      <I18nProvider value={createI18n('en')}>
-        <DeployTargetsSection org={t.org} wg={t.wg} writer={writer} members={members} />
-      </I18nProvider>
-    </AppEnvProvider>,
+    <MemoryRouter>
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <DeployTargetsSection org={t.org} wg={t.wg} writer={writer} members={members} />
+        </I18nProvider>
+      </AppEnvProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -235,6 +238,95 @@ describe('the deploy targets section', () => {
     expect(screen.getByTestId('release.targets.no_write')).toBeVisible();
     expect(screen.queryByTestId('release.targets.form')).toBeNull();
     expect(screen.queryByTestId('release.targets.retire.actions.more')).toBeNull();
+  });
+
+  it('links an active target to its open deploy request, and says when none waits or the read failed', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    // a new target: its mailbox is empty
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.request.none')).toHaveTextContent('No deploy waits'),
+    );
+    const id = hub.rows[0]!.id;
+    const request = 'a'.repeat(64);
+    const header = (kind: string, meta: Record<string, string>, n: number) => ({
+      header: {
+        v: 1,
+        id: uuid7(Date.UTC(2026, 11, 19) + n),
+        target: id,
+        kind,
+        ts: '2026-12-19T09:00:05.000Z',
+        meta,
+        enc_alg: 'HPKE-X25519-A256GCM',
+      },
+      boxes: {},
+    });
+    hub.append(id, header('proposal', { not_after: '2099-01-01T00:00:00Z', request }, 1));
+    cleanup();
+    show(t);
+    const link = await screen.findByTestId('release.targets.request.link');
+    expect(screen.getByTestId('release.targets.request')).toHaveAttribute('data-request', request);
+    expect(link).toHaveAttribute('href', `/deploy/${id}/${request}`);
+    expect(link).toHaveTextContent('Review and approve');
+    // the device's later status names it deployed: no link
+    hub.append(id, header('status', { deployed: request }, 2));
+    cleanup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.request.none')).toBeVisible());
+    // a read that stops before the newest entries decides nothing and says so
+    t.client.on(`GET /v1/deploy-targets/${id}/entries`, (_body, target) => {
+      const after = Number(new URLSearchParams(target.split('?')[1]).get('after'));
+      return { entries: [], more: true, next: after };
+    });
+    cleanup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.request.cut')).toHaveTextContent('is not known'));
+    expect(screen.queryByTestId('release.targets.request.none')).toBeNull();
+    // a failed read in words; a retired target reads nothing
+    t.client.on(`GET /v1/deploy-targets/${id}/entries`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    cleanup();
+    show(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.request.failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    hub.rows[0]!.retired_at = '2026-12-19T10:00:00.000Z';
+    cleanup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toHaveAttribute('data-retired', 'true'));
+    expect(screen.queryByTestId('release.targets.request.failed')).toBeNull();
+  });
+
+  it('drops an open request read that comes after the section was left', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.request.none')).toBeVisible());
+    const route = `GET /v1/deploy-targets/${hub.rows[0]!.id}/entries`;
+    let release: ((value: unknown) => void) | null = null;
+    t.client.on(route, () => new Promise((resolve) => (release = resolve)));
+    cleanup();
+    const view = show(t);
+    await waitFor(() => expect(release).not.toBeNull());
+    view.unmount();
+    release!({ entries: [], more: false, next: 0 });
+    let fail: ((reason: unknown) => void) | null = null;
+    t.client.on(route, () => new Promise((_r, reject) => (fail = reject)));
+    const again = show(t);
+    await waitFor(() => expect(fail).not.toBeNull());
+    again.unmount();
+    fail!(new HubError('unavailable', 503));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
   it('drops an answer that comes after the section was left', async () => {

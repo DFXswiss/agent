@@ -504,13 +504,18 @@ counts as "no limit" (the behaviour before this ADR).
 > - **A newer request takes over an older one.**
 >   `pause` of a newer release request takes the pause of an older one over, never that of a person: the time stays, the request and the reason become its own.
 >   From then on the older request's `reopen` leaves the device closed and the newer one's opens it, so a rollout that ended early leaves no device closed behind the next one, and it cannot open a device in the middle of the next one.
->   Newer is the request whose text was issued later, where the hub holds both (`hub.release_request`); else the one that calls `pause` last.
+>   Newer is the request whose text was issued later (`hub.release_request`).
+>   Where the hub cannot prove the order, because it does not hold both requests or both were issued at the same time, `pause` refuses with exit code 1 and the device stays closed for the request it names.
+>   The order of the calls is no proof: a late repeat of the older request would take the pause back, and its `reopen` would open the device in the middle of the newer rollout.
 > - **Audit.**
 >   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
+>   An operator who takes the pause of a release over writes `device.pause {replaced}`, the ID of the release request the pause belonged to.
 > - **The release a device runs.**
 >   The runner names the commit of its release directory in the header `Agent-Runner-Commit` of every live-channel connection, read once when the daemon starts; the hub stores it in `hub.device.runner_commit`.
 >   `runs` is done only for a device that is connected now and whose stored commit is exactly the one asked for; the platform overview shows `runner_commit` per device.
->   It is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
+>   Connected means a heartbeat within the online window, so a runner that vanished counts until the window ends, and at an unchanged commit a runner before its restart looks like one after it.
+>   `runs` and `devices` therefore name the time the newest connection began, and a caller that restarted the runner compares it with the time of the restart.
+>   The commit is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
 > - **Waiting sessions.**
 >   The command runs beside the hub's process and wakes no scheduler; the periodic rescheduling places the waiting sessions after a reopening.
 > - Open: a canary job of the platform on one named device (a signed commit GitHub verifies) is not built.

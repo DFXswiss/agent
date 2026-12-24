@@ -176,6 +176,25 @@ describe('the overview of the costs', () => {
     expect(address()).toBe(`${COSTS}?types=1`);
   });
 
+  it('pairs the course with the models and the people with the tasks from lg, and wraps its tabs (#2269)', async () => {
+    open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    // two cards side by side from `lg` (`PAIR` of CostsScreen.tsx), one below the other below it
+    const course = screen.getByTestId('costs.course-card').parentElement!;
+    expect(course).toBe(screen.getByTestId('costs.models').parentElement);
+    const people = screen.getByTestId('costs.people').parentElement!;
+    expect(people).toBe(screen.getByTestId('costs.tasks').parentElement);
+    expect(people).not.toBe(course);
+    for (const pair of [course, people]) {
+      expect(pair).toHaveClass('grid', 'lg:grid-cols-2');
+      expect(pair).not.toHaveClass('grid-cols-2');
+    }
+    // the tabs wrap where the row is too narrow, never a box that scrolls sideways (ADR-796 C12)
+    const tabs = screen.getByTestId('costs.tabs');
+    expect(tabs).toHaveClass('flex', 'flex-wrap');
+    expect(tabs).not.toHaveClass('overflow-x-auto');
+  });
+
   it('splits the costs by type with the hub shares and explains each type', async () => {
     open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.types')).toBeInTheDocument());
