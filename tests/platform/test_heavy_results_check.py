@@ -520,11 +520,12 @@ def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
     known = (*committed.light_rows, *committed.outside)
     left = [name for name in done.stdout.split("\0") if pattern.fullmatch(name) and name not in found]
     lost = [name for name in left if not heavy.fitting(name, known)]
-    assert [name for name in lost if re.search(r"^(async )?def test|^class Test", (ROOT / name).read_text(), re.M)] == []
+    holds_a_test = re.compile(r"^(?:async )?def test|^class Test|^\s*(?:it|test)\(|^func Test", re.MULTILINE)
+    assert [name for name in lost if holds_a_test.search((ROOT / name).read_text(encoding="utf-8"))] == []
 
 
 NOT_ON_THE_RELEASE_HEAD = {"platform-hub-volume.yml"}
-"""Heavy suites that no release head needs today (ADR-1191 section 7: a hosted runner is no place for the measurement)."""
+"""Heavy suites that no release head needs today (ADR-1191 section 7: a hosted runner is no place for it)."""
 
 
 def workflow(name: str) -> dict[Any, Any]:

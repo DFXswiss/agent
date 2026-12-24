@@ -333,8 +333,8 @@ def title(source: str, at: int) -> Title:
     return Title(name.group() if name else "", computed=True)
 
 
-def scan(source: str) -> Iterator[tuple[Title, ...]]:
-    """The titles of every test of a Vitest or Playwright file, from its outermost `describe` to its own."""
+def outline(source: str) -> tuple[dict[int, re.Match[str]], dict[int, int]]:
+    """The calls of `CALL` in the code by their place, and the end of every bracket by its start."""
     places: set[int] = set()
     ends: dict[int, int] = {}
     opened: list[int] = []
@@ -350,6 +350,23 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
     for found in LINE_CALL.finditer(source):
         if found.end() not in calls:
             raise SourceError(f"line {line(source, found.end())}: a test inside of a string or comment")
+    return calls, ends
+
+
+def title_bracket(source: str, call: re.Match[str], table: bool, ends: Mapping[int, int]) -> int | None:
+    """The bracket before the title of `call`, behind its type and its table; None for a call without one."""
+    bracket = call.end()
+    if source[bracket] == "<":
+        bracket = source.find("(", bracket)
+    if table:
+        bracket = template_end(source, bracket) if source[bracket] == "`" else ends[bracket]
+        bracket = skip_space(source, bracket)
+    return bracket if source[bracket : bracket + 1] == "(" else None
+
+
+def scan(source: str) -> Iterator[tuple[Title, ...]]:
+    """The titles of every test of a Vitest or Playwright file, from its outermost `describe` to its own."""
+    calls, ends = outline(source)
     open_groups: list[tuple[int, Title]] = []
     for at, call in sorted(calls.items()):
         while open_groups and at >= open_groups[-1][0]:
@@ -359,13 +376,8 @@ def scan(source: str) -> Iterator[tuple[Title, ...]]:
         modifiers.discard(".describe")
         if not modifiers <= PLAIN | TABLES:
             continue  # `test.step`, `test.use`, `test.beforeEach` and the like
-        bracket = call.end()
-        if source[bracket] == "<":
-            bracket = source.find("(", bracket)
-        if modifiers & TABLES:
-            bracket = template_end(source, bracket) if source[bracket] == "`" else ends[bracket]
-            bracket = skip_space(source, bracket)
-        if source[bracket : bracket + 1] != "(":
+        bracket = title_bracket(source, call, bool(modifiers & TABLES), ends)
+        if bracket is None:
             continue
         name = title(source, bracket)
         if name.computed and modifiers & ANNOTATIONS:

@@ -101,10 +101,8 @@ def reason_of(run: Any, now: datetime, max_age: timedelta, margin: timedelta) ->
         return "failed"
     if run == results.NEVER:
         return "never_ran"
-    if run.result not in ("pass", ""):
-        return "unreadable"
     last = time_of(run.last_run)
-    if last is None:
+    if last is None or run.result not in ("pass", ""):
         return "unreadable"
     if last > now:
         return "future"
