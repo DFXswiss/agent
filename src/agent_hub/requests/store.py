@@ -491,19 +491,41 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
     return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
 
 
+_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = %s"
+"""The binding a `program.login` holds in its own row (the hub of #2325 and the previous hub code write it there), read
+without a lock by the request's primary key; no row for a request of another kind (`bind_record`)."""
+_BIND = (
+    "INSERT INTO hub.request_binding (request_id, credential_id) VALUES (%s, %s) ON CONFLICT (request_id) DO NOTHING"
+)
+"""The binding of `bind_record` in `hub.request_binding`; a request bound already keeps its row."""
+
+
 def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
     """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
     migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind binds nothing (True)."""
-    row = connection.execute(
-        "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
-        " RETURNING credential_id",
-        (record_id, request_id, PROGRAM_LOGIN),
+    of another kind binds nothing (True).
+
+    The binding lives outside the request's row (`hub.request_binding`, the migration
+    `20261224005232_request_binding`), and the request is read without a lock, as `authorizes_write` reads it: the
+    write holds the audit lock here (`records.put_record`), and a device's response, the expiry, a new request and the
+    job `requests.expire` lock request rows and then take the audit lock, so a write that waited for a request row
+    would close a cycle. Two writes of one request are serialized by the owner's lock (`records.lock_owner`), which
+    each takes first, before any other lock; the primary key refuses a second binding anyway (`ON CONFLICT DO
+    NOTHING`). A binding the hub of #2325 or the previous hub code wrote into the request's row
+    (`hub.device_request.credential_id`, kept for the roll-out and a rollback) is honoured as well: the write is refused
+    when its record differs from any binding."""
+    found = connection.execute(_BINDINGS, (request_id, PROGRAM_LOGIN)).fetchone()
+    if found is None:
+        return True
+    connection.execute(_BIND, (request_id, UUID(record_id)))
+    bound = connection.execute(
+        "SELECT credential_id FROM hub.request_binding WHERE request_id = %s", (request_id,)
     ).fetchone()
-    return row is None or str(row[0]) == str(UUID(record_id))
+    bindings = {str(item) for item in (found[0], cast(tuple[Any], bound)[0]) if item is not None}
+    return bindings == {str(UUID(record_id))}
 
 
 def request_org(connection: Connection, request_id: UUID) -> UUID | None:
