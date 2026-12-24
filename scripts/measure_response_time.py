@@ -14,6 +14,8 @@ One run measures one endpoint and depends on no other run:
   newest such answer (`scripts/response_times_recorder.py`).
 - It changes only the row of this endpoint. Two runs may go at the same time, also in one checkout: writing the file
   waits for a lock (`scripts/response_times.py`).
+- Its last line of standard output is the hub's own line of the measurement. A test VM keeps no file, so the checkout
+  that commits the row takes that line: `python3 scripts/response_times.py` reads it from standard input.
 
 A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
 value is entered as well, since the answer was real, and the run ends with 1; no other test is tried in its place, so
@@ -26,7 +28,6 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
-import functools
 import importlib.util
 import os
 import re
@@ -104,9 +105,12 @@ def tests_of(source: str) -> dict[str, tuple[set[str], set[str]]]:
             if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef) and item.name.startswith("test_"):
                 found[item.name if item is node else f"{node.name}::{item.name}"] = item  # type: ignore[attr-defined]
     direct = {
-        name: (addresses(node), {item.id for item in ast.walk(node) if isinstance(item, ast.Name)}
-               | {item.arg for item in ast.walk(node) if isinstance(item, ast.arg)}
-               | {item.attr for item in ast.walk(node) if isinstance(item, ast.Attribute)})
+        name: (
+            addresses(node),
+            {item.id for item in ast.walk(node) if isinstance(item, ast.Name)}
+            | {item.arg for item in ast.walk(node) if isinstance(item, ast.arg)}
+            | {item.attr for item in ast.walk(node) if isinstance(item, ast.Attribute)},
+        )
         for name, node in (*parts.items(), *found.items())
     }
     answer = {}
@@ -129,9 +133,12 @@ def candidates(endpoint: str, root: Path = ROOT) -> list[str]:
     then the ones with the fewest addresses, which do the least besides."""
     method, _, path = endpoint.partition(" ")
     wanted = pattern(path)
+    start = path.partition("{")[0]
     ranked = []
     for file in sorted((root / TESTS).rglob("test_*.py")):
         source = file.read_text(encoding="utf-8")
+        if start not in source:
+            continue
         timed = "mark.timing" in source
         for test, (texts, names) in tests_of(source).items():
             if any(wanted.fullmatch(text) for text in texts):
@@ -212,9 +219,11 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             if endpoint not in found:
                 continue
             row = found[endpoint]
+            line = next(line for line in lines if times.measurement(line) == row)
             times.update(file, lines, [endpoint])
             over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
+            print(line)
             if code:
                 print(f"the test failed: {test}", file=sys.stderr)
             return 1 if code else 0

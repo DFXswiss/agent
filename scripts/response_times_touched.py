@@ -16,7 +16,8 @@ than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and ent
 here; one over 100 ms is named. `--list` only prints the touched endpoints, one per line. Exit code: 0 every touched
 endpoint is measured again, 1 one is not, 2 not judged (no git history of the base, a file of another form).
 
-It runs in the light check of every pull request (`scripts/light_consistency.py platform`) and imports the app for its
+The rule itself is in `images/harness/RULES.md`, section "What a pull request tests and measures". This script
+runs in the light check of every pull request (`scripts/light_consistency.py platform`) and imports the app for its
 routes; it starts no hub and measures nothing.
 """
 
@@ -80,7 +81,7 @@ def handlers() -> dict[str, Place]:
     found: dict[str, Place] = {}
     for route in collect_routes(discovered_routers()):
         methods = set(getattr(route, "methods", None) or {"WEBSOCKET"})
-        handler = route.endpoint  # type: ignore[attr-defined] - every route of the hub has a handler
+        handler = vars(route)["endpoint"]  # every route of the hub has one
         place = Place(f"{SOURCE}{handler.__module__.replace('.', '/')}.py", handler.__qualname__)
         for method in methods - {"HEAD"} or methods:
             found[endpoint_of(method, str(getattr(route, "path", "")))] = place
@@ -254,7 +255,7 @@ def written(report: Report, lacking: Sequence[str], over: Mapping[str, str]) -> 
         lines.append(f"Changed shared code (more than {SHARED} endpoints use it; it touches none by itself):")
         lines += [f"- {place.path} {place.name}: {count} endpoints" for place, count in report.shared.items()]
     if lacking:
-        lines.append("Measure each one alone, in a test VM of `test.run`, then commit the changed row:")
+        lines.append("Measure each one alone, feed the line it prints to scripts/response_times.py, commit the row:")
         lines += [f'  python scripts/measure_response_time.py "{name}"' for name in lacking]
     return "\n".join(lines)
 
