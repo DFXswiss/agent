@@ -767,6 +767,13 @@ class State:
             None,
         )
 
+    def scoped(self, records: bool) -> Scope | None:
+        """The hub's scope of Review 1 of the head when it comes from the source `records` names (the switch
+        `records_decide`): a scope of comments while the switch is on, or of records after the way back, is none for
+        the job, which then reviews the whole diff (`_review_facts`)."""
+        found = self.scope
+        return found if found is not None and (found.record_id is not None) == records else None
+
     def write_of(self, kind: str, run: int | None = None) -> Write | None:
         """The hub's write of `kind` (and review run `run`) for the head, None while there is none."""
         return next((found for found in self.writes if found.kind == kind and found.run == run), None)
@@ -1166,6 +1173,7 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
         outcome=found.outcome,
         comments=found.comments,
         carried=found.carried,
+        carried_records=found.carried_records,  # a carried record stays named, with the merge by a person
         labels=labels,
         run=found.run,
         write=found if found.kind == REVIEW_COMMENT else None,
@@ -1222,7 +1230,7 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
     its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring). While the record decides
     (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then."""
     if run == 1:
-        scope = state.scope
+        scope = state.scoped(facts.records)  # a scope of the other source is none: the whole diff
         scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
         return {"run": 1, "scope": scope if scoped else None, "records": facts.records}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1

@@ -21,7 +21,7 @@ from agent_hub.coordinator import carry, scope
 from agent_hub.db.pool import transaction
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _on, _pull
-from tests.platform.hub.coordinator.test_coordinator_timing import CALLS, _timed
+from tests.platform.hub.coordinator.test_coordinator_timing import _timed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 

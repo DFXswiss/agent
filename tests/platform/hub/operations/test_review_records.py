@@ -572,8 +572,8 @@ def test_with_the_records_deciding_the_coordinator_reads_the_records_and_no_comm
         earlier,
         earlier,
     )
-    clean = {"head_sha": OLD, "findings": [{"class": "hint"}]}
-    assert told(ops.register(verdict(ops, session, **clean)).json()) == ACCEPTED
+    clean = verdict(ops, session, head_sha=OLD, findings=[{"class": "hint"}])
+    assert told(ops.register(clean).json()) == ACCEPTED
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
     assert told(ops.register(verdict(ops, session, run=2, models=["model-a", "model-a"])).json()) == ACCEPTED
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEW, repo)

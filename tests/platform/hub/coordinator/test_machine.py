@@ -1575,9 +1575,10 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
     """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
-    record counts only for its own head; off, the job reads as before. A scope of review comments (`scope._FINDINGS`,
-    `carry` candidates) names their IDs in both states (Review 1 of #2364, F1); a scope of records names records
-    (`test_a_scope_of_records_names_the_records_and_no_comment`)."""
+    record counts only for its own head; off, the job reads as before. The text of a scope of review comments
+    (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); a scope of records names records
+    (`test_a_scope_of_records_names_the_records_and_no_comment`). The machine names a scope only in a job of its own
+    source (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
     scope = scoped(findings=(52, 41))
     prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
     assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
@@ -1755,6 +1756,22 @@ def test_a_judgement_counts_only_from_the_source_the_switch_names(records: bool)
     )
 
 
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> None:
+    """ADR-1476 with the records: a scope kept in the driver state from the other source - of comments from before the
+    activation while `records_decide` is on, of records after the way back - goes into no job, which reviews the whole
+    diff; a scope of the switch's source goes into the job as before."""
+    of_comments = machine.Scope(machine.SCOPED, OTHER, 401, NOW, files=("src/a.py",))
+    of_records = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD)
+    own, other = (of_records, of_comments) if records else (of_comments, of_records)
+    found = facts(scopable=True, scope_on=True, records=records)
+    assert replace(observed(), scope=other).scoped(records) is None
+    whole = cast(Order, step(found, replace(observed(), scope=other)).order)
+    assert (whole.kind, whole.scope) == ("review_1", None)  # the kept scope of the other source: the whole diff
+    named = cast(Order, step(found, replace(observed(), scope=own)).order)
+    assert (named.kind, named.scope) == ("review_1", own)
+
+
 def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
     """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
     head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
@@ -1784,6 +1801,13 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
     assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
     assert "comment None" not in comment
+    # a closing comment the hub could not write goes back to the session still naming the record and the merge
+    refused = replace(delivered(hub), writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
+    back = cast(Order, step(facts(**reviewed, hub_writes=True), refused).order)
+    assert (back.kind, back.carried_records) == (machine.WRITE_BACK, (CARRIED_RECORD, CARRIED_RECORD))
+    given = texts.text(back, REPO, 7)
+    assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in given
+    assert texts.MERGED_BY_PERSON in given
     review2 = texts.text(
         _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
         REPO,

@@ -38,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    comments_decide,
 )
 from tests.platform.hub.installation import ORG_B
 from tests.platform.hub.operations.support import Ops
@@ -50,6 +51,7 @@ MB, MOVED = "3" * 40, "4" * 40
 CUT = '<https://api.github.test/x?page=2>; rel="next"'
 ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
 SCOPE_ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
+__all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 BASE = "develop"
 PREFIX = f"/repos/{REPO}"
 
@@ -487,11 +489,14 @@ def test_a_task_never_reads_a_core_pull_request_of_another_organization(
         assert scope.due(connection) == ([], store.FIRST)
 
 
+@pytest.mark.usefixtures("comments_decide")
 def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
     ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The switch on: the head waits for the judgement, the pass keeps it in the driver state, and the machine gives
-    no review job for the carried runs; the head's light checks ran, so the closing job names both carried records."""
+    no review job for the carried runs; the head's light checks ran, so the closing job names both carried records.
+    The comments decide, in the reader's pass (`ON`) and in the hub's sweep (`comments_decide`): `records_decide`
+    is off in both."""
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
     task, session, repo, now = _observed(ops)
     _session(ops, session, "idle")

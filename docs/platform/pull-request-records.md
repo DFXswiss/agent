@@ -898,6 +898,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: the earlier review records and their findings, named by record.
   Precondition: the switch `records_decide`.
   Built: with records deciding the reviewed head is the newest clean Review 1 record on another head (`carry.RECORD_CANDIDATES`, `src/agent_hub/coordinator/carry.py`) and the findings are the review records with merge blockers since it, Review 2 included (`scope.RECORD_FINDINGS`, `src/agent_hub/coordinator/scope.py`); no comment is read or named.
+  Built: a scope kept in the driver state from the other source, of comments while the switch is on or of records after the way back, goes into no job, which then reviews the whole diff (`State.scoped`, `src/agent_hub/coordinator/machine.py`).
   The scope keeps the record and each finding's record with its run, head and count of merge blockers (`machine.Found`), and the prompt names them by record (`texts.RECORD_FINDINGS`); the findings' texts stay sealed, and with the switch off the scope reads and names the comments as before.
 - `src/agent_hub/prflow/plan.py:34`: the hub's flow dispatches the light checks of a head after a clean Review 1, read from `hub.core_pull`.
   It is already the replacement of the CI gate workflow; its input becomes the record.

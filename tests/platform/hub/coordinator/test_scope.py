@@ -31,6 +31,7 @@ from tests.platform.hub.coordinator.test_carry import (
     _reviewed,
     app,
     changed_file,
+    comments_decide,
     github,
     key,
     ok,
@@ -39,7 +40,7 @@ from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, 
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, GitHub
 
-__all__ = ["app", "github", "key"]  # the fixtures of the carry-over suite
+__all__ = ["app", "comments_decide", "github", "key"]  # the fixtures of the carry-over suite
 ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
 AT = datetime.fromtimestamp(NOW).astimezone()
 
@@ -284,8 +285,11 @@ def test_a_first_head_is_not_due(ops: Ops) -> None:
         assert scope.due(connection) == ([], store.FIRST)  # no Review 1 of the author on another head
 
 
+@pytest.mark.usefixtures("comments_decide")
 def test_a_pass_scopes_and_the_job_names_the_scope(ops: Ops, app: GitHubApp, github: GitHub) -> None:
-    """The switch on: the pass keeps the scope in the driver state, and the job `review_1` of the head names it."""
+    """The switch on: the pass keeps the scope in the driver state, and the job `review_1` of the head names it. The
+    comments decide in the reader's pass (`ON`) and in the hub's sweep (`comments_decide`), so the scope of comments
+    is the one of the job's source (`State.scoped`)."""
     task, session, _repo, now = _observed(ops)
     comparisons(github, [changed_file(changes=4)], [changed_file(changes=40)])
     assert asyncio.run(scope.judge_due(_context(ops, now), app)) == 1
