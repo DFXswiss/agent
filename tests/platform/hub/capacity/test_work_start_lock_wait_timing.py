@@ -24,7 +24,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, request
+from tests.platform.hub.capacity.test_work_start import PATH, request, waits
 from tests.platform.hub.capacity.test_work_start_locks import _held, _wait_for_audit_waiter
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -81,8 +81,8 @@ def test_polls_that_judge_nothing_answer_within_the_bound_under_a_held_audit_loc
     moves.desk.offline(moves.room)
     client = moves.fleet.client(moves.short)
     assert client.post(PATH, json=request(granted)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(waiting, 2)).json()["state"] == "waiting"
-    assert client.post(PATH, json=request(held, 3)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=request(waiting, 2)).json()) == ("waiting", "busy")
+    assert waits(client.post(PATH, json=request(held, 3)).json()) == ("waiting", "busy")
     _held(moves, held)
     figures: dict[str, list[float]] = {}
 

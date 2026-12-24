@@ -25,7 +25,7 @@ from agent_hub.capacity import disk
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, placed, poll
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, child, m6, sized, ticket
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -87,7 +87,7 @@ def test_a_main_session_reads_the_reservations_once_whether_it_moves_waits_or_is
     scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'capacity.move')")
     scene.desk.online(scene.short, MINI_FULL, load=(55, 30))
     reads.clear()
-    assert client.post(PATH, json=sized(waiting, 2, 2)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(waiting, 2, 2)).json()) == ("waiting", "disk")
     assert ticket(scene, waiting)[0][1] == "disk"
     assert reads == [sorted([short, room])], reads
     scene.desk.online(scene.short, ROOMY, load=(55, 30))
@@ -116,7 +116,7 @@ def test_a_subagent_reads_its_device_first_and_the_others_only_for_the_record(
     assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
     scene.desk.online(scene.short, MINI_FULL)
     reads.clear()
-    assert client.post(PATH, json=sized(second, 2, 2)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "disk")
     assert scene.desk.rows("SELECT reason, room_elsewhere FROM hub.work_start WHERE session_id=%s", second) == [
         ("disk", True)
     ]

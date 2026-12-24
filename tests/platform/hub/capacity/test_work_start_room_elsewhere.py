@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.capacity import disk, room, starts
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, NEW_MINI, ROOMY, child, m6, sized
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -68,7 +68,7 @@ def test_a_subagent_on_a_full_device_records_the_room_of_another(scene: Moves) -
     scene.desk.online(scene.short, MINI_FULL)
     scene.desk.online(scene.room, ROOMY)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert scene.desk.rows("SELECT reason FROM hub.work_start WHERE session_id=%s", sub) == [("disk",)]
     assert elsewhere(scene, sub) == [True]
     assert scene.mark(session).requested_at is None  # no move of the task for a subagent's start
@@ -83,11 +83,11 @@ def test_without_another_device_with_room_the_record_is_false(scene: Moves) -> N
     scene.desk.online(scene.short, MINI_FULL)
     scene.desk.offline(scene.room)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, sub) == [False]
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.room, MINI_FULL)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, sub) == [False]
     assert figure(scene, started) == 0
 
@@ -101,10 +101,10 @@ def test_the_record_stays_true_once_true(scene: Moves) -> None:
     scene.desk.online(scene.short, MINI_FULL)
     scene.desk.online(scene.room, ROOMY)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     scene.desk.hub.clock.advance(4)
     scene.desk.offline(scene.room)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, sub) == [True]
     scene.desk.hub.clock.advance(61)
     scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 40 * GIB})  # VMs ended: the disk came free
@@ -139,13 +139,13 @@ def test_a_device_without_the_ram_for_the_start_is_passed_without_reading_its_bo
 
     monkeypatch.setattr(room, "booked_mib", counted)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, sub) == [False]
     assert reads == []
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.short, MINI_FULL)
     scene.desk.online(scene.room, ROOMY)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, sub) == [True]
     assert reads == [scene.room.id]
 
@@ -181,7 +181,7 @@ def test_a_main_session_that_cannot_move_records_the_room_it_cannot_reach(scene:
     scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
     scene.desk.online(scene.room, ROOMY, load=(55, 30))
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert elsewhere(scene, session) == [True]
 
 
@@ -212,7 +212,7 @@ def test_a_ci_check_records_the_room_of_another_device(scene: Moves) -> None:
     scene.desk.online(scene.room, MINI_FULL)
     scene.desk.online(scene.short, ROOMY)
     controller = scene.fleet.client(scene.room)
-    assert controller.post(PATH, json=sized(session, 1, 1, kind="ci")).json()["state"] == "waiting"
+    assert waits(controller.post(PATH, json=sized(session, 1, 1, kind="ci")).json()) == ("waiting", "disk")
     assert scene.desk.rows("SELECT kind, room_elsewhere FROM hub.work_start WHERE session_id=%s", session) == [
         ("ci", True)
     ]
@@ -240,7 +240,7 @@ def test_the_record_reads_the_bookings_of_at_most_weighed_devices(
 
     monkeypatch.setattr(room, "booked_mib", full)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(sub, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(sub, 1, 1)).json()) == ("waiting", "disk")
     assert len(reads) == starts.WEIGHED
     assert elsewhere(scene, sub) == [False]
 
@@ -289,7 +289,7 @@ def test_the_move_and_the_record_share_their_bound(scene: Moves, monkeypatch: py
 
     monkeypatch.setattr(room, "booked_mib", full)
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=sized(session, 1, 1)).json()["state"] == "waiting"
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
     assert len(reads) == starts.WEIGHED
     assert len(set(reads)) == starts.WEIGHED
     assert elsewhere(scene, session) == [False]
