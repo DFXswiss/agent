@@ -635,6 +635,11 @@ Rows that stay, although they serve a carry of reviews:
 
 - H-39, H-41, H-42: the visual baseline carry by records reads the head's commit, the trees of the baseline directory at both ends and every changed PNG blob (`visual_copy.py`, `_begin` and `_evidence`); the record replaces only the approving comment and its poster's permission, not the evidence that the changed files qualify for the carry.
 
+Rows that stay and name the kept read of a row that ends:
+
+- H-48: it stays in full; the kept read of H-35 that its table row names is not built, since H-35 ends.
+  S6 keeps the committer time of the head from H-48's own read instead, once per commit: `hubfacts.head_time` reads the head's commit only when the repository activity names the push that set the branch to the head, and `head_at` is the newer of that push time and the committer time.
+
 Rows that touch reviews and carry no note:
 
 - H-34: nothing of it ends; the timeline stays for a person's draft hold, whose release then follows the time of the Review 1 record instead of a review comment.

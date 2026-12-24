@@ -675,6 +675,11 @@ Rows where only a part ends, so they carry no note:
 - B-043: the review threads and the owner's Review 2 waiver stay GitHub facts; only the review comments of the review rule end.
 - B-044: the guard's live assessment keeps its other facts; only its selection of the review comments and of the local CI report ends.
 
+Rows whose staying part names the kept reads of a row that ends:
+
+- B-043, B-044: the kept reads of B-035 that their table rows name are not built, since B-035 ends.
+  The parts that stay keep the guard's own reads of note 7, and S11 keeps those per key for these rows, not as reads of B-035.
+
 Rows that stay, although they precede the review facts of an obligation:
 
 - B-033: the obligation reads the merged head and base (`contexts/obligations.py`, `facts_of`) before it chooses between the comments and the records, and needs both for the rule of B-034 and for the hub's review facts of that head.
