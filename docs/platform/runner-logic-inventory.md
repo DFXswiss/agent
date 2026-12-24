@@ -4107,7 +4107,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, retry-policy
   - Where: `src/agent_runner/inbox/pull.py` `Inbox.loop` (858), `PERIOD_S` (125), `RETRY_FIRST_S` (126), `Inbox._wait_after` (849), `Inbox._settle` (359)
-  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key (`keys_stored` -> `Inbox.key_arrived`), a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
+  - Decides: that the inbound events are pulled every 30 s, besides every pull a hint (also `reconcile` after lost hints), a reconnect, a stored key (`key_arrived`), a new scope or a pull cut at its round limit asks for, and that a failed pull or one that left a scope blocked by a failing consumer or begin, whoever started it, is tried again after 1 s, doubling up to that period (ADR-1191).
   - Package: -
 - ID: CR-35
   - Risk: low
