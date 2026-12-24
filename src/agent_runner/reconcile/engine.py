@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner import registry
@@ -50,6 +50,9 @@ class Run:
     """The verified org heads when step 1 requested the state (None without that step). Step 2 judges an offered head
     against them: the inbox may verify newer entries in between (L10), and an offer below only those is older than
     the copy, not a rollback."""
+    wraps_unsure: set[tuple[str, str, int]] = field(default_factory=set)
+    """The slots `(scope, scope_id, epoch)` of the wraps `reconcile.wraps.sync_wraps` left for later on this run because
+    the logs they depend on could not be refreshed: the hub may hold their key (the inbox keeps them open)."""
 
     def halt(self, reason: str) -> None:
         if self.halted is None:
