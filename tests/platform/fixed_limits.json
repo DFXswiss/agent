@@ -2520,6 +2520,9 @@
   "src/agent_hub/evaluation/decide.py": {
    "MAX_BLOCKERS": "answer"
   },
+  "src/agent_hub/evaluation/cli.py": {
+   "DAYS_MAX": "time"
+  },
   "src/agent_hub/pulls/handoff.py": {
    "BRANCH_MAX": "external",
    "GITHUB_ID_MAX": "integer",
@@ -2743,6 +2746,10 @@
   "src/agent_hub/records/outside_light.py": {
    "LIMIT": "page"
   },
+  "src/agent_hub/records/outside_merge.py": {
+   "HOUR_MAX": "rate",
+   "LIMIT": "page"
+  },
   "src/agent_hub/prflow/store.py": {
    "KEYS_LIMIT": "page"
   },
@@ -2930,6 +2937,10 @@
   },
   "src/agent_hub/records/outside_light.py": {
    "f'refused:{refused.code}'[:64]": "size"
+  },
+  "src/agent_hub/records/outside_merge.py": {
+   "head[:20]": "size",
+   "str(text).lower()[:64]": "size"
   },
   "src/agent_runner/ci/central_build.py": {
    "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"

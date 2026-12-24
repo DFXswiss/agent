@@ -26,7 +26,8 @@
         "auto_merge",
         "merge_order",
         "coordinator",
-        "release"
+        "release",
+        "records_outside"
       ]
     },
     "state": {
