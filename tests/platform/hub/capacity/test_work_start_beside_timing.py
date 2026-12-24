@@ -50,6 +50,8 @@ WHERE s.id = b.id
 """
 """`MOVES` open release marks to the caller, of tasks without a session there (a mark on a measured task would book its
 own need)."""
+_TICKET = "SELECT target, reason FROM hub.work_start WHERE session_id = %s AND ticket = %s AND closed_at IS NULL"
+"""The open ticket of one try alone: the estate holds older open tickets of the same sessions (`_seeded`)."""
 
 
 def _counted(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
@@ -104,9 +106,7 @@ def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_move
         assert post(session, ticket) == "waiting"
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         seconds.append(hub_time.seconds[-1])
-        # this try's ticket alone: the estate holds older open tickets of the same sessions (`_seeded`)
-        waiting = "SELECT target, reason FROM hub.work_start WHERE session_id = %s AND ticket = %s AND closed_at IS NULL"
-        assert desk.rows(waiting, session, f"{ticket:016x}") == [(None, "busy")], index  # the disk fits, the RAM not
+        assert desk.rows(_TICKET, session, f"{ticket:016x}") == [(None, "busy")], index  # the disk fits, the RAM not
         post(session, ticket, "close")  # unmeasured: the next try is judged as the only waiting start
     print(
         f"WORK-START beside an open grant, {MOVES} moves to the caller, waiting busy: slowest"
