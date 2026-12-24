@@ -360,7 +360,7 @@ ANSWER: dict[str, Any] = {
         },
     }
 }
-"""GitHub's answer of `outside_read.QUERY` for an open draft at `HEAD` with green checks, no guard and no draft events."""
+"""GitHub's answer of `outside_read.QUERY` for an open draft at `HEAD`: green checks, no guard, no draft events."""
 
 
 def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:

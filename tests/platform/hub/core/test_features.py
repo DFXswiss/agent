@@ -379,11 +379,12 @@ def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
     assert features.GITHUB_MIRROR_CHECKS_MODEL not in features.KIND_FEATURES.values()
 
 
-def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
+def test_the_pull_record_features_name_only_the_sealed_kind_of_a_to_do() -> None:
     """docs/platform/pull-request-records.md: the switches of the records exist - the four of the first steps, the
     start of the kinds `closing` and `notice` (#2350), of the kind `release` (#2351) and of the kind `visual_review`
-    (#2353) -, each a feature of its own without a sealed event kind, and a hub built without the file has them off like
-    every feature."""
+    (#2353) -, each a feature of its own, and a hub built without the file has them off like every feature. The one
+    sealed event kind among them is `task.todo`, the text of a person's to-do, behind `task_todos` ("How the to-do list
+    is built"; #2291); every other switch of the records names none."""
     found = (
         features.PULL_RECORDS,
         features.TASK_TODOS,
@@ -405,7 +406,8 @@ def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
         "pull_records_visual_review",
     )
     assert set(found) <= set(features.FEATURES)
-    assert not set(found) & set(features.KIND_FEATURES.values())
+    kinds = {kind: name for kind, name in features.KIND_FEATURES.items() if name in found}
+    assert kinds == {"task.todo": features.TASK_TODOS}
     assert not any(features.OFF.enabled(name) for name in found)
 
 

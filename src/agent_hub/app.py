@@ -193,6 +193,9 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
+    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
+    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    ready_writer.register(config)
     return run_jobs and merge_engine.install(context)
 
 
@@ -209,6 +212,7 @@ def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
+    ready_writer.unregister()
 
 
 def _context_started(app: FastAPI, context: HubContext) -> None:
@@ -277,9 +281,6 @@ def create_app(
         await read_log.start()
         await stream.start()
         installed = _merging_started(context, config, run_jobs=run_jobs)
-        # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
-        # (switch `pull_records_outside_hub`); off, no writer is registered, as before
-        ready_writer.register(config)
         if run_jobs:
             runner.start()
         if freeze_heap:
@@ -291,7 +292,6 @@ def create_app(
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)
-            ready_writer.unregister()
             await read_log.stop()
             if own_pool:
                 await asyncio.to_thread(active.close)

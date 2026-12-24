@@ -10,6 +10,7 @@ import { createI18n } from '../../src/core/i18n';
 import { I18nProvider } from '../../src/ui/i18n';
 import { lazyScreen, preloadScreens, ScreenUnavailable } from '../../src/ui/lazy/screen';
 import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
+import { lazyScreensWanted } from './lazy-screens';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -56,6 +57,13 @@ function mount(Lazy: ComponentType, { at = '/b', locale = 'en' as 'en' | 'de' } 
 }
 
 const demo = () => ({ Demo: (): ReactElement => <p>demo screen</p> });
+
+let setupLoads = 0;
+// registered before the setup's hook runs, like the screens of every `routes.tsx`
+const AtSetup = lazyScreen(() => {
+  setupLoads += 1;
+  return Promise.resolve(demo());
+}, 'Demo');
 
 describe('lazy screens', () => {
   it('shows the frame of the screen at once, then the screen', async () => {
@@ -137,5 +145,14 @@ describe('lazy screens', () => {
     );
     // jsdom cannot navigate; as for the error page (tests/ui/app.test.tsx), the default handler runs without failing
     expect(() => fireEvent.click(screen.getByTestId('error.reload'))).not.toThrow();
+  });
+
+  it('is loaded by the setup before the tests of a file that says nothing (`lazy-screens.ts`)', () => {
+    expect(lazyScreensWanted()).toBe(true);
+    expect(setupLoads).toBe(1);
+    mount(AtSetup);
+    expect(screen.getByText('demo screen')).toBeTruthy();
+    expect(screen.queryByTestId('screen.loading')).toBeNull();
+    expect(setupLoads).toBe(1);
   });
 });

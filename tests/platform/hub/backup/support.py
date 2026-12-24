@@ -582,8 +582,8 @@ class Estate:
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, every column filled (migration 20261224101011_pull_record_pull_hub)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
-                " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head, ready_operation,"
-                " ready_actor, ready_at, ready_outcome)"
+                " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
+                " ready_operation, ready_actor, ready_at, ready_outcome)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open', '{\"draft\": false}',"
                 " %s, %s, %s, 7, %s, 'done')",
                 (outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),

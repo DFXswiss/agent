@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -143,10 +143,9 @@ def test_it_is_available_only_while_the_provider_is_ready_for_its_organization()
 
 
 @pytest.fixture
-def empty(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def empty(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(live, "WRITER", [live.OrgWriters()])
     monkeypatch.setattr(ready_writer, "REGISTERED", [None])
-    yield
 
 
 APP = SimpleNamespace(app_id=1)
