@@ -827,7 +827,8 @@ WORK_THROUGH = [
     "- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;",
     "- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next"
     " job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends"
-    " are treated like those of any other task;",
+    " are treated like those of any other task, and so they are while each of its open pull requests has no change yet"
+    " or is driven for another task;",
     "- an instruction of a person that asks only for an answer, a plan or a stop;",
     "a task of `person.request` that is not closed",
     "a turn that failed or was cut, a turn after which an instruction already waits",

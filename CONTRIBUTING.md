@@ -745,6 +745,7 @@ The review gate requests the same `check` for a documentation-only change as for
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
+The one exception, while the switch `hub_leads_pulls` is on: a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
