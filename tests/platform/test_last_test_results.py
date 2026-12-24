@@ -42,12 +42,6 @@ PYTEST = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="hub.test_a" name="test_late" time="3"><error message="teardown"/></testcase>
 </testsuite></testsuites>
 """
-VITEST = """<?xml version="1.0" encoding="UTF-8" ?>
-<testsuites><testsuite name="tests/core/a.test.ts" timestamp="2026-12-24T09:00:00.000Z">
-<testcase classname="tests/core/a.test.ts" name="group &gt; same" time="0.002"/>
-<testcase classname="tests/core/a.test.ts" name="group &gt; same" time="0.003"><failure message="no"/></testcase>
-</testsuite></testsuites>
-"""
 VITEST_ROW = "web/tests/core/a.test.ts > group > same"
 PAGE_ROW = "web/e2e/a.spec.ts > page > opens"
 GO = "github.com/example/launcher"
@@ -92,8 +86,18 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
     }
 
 
+def vitest(root: Path, *tests: tuple[str, float | None], status: str = "failed") -> str:
+    entries = [
+        {"ancestorTitles": ["", "group"], "title": "same", "status": state, "duration": duration}
+        for state, duration in tests
+    ]
+    file = str(root / "web/tests/core/a.test.ts")
+    results_of_file = {"name": file, "startTime": 1798102800700.5, "status": status, "assertionResults": entries}
+    return json.dumps({"startTime": 1798102800000, "testResults": [results_of_file]})
+
+
 def test_vitest_tests_of_one_name_are_cases_of_one_row(root: Path) -> None:
-    report = results.read(VITEST, "1", root)
+    report = results.read(vitest(root, ("passed", 2.4), ("failed", 3)), "1", root)
     assert report == {
         (VITEST_ROW, ""): Run(AT, "0.002", "1", "pass"),
         (VITEST_ROW, "#2"): Run(AT, "0.003", "1", "fail"),
@@ -101,6 +105,12 @@ def test_vitest_tests_of_one_name_are_cases_of_one_row(root: Path) -> None:
     listed = results.read(vitest_list(root), "", root)
     assert listed == dict.fromkeys(report, NEVER)
     assert results.rows_of([listed, report]) == {VITEST_ROW: Run(AT, "0.005", "1", "fail")}
+
+
+def test_a_skipped_vitest_test_has_no_result_and_a_broken_file_is_refused(root: Path) -> None:
+    assert results.read(vitest(root, ("skipped", None)), "1", root) == {(VITEST_ROW, ""): Run(AT, "0.000", "1", "")}
+    with pytest.raises(results.ReportError, match=r"a\.test\.ts: did not run"):
+        results.read(vitest(root), "1", root)
 
 
 def test_vitest_names_made_from_a_template_are_its_cases(root: Path) -> None:
@@ -282,10 +292,10 @@ def test_prune_drops_what_nothing_names() -> None:
 
 
 def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    table, report = root / "results.csv", root / "junit.xml"
-    vitest, listed = root / "vitest.json", root / "list.txt"
-    report.write_text(VITEST, encoding="utf-8")
-    vitest.write_text(vitest_list(root), encoding="utf-8")
+    table, report = root / "results.csv", root / "report.json"
+    vitest_names, listed = root / "vitest.json", root / "list.txt"
+    report.write_text(vitest(root, ("passed", 2), ("failed", 3)), encoding="utf-8")
+    vitest_names.write_text(vitest_list(root), encoding="utf-8")
     listed.write_text("hub/test_a.py::test_c[a]\nhub/test_a.py::test_c[b]\n", encoding="utf-8")
     text = (
         "test,last_run,duration_seconds,cpu_cores,result\n"
@@ -297,7 +307,7 @@ def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest
     assert results.main(["--cores", "1", "--file", str(table), str(parametrized)], root) == 1
     assert "has cases" in capsys.readouterr().err
     assert not table.exists()
-    assert results.main(["--cores", "1", "--file", str(table), str(report), str(vitest), str(listed)], root) == 0
+    assert results.main(["--cores", "1", "--file", str(table), str(report), str(vitest_names), str(listed)], root) == 0
     assert table.read_text(encoding="utf-8") == text
     assert results.main(["--file", str(table), str(table)], root) == 0
     assert table.read_text(encoding="utf-8") == text
@@ -305,7 +315,7 @@ def test_main_writes_sorted_rows_and_reads_them_again(root: Path, capsys: pytest
     assert table.read_text(encoding="utf-8").count("\n") == 2
     report.write_text("nothing", encoding="utf-8")
     assert results.main(["--file", str(table), str(report)], root) == 1
-    assert "junit.xml: no report or list" in capsys.readouterr().err
+    assert "report.json: no report or list" in capsys.readouterr().err
 
 
 def test_the_committed_file_is_what_the_script_writes() -> None:
