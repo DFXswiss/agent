@@ -154,6 +154,50 @@ def test_the_last_message_of_a_full_answer_says_that_later_ones_get_no_word(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize("texts_first", [1, UPDATE_LIMIT - 1])
+def test_the_last_kept_message_is_told_also_when_something_else_ends_a_full_answer(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, texts_first: int
+) -> None:
+    """The full answer ends with updates the bridge answers itself: the last message kept before them is told, once,
+    that later ones get no word; after a `429` for that text it goes at a later pass."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [message(n, f"text {n}") for n in range(1, texts_first + 1)]
+        assert await poll(rig) == bridge.IDLE_S  # not full yet: no word about later ones
+        expected = [(CHAT, page(texts.NOT_RUNNING)), *[(CHAT, texts.KEPT)] * (texts_first - 1)]
+        assert rig.bot.sent == expected
+        stickers = range(texts_first + 1, UPDATE_LIMIT + 1)
+        rig.bot.updates += [message(n, None, extra={"sticker": {"file_id": "s"}}) for n in stickers]
+        rig.bot.updates.append(message(UPDATE_LIMIT + 1, "not seen yet"))
+        assert await poll(rig) == bridge.IDLE_S
+        expected += [*[(CHAT, texts.TEXT_ONLY)] * len(stickers), (CHAT, texts.KEPT_LAST)]
+        assert rig.bot.sent == expected
+        last = rig.bot.replies[-1]
+        assert last is not None and last["message_id"] == texts_first
+        assert "kept_last" in await told(rig, texts_first)
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == expected
+        await rig.rows("UPDATE runner.telegram_update SET told = '{kept}' WHERE update_id = %s RETURNING 1", texts_first)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        if texts_first > 1:
+            await poll(rig)
+            assert (await told(rig, texts_first), rig.bot.sent) == ({"kept"}, expected)
+            rig.env.clock.now += bridge.IDLE_S
+            await poll(rig)
+            assert rig.bot.sent == [*expected, (CHAT, texts.KEPT_LAST)]
+        rig.bot.scripted["sendMessage"] = []
+        await rig.state(MAIN, "idle")
+        for _ in range(2):
+            assert await poll(rig) == 0.0
+        assert delivery.env.handed[-1] == (MAIN, "not seen yet")
+        assert len(delivery.env.handed) == texts_first + 1
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_message_too_old_for_telegram_is_given_up_with_a_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

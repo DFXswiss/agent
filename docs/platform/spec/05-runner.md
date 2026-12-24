@@ -533,7 +533,7 @@ Steps (each idempotent):
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session with a device of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 9. Catch-up (§2.5; order 80).
 
@@ -6624,7 +6624,7 @@ nothing (the residual of ADR-320 §4).
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 
-The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
+The runner of the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot.
 It holds the owner's `telegram_bot` record
 (`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
@@ -6679,7 +6679,7 @@ are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
-1. Which owners: an owner is served on the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
+1. Which owners: an owner is served on the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
    main session whose effective profile is the built-in `orchestrator` in the owner's private organization).
    The
    runner holds no order of the owner's hosted orchestrators: the hub names the session.
@@ -6784,14 +6784,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
      owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
      that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
-     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update), still within `MAX_HOLDS`;
+     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update; a kept one ever more
+     rarely, `inbound._space`); after `MAX_HOLDS` passes it is kept with a word to its chat;
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
      update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
      at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
      poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with
      another outcome or since a restart (the guest link's
      `VOICE_TIMEOUT_S` and one more wait) - not ended by `MAX_HOLDS`, though these passes count in the stored
-     `attempts` -, then "may not have arrived", or "not delivered" when no hand-over of it had an unknown outcome; the
+     `attempts` -, then the message is kept like any other the orchestrator cannot take, its chat told so
+     (`texts.KEPT`), and handed over again until it is 23 hours old (`inbound._park`); the
      waits live in the daemon's memory and start anew after a restart, but the update's stored passes end the hold
      after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never makes it endless; every fixed text of a
      voice message after its download or hand-over that is kept for the bot's pause is owed and goes after the pause
@@ -7150,18 +7152,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
-files the user sends, and the text of messages the user forwards, reach the orchestrator (edited ones do not;
-`TEXT_ONLY`); the three texts of ADR-908
-for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
-(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
-orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
-and send the message again (`NOT_CONNECTED`, §17.8 item 3); the orchestrator's connection waits for the owner's
-approval, so the message was not passed on - open the page "Orchestrator" to approve it and send the message again
-(`NOT_APPROVED`); the orchestrator has started but waits for its first message in the web client - write to it there
-once, open the page "Orchestrator" to connect it and send the message again (`FIRST_MESSAGE`); the end-to-end notice;
-the message
-may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
+German, in one message, without personal data.
+Only the texts that ask for a visit carry an address: they end with the link of the page "Orchestrator" at the hub's
+address (`VISIT`, `with_page`).
+What reaches the orchestrator: only text and voice messages, pictures and files the user sends, and the text of messages
+the user forwards (edited ones do not; `TEXT_ONLY`).
+Of a picture or a file (ADR-908): too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not
+passed on (`ATTACHMENT_REFUSED`).
+Of a message the orchestrator cannot take now (item 3): each says that it is kept for up to 23 hours and passed on by
+itself, none asks to send it again.
+With the link: the orchestrator is not running (`NOT_RUNNING`), is not connected (`NOT_CONNECTED`), its connection waits
+for the owner's approval (`NOT_APPROVED`), or it waits for its first message in the web client (`FIRST_MESSAGE`).
+Without a link: it reconnects after a change of its machine (`RECONNECTING`), it cannot take the message right now
+(`KEPT`), or the same and that later messages are kept without an answer (`KEPT_LAST`).
+After 23 hours: the message was not passed on, with the link (`NOT_KEPT`).
+The others: the end-to-end notice; the message may not have arrived - check the conversation in the web client
+(`MAY_NOT_HAVE_ARRIVED`); the orchestrator cannot process the message in this form - write it as a new text message
+(`NOT_DELIVERED`);
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
 ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its

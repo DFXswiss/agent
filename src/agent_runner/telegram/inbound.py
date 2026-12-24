@@ -1369,6 +1369,29 @@ async def _keep_behind(item: _Item, behind: Behind) -> bool:
     return False
 
 
+async def tell_last(
+    context: Any,
+    poll: Poll,
+    bot: Bot,
+    client: TelegramClient,
+    update: Mapping[str, Any],
+    *,
+    members: Sequence[Mapping[str, Any]] = (),
+) -> None:
+    """Tell the chat of `update`, the last message kept of a full answer (`client.UPDATE_LIMIT`), that later ones get no
+    word until then (`texts.KEPT_LAST`), once and also after its "kept" text: updates the bridge answered itself
+    end the answer, so that message was not the last one when its own text went (`Behind.last`)."""
+    owner, update_id = poll.owner_id, int(update["update_id"])
+    async with session(context.pool) as conn:
+        found = await store.update(conn, owner, update_id)
+    if found is None or found.kept is None or OUTCOMES[texts.KEPT_LAST] in found.told:
+        return
+    answer = await _answered(context, poll, bot, update)
+    verdict = classify(update, bot, members) if answer is None else _verdict(answer)
+    if _for_orchestrator(verdict):
+        await _tell(_Item(context, poll, client, update_id, found.attempts, verdict, ""), texts.KEPT_LAST)
+
+
 def _kept_lines(context: Any) -> Repeats:
     """The `kept` lines of this daemon (`KEPT_LINES`)."""
     found = getattr(context, KEPT_LINES, None)

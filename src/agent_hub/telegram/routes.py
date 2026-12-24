@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `PUT /v1/device/telegram/{owner}` | `device:session` of the newest main session of the user's hosted orchestrator |
+| `PUT /v1/device/telegram/{owner}` | `device:session`: newest main session with a device of the hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
 | `POST /v1/me/telegram/test` | `user`: one test message to the caller's own chats (ADR-1495 section 4, `post_test`) |
 

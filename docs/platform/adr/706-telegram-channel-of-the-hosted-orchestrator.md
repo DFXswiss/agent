@@ -13,7 +13,7 @@ The statements of §3, §7 and §8 that it never reaches that route or runs none
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - a named, open deviation, decided as variant A on 2026-12-15 (see "Deviation from E-62 / ADR-538 (open owner decision)");
   whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`);
-  the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`,
+  the runner of the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`,
   and mirrors every assistant text of that session to the linked chats; text only (ADR-835 adds voice messages, transcribed, and a fixed text for files; replies stay text), no added working permission, the hub never sees the token or a text
 
 ## Context
@@ -162,7 +162,7 @@ The legacy
   `agent_hub.agents.store.PAIRING_SECONDS` (`TTL_BY_KIND`; the runner's `EXPIRY_BY_KIND`, which a test keeps equal)
   -, one open request per user; the
   hosted orchestrator's agent never reaches the route (§7): `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
-  the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
+  the device of the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`.
   The code itself goes to no server of the platform: the
   browser shows it with the deep link; the agent tool gives it only in its answer, named in `secret_fields` (`code`,
@@ -224,7 +224,7 @@ The legacy
   answering that account.
 
 ### 4. Inbound: the user's agent signs the prompt
-- The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10) talks to
+- The runner of the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (§10) talks to
   Telegram by long polling
   (`getUpdates`); it never registers a webhook (the runner has no inbound port, and a webhook to the hub would put the
   text at the hub).
@@ -425,8 +425,8 @@ The legacy
     (`/status`, `/help`, a `/start`, a sticker) is answered at once.
   - *The bounds:* age - 23 hours after the message's date (`inbound.KEPT_MAX_S`; Telegram drops an unconfirmed update
     after 24), then the chat gets `texts.NOT_KEPT` with the link, or "may not have arrived" after an unknown outcome.
-    Number: Telegram returns 20 updates at a time (`client.UPDATE_LIMIT`); the last of them is told that later ones are
-    kept without an answer (`texts.KEPT_LAST`), and those follow once the first ones are handed over - a later one that
+    Number: Telegram returns 20 updates at a time (`client.UPDATE_LIMIT`); the last message kept among them is told that later ones
+    are kept without an answer (`texts.KEPT_LAST`), and those follow once the first ones are handed over - a later one that
     passes 24 hours before that is dropped by Telegram without a word.
     Size: a message's own bounds as before (§1, ADR-835, ADR-908).
   - *What still ends a message:* the guest's `request_invalid` (this message can never be handed over), a voice message
@@ -563,7 +563,7 @@ The legacy
   that persists - `KEPT` - is remembered for the row and not tried again, `LATER` at the next refused status); with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
   `COUNTER_WINDOW_S` and holds them in between - every status, also the one before each poll, carries the counters last
   reported, and a new state, lower counters, a row not served and the first report after a start send them at once) –
-  only for the newest main session of the
+  only for the newest main session with a device of the
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with

@@ -561,6 +561,33 @@ def test_an_ended_orchestrator_keeps_a_group_told_once(store_dsn: str, monkeypat
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_group_behind_a_kept_message_is_told_once_and_stays_one_prompt(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A group behind a kept message is one kept message, also with a member that came at a later pass."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        await rig.state(MAIN, "stopped")
+        rig.bot.updates = [own(1, "first", date=DATE - GAP - 1), own(2, "Task!"), forward(3)]
+        assert await poll(rig) == bridge.IDLE_S
+        rig.bot.updates.append(forward(4))
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.sent == [(CHAT, page(texts.NOT_RUNNING)), (CHAT, texts.KEPT)]
+        assert await updates(rig) == dict.fromkeys((1, 2), (store.HELD, None))
+        await rig.state(MAIN, "idle")
+        assert await poll(rig) == 0.0
+        assert [sid for sid, _text in delivery.env.handed] == [MAIN, MAIN]
+        assert delivery.env.handed[0] == (MAIN, "first")
+        assert delivery.env.handed[1][1].count("the forwarded report") == 2
+        assert {state for state, _event in (await updates(rig)).values()} == {store.ACCEPTED}
+        assert await offset(rig) == 5
+        assert len(rig.bot.sent) == 2
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_members_left_by_a_crash_are_settled_without_a_new_hand_over(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

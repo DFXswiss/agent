@@ -936,7 +936,7 @@ def authorizes_write(
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
     addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
-    device is still the device of the newest main session of the owner's hosted orchestrator
+    device is still the device of the newest main session with a device of the owner's hosted orchestrator
     (`hosted.newest_main_device`, as `_telegram_slot` checks it at the request) - the device only, not the session, so a
     device the orchestrator moved away from writes nothing more.
 
