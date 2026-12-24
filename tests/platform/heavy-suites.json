@@ -1,78 +1,2485 @@
 {
-  "schema": "heavy-suites/v1",
+  "schema": "heavy-suites/v2",
   "max_age_hours": 72,
   "suites": [
     {
       "name": "test",
       "workflow": "test.yml",
       "called_by": null,
-      "check": "legacy",
-      "discovery": "pytest",
-      "rows": ["tests/"],
-      "jobs": ["pytest"]
+      "check": "legacy"
     },
     {
       "name": "platform-runner",
       "workflow": "platform-runner.yml",
       "called_by": null,
-      "check": "platform",
-      "discovery": "pytest",
-      "rows": ["tests/platform/", "tests/platform/hub/volume/test_measured_whole.py"],
-      "jobs": ["combine"]
+      "check": "platform"
     },
     {
       "name": "platform-guest-linux",
       "workflow": "platform-guest-linux.yml",
       "called_by": "platform-runner",
-      "check": null,
-      "discovery": "pytest",
-      "rows": ["tests/platform/guest_linux/"],
-      "jobs": []
+      "check": null
     },
     {
       "name": "platform-hub-volume",
       "workflow": "platform-hub-volume.yml",
       "called_by": null,
-      "check": null,
-      "discovery": "pytest",
-      "rows": ["tests/platform/hub/volume/"],
-      "jobs": []
+      "check": null
     },
     {
       "name": "platform-web",
       "workflow": "platform-web.yml",
       "called_by": null,
-      "check": "web",
-      "discovery": "vitest",
-      "rows": ["web/tests/"],
-      "jobs": ["web", "vitest", "e2e static"]
+      "check": "web"
     },
     {
       "name": "platform-web-e2e",
       "workflow": "platform-web-e2e.yml",
       "called_by": null,
-      "check": null,
+      "check": null
+    }
+  ],
+  "kinds": [
+    {
+      "name": "legacy",
+      "suite": "test",
+      "discovery": "pytest",
+      "job": null,
+      "directory": "",
+      "commands": [
+        "python -m pytest -n 4 -m \"not timing\" --junitxml=results.xml {paths}",
+        "python -m pytest -m timing --junitxml=results-timing.xml {paths}"
+      ]
+    },
+    {
+      "name": "platform",
+      "suite": "platform-runner",
+      "discovery": "pytest",
+      "job": null,
+      "directory": "",
+      "commands": [
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live and not timing\" --junitxml=results.xml {paths}",
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 0 -m \"timing and not linux and not live\" --junitxml=results-timing.xml {paths}"
+      ]
+    },
+    {
+      "name": "linux as root",
+      "suite": "platform-guest-linux",
+      "discovery": "pytest",
+      "job": null,
+      "directory": "",
+      "commands": [
+        "sudo -E env \"PATH=$PATH\" python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml=results.xml {paths}"
+      ]
+    },
+    {
+      "name": "volume",
+      "suite": "platform-hub-volume",
+      "discovery": "pytest",
+      "job": null,
+      "directory": "",
+      "commands": [
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -p no:cacheprovider -n 0 -m volume -s --junitxml=results.xml {paths}"
+      ]
+    },
+    {
+      "name": "vitest",
+      "suite": "platform-web",
+      "discovery": "vitest",
+      "job": null,
+      "directory": "web",
+      "commands": [
+        "VITEST_RESULTS=results.json npx vitest run {paths}"
+      ]
+    },
+    {
+      "name": "web checks",
+      "suite": "platform-web",
+      "discovery": null,
+      "job": "web",
+      "directory": "web",
+      "commands": [
+        "npm run build:check",
+        "npm run lint",
+        "npm run typecheck",
+        "npm run build"
+      ]
+    },
+    {
+      "name": "vitest coverage",
+      "suite": "platform-web",
+      "discovery": null,
+      "job": "vitest",
+      "directory": "web",
+      "commands": [
+        "npm run test:coverage"
+      ]
+    },
+    {
+      "name": "e2e static checks",
+      "suite": "platform-web",
+      "discovery": null,
+      "job": "e2e static",
+      "directory": "",
+      "commands": [
+        "make platform-static-e2e-js",
+        "make platform-static-e2e-py",
+        "make launcher-check"
+      ]
+    },
+    {
+      "name": "playwright",
+      "suite": "platform-web-e2e",
       "discovery": "playwright",
-      "rows": ["web/e2e/"],
-      "jobs": ["e2e merge"]
+      "job": null,
+      "directory": "web",
+      "commands": [
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=desktop --project=mobile --project=mobile-iphone {paths}"
+      ]
+    },
+    {
+      "name": "playwright devices",
+      "suite": "platform-web-e2e",
+      "discovery": "playwright",
+      "job": null,
+      "directory": "web",
+      "commands": [
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=devices --project=attention-volume --project=mobile-devices --project=mobile-iphone-devices {paths}"
+      ]
+    },
+    {
+      "name": "playwright volume",
+      "suite": "platform-web-e2e",
+      "discovery": "playwright",
+      "job": null,
+      "directory": "web",
+      "commands": [
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=volume --project=volume-mobile {paths}"
+      ]
+    },
+    {
+      "name": "playwright performance",
+      "suite": "platform-web-e2e",
+      "discovery": "playwright",
+      "job": null,
+      "directory": "web",
+      "commands": [
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=performance --project=performance-mobile --project=performance-mobile-iphone --no-deps {paths}"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "name": "doubles/github and mail",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/doubles/"
+      ]
+    },
+    {
+      "name": "doubles/model and login",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/doubles/model/",
+        "tests/platform/doubles/login_cli/"
+      ]
+    },
+    {
+      "name": "guest/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/guest/"
+      ]
+    },
+    {
+      "name": "guest/gateway and capture",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/guest/gateway/",
+        "tests/platform/guest/capture/",
+        "tests/platform/guest/relay/",
+        "tests/platform/guest/metrics/",
+        "tests/platform/guest/monitor/",
+        "tests/platform/guest/pings/"
+      ]
+    },
+    {
+      "name": "guest/hooks and tools",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/guest/hooks/",
+        "tests/platform/guest/mcp/",
+        "tests/platform/guest/mcp_tools/"
+      ]
+    },
+    {
+      "name": "guest/sessions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/guest/sessions/",
+        "tests/platform/guest/orchestrator/",
+        "tests/platform/guest/runtimes/",
+        "tests/platform/guest/sandbox/"
+      ]
+    },
+    {
+      "name": "hostchrome/actions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/hostchrome/"
+      ]
+    },
+    {
+      "name": "hostchrome/isolation",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/hostchrome/test_hostchrome_isolation*"
+      ]
+    },
+    {
+      "name": "hub volume/automation and boards",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_automation*",
+        "tests/platform/hub/volume/test_boards*"
+      ]
+    },
+    {
+      "name": "hub volume/calls",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/"
+      ]
+    },
+    {
+      "name": "hub volume/tasks and topics",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_task_counts*",
+        "tests/platform/hub/volume/test_topic_moves*",
+        "tests/platform/hub/volume/test_fields*"
+      ]
+    },
+    {
+      "name": "hub/agents",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/agents/"
+      ]
+    },
+    {
+      "name": "hub/analysis and attachments",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/analysis/",
+        "tests/platform/hub/attachments/"
+      ]
+    },
+    {
+      "name": "hub/attention",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/attention/"
+      ]
+    },
+    {
+      "name": "hub/audit",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/audit/",
+        "tests/platform/hub/audit_api/"
+      ]
+    },
+    {
+      "name": "hub/auth",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/auth/"
+      ]
+    },
+    {
+      "name": "hub/autofix",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/autofix/"
+      ]
+    },
+    {
+      "name": "hub/automation",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/automation/"
+      ]
+    },
+    {
+      "name": "hub/automerge",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/automerge/"
+      ]
+    },
+    {
+      "name": "hub/automerge: decided and handover reports",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/automerge/test_decided_report*",
+        "tests/platform/hub/automerge/test_handover_report*"
+      ]
+    },
+    {
+      "name": "hub/automerge: decisions of the hub",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/automerge/test_decision*",
+        "tests/platform/hub/automerge/test_hubdecide*",
+        "tests/platform/hub/automerge/test_hubfacts*"
+      ]
+    },
+    {
+      "name": "hub/automerge: read reasons",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/automerge/test_read_reasons*"
+      ]
+    },
+    {
+      "name": "hub/backup",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/backup/"
+      ]
+    },
+    {
+      "name": "hub/backup: restore",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/backup/test_restore*",
+        "tests/platform/hub/backup/test_rebuild*",
+        "tests/platform/hub/backup/test_roundtrip*"
+      ]
+    },
+    {
+      "name": "hub/backup: split and memory",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/backup/test_split*",
+        "tests/platform/hub/backup/test_memory*"
+      ]
+    },
+    {
+      "name": "hub/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/",
+        "tests/platform/hub/volume/test_measured_whole.py"
+      ]
+    },
+    {
+      "name": "hub/billing and costs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/billing/",
+        "tests/platform/hub/costs/",
+        "tests/platform/hub/consumption/"
+      ]
+    },
+    {
+      "name": "hub/boards",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/boards/"
+      ]
+    },
+    {
+      "name": "hub/boards: room and unseen",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/boards/test_room*",
+        "tests/platform/hub/boards/test_unseen*"
+      ]
+    },
+    {
+      "name": "hub/capacity",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/capacity/"
+      ]
+    },
+    {
+      "name": "hub/capacity: rebalance and run placement",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/capacity/test_rebalance*",
+        "tests/platform/hub/capacity/test_run_placement*"
+      ]
+    },
+    {
+      "name": "hub/capacity: work start",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/capacity/test_work_start*"
+      ]
+    },
+    {
+      "name": "hub/central",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/central/",
+        "tests/platform/hub/centralbuilds/"
+      ]
+    },
+    {
+      "name": "hub/ci start",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/ciplace/",
+        "tests/platform/hub/cistart/"
+      ]
+    },
+    {
+      "name": "hub/community and invites",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/community/",
+        "tests/platform/hub/invites/"
+      ]
+    },
+    {
+      "name": "hub/contexts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/"
+      ]
+    },
+    {
+      "name": "hub/contexts: core reads and reviews",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_core_*",
+        "tests/platform/hub/contexts/test_light_outside*",
+        "tests/platform/hub/contexts/test_ready_outside*",
+        "tests/platform/hub/contexts/test_records_outside*",
+        "tests/platform/hub/contexts/test_outside_*"
+      ]
+    },
+    {
+      "name": "hub/contexts: device records and occupancy",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_device_record*",
+        "tests/platform/hub/contexts/test_occupancy*",
+        "tests/platform/hub/contexts/test_reader_ended*",
+        "tests/platform/hub/contexts/test_untold*"
+      ]
+    },
+    {
+      "name": "hub/contexts: hub bookings and outcomes",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_hub_*"
+      ]
+    },
+    {
+      "name": "hub/contexts: merge obligations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_merge_*"
+      ]
+    },
+    {
+      "name": "hub/contexts: pull request links and people",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_pr_*"
+      ]
+    },
+    {
+      "name": "hub/contexts: pull request watch",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/contexts/test_pr_watch*"
+      ]
+    },
+    {
+      "name": "hub/coordinator",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/coordinator/"
+      ]
+    },
+    {
+      "name": "hub/core",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/core/"
+      ]
+    },
+    {
+      "name": "hub/credentials",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/credentials/"
+      ]
+    },
+    {
+      "name": "hub/credentials: device login occupancy",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/credentials/test_occupancy_device*"
+      ]
+    },
+    {
+      "name": "hub/credentials: own login occupancy",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/credentials/test_occupancy_my*"
+      ]
+    },
+    {
+      "name": "hub/credentials: program login",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/credentials/test_program_login*",
+        "tests/platform/hub/credentials/test_own_login*"
+      ]
+    },
+    {
+      "name": "hub/crypto and db",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/crypto/",
+        "tests/platform/hub/db/",
+        "tests/platform/hub/log/"
+      ]
+    },
+    {
+      "name": "hub/dates and events",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/dates/",
+        "tests/platform/hub/events/"
+      ]
+    },
+    {
+      "name": "hub/deploy and release",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/deploy/",
+        "tests/platform/hub/release/",
+        "tests/platform/hub/deliveryledger/",
+        "tests/platform/hub/downloads/",
+        "tests/platform/hub/images/"
+      ]
+    },
+    {
+      "name": "hub/devices",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/device/",
+        "tests/platform/hub/platformkey/"
+      ]
+    },
+    {
+      "name": "hub/early stop",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/earlystop/"
+      ]
+    },
+    {
+      "name": "hub/evaluation and glance",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/evaluation/",
+        "tests/platform/hub/glance/"
+      ]
+    },
+    {
+      "name": "hub/failover",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/failover/"
+      ]
+    },
+    {
+      "name": "hub/github",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/github/"
+      ]
+    },
+    {
+      "name": "hub/github mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/ghmirror/",
+        "tests/platform/hub/openpulls/"
+      ]
+    },
+    {
+      "name": "hub/guest link and host bridge",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/guestlink/",
+        "tests/platform/hub/hostbridge/",
+        "tests/platform/hub/vnc/"
+      ]
+    },
+    {
+      "name": "hub/launcher and mac booking",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/launcher/",
+        "tests/platform/hub/macbooking/",
+        "tests/platform/hub/vmswitch/"
+      ]
+    },
+    {
+      "name": "hub/logs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/loki/",
+        "tests/platform/hub/dfx_app/"
+      ]
+    },
+    {
+      "name": "hub/main agents and me",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/mainagents/",
+        "tests/platform/hub/me/"
+      ]
+    },
+    {
+      "name": "hub/merging",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/merging/",
+        "tests/platform/hub/mergepolicy/"
+      ]
+    },
+    {
+      "name": "hub/merging: merge managers",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/merging/test_merge_managers*"
+      ]
+    },
+    {
+      "name": "hub/messages",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/directmessages/",
+        "tests/platform/hub/mailboxes/",
+        "tests/platform/hub/notifications/",
+        "tests/platform/hub/push/"
+      ]
+    },
+    {
+      "name": "hub/milestones and modes",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/milestones/",
+        "tests/platform/hub/modes/",
+        "tests/platform/hub/monitor/"
+      ]
+    },
+    {
+      "name": "hub/models",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/",
+        "tests/platform/hub/model_credentials/"
+      ]
+    },
+    {
+      "name": "hub/models: access",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_access*"
+      ]
+    },
+    {
+      "name": "hub/models: organization programs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_org_*"
+      ]
+    },
+    {
+      "name": "hub/models: private admin access",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_admin_private*"
+      ]
+    },
+    {
+      "name": "hub/models: program limits and quotas",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_program_*",
+        "tests/platform/hub/models/test_quotas*",
+        "tests/platform/hub/models/test_rate_limited*",
+        "tests/platform/hub/models/test_limits*"
+      ]
+    },
+    {
+      "name": "hub/models: replay and refusals",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_replay*",
+        "tests/platform/hub/models/test_refusal*",
+        "tests/platform/hub/models/test_release_statement*",
+        "tests/platform/hub/models/test_reported*"
+      ]
+    },
+    {
+      "name": "hub/models: reviews",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_review*"
+      ]
+    },
+    {
+      "name": "hub/models: subscriptions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/models/test_subscription*",
+        "tests/platform/hub/models/test_selection*",
+        "tests/platform/hub/models/test_health_subscriptions*"
+      ]
+    },
+    {
+      "name": "hub/monitor operations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/monitorops/"
+      ]
+    },
+    {
+      "name": "hub/monitoring",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/monitoring/"
+      ]
+    },
+    {
+      "name": "hub/monitoring: capacity and delivery",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/monitoring/test_capacity*",
+        "tests/platform/hub/monitoring/test_delivery_*"
+      ]
+    },
+    {
+      "name": "hub/monitoring: fleet and devices",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/monitoring/test_fleet*",
+        "tests/platform/hub/monitoring/test_device_*",
+        "tests/platform/hub/monitoring/test_overview*"
+      ]
+    },
+    {
+      "name": "hub/monitoring: github",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/monitoring/test_github_*"
+      ]
+    },
+    {
+      "name": "hub/moved target",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/movedtarget/"
+      ]
+    },
+    {
+      "name": "hub/operations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/operations/"
+      ]
+    },
+    {
+      "name": "hub/operations: central",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/operations/test_central_*"
+      ]
+    },
+    {
+      "name": "hub/operations: child sessions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/operations/test_child_*",
+        "tests/platform/hub/operations/test_remote_children*",
+        "tests/platform/hub/operations/test_subagents*"
+      ]
+    },
+    {
+      "name": "hub/operations: records",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/operations/test_local_ci_records*",
+        "tests/platform/hub/operations/test_notice_records*",
+        "tests/platform/hub/operations/test_release_records*",
+        "tests/platform/hub/operations/test_review*",
+        "tests/platform/hub/operations/test_visual_records*"
+      ]
+    },
+    {
+      "name": "hub/operations: register and dispatch",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/operations/test_register*",
+        "tests/platform/hub/operations/test_readying*",
+        "tests/platform/hub/operations/test_dispatch*",
+        "tests/platform/hub/operations/test_replay*"
+      ]
+    },
+    {
+      "name": "hub/organizations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/orgs/"
+      ]
+    },
+    {
+      "name": "hub/outbox",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/outbox/"
+      ]
+    },
+    {
+      "name": "hub/placement",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/placement/"
+      ]
+    },
+    {
+      "name": "hub/platform",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/platform/"
+      ]
+    },
+    {
+      "name": "hub/profiles and reports",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/profiles/",
+        "tests/platform/hub/reports/",
+        "tests/platform/hub/repos/",
+        "tests/platform/hub/starts/",
+        "tests/platform/hub/stepconfirm/"
+      ]
+    },
+    {
+      "name": "hub/pull request flow",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/prflow/"
+      ]
+    },
+    {
+      "name": "hub/pulls",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/pulls/"
+      ]
+    },
+    {
+      "name": "hub/pulls: open counts and age filter",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/pulls/routes/test_age_filter*",
+        "tests/platform/hub/pulls/routes/test_open_*",
+        "tests/platform/hub/pulls/routes/test_claim*"
+      ]
+    },
+    {
+      "name": "hub/pulls: routes",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/pulls/routes/"
+      ]
+    },
+    {
+      "name": "hub/records",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/records/"
+      ]
+    },
+    {
+      "name": "hub/requests",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/requests/",
+        "tests/platform/hub/support/"
+      ]
+    },
+    {
+      "name": "hub/scheduler",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/scheduler/"
+      ]
+    },
+    {
+      "name": "hub/scheduler: occupancy",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/scheduler/test_occupancy*"
+      ]
+    },
+    {
+      "name": "hub/scheduler: placement and reach",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/scheduler/test_placement*",
+        "tests/platform/hub/scheduler/test_reach*",
+        "tests/platform/hub/scheduler/test_runner_version*",
+        "tests/platform/hub/scheduler/test_reschedule*"
+      ]
+    },
+    {
+      "name": "hub/sessions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/sessions/"
+      ]
+    },
+    {
+      "name": "hub/sessions: device state and recovery",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/sessions/test_device_state*",
+        "tests/platform/hub/sessions/test_recovery*",
+        "tests/platform/hub/sessions/test_pull_repos*"
+      ]
+    },
+    {
+      "name": "hub/sessions: routing",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/sessions/test_rout*"
+      ]
+    },
+    {
+      "name": "hub/sprints",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/sprints/"
+      ]
+    },
+    {
+      "name": "hub/storage",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/storage/"
+      ]
+    },
+    {
+      "name": "hub/stream",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/stream/"
+      ]
+    },
+    {
+      "name": "hub/stream: terminal",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/stream/test_terminal*"
+      ]
+    },
+    {
+      "name": "hub/subscriptions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/subscriptions/"
+      ]
+    },
+    {
+      "name": "hub/supervision",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/supervision/"
+      ]
+    },
+    {
+      "name": "hub/tasks",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/tasks/"
+      ]
+    },
+    {
+      "name": "hub/tasks: creation and prompts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/tasks/test_create*",
+        "tests/platform/hub/tasks/test_captured*",
+        "tests/platform/hub/tasks/test_prompts*",
+        "tests/platform/hub/tasks/test_model*",
+        "tests/platform/hub/tasks/test_queue*"
+      ]
+    },
+    {
+      "name": "hub/tasks: query",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/tasks/test_query*"
+      ]
+    },
+    {
+      "name": "hub/telegram and telemetry",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/telegram/",
+        "tests/platform/hub/telemetry/",
+        "tests/platform/hub/vault/"
+      ]
+    },
+    {
+      "name": "hub/urgency",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/urgency/"
+      ]
+    },
+    {
+      "name": "hub/usage",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/usage/",
+        "tests/platform/hub/users/"
+      ]
+    },
+    {
+      "name": "hub/watchers and whiteboards",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/watchers/",
+        "tests/platform/hub/whiteboards/"
+      ]
+    },
+    {
+      "name": "hub/work items",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/workitems/"
+      ]
+    },
+    {
+      "name": "hub/workflows",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/workflows/",
+        "tests/platform/hub/workgroups/",
+        "tests/platform/hub/wraps/"
+      ]
+    },
+    {
+      "name": "hub/worklogs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/worklogs/"
+      ]
+    },
+    {
+      "name": "legacy/a38",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_a38*"
+      ]
+    },
+    {
+      "name": "legacy/basics",
+      "kind": "legacy",
+      "paths": [
+        "tests/"
+      ]
+    },
+    {
+      "name": "legacy/coordinator",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_coordinator*"
+      ]
+    },
+    {
+      "name": "legacy/orders and lanes",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_order*",
+        "tests/test_lane*",
+        "tests/test_main_dispatch*",
+        "tests/test_assignments*",
+        "tests/test_dispatch*",
+        "tests/test_queue*"
+      ]
+    },
+    {
+      "name": "legacy/passkeys and pairing",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_passkey*",
+        "tests/test_pair*",
+        "tests/test_key*"
+      ]
+    },
+    {
+      "name": "legacy/pull requests",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_pr_*",
+        "tests/test_prs*",
+        "tests/test_git*",
+        "tests/test_conflict*",
+        "tests/test_local_ci*",
+        "tests/test_workflow*",
+        "tests/test_held*"
+      ]
+    },
+    {
+      "name": "legacy/record",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_record*"
+      ]
+    },
+    {
+      "name": "legacy/runner and sync",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_runner*",
+        "tests/test_sync*",
+        "tests/test_daemon*",
+        "tests/test_watch*",
+        "tests/test_supervise*",
+        "tests/test_reap*",
+        "tests/test_run.py",
+        "tests/test_runtime*"
+      ]
+    },
+    {
+      "name": "legacy/usage and accounts",
+      "kind": "legacy",
+      "paths": [
+        "tests/test_usage*",
+        "tests/test_ai_*",
+        "tests/test_account*",
+        "tests/test_agent_pair*",
+        "tests/test_token*",
+        "tests/test_model*"
+      ]
+    },
+    {
+      "name": "linux/capture and delivery",
+      "kind": "linux as root",
+      "paths": [
+        "tests/platform/guest_linux/capture/",
+        "tests/platform/guest_linux/delivery/"
+      ]
+    },
+    {
+      "name": "linux/guest",
+      "kind": "linux as root",
+      "paths": [
+        "tests/platform/guest_linux/"
+      ]
+    },
+    {
+      "name": "linux/terminal and installation",
+      "kind": "linux as root",
+      "paths": [
+        "tests/platform/hub/stream/test_terminal_e2e.py",
+        "tests/platform/test_install_block.py::test_the_block_installs_for_a_new_user_without_sudo"
+      ]
+    },
+    {
+      "name": "realhub/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/"
+      ]
+    },
+    {
+      "name": "realhub/examples",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_examples*"
+      ]
+    },
+    {
+      "name": "realhub/jira",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_jira*",
+        "tests/platform/tool/realhub/test_issuetypes*",
+        "tests/platform/tool/realhub/test_sprints*"
+      ]
+    },
+    {
+      "name": "realhub/message answers",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_messages_answers*"
+      ]
+    },
+    {
+      "name": "realhub/messages",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_messages_realhub*"
+      ]
+    },
+    {
+      "name": "realhub/query",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_query*"
+      ]
+    },
+    {
+      "name": "realhub/tasks and tickets",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_task*",
+        "tests/platform/tool/realhub/test_tickets*",
+        "tests/platform/tool/realhub/test_milestones*",
+        "tests/platform/tool/realhub/test_dates*",
+        "tests/platform/tool/realhub/test_step_*"
+      ]
+    },
+    {
+      "name": "realhub/work logs and workflows",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/realhub/test_work*",
+        "tests/platform/tool/realhub/test_watchers*",
+        "tests/platform/tool/realhub/test_window*"
+      ]
+    },
+    {
+      "name": "repository/attacks",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/atk/"
+      ]
+    },
+    {
+      "name": "repository/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/"
+      ]
+    },
+    {
+      "name": "repository/ci rules",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/test_ci_*",
+        "tests/platform/test_release_gate*",
+        "tests/platform/test_affected_tests*",
+        "tests/platform/test_auto_release*",
+        "tests/platform/test_pytest_shard*",
+        "tests/platform/test_develop*",
+        "tests/platform/test_dispatch*"
+      ]
+    },
+    {
+      "name": "repository/contracts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/contracts/"
+      ]
+    },
+    {
+      "name": "repository/images and migrations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/images/",
+        "tests/platform/migrations/",
+        "tests/platform/release/",
+        "tests/platform/monitoring/",
+        "tests/platform/probes/"
+      ]
+    },
+    {
+      "name": "runner/assignments and catch-up",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/assignments/",
+        "tests/platform/runner/catchup/",
+        "tests/platform/runner/billing/",
+        "tests/platform/runner/reconcile/"
+      ]
+    },
+    {
+      "name": "runner/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/"
+      ]
+    },
+    {
+      "name": "runner/central",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/central/",
+        "tests/platform/runner/central_models/"
+      ]
+    },
+    {
+      "name": "runner/ci",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/ci/"
+      ]
+    },
+    {
+      "name": "runner/contexts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/contexts/"
+      ]
+    },
+    {
+      "name": "runner/credentials",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/credentials/",
+        "tests/platform/runner/cfpages/",
+        "tests/platform/runner/dfxdebug/",
+        "tests/platform/runner/dfxkeys/"
+      ]
+    },
+    {
+      "name": "runner/crypto",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/crypto/"
+      ]
+    },
+    {
+      "name": "runner/doctor and enroll",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/doctor/",
+        "tests/platform/runner/enroll/",
+        "tests/platform/runner/platformjoin/",
+        "tests/platform/runner/platformkey/"
+      ]
+    },
+    {
+      "name": "runner/github",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/"
+      ]
+    },
+    {
+      "name": "runner/github: a38 and approvals",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_a38*",
+        "tests/platform/runner/github/test_approval*",
+        "tests/platform/runner/github/test_adr1051*",
+        "tests/platform/runner/github/test_adr1914*",
+        "tests/platform/runner/github/test_adr2032*"
+      ]
+    },
+    {
+      "name": "runner/github: app and connection",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_app_*",
+        "tests/platform/runner/github/test_app.py",
+        "tests/platform/runner/github/test_connect*",
+        "tests/platform/runner/github/test_device_flow*",
+        "tests/platform/runner/github/test_token*",
+        "tests/platform/runner/github/test_revoke*",
+        "tests/platform/runner/github/test_owner*",
+        "tests/platform/runner/github/test_identity*",
+        "tests/platform/runner/github/test_held*"
+      ]
+    },
+    {
+      "name": "runner/github: commits and checkouts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_commit*",
+        "tests/platform/runner/github/test_checkout*",
+        "tests/platform/runner/github/test_bundle*",
+        "tests/platform/runner/github/test_fork*",
+        "tests/platform/runner/github/test_gitobj*",
+        "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_push*",
+        "tests/platform/runner/github/test_signing*",
+        "tests/platform/runner/github/test_sha256*",
+        "tests/platform/runner/github/test_fix03*",
+        "tests/platform/runner/github/test_tarsafe*",
+        "tests/platform/runner/github/test_upload*"
+      ]
+    },
+    {
+      "name": "runner/github: merges",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_merge*",
+        "tests/platform/runner/github/test_automerge*",
+        "tests/platform/runner/github/test_rebase*",
+        "tests/platform/runner/github/test_migration*"
+      ]
+    },
+    {
+      "name": "runner/github: pull requests and reviews",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_pull_*",
+        "tests/platform/runner/github/test_ready*",
+        "tests/platform/runner/github/test_review*",
+        "tests/platform/runner/github/test_records*",
+        "tests/platform/runner/github/test_text*",
+        "tests/platform/runner/github/test_label*",
+        "tests/platform/runner/github/test_issues*",
+        "tests/platform/runner/github/test_vendor*"
+      ]
+    },
+    {
+      "name": "runner/github: quota and budgets",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_adr798*",
+        "tests/platform/runner/github/test_adr809*",
+        "tests/platform/runner/github/test_hot*",
+        "tests/platform/runner/github/test_quota*",
+        "tests/platform/runner/github/test_budget*"
+      ]
+    },
+    {
+      "name": "runner/github: watch",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/github/test_watch*"
+      ]
+    },
+    {
+      "name": "runner/guest link and inbox",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/guestlink/",
+        "tests/platform/runner/hostbridge/",
+        "tests/platform/runner/inbox/",
+        "tests/platform/runner/relay/",
+        "tests/platform/runner/notices/"
+      ]
+    },
+    {
+      "name": "runner/install and metrics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/install/",
+        "tests/platform/runner/metrics/",
+        "tests/platform/runner/profiling/",
+        "tests/platform/runner/skills/"
+      ]
+    },
+    {
+      "name": "runner/login",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/login/"
+      ]
+    },
+    {
+      "name": "runner/logs and mail",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/loki/",
+        "tests/platform/runner/mail/",
+        "tests/platform/runner/monitor/"
+      ]
+    },
+    {
+      "name": "runner/mac",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/mac/"
+      ]
+    },
+    {
+      "name": "runner/model",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/model/"
+      ]
+    },
+    {
+      "name": "runner/modes and profiles",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/modes/",
+        "tests/platform/runner/orchestrator/",
+        "tests/platform/runner/profiles/",
+        "tests/platform/runner/pings/"
+      ]
+    },
+    {
+      "name": "runner/operations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/operations/"
+      ]
+    },
+    {
+      "name": "runner/organizations",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/orgs/"
+      ]
+    },
+    {
+      "name": "runner/prompts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/prompts/"
+      ]
+    },
+    {
+      "name": "runner/queries",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/queries/"
+      ]
+    },
+    {
+      "name": "runner/quota",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/quota/"
+      ]
+    },
+    {
+      "name": "runner/requests and reviews",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/requests/",
+        "tests/platform/runner/retention/",
+        "tests/platform/runner/reviews/",
+        "tests/platform/runner/runplace/",
+        "tests/platform/runner/session_api/"
+      ]
+    },
+    {
+      "name": "runner/sessions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/sessions/"
+      ]
+    },
+    {
+      "name": "runner/store pool",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/storepool/"
+      ]
+    },
+    {
+      "name": "runner/subagents",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/subagents/"
+      ]
+    },
+    {
+      "name": "runner/sync",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/sync/"
+      ]
+    },
+    {
+      "name": "runner/task wipe and vault",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/taskwipe/",
+        "tests/platform/runner/vaultuse/"
+      ]
+    },
+    {
+      "name": "runner/telegram",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/telegram/"
+      ]
+    },
+    {
+      "name": "runner/terminal and vnc",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/terminal/",
+        "tests/platform/runner/vnc/"
+      ]
+    },
+    {
+      "name": "runner/vm",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/vm/"
+      ]
+    },
+    {
+      "name": "runner/vm: golden image",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/vm/test_golden*",
+        "tests/platform/runner/vm/test_image*",
+        "tests/platform/runner/vm/test_build_input*"
+      ]
+    },
+    {
+      "name": "runner/vm: pool and placement",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/vm/test_pool*",
+        "tests/platform/runner/vm/test_placement*",
+        "tests/platform/runner/vm/test_density*",
+        "tests/platform/runner/vm/test_preferred*",
+        "tests/platform/runner/vm/test_warm*",
+        "tests/platform/runner/vm/test_room*",
+        "tests/platform/runner/vm/test_subagent_placement*",
+        "tests/platform/runner/vm/test_restart*"
+      ]
+    },
+    {
+      "name": "runner/workvm",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/workvm/"
+      ]
+    },
+    {
+      "name": "runner/workvm: browser",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/workvm/test_browser*"
+      ]
+    },
+    {
+      "name": "runner/workvm: manager and remote shell",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/workvm/test_manager*",
+        "tests/platform/runner/workvm/test_remote*",
+        "tests/platform/runner/workvm/test_loop*",
+        "tests/platform/runner/workvm/test_journal*",
+        "tests/platform/runner/workvm/test_jobs*",
+        "tests/platform/runner/workvm/test_service*"
+      ]
+    },
+    {
+      "name": "runner/workvm: slots, sizing and start",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/workvm/test_slot*",
+        "tests/platform/runner/workvm/test_sizing*",
+        "tests/platform/runner/workvm/test_start_*",
+        "tests/platform/runner/workvm/test_implicit_start*",
+        "tests/platform/runner/workvm/test_queue*",
+        "tests/platform/runner/workvm/test_capacity*",
+        "tests/platform/runner/workvm/test_clone*",
+        "tests/platform/runner/workvm/test_move*",
+        "tests/platform/runner/workvm/test_placed*"
+      ]
+    },
+    {
+      "name": "runner/workvm: test runs and results",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/runner/workvm/test_testrun*",
+        "tests/platform/runner/workvm/test_test_rule*",
+        "tests/platform/runner/workvm/test_full_suite*",
+        "tests/platform/runner/workvm/test_result*",
+        "tests/platform/runner/workvm/test_a38*",
+        "tests/platform/runner/workvm/test_lifetime*",
+        "tests/platform/runner/workvm/test_typed*"
+      ]
+    },
+    {
+      "name": "tool/agents and models",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_ai*",
+        "tests/platform/tool/test_agent*",
+        "tests/platform/tool/test_claude*",
+        "tests/platform/tool/test_mainagents*",
+        "tests/platform/tool/test_model*",
+        "tests/platform/tool/test_mcp*",
+        "tests/platform/tool/test_rules*",
+        "tests/platform/tool/test_orgskills*",
+        "tests/platform/tool/test_profiles*",
+        "tests/platform/tool/test_optimize*",
+        "tests/platform/tool/test_wg_agent*"
+      ]
+    },
+    {
+      "name": "tool/attention and boards",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_attention*",
+        "tests/platform/tool/test_boards*",
+        "tests/platform/tool/test_inbox*",
+        "tests/platform/tool/test_waiting*",
+        "tests/platform/tool/test_whiteboards*",
+        "tests/platform/tool/test_window*"
+      ]
+    },
+    {
+      "name": "tool/basics",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/"
+      ]
+    },
+    {
+      "name": "tool/billing and costs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_billing*",
+        "tests/platform/tool/test_consumption*",
+        "tests/platform/tool/test_costs*",
+        "tests/platform/tool/test_resource_choice*"
+      ]
+    },
+    {
+      "name": "tool/community and mail",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_community*",
+        "tests/platform/tool/test_mail*",
+        "tests/platform/tool/test_invite*",
+        "tests/platform/tool/test_support*",
+        "tests/platform/tool/test_admit*",
+        "tests/platform/tool/test_membership*",
+        "tests/platform/tool/test_names*"
+      ]
+    },
+    {
+      "name": "tool/devices",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_device*",
+        "tests/platform/tool/test_machines*",
+        "tests/platform/tool/test_mac*",
+        "tests/platform/tool/test_ownmac*",
+        "tests/platform/tool/test_vmswitch*",
+        "tests/platform/tool/test_remote*",
+        "tests/platform/tool/test_hostgate*",
+        "tests/platform/tool/test_hostbridge*",
+        "tests/platform/tool/test_pairing*"
+      ]
+    },
+    {
+      "name": "tool/github",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_github*",
+        "tests/platform/tool/test_githubapp*",
+        "tests/platform/tool/test_auto_*",
+        "tests/platform/tool/test_ci_start*",
+        "tests/platform/tool/test_deploy*",
+        "tests/platform/tool/test_release_*",
+        "tests/platform/tool/test_removed_events*"
+      ]
+    },
+    {
+      "name": "tool/identity and keys",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_identities*",
+        "tests/platform/tool/test_own_identity*",
+        "tests/platform/tool/test_credkey*",
+        "tests/platform/tool/test_key*",
+        "tests/platform/tool/test_kas*",
+        "tests/platform/tool/test_org*",
+        "tests/platform/tool/test_trust*",
+        "tests/platform/tool/test_security*",
+        "tests/platform/tool/test_register*"
+      ]
+    },
+    {
+      "name": "tool/pull requests",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_pr_*",
+        "tests/platform/tool/test_pulls*",
+        "tests/platform/tool/test_merge_*",
+        "tests/platform/tool/test_repo_*"
+      ]
+    },
+    {
+      "name": "tool/sessions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_session*",
+        "tests/platform/tool/test_starts*",
+        "tests/platform/tool/test_stalled*",
+        "tests/platform/tool/test_terminal*",
+        "tests/platform/tool/test_vnc*",
+        "tests/platform/tool/test_hosted*",
+        "tests/platform/tool/test_long_tasks*",
+        "tests/platform/tool/test_procprofile*",
+        "tests/platform/tool/test_upkeep*"
+      ]
+    },
+    {
+      "name": "tool/setup",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_setup*",
+        "tests/platform/tool/test_cli*",
+        "tests/platform/tool/test_browser*",
+        "tests/platform/tool/test_lookup*",
+        "tests/platform/tool/test_attachments*"
+      ]
+    },
+    {
+      "name": "tool/subscriptions",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_sub*",
+        "tests/platform/tool/test_program_login*",
+        "tests/platform/tool/test_usage*"
+      ]
+    },
+    {
+      "name": "tool/tasks",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_task*",
+        "tests/platform/tool/test_tasks*",
+        "tests/platform/tool/test_ticket*",
+        "tests/platform/tool/test_todos*",
+        "tests/platform/tool/test_order_*",
+        "tests/platform/tool/test_custom*",
+        "tests/platform/tool/test_dates*",
+        "tests/platform/tool/test_issuetypes*",
+        "tests/platform/tool/test_milestones*",
+        "tests/platform/tool/test_sprints*",
+        "tests/platform/tool/test_topic*",
+        "tests/platform/tool/test_grouping*",
+        "tests/platform/tool/test_facts*",
+        "tests/platform/tool/test_step_*"
+      ]
+    },
+    {
+      "name": "tool/telegram and vault",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_telegram*",
+        "tests/platform/tool/test_vault*"
+      ]
+    },
+    {
+      "name": "tool/work management",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/tool/test_work*",
+        "tests/platform/tool/test_watchers*",
+        "tests/platform/tool/test_wg*",
+        "tests/platform/tool/test_urgency*",
+        "tests/platform/tool/test_testruns*",
+        "tests/platform/tool/test_query*",
+        "tests/platform/tool/test_rate_limited*",
+        "tests/platform/tool/test_monitors*"
+      ]
+    },
+    {
+      "name": "web build and scripts",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/"
+      ]
+    },
+    {
+      "name": "web core/account and organization",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/account/",
+        "web/tests/core/org/",
+        "web/tests/core/org-skills/",
+        "web/tests/core/passkey/",
+        "web/tests/core/profiles/"
+      ]
+    },
+    {
+      "name": "web core/agents and chat",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/agents/",
+        "web/tests/core/chat/",
+        "web/tests/core/sessions/",
+        "web/tests/core/jobs/",
+        "web/tests/core/direct/"
+      ]
+    },
+    {
+      "name": "web core/basics",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/"
+      ]
+    },
+    {
+      "name": "web core/costs and subscriptions",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/costs/",
+        "web/tests/core/subscriptions/",
+        "web/tests/core/billing/",
+        "web/tests/core/consumption/"
+      ]
+    },
+    {
+      "name": "web core/crypto and log",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/crypto/",
+        "web/tests/core/encoding/",
+        "web/tests/core/log/",
+        "web/tests/core/logs/",
+        "web/tests/core/vault/",
+        "web/tests/core/credentials/"
+      ]
+    },
+    {
+      "name": "web core/monitoring and release",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/monitoring/",
+        "web/tests/core/monitors/",
+        "web/tests/core/deploy/",
+        "web/tests/core/release/",
+        "web/tests/core/ci/",
+        "web/tests/core/cistart/"
+      ]
+    },
+    {
+      "name": "web core/net and store",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/net/",
+        "web/tests/core/store/",
+        "web/tests/core/persist/",
+        "web/tests/core/query/"
+      ]
+    },
+    {
+      "name": "web core/pulls and records",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/pulls/",
+        "web/tests/core/records/",
+        "web/tests/core/github/",
+        "web/tests/core/merges/",
+        "web/tests/core/repos/"
+      ]
+    },
+    {
+      "name": "web core/tasks",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/tasks/",
+        "web/tests/core/milestones/",
+        "web/tests/core/whiteboards/"
+      ]
+    },
+    {
+      "name": "web core/work management",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/core/work/",
+        "web/tests/core/wg-settings/"
+      ]
+    },
+    {
+      "name": "web e2e devices/agents",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/agents*"
+      ]
+    },
+    {
+      "name": "web e2e devices/attention",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/attention.spec.ts",
+        "web/e2e/devices/waiting*",
+        "web/e2e/devices/queue*"
+      ]
+    },
+    {
+      "name": "web e2e devices/attention at volume",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/attention-volume*"
+      ]
+    },
+    {
+      "name": "web e2e devices/basics",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/"
+      ]
+    },
+    {
+      "name": "web e2e devices/chat and sessions",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/chat*",
+        "web/e2e/devices/claude*",
+        "web/e2e/devices/sessions*",
+        "web/e2e/devices/browser*"
+      ]
+    },
+    {
+      "name": "web e2e devices/dashboard and home",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/dashboard*",
+        "web/e2e/devices/home*",
+        "web/e2e/devices/capacity*",
+        "web/e2e/devices/monitoring*",
+        "web/e2e/devices/usage*"
+      ]
+    },
+    {
+      "name": "web e2e devices/github and pulls",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/github*",
+        "web/e2e/devices/pulls*"
+      ]
+    },
+    {
+      "name": "web e2e devices/models and subscriptions",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/model*",
+        "web/e2e/devices/settings-model*",
+        "web/e2e/devices/subscription*",
+        "web/e2e/devices/start-net-free*"
+      ]
+    },
+    {
+      "name": "web e2e devices/orchestrator",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/hosted*",
+        "web/e2e/devices/orchestrator*",
+        "web/e2e/devices/operations*"
+      ]
+    },
+    {
+      "name": "web e2e devices/tasks",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/task*"
+      ]
+    },
+    {
+      "name": "web e2e devices/tickets",
+      "kind": "playwright devices",
+      "paths": [
+        "web/e2e/devices/ticket*"
+      ]
+    },
+    {
+      "name": "web e2e volume/automation and boards",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/automation*",
+        "web/e2e/volume/board*"
+      ]
+    },
+    {
+      "name": "web e2e volume/basics",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/"
+      ]
+    },
+    {
+      "name": "web e2e volume/costs and subscriptions",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/costs*",
+        "web/e2e/volume/subscription*",
+        "web/e2e/volume/value*"
+      ]
+    },
+    {
+      "name": "web e2e volume/devices and monitoring",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/devices*",
+        "web/e2e/volume/monitor*",
+        "web/e2e/volume/platform*"
+      ]
+    },
+    {
+      "name": "web e2e volume/github and pulls",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/github*",
+        "web/e2e/volume/pulls*",
+        "web/e2e/volume/open-pulls*",
+        "web/e2e/volume/repos*",
+        "web/e2e/volume/deploy*"
+      ]
+    },
+    {
+      "name": "web e2e volume/home and overview",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/home*",
+        "web/e2e/volume/overview*",
+        "web/e2e/volume/header*",
+        "web/e2e/volume/live*"
+      ]
+    },
+    {
+      "name": "web e2e volume/organization",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/org-kas*",
+        "web/e2e/volume/members*",
+        "web/e2e/volume/wg-settings*",
+        "web/e2e/volume/workgroups*",
+        "web/e2e/volume/settings*",
+        "web/e2e/volume/security*",
+        "web/e2e/volume/audit*",
+        "web/e2e/volume/vault*"
+      ]
+    },
+    {
+      "name": "web e2e volume/sessions and messages",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/session*",
+        "web/e2e/volume/messages*",
+        "web/e2e/volume/starts*",
+        "web/e2e/volume/orchestrator*",
+        "web/e2e/volume/notifications*"
+      ]
+    },
+    {
+      "name": "web e2e volume/task page",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/task-*"
+      ]
+    },
+    {
+      "name": "web e2e volume/tasks",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/tasks*"
+      ]
+    },
+    {
+      "name": "web e2e volume/topics and timeline",
+      "kind": "playwright volume",
+      "paths": [
+        "web/e2e/volume/topic*",
+        "web/e2e/volume/timeline*",
+        "web/e2e/volume/milestones*",
+        "web/e2e/volume/whiteboard*",
+        "web/e2e/volume/work-config*"
+      ]
+    },
+    {
+      "name": "web e2e/account and passkeys",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/login*",
+        "web/e2e/passkeys*",
+        "web/e2e/prf*",
+        "web/e2e/recover*",
+        "web/e2e/stay-signed-in*",
+        "web/e2e/security*"
+      ]
+    },
+    {
+      "name": "web e2e/automation and boards",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/automation*",
+        "web/e2e/board*"
+      ]
+    },
+    {
+      "name": "web e2e/basics",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/"
+      ]
+    },
+    {
+      "name": "web e2e/invites and admission",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/invite*",
+        "web/e2e/admit*",
+        "web/e2e/members*",
+        "web/e2e/workgroups*",
+        "web/e2e/org-switcher*"
+      ]
+    },
+    {
+      "name": "web e2e/pages of visitors",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/shared/",
+        "web/e2e/landing*",
+        "web/e2e/offers*",
+        "web/e2e/errors*",
+        "web/e2e/a11y*",
+        "web/e2e/responsive*",
+        "web/e2e/theme*",
+        "web/e2e/styles*",
+        "web/e2e/csp*"
+      ]
+    },
+    {
+      "name": "web e2e/query and tables",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/query*",
+        "web/e2e/header-query*",
+        "web/e2e/hub-table*"
+      ]
+    },
+    {
+      "name": "web e2e/release and devices",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/release*",
+        "web/e2e/deploy*",
+        "web/e2e/platform*",
+        "web/e2e/devices*"
+      ]
+    },
+    {
+      "name": "web e2e/subscriptions costs and support",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/subscriptions*",
+        "web/e2e/costs/",
+        "web/e2e/support*",
+        "web/e2e/community*",
+        "web/e2e/start-net-free*"
+      ]
+    },
+    {
+      "name": "web e2e/tasks",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/task*",
+        "web/e2e/topic-settings*",
+        "web/e2e/timeline*",
+        "web/e2e/whiteboard*",
+        "web/e2e/wg-settings*"
+      ]
+    },
+    {
+      "name": "web e2e/time to interactive",
+      "kind": "playwright performance",
+      "paths": [
+        "web/e2e/performance.spec.ts"
+      ]
+    },
+    {
+      "name": "web e2e/work management",
+      "kind": "playwright",
+      "paths": [
+        "web/e2e/work*"
+      ]
+    },
+    {
+      "name": "web ui/agents and chat",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/agent*",
+        "web/tests/ui/chat*",
+        "web/tests/ui/claude*",
+        "web/tests/ui/session*",
+        "web/tests/ui/sessions*",
+        "web/tests/ui/composer/",
+        "web/tests/ui/text-composer*",
+        "web/tests/ui/prompt*",
+        "web/tests/ui/messages*"
+      ]
+    },
+    {
+      "name": "web ui/basics",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/"
+      ]
+    },
+    {
+      "name": "web ui/calm pages and shell",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/calm/",
+        "web/tests/ui/shell*",
+        "web/tests/ui/shell/",
+        "web/tests/ui/hooks/",
+        "web/tests/ui/lists/",
+        "web/tests/ui/responsive*"
+      ]
+    },
+    {
+      "name": "web ui/costs and subscriptions",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/costs/",
+        "web/tests/ui/consumption*",
+        "web/tests/ui/subscription*",
+        "web/tests/ui/subscriptions*",
+        "web/tests/ui/billing*",
+        "web/tests/ui/org-subscriptions*"
+      ]
+    },
+    {
+      "name": "web ui/monitoring and devices",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/monitor*",
+        "web/tests/ui/device*",
+        "web/tests/ui/platform-*",
+        "web/tests/ui/workvm*",
+        "web/tests/ui/vm-*",
+        "web/tests/ui/mac*"
+      ]
+    },
+    {
+      "name": "web ui/organization and members",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/org-*",
+        "web/tests/ui/member*",
+        "web/tests/ui/members*",
+        "web/tests/ui/invite*",
+        "web/tests/ui/people*",
+        "web/tests/ui/settings*",
+        "web/tests/ui/wg-*",
+        "web/tests/ui/workgroups*",
+        "web/tests/ui/github*"
+      ]
+    },
+    {
+      "name": "web ui/pulls and release",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/pull*",
+        "web/tests/ui/open-*",
+        "web/tests/ui/release*",
+        "web/tests/ui/deploy*",
+        "web/tests/ui/merge*",
+        "web/tests/ui/auto-*",
+        "web/tests/ui/ci*"
+      ]
+    },
+    {
+      "name": "web ui/task page",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/task-page/"
+      ]
+    },
+    {
+      "name": "web ui/tasks",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/task*",
+        "web/tests/ui/tasks*",
+        "web/tests/ui/ticket*",
+        "web/tests/ui/milestone*",
+        "web/tests/ui/order-*"
+      ]
+    },
+    {
+      "name": "web ui/work management",
+      "kind": "vitest",
+      "paths": [
+        "web/tests/ui/work/",
+        "web/tests/ui/work-*"
+      ]
+    },
+    {
+      "name": "web/build lint and types",
+      "kind": "web checks",
+      "paths": []
+    },
+    {
+      "name": "web/static checks of the end-to-end tests",
+      "kind": "e2e static checks",
+      "paths": []
+    },
+    {
+      "name": "web/unit test coverage",
+      "kind": "vitest coverage",
+      "paths": []
     }
   ],
   "discovery": {
-    "pytest": { "root": "tests/", "files": ["test_*.py", "*_test.py"] },
-    "vitest": { "root": "web/tests/", "files": ["*.test.ts", "*.test.tsx"] },
-    "playwright": { "root": "web/e2e/", "files": ["*.spec.ts"] }
+    "pytest": {
+      "root": "tests/",
+      "files": [
+        "test_*.py",
+        "*_test.py"
+      ]
+    },
+    "vitest": {
+      "root": "web/tests/",
+      "files": [
+        "*.test.ts",
+        "*.test.tsx"
+      ]
+    },
+    "playwright": {
+      "root": "web/e2e/",
+      "files": [
+        "*.spec.ts"
+      ]
+    }
   },
   "light": {
-    "rows": ["launcher/"],
+    "rows": [
+      "launcher/"
+    ],
     "list": "tests/platform/light-consistency.json"
   },
   "outside": [
     {
-      "rows": ["e2e/platform/"],
+      "rows": [
+        "e2e/platform/"
+      ],
       "reason": "the end-to-end suite of a whole installation: a person runs it with its orchestrator and may enter its report; no heavy suite runs it, and `make platform-e2e` runs only the tests of its harness"
     },
     {
-      "rows": ["deploy/monitoring/patch/"],
+      "rows": [
+        "deploy/monitoring/patch/"
+      ],
       "reason": "a patch for another repository, whose own checks run its test"
     }
   ],
