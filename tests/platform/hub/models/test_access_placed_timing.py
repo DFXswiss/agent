@@ -191,8 +191,10 @@ def test_the_placements_of_a_decision_are_read_within_100_ms_at_100000_sessions(
     assert len(live[records[2]]) < LIVE
     assert counts[(records[0], readings[0])] > 100  # a day of placements after the day-old reading
     assert counts[(records[1], None)] == len(live.get(records[1], ()))
-    assert scanned_live == [] and scanned_since == [], (scanned_live, scanned_since)
+    assert scanned_live == [], scanned_live
+    assert scanned_since == [], scanned_since
     assert all(max(found) < BOUND for found in figures.values()), figures
     assert all(value < BOUND for value in hub.values()), hub
-    assert server["access.PLACED"] < BOUND and server["access.PLACED_SINCE"] < BOUND, server
+    assert server["access.PLACED"] < BOUND, server
+    assert server["access.PLACED_SINCE"] < BOUND, server
     assert all(item.largest < BOUND for item in decided), [(item.shape.text, item.largest) for item in decided]
