@@ -621,10 +621,9 @@ TASK_ROW_LOCKS: dict[tuple[str, str], str] = {
         "`step`: `WAIT_AUDIT_LOCK` right before"
     ),
     (
-        "workflows/store.py",
-        '"WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where +'
-        ' " ORDER BY id LIMIT %s FOR NO KEY UPDATE)"',
-    ): "`_move_tasks`: `WAIT_AUDIT_LOCK` right before",
+        "workflows/moves.py",
+        'f" AND org_id = %s FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"',
+    ): "`_move`, a step of a move: `WAIT_AUDIT_LOCK` right before, bounded by the step's `lock_timeout`",
     ("workplan/store.py", '" WHERE sprint_id = %s ORDER BY id FOR NO KEY UPDATE",'): (
         "`_members`: `WAIT_AUDIT_LOCK` right before"
     ),
@@ -638,7 +637,7 @@ audit lock, then the task rows. A new one fails `test_every_task_row_lock_comes_
 listed here with its reason."""
 _TASK_ROW_CLAUSE = re.compile(
     r"(?:\bFOR (?:NO KEY )?UPDATE\b|\{(?:taskstate\.)?(?:ROW_LOCK|KEY_ROWS|KEY_LOCK)\}|\bFOR \{\w+\})"
-    r"(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$|,)"
+    r"(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT| \{\w+\}|\)|\"|$|,)"
 )
 
 

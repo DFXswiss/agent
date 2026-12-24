@@ -3402,6 +3402,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
+    "read.org.topic.move": {"properties": {}, "required": []},
     "read.org.topic.timeline": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
@@ -5167,6 +5168,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "numbered": [{"type": "integer", "minimum": 0, "maximum": 999999999}],
         },
         "required": ["adopted", "numbered"],
+    },
+    "topic.move_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["attempts_exhausted"]}],
+            "generation": [{"type": "integer", "minimum": 2}],
+        },
+        "required": ["reason", "generation"],
     },
     "topic.types": {
         "properties": {

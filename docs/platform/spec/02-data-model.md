@@ -1276,6 +1276,43 @@ overwritten value is kept by `task_follow_history` (§2.10).
     An automation rule's action that moves a parent records the hub as the requester with the rule and the run (ADR-906 section 8: a rule is no person); the job writes the sub-tasks' rows under that requester, the hub's with `rule_id` and `run_id` in their detail as the engine's own rows.
     The trigger `task_follow_requester_kind` (BEFORE INSERT OR UPDATE) makes a row that names a person a person's (`user`, no rule, no run), so the previous hub code, which knows none of the new columns, can insert a follow and overwrite a rule's follow during a rollout (ADR-906 section 12, invariant 6).
 
+The move of a topic's tasks after a change of its workflow or an archive of a status (inventory V-PR2190-b; ADR-906 §1;
+migration `20261223205700_topic_move`) is recorded in `topic_move`, one row per topic.
+IDs, codes, numbers and times only; nothing is deleted: the writer role has `SELECT`, `INSERT` and `UPDATE`, and every
+overwritten value is kept by `topic_move_history` (§2.10).
+
+- Table: `topic_move`
+  - Columns: `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, PRIMARY KEY (`org_id`, `topic_id`), FOREIGN KEY (`org_id`, `topic_id`) REFERENCES `topic_workflow` (`org_id`, `topic_id`), that table's primary key (a topic ref is unique only within its organization, migration `20261223193552_topic_per_org`),
+    `statuses` uuid[] NOT NULL DEFAULT '{}' CHECK at most 20,000, `requested_by` uuid NOT NULL, `requested_at` timestamptz NOT NULL, `state` text NOT NULL CHECK IN (`running`, `done`, `failed`)
+  - Columns (continued): `attempts` integer NOT NULL DEFAULT 0 CHECK 0 to 5, `next_at` timestamptz NOT NULL, `finished_at` timestamptz NULL, `reason` text NULL CHECK IN (`attempts_exhausted`), `moved` bigint NOT NULL DEFAULT 0, `generation` bigint NOT NULL DEFAULT 1 CHECK at least 1
+  - Columns (continued): `cursor_status` uuid NULL and `cursor` uuid NULL, both set or both null (CHECK `topic_move_cursor`): the status the job works on and the highest task ID it moved of it, where its next step and the count of the read start
+  - Columns (continued): `skipped` uuid[] NOT NULL DEFAULT '{}' CHECK at most 100: the tasks of `cursor_status` below the cursor a step passed over because another transaction held their rows (`SKIP LOCKED`), taken by their keys later and counted by the read and the probes; empty without a cursor (CHECK `topic_move_skipped`)
+  - Columns (continued): `swept` uuid NULL: the cursor before the job's last step, set only with a cursor (CHECK `topic_move_swept`); the read ahead of the next step reads the index entries of the tasks between the two, so the index marks them dead
+  - Columns (continued): `noted_at` timestamptz NOT NULL DEFAULT `now()`: the start of the transaction that last added statuses to the move (a change, an archive, the reconciliation, a retry), by the database's clock; the move is reconciled once a round of the reconciliation that began later went over every topic (`topic_move_scan.settled_at`, the read's `reconciled`)
+  - Constraints: CHECK `topic_move_end` (`finished_at` set exactly when not `running`), CHECK `topic_move_reason` (`reason` set exactly when `failed`), CHECK `topic_move_done` (a `done` move holds no status); index `topic_move_due` (`next_at`, `topic_id`) WHERE `state` = 'running'
+  - Notes: written by `PUT /v1/orgs/{org}/topics/{topic}/workflow` and `PUT /v1/orgs/{org}/workflows/{workflow}` in the transaction of the change (the statuses whose tasks of the topic are to move, added to a running or failed move, under the next `generation`).
+    Written by the job `workflows.moves` (`agent_hub.workflows.moves`): a step moves tasks and raises `moved`, a status without a task leaves `statuses`, an empty list ends the move `done`, a failed step raises `attempts` and `next_at`, the fifth in a row ends it `failed`.
+    Written by the retry `POST …/workflow/move/retry`.
+    The migration records a running move for every topic whose tasks hold a status that is no live status of the topic's workflow.
+    The job's round over every topic records the move of every such status no running or failed move names (`moves.reconcile`; a change of the previous hub code during a rolling deploy, ADR-906 section 12, invariant 6).
+
+- Table: `topic_move_scan`
+  - Columns: `id` smallint PRIMARY KEY CHECK `id` = 1, `org_id` uuid NULL, `topic_id` uuid NULL, both set or both null (CHECK `topic_move_scan_place`), `at` timestamptz NOT NULL, `round_at` timestamptz NULL, `settled_at` timestamptz NULL, `failures` smallint NOT NULL DEFAULT 0, `passed_over` boolean NOT NULL DEFAULT false
+  - Notes: the place of the round of the job `workflows.moves` over every topic (`moves.reconcile`): the topic it looked at last (none: the next pass starts at the first topic) and the time of that pass, the start of the round it is in (`round_at`) and of the last round that went over every topic (`settled_at`),
+    by the database's clock and no later than the oldest open transaction of the hub at the round's start; a move whose `noted_at` is earlier than `settled_at` is reconciled; `failures` counts the passes in a row that failed at the topic after the place, and after three (`moves.FAILURES_MAX`) the next pass passes over that topic, logs its IDs and goes on,
+    marking the round (`passed_over`), which then does not settle; written by the job alone (class `cursor`, migration `20261223205700_topic_move`), not exported, so a restored hub starts the round again.
+
+`workflow_status` gains `archive_noted_at` timestamptz NULL (migration `20261223205700_topic_move`): the start of the
+transaction that archived the status when that writer recorded no move (the previous hub code), null otherwise; written
+only by the trigger `workflow_status_archive_noted` whenever `archived_at` changes (not during a restore).
+A take-back
+of such an archive waits until a round of the reconciliation that began later went over every topic.
+
+`task` gains the index `task_topic_status` (`org_id`, `topic_id`, `status_id`, `id`) WHERE `status_id` IS NOT NULL,
+built concurrently (migration `20261223205701_task_topic_status`): the next tasks of a step of the move and the probe
+whether a topic's tasks hold a status, each by organization and topic (a topic ref is unique only within its
+organization).
+
 `task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
 `task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound
 of the fields route, the contract `work_day`, the query language and the agent tool; a test compares them), and

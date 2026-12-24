@@ -73,6 +73,8 @@ OTHER_BRACES = {
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
+    "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
     # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
     # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
     "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",

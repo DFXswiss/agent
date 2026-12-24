@@ -15,19 +15,19 @@ recommendation). Nothing is deleted: a workflow, a status, a transition and a re
 - **A status that goes** (ADR-906 section 1; the container rule of section 12, invariant 1): the body may name
   `move_to`, a live status of the same category, else the default status of that category takes over; the hub
   stores it with the archived status (`move_to`, `archived_by`). In the same transaction the hub archives the live
-  transitions from and to the status and moves the tasks that hold it - also the tasks the admin cannot read or
-  write -, at most `MOVE_MAX` per transaction: the request moves its share, and the job `workflows.moves`
-  (`continue_moves`, `agent_hub.workflows.jobs`) moves the rest in steps of the same size, so no change holds task
-  rows longer than one step takes. Until its step a task still names the archived status, which takes no new task
-  and which the workflow read answers with `archived_at`; its category never changes. Each moved task gets one audit
-  row `task.fields` with `status_id`, `from_status_id` and `cause` `status_archived`, with the admin of the change as
-  its actor; the answer names no task and no number of tasks.
+  transitions from and to the status and records the move of the tasks that hold it in every topic that uses the
+  workflow - also the tasks the admin cannot read or write -, which the job `workflows.moves` carries out in small
+  steps after the request (`agent_hub.workflows.moves`, inventory V-PR2190-b): the request moves no task. Until its step
+  a task still names the archived status, which takes no new task and which the workflow read answers with
+  `archived_at`; its category never changes. Each moved task gets one audit row `task.fields` with `status_id`,
+  `from_status_id` and `cause` `status_archived`, with the admin of the change as its actor; the answer names no task
+  and no number of tasks.
 - **A topic's workflow** (`put_topic_workflow`): the topic uses a live workflow of its organization or, with null,
   the built-in default workflow. `mapping` names for statuses of the old workflow the live status of the same category
   of the new one that takes over; a status it does not name is taken over by the default status of its category. The
-  hub stores the mapping with the topic and moves every task of the topic that holds an own status, as above (`cause`
-  `workflow_change`): its share in the request, the rest by the job. A task's category never changes by
-  configuration.
+  hub stores the mapping with the topic and records the move of every task of the topic that holds an own status of
+  the old configuration, as above (`cause` `workflow_change`), carried out by the job. A task's category never changes
+  by configuration.
 - **Bounds** (invariant 8): `LIVE_*` live and `STORED_*` stored objects, archived ones included. Beyond a bound of live
   objects `413 quota_exceeded` (`detail.quota`, scope `org` for workflows and resolutions, `workflow` for statuses and
   transitions, with the pointer of the list); the stored statuses and transitions of a workflow are the bounds of the
@@ -35,7 +35,9 @@ recommendation). Nothing is deleted: a workflow, a status, a transition and a re
   transition, within the event size limit (invariant 9).
 - **Locks.** A write of a workflow holds its row `FOR UPDATE` from its first statement, a change of a topic's
   workflow the rows of both workflows; a status change of a task holds the workflow's row `FOR SHARE`
-  (`agent_hub.workflows.status`), so a task never enters a status that is being archived.
+  (`agent_hub.workflows.status`), so a task never enters a status that is being archived. A step of the job
+  `workflows.moves` holds its topic's row and its workflow's row `FOR SHARE` until its commit: a change of that topic
+  or workflow waits for the step's commit under the organization's lock (inventory M-PR2190).
 """
 
 from __future__ import annotations
@@ -49,18 +51,16 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import store as boards
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.sessions import rows
-from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 from agent_hub.tasks.fields import STATUSES, topic_known
 from agent_hub.workflows import conditions
+from agent_hub.workflows import moves as topic_moves
 
 Connection = psycopg.Connection[Any]
 CATEGORIES = STATUSES
@@ -73,14 +73,16 @@ POSITION_MAX = 9999
 """The largest position of a resolution in its list."""
 TOPICS_DEFAULT, TOPICS_MAX = 50, 200
 """The topics one page of `GET /v1/orgs/{org}/topics/work` answers."""
-MOVE_MAX = 2000
-"""The most tasks one transaction moves for a status that goes: the share of the request that removes it, and of each
-step of the job `workflows.moves` after it (`continue_moves`). It bounds the time a change holds task rows."""
 CONFIG_LOCK = 742180906
-"""The advisory lock per organization under which its workflows and resolutions are counted against their bounds."""
-STATUS_ARCHIVED, WORKFLOW_CHANGE = "status_archived", "workflow_change"
+"""The advisory lock per organization under which its workflows and resolutions are counted against their bounds. A
+step of the job `workflows.moves` does not take it: it holds its topic's configuration rows `FOR SHARE`
+(`agent_hub.workflows.moves`), and a change of that topic or workflow, which takes this lock first and those rows
+after it, waits for the step's commit with this lock held. The lock is taken first as before: taken after the rows,
+`put_workflow` (the workflow's row, then its topics' rows) and `put_topic_workflow` (the topic's row, then the
+workflows' rows) would wait for each other. Every change writes an audit row, which waits for the global audit lock
+like every audited write (`agent_hub.audit.chain`)."""
+STATUS_ARCHIVED, WORKFLOW_CHANGE = topic_moves.STATUS_ARCHIVED, topic_moves.WORKFLOW_CHANGE
 """`cause` of the audit row of a task the hub moved as the consequence of a change of configuration."""
-_TASK_COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
 
 
 @dataclass(frozen=True)
@@ -372,51 +374,16 @@ def _check_transitions(
     return archived
 
 
-def _move_tasks(
-    connection: Connection,
-    where: str,
-    params: Sequence[Any],
-    target: UUID | None,
-    *,
-    cause: str,
-    user: UUID,
-    now: datetime,
-    effects: Effects,
-    limit: int,
-) -> int:
-    """Move at most `limit` of the tasks `where` selects to the status `target` (None: the default status of its
-    category) as an integrity change of the hub (the container rule): one audit row per task, with the status the row
-    holds after the move, and its frame, whoever reads it. The number of tasks moved.
-
-    A move tells no watcher, by design (ADR-906 sections 1 and 9): it is an administrative repoint of up to `MOVE_MAX`
-    tasks per step that keeps each task's category, made by the request that changed the configuration or by the job
-    `workflows.moves`, not a status change of `PUT /v1/tasks/{task}/fields` (`agent_hub.watchers.changes`). The global
-    audit lock comes before the rows (`agent_hub.sessions.taskstate`, module docstring), whose audit rows follow."""
-    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-    moved = connection.execute(
-        "WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where + " ORDER BY id LIMIT %s FOR NO KEY UPDATE)"
-        " UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"
-        f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS.split(', '))}, held.status_id, t.status_id",
-        (*params, limit, target, now),
-    ).fetchall()
-    for *columns, before, after in moved:
-        task = TaskRow(*columns)
-        detail = {"status_id": None if after is None else str(after), "from_status_id": str(before), "cause": cause}
-        audit(connection, Actor("user", user), "task.fields", task, now, detail=detail)
-        effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
-    return len(moved)
-
-
 def final_status(connection: Connection, org: UUID, topic: UUID | None, status: UUID | None) -> UUID | None:
     """The status a task of `topic` of the organization `org` that holds `status` stands in, by the stored
-    configuration alone (the invariant
-    of ADR-906 section 1, "A status that goes"): a live status of the topic's workflow is itself; an archived one is
-    its `move_to`; a status of another workflow - the topic was given another one - is what the topic's `mapping`
-    names for it; anything else, and null, is the default status of the task's category (null). The writes of the
-    configuration keep every `move_to` and every value of a `mapping` a live status of its workflow or null
-    (`put_workflow`, `put_topic_workflow`), so one step answers: no chain is followed, whatever order requests and
-    steps of the job take. Every move of a task the hub makes moves it to this status. Null - and a status that is
-    no row, which the foreign key of the task's row excludes - finds no row: the default status."""
+    configuration alone (the invariant of ADR-906 section 1, "A status that goes"): a live status of the topic's
+    workflow is itself; an archived one is its `move_to`; a status of another workflow - the topic was given another
+    one - is what the topic's `mapping` names for it; anything else, and null, is the default status of the task's
+    category (null). The writes of the configuration keep every `move_to` and every value of a `mapping` a live status
+    of its workflow or null (`put_workflow`, `put_topic_workflow`), so one step answers: no chain is followed, whatever
+    order requests and steps of the job take. Every move of a task the hub makes moves it to this status. Null - and a
+    status that is no row, which the foreign key of the task's row excludes - finds no row: the default status. A
+    topic ref is unique only within its organization, so the topic's row is read by both."""
     found = connection.execute(
         "SELECT s.workflow_id, s.archived_at, s.move_to, w.workflow_id, w.mapping FROM hub.workflow_status s"
         " LEFT JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = %s",
@@ -431,51 +398,23 @@ def final_status(connection: Connection, org: UUID, topic: UUID | None, status: 
     return None if wanted is None else UUID(wanted)
 
 
-def continue_moves(connection: Connection, now: datetime, effects: Effects) -> int:
-    """One bounded step of the moves a change of configuration left to do (`MOVE_MAX` tasks at most; the job
-    `workflows.moves`): first the tasks that hold an archived status of the workflow their topic uses, then the tasks
-    of a topic that hold a status of another workflow than the topic's. The step takes the organization's lock of
-    the configuration before it reads where the tasks go, so it moves by the configuration as it is then, never by
-    one a request is changing; each task goes to its final status (`final_status`). Each task is audited with the
-    admin of the change as its actor. The number of tasks moved; 0: nothing is left."""
+def final_statuses(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> dict[UUID, UUID | None]:
+    """`final_status` of each of `statuses` for `topic` of `org`, in one statement: the same answer per status."""
+    if not statuses:
+        return {}
     found = connection.execute(
-        "SELECT t.topic_id, s.id, s.org_id FROM hub.workflow_status s"
-        " JOIN hub.task t ON t.status_id = s.id"
-        " JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
-        " WHERE s.archived_at IS NOT NULL AND w.workflow_id = s.workflow_id ORDER BY s.id, t.id LIMIT 1"
-    ).fetchone()
-    cause = STATUS_ARCHIVED
-    if found is None:
-        cause = WORKFLOW_CHANGE
-        found = connection.execute(
-            "SELECT t.topic_id, t.status_id, s.org_id FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id"
-            " JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
-            " WHERE s.workflow_id IS DISTINCT FROM w.workflow_id ORDER BY t.id LIMIT 1"
-        ).fetchone()
-    if found is None:
-        return 0
-    topic, status, org = found
-    _lock_org(connection, org)
-    target = final_status(connection, org, topic, status)
-    if target == status:
-        # a request moved the group meanwhile and left nothing to do here
-        return 0
-    actor = connection.execute(
-        "SELECT COALESCE(CASE WHEN w.workflow_id = s.workflow_id THEN s.archived_by END, w.updated_by)"
-        " FROM hub.workflow_status s JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = %s",
-        (org, topic, status),
-    ).fetchone()
-    return _move_tasks(
-        connection,
-        "org_id = %s AND topic_id = %s AND status_id = %s",
-        (org, topic, status),
-        target,
-        cause=cause,
-        user=cast(tuple[UUID], actor)[0],
-        now=now,
-        effects=effects,
-        limit=MOVE_MAX,
-    )
+        "SELECT s.id, s.workflow_id, s.archived_at, s.move_to, w.workflow_id, w.mapping FROM hub.workflow_status s"
+        " LEFT JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = ANY(%s::uuid[])",
+        (org, topic, sorted(set(statuses))),
+    ).fetchall()
+    answer: dict[UUID, UUID | None] = dict.fromkeys(statuses)
+    for status, workflow, archived_at, move_to, used, mapping in found:
+        if workflow == used:
+            answer[status] = status if archived_at is None else cast(UUID | None, move_to)
+        else:
+            wanted = (mapping or {}).get(str(status))
+            answer[status] = None if wanted is None else UUID(wanted)
+    return answer
 
 
 def put_workflow(
@@ -488,13 +427,15 @@ def put_workflow(
     statuses: Sequence[StatusSpec],
     transitions: Sequence[TransitionSpec],
     now: datetime,
-    effects: Effects,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/workflows/{workflow}` in the caller's transaction (module docstring)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if not is_uuid7(str(workflow)):
         raise HubError("not_found")
     _lock_org(connection, org)
+    # this request records the moves of the statuses it archives (`topic_moves.record_archive`): the trigger
+    # `workflow_status_archive_noted` notes no archive of it (migration `20261223205700_topic_move`)
+    connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
     held = _lock_workflow(connection, workflow)
     if held is not None and held[0] != org:
         raise HubError("id_conflict")
@@ -516,7 +457,7 @@ def put_workflow(
     going = _check_statuses(statuses, stored_statuses, created=created, moves=moves)
     by_id = {spec.id: spec for spec in statuses}
     back = [spec.id for spec in statuses if not spec.archived and spec.id in moves]
-    if back and _waiting(connection, workflow, back):
+    if back and _waiting(connection, org, workflow, back):
         # tasks of a status taken back still wait for their move: back now, they would stay where a move in one go
         # had taken them away from; the request is refused until the job has moved them
         raise HubError("conflict", detail={"reason": "moving"})
@@ -543,7 +484,7 @@ def put_workflow(
         connection.execute("UPDATE hub.workflow SET version = version + 1 WHERE id = %s", (workflow,))
     _write_statuses(connection, (workflow, org), statuses, stored_statuses, now)
     _write_transitions(connection, (workflow, org), transitions, stored_transitions, archived, now=now)
-    # an archive taken back forgets who takes over; a status that goes stores it, and the request moves its share
+    # an archive taken back forgets who takes over; a status that goes stores it, and the job moves its tasks there
     connection.execute(
         "UPDATE hub.workflow_status SET move_to = NULL, archived_by = NULL WHERE workflow_id = %s"
         " AND archived_at IS NULL AND archived_by IS NOT NULL",
@@ -552,25 +493,14 @@ def put_workflow(
     _repoint(connection, workflow, going)
     # a board that shows a status that goes is changed in the same transaction (ADR-906 section 3, WM-05)
     boards.statuses_gone(connection, org, going, user=user, now=now)
-    budget = MOVE_MAX
     for status, target in going.items():
         connection.execute(
             "UPDATE hub.workflow_status SET move_to = %s, archived_by = %s WHERE id = %s", (target, user, status)
         )
-        budget -= _move_tasks(
-            connection,
-            # only the tasks of the topics that use this workflow: a task of a topic given another workflow goes
-            # where that topic's mapping says (`final_status`), which the archive does not change
-            "org_id = %s AND status_id = %s"
-            " AND topic_id IN (SELECT topic_id FROM hub.topic_workflow WHERE org_id = %s AND workflow_id = %s)",
-            (org, status, org, workflow),
-            target,
-            cause=STATUS_ARCHIVED,
-            user=user,
-            now=now,
-            effects=effects,
-            limit=budget,
-        )
+    # the job moves the tasks (`agent_hub.workflows.moves`): only those of the topics that use this workflow - a task
+    # of a topic given another workflow goes where that topic's mapping says (`final_status`), which the archive does
+    # not change, and that topic's move names its status already
+    topic_moves.record_archive(connection, org, workflow, list(going), user=user, now=now)
     _audit(
         connection,
         user,
@@ -586,15 +516,39 @@ def put_workflow(
     return {"workflow": workflow_json(connection, org, workflow)}
 
 
-def _waiting(connection: Connection, workflow: UUID, statuses: Sequence[UUID]) -> bool:
+def _waiting(connection: Connection, org: UUID, workflow: UUID, statuses: Sequence[UUID]) -> bool:
     """Whether a task of a topic that uses `workflow` still holds one of the archived `statuses` (its move waits for
-    the job)."""
-    found = connection.execute(
-        "SELECT 1 FROM hub.task t JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
-        " WHERE t.status_id = ANY(%s) AND w.workflow_id = %s LIMIT 1",
-        (list(statuses), workflow),
+    the job), and else take them out of the moves of those topics (they are live again, `topic_moves.forget_live`).
+    Only the topics whose move runs or failed and names one are probed, each status above the move's cursor and the
+    tasks a step passed over below it: never the index entries a finished move left behind, and never the tasks of a
+    status in every topic. An archive no move names - the previous hub code's, which records no move, noted by the
+    trigger `workflow_status_archive_noted` in `archive_noted_at` - counts as waiting until a round of the
+    reconciliation that began after it went over every topic (`hub.topic_move_scan.settled_at`): that round records the
+    move of every task that still holds the status (`topic_moves.reconcile`), which the probe above then finds; a status
+    so seen whose tasks all moved is taken back like any other."""
+    named = list(statuses)
+    unseen = connection.execute(
+        "SELECT 1 FROM hub.workflow_status s WHERE s.id = ANY(%s::uuid[]) AND s.archive_noted_at IS NOT NULL"
+        " AND NOT coalesce((SELECT c.settled_at > s.archive_noted_at FROM hub.topic_move_scan c WHERE c.id = 1), false)"
+        " LIMIT 1",
+        (named,),
     ).fetchone()
-    return found is not None
+    if unseen is not None:
+        return True
+    found = connection.execute(
+        "SELECT 1 FROM hub.topic_workflow w JOIN hub.topic_move m ON m.topic_id = w.topic_id AND m.state <> 'done'"
+        " AND m.org_id = %s AND m.statuses && %s::uuid[] CROSS JOIN LATERAL unnest(m.statuses) c"
+        " WHERE w.workflow_id = %s AND c = ANY(%s::uuid[]) AND (EXISTS (SELECT 1 FROM hub.task t"
+        " WHERE t.topic_id = w.topic_id AND t.status_id = c AND t.org_id = m.org_id"
+        " AND t.id > coalesce(CASE WHEN m.cursor_status = c THEN m.cursor END, %s::uuid))"
+        " OR EXISTS (SELECT 1 FROM hub.task t WHERE m.cursor_status = c AND t.id = ANY(m.skipped)"
+        " AND t.topic_id = w.topic_id AND t.status_id = c AND t.org_id = m.org_id)) LIMIT 1",
+        (org, named, workflow, named, topic_moves.FIRST_ID),
+    ).fetchone()
+    if found is not None:
+        return True
+    topic_moves.forget_live(connection, org, named, workflow=workflow)
+    return False
 
 
 def _repoint(connection: Connection, workflow: UUID, going: Mapping[UUID, UUID | None]) -> None:
@@ -862,15 +816,23 @@ def _topic_json(topic: UUID, workflow: UUID | None) -> dict[str, Any]:
 
 def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/work`: what the hub holds about a topic of the organization - the workflow
-    it uses, null for the built-in default workflow, and whether its keys were started (`keys`, null before; ADR-906
-    section 2) (`404 not_found` for an unknown topic)."""
+    it uses, null for the built-in default workflow, whether its keys were started (`keys`, null before; ADR-906
+    section 2), and the state of the move of its tasks a change of its workflow or an archive left to the job
+    (`move_state`: `running`, `done` or `failed`, null when it never had one, and null for a caller who is no admin of
+    the organization - a move exists only when a task was left to move, invariant 2;
+    `agent_hub.workflows.moves.visible_state`) (`404 not_found` for an unknown topic)."""
     from agent_hub.workitems.store import topic_keys  # noqa: PLC0415 - the issue types area imports the tasks area
 
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    workflow = topic_workflow(connection, org, topic)
-    return {"topic": {**_topic_json(topic, workflow), "keys": topic_keys(connection, org, topic)}}
+    return {
+        "topic": {
+            **_topic_json(topic, topic_workflow(connection, org, topic)),
+            "keys": topic_keys(connection, org, topic),
+            "move_state": topic_moves.visible_state(connection, user, org, topic),
+        }
+    }
 
 
 def list_topics(
@@ -904,11 +866,17 @@ def live_statuses(connection: Connection, workflow: UUID | None) -> dict[UUID, t
     }
 
 
-def _stored_mapping(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any]:
-    found = connection.execute(
-        "SELECT mapping FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s", (org, topic)
-    ).fetchone()
-    return {} if found is None else dict(found[0])
+def _take_back(connection: Connection, org: UUID, topic: UUID, workflow: UUID, waiting: Sequence[UUID]) -> list[UUID]:
+    """The statuses of the topic's move (`waiting`) that belong to `workflow`, which the topic goes back to: they are
+    live for the topic again and leave its move, with a cursor on one of them. `409 conflict` `moving` while a task of
+    the topic still holds one: under the workflow its status would read as its own again, where a move in one go had
+    taken it away; refused until the job moved it."""
+    statuses_of_new = {row[0] for row in _statuses(connection, workflow)}
+    back = sorted(set(waiting) & statuses_of_new)
+    if topic_moves.held_of(connection, org, topic, back):
+        raise HubError("conflict", detail={"reason": "moving"})
+    topic_moves.forget_live(connection, org, back, topics=[topic])
+    return back
 
 
 def put_topic_workflow(
@@ -920,7 +888,6 @@ def put_topic_workflow(
     workflow: UUID | None,
     mapping: Mapping[UUID, UUID],
     now: datetime,
-    effects: Effects,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/topics/{topic}/workflow` `{workflow_id, mapping}` in the caller's transaction (module
     docstring): `400 request_invalid` at `/workflow_id` for a workflow that is not a live one of the organization and
@@ -938,44 +905,44 @@ def put_topic_workflow(
     if before == workflow:
         unchanged()
         return {"topic": _topic_json(topic, workflow)}
-    old = (
-        {}
-        if before is None
-        else {status: category for status, category, _default, _archived in _statuses(connection, before)}
-    )
+    old_rows = [] if before is None else _statuses(connection, before)
+    old = {status: category for status, category, _default, _archived in old_rows}
     new = live_statuses(connection, workflow)
     targets: dict[UUID, UUID | None] = {}
     for source, target in mapping.items():
         if source not in old or target not in new or new[target][0] != old[source]:
             raise _invalid("/mapping")
         targets[source] = None if new[target][1] else target
-    if (
-        workflow is not None
-        and connection.execute(
-            "SELECT 1 FROM hub.task t JOIN hub.workflow_status s ON s.id = t.status_id"
-            " WHERE t.org_id = %s AND t.topic_id = %s AND s.workflow_id = %s LIMIT 1",
-            (org, topic, workflow),
-        ).fetchone()
-    ):
-        # the topic goes back to a workflow some of its tasks still wait to leave: under it their status would read
-        # as their own again, where a move in one go had taken them away; refused until the job has moved them
-        raise HubError("conflict", detail={"reason": "moving"})
-    # The stored mapping is the request's, carried forward for every status a task of the topic holds: where a move
-    # in one go had taken the task before this change (its final status under the old configuration) is what the
-    # request maps - so a task that still waits for an earlier change of the topic or for an archive of the old
-    # workflow ends where it had ended if every move had been made at once (`final_status`).
-    candidates = sorted({*old, *(UUID(key) for key in _stored_mapping(connection, org, topic))})
-    holding: list[UUID] = [
-        row[0]
-        for row in connection.execute(
-            "SELECT DISTINCT status_id FROM hub.task WHERE org_id = %s AND topic_id = %s AND status_id = ANY(%s)",
-            (org, topic, candidates),
-        ).fetchall()
-    ]
+    # The statuses the topic's tasks hold that this change gives a successor, read under the topic's row and the rows
+    # of both workflows: the live statuses of the old workflow a task holds, one probe each (`topic_moves.held_of`),
+    # and the statuses of the topic's move while it runs or failed - an archived status of the old workflow and a
+    # status of an earlier one. No skip scan over the topic's tasks: it steps over the dead entries a move leaves in
+    # the index, which a request cannot bound (inventory V-PR2190-b). A status no move names - a write of the previous
+    # hub code during the rollout - is the reconciliation's (module docstring of `agent_hub.workflows.moves`, "Statuses
+    # no move names"); the stored mapping below keeps its successor.
+    waiting = topic_moves.waiting(connection, org, topic)
+    back = [] if workflow is None else _take_back(connection, org, topic, workflow, waiting)
+    live_old = [status for status, _category, _default, archived in old_rows if archived is None]
+    holding = sorted({*topic_moves.held_of(connection, org, topic, live_old), *(set(waiting) - set(back))})
+    # The stored mapping is the request's, carried forward: where a move in one go had taken a task before this change
+    # (its final status under the old configuration) is what the request maps - so a task that still waits for an
+    # earlier change of the topic or for an archive of the old workflow ends where it had ended if every move had been
+    # made at once (`final_status`). Besides the statuses the tasks hold, the archived statuses of the old workflow and
+    # the statuses the old mapping names keep their successor where they have one: a task of the previous code's that
+    # holds one, which no move names yet, ends there once the reconciliation recorded its move.
+    stored = connection.execute(
+        "SELECT mapping FROM hub.topic_workflow WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
+    named = {UUID(source) for source in ((stored[0] if stored else None) or {})}
+    archived_old = {status for status, _category, _default, archived in old_rows if archived is not None}
+    moved_by = {*targets, *holding}
+    finals = final_statuses(connection, org, topic, sorted(moved_by | named | archived_old))
     stored_map: dict[UUID, UUID | None] = {}
-    for status in sorted({*targets, *holding}):
-        before_move = final_status(connection, org, topic, status)
-        stored_map[status] = None if before_move is None else targets.get(before_move)
+    for status in sorted(finals):
+        before_move = finals[status]
+        mapped = None if before_move is None else targets.get(before_move)
+        if status in moved_by or mapped is not None:
+            stored_map[status] = mapped
     # the row of the topic of this organization: another organization's topic with the same ref has its own row
     # (`(org_id, topic_id)`, ADR-906 section 1, "A topic's identity"), which this neither reads nor refuses on
     connection.execute(
@@ -994,20 +961,8 @@ def put_topic_workflow(
     )
     # the boards of the topic show the statuses of the new workflow from now on (ADR-906 section 3, WM-05)
     boards.workflow_changed(connection, org, topic, workflow, stored_map, user=user, now=now)
-    # the request moves its share of the tasks; `continue_moves` moves the rest by the stored mapping
-    budget = MOVE_MAX
-    for status in sorted(holding):
-        budget -= _move_tasks(
-            connection,
-            "org_id = %s AND topic_id = %s AND status_id = %s",
-            (org, topic, status),
-            stored_map[status],
-            cause=WORKFLOW_CHANGE,
-            user=user,
-            now=now,
-            effects=effects,
-            limit=budget,
-        )
+    # the job moves the tasks by the stored mapping (`agent_hub.workflows.moves`); the request moves none
+    topic_moves.record(connection, org, topic, holding, user=user, now=now)
     _audit(
         connection,
         user,

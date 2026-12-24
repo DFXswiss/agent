@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by the repair of the inventory entry V-PR2190-b (the owner's standing rule: every request stays within 100 ms, longer work leaves the request path and its state is answered through the Agent API; ADR-906 section 1): the move of a topic's tasks that a change of its workflow or an archive left to the job workflows.moves, and the retry of a failed one; 03-api.md section 4.6. They belong to the feature work_management.",
+  "rights": [
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow/move/retry",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

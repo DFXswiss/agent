@@ -2266,6 +2266,14 @@
       "group": "task"
     },
     {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },

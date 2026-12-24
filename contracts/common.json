@@ -1785,6 +1785,7 @@
                 "keys_exhausted",
                 "follow_running",
                 "follow_not_failed",
+                "move_not_failed",
                 "personal_agent_only",
                 "rank",
                 "readers_changed",
