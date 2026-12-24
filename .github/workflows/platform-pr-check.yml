@@ -220,14 +220,22 @@ jobs:
         run: |
           # The parts. `part` below runs each in a subshell and takes its exit code with `||`, so `set -e` does not act
           # inside a part: its commands are joined with `&&`, or its last command decides.
+          #
+          # Who gets the processor while both lanes run (the runner has few cores), by how tight a part's own time
+          # limits are; `nice` changes no limit and no check. The web and UI tests keep the normal priority: their
+          # hooks and tests have limits of seconds (a hook of tests/ui/setup.ts ran into its 10 s beside four
+          # workers of the platform tests at the same priority, run 51523928787). The platform tests step back
+          # behind them (`platform_nice`, empty on a push, which runs them alone): their limit is minutes per test.
+          # Lint, types and the build have no limit of their own and step back behind both, so they take from
+          # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
           platform_tests() {
-            python3 -I scripts/light_consistency.py platform
+            "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
           }
           web_static() {
             npm ci --prefix web \
               && python3 -I scripts/light_consistency.py web \
               && python3 -I scripts/light_consistency.py ui \
-              && make -j4 --output-sync=target PYTHON=python3 platform-static-web
+              && nice -n 19 make -j4 --output-sync=target PYTHON=python3 platform-static-web
           }
           web_build() {
             paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
@@ -242,7 +250,7 @@ jobs:
               echo "the web client and what its release build reads equal develop: no release build check needed"
               exit 0
             fi
-            make platform-web-check
+            nice -n 19 make platform-web-check
           }
           # The parts end here; the rest runs them.
           title() {
@@ -276,9 +284,11 @@ jobs:
             done
           }
           mkdir "$logs"
+          platform_nice=()
           names=(platform_tests)
           if [ "$GITHUB_EVENT_NAME" != push ]; then
             names+=(web_static web_build)
+            platform_nice=(nice -n 10)
             # copied before any part starts: the platform tests write into the checkout while they run
             mkdir "$tree"
             cp -a "$GITHUB_WORKSPACE/." "$tree/"

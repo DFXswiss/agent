@@ -234,6 +234,13 @@ if [ -n "$BLOCK" ]; then case "{name} $*" in *"$BLOCK"*) : > "$BLOCKED"; exec sl
 """
 """A command of the parts as `start_parts` replaces it: it prints its call, and ends with 7 when that holds `FAIL`.
 When the call holds `BLOCK` it writes the file `BLOCKED` and then blocks, as one process, until it is ended."""
+NICE = """#!/bin/sh
+echo "nice $1 $2"
+shift 2
+exec "$@"
+"""
+"""`nice -n <level>` as `start_parts` replaces it: it prints the level and runs the command it is given, a stand-in
+too, so the output of a part shows which of its commands step back and how far."""
 WAIT = 120
 """The seconds a test waits for the step, or for a part of it, before it gives up; far more than a slow machine with
 one core needs for a step whose commands are stand-ins."""
@@ -326,11 +333,11 @@ def test_the_light_job_runs_every_listed_test() -> None:
     step = steps[parts]
     assert set(step) == {"name", "env", "run"}
     lines = [line.strip() for line in step["run"].splitlines()]
-    assert lines[lines.index("platform_tests() {") + 1] == RUN["platform"]
+    assert lines[lines.index("platform_tests() {") + 1] == f'"${{platform_nice[@]}}" {RUN["platform"]}'
     start = lines.index("npm ci --prefix web \\")
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
-    assert "make platform-web-check" in lines
+    assert "nice -n 19 make platform-web-check" in lines
     # the platform tests start on every event, the web parts on every event but a push
     assert "part platform_tests &" in lines
     web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
@@ -381,6 +388,7 @@ def start_parts(
     bin_dir.mkdir()
     commands = {name: STAND_IN.format(name=name) for name in ("python3", "npm", "make")}
     commands["git"] = "#!/bin/sh\nexit 1\n"
+    commands["nice"] = NICE
     for name, text in {**commands, **(stand_ins or {})}.items():
         (bin_dir / name).write_text(text, encoding="utf-8")
         (bin_dir / name).chmod(0o755)
@@ -479,12 +487,15 @@ WEB_OUTPUT = (
     "npm ci --prefix web\n"
     f"{RUN['web']}\n"
     "python3 -I scripts/light_consistency.py ui\n"
+    "nice -n 19\n"
     "make -j4 --output-sync=target PYTHON=python3 platform-static-web\n"
 )
-"""What the stand-ins print for the web part when every command passes."""
-PLATFORM_OUTPUT = f"{RUN['platform']}\n"
-"""What the stand-in prints for the platform part."""
-BUILD_OUTPUT = "make platform-web-check\n"
+"""What the stand-ins print for the web part when every command passes: `npm ci` and both test runs at the normal
+priority, lint, format and types behind everything else."""
+PLATFORM_OUTPUT = f"nice -n 10\n{RUN['platform']}\n"
+"""What the stand-ins print for the platform part of a dispatch: the tests step back behind the web tests. A push
+runs them alone and without `nice`."""
+BUILD_OUTPUT = "nice -n 19\nmake platform-web-check\n"
 """What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
 
 
@@ -493,9 +504,9 @@ def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_p
     done = run_parts(tmp_path, event="workflow_dispatch")
     assert done.returncode == 0, done.stdout + done.stderr
     assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", f"{RUN['platform']}\n"),
+        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
         TITLES["web"]: ("0", WEB_OUTPUT),
-        TITLES["build"]: ("0", "make platform-web-check\n"),
+        TITLES["build"]: ("0", BUILD_OUTPUT),
     }
     assert "::error" not in done.stdout
     assert (tmp_path / "temp" / "check-web" / "web").is_dir()
@@ -653,7 +664,7 @@ def test_web_parts_that_cannot_enter_the_copy_fail_the_step(tmp_path: Path) -> N
     done = end_parts(proc, output)
     assert done.returncode == 1, done.stdout
     assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", f"{RUN['platform']}\n"),
+        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
         TITLES["web"]: ("none", ""),
         TITLES["build"]: ("none", ""),
     }

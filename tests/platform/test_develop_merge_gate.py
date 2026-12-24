@@ -197,8 +197,10 @@ python3() { echo "python3 $*" >> "$LOG"; }
 make() { echo "make $*" >> "$LOG"; }
 npm() { echo "npm $*" >> "$LOG"; }
 git() { return 1; }
+nice() { shift 2; "$@"; }
 """
-"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check."""
+"""Each command a light step runs only writes its line; `git` fails, so a dispatch takes every conditional check, and
+`nice -n <level>` runs the stub of the command it is given."""
 
 
 def _units(line: str) -> set[str]:

@@ -6967,6 +6967,16 @@ then the release build checks, so the job keeps its limit. Each part is a shell 
 stand-ins (a failing part fails the step, each output has a group of its own)."""
 PARTS_END = "# The parts end here; the rest runs them.\n"
 """The line of the step's script after the last part."""
+PRIORITIES = {
+    "the platform tests beside the web lane": "nice -n 10",
+    "lint, format and types of the web client and the E2E harness": "nice -n 19",
+    "the release build checks": "nice -n 19",
+}
+"""Who steps back while both lanes share the runner's few cores, by how tight a part's own time limits are.
+`nice` changes no limit and no check. The web and UI tests (Vitest: hooks and tests with limits of seconds) and
+`npm ci`, which they wait for, keep the normal priority. The platform tests (180 s per test) step back behind
+them, and what has no limit of its own steps back behind both. Before, a hook of `web/tests/ui/setup.ts` ran into
+its 10 s beside the four workers of the platform tests at the same priority (run 51523928787)."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
@@ -7020,7 +7030,8 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     build = _part(step["run"], "web_build")
-    assert build.rstrip().endswith("\nmake platform-web-check")
+    # the build has no time limit of its own, so it steps back behind the tests of both lanes (`PRIORITIES`)
+    assert build.rstrip().endswith("\nnice -n 19 make platform-web-check")
     # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
     # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
     lines = build.split("\n")
@@ -7108,16 +7119,23 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         "npm ci --prefix web \\\n"
         "  && python3 -I scripts/light_consistency.py web \\\n"
         "  && python3 -I scripts/light_consistency.py ui \\\n"
-        f"  && {WEB_STATIC_STEP_RUN}\n"
+        f"  && nice -n 19 {WEB_STATIC_STEP_RUN}\n"
     )
-    assert _part(step["run"], "platform_tests") == "python3 -I scripts/light_consistency.py platform\n"
+    assert _part(step["run"], "platform_tests") == (
+        '"${platform_nice[@]}" python3 -I scripts/light_consistency.py platform\n'
+    )
     runner = step["run"].partition(PARTS_END)[2].split("\n")
     # a push names and starts the platform tests alone; `npm ci` writes only into the copy of the checkout
     names = runner.index("names=(platform_tests)")
-    assert runner[names + 1 : names + 3] == [
+    # `PRIORITIES`: the platform tests step back only while the web lane runs beside them, never on a push
+    assert runner[names - 1 : names + 4] == [
+        "platform_nice=()",
+        "names=(platform_tests)",
         'if [ "$GITHUB_EVENT_NAME" != push ]; then',
         "  names+=(web_static web_build)",
+        "  platform_nice=(nice -n 10)",
     ]
+    assert step["run"].count("nice -n ") == len(PRIORITIES)
     assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
     assert runner.index("part platform_tests &") > runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
     assert 'tree="$RUNNER_TEMP/check-web"' in runner
