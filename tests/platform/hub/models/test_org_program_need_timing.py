@@ -80,27 +80,17 @@ def free(keys: Keys, migrated_db: HubDatabase) -> Iterator[str]:
     binding.unbind()
 
 
-def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer_within_100_ms(
-    keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
-    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every gate-work device takes it (ADR-1932)
-    desk, meter = _desk(keys), keys.bill.meter
-    _pooled(keys)
-    _obeying(keys, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
-    task, session = desk.started()
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
-    keys.bill.scene.sessions[session] = (task, desk.wg)
-    _other_device(keys, MODEL_ACCESS_ORDER, PROGRAM_RECORDS)
-    # the one device the hub elects renews the organization's records and reports their needs
-    [elected] = [device for device in (meter.low, meter.high) if desk.org in meter.poll_owners(device)]
-    measured: list[tuple[str, float, float]] = []
+class Measured:
+    """The figures of the hub itself: per name the slowest of `TRIES` requests (each counts, no percentile) and the
+    slowest statement of their route, in seconds."""
 
-    def measure(name: str, method: str, route: str, call: Callable[[int], object]) -> None:
-        """`TRIES` requests, each timed by the hub (no percentile): the slowest one and the slowest statement of the
-        route."""
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.monkeypatch = monkeypatch
+        self.found: list[tuple[str, float, float]] = []
+
+    def requests(self, name: str, method: str, route: str, call: Callable[[int], object]) -> None:
         figures = timing.Timings()
-        with monkeypatch.context() as patched:
+        with self.monkeypatch.context() as patched:
             patched.setattr(timing, "TIMINGS", figures)
             for number in range(TRIES):
                 call(number)
@@ -108,11 +98,43 @@ def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer
             deadline = time.monotonic() + 10
             while sum(item.count for item in figures.snapshot().routes) < TRIES and time.monotonic() < deadline:
                 time.sleep(0.01)
-            found = figures.snapshot()
-        [request] = found.routes
+            kept = figures.snapshot()
+        [request] = kept.routes
         assert (request.method, request.route, request.count) == (method, route, TRIES)
-        statement = max(item.largest for item in found.statements if item.owner.startswith(f"{method} {route}"))
-        measured.append((f"{method} {route} ({name})", request.largest, statement))
+        statement = max(item.largest for item in kept.statements if item.owner.startswith(f"{method} {route}"))
+        self.found.append((f"{method} {route} ({name})", request.largest, statement))
+
+    def hold(self) -> None:
+        """Print every figure and hold each to the bound."""
+        for name, request, statement in self.found:
+            print(
+                f"\nE-87 {name}: slowest request {request * 1000:.1f} ms, slowest statement {statement * 1000:.1f} ms"
+            )
+        assert all(request < BOUND and statement < BOUND for _name, request, statement in self.found), self.found
+
+
+def _parent(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A working main session that asks for reviewers; both devices run the second program and open further records."""
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every gate-work device takes it (ADR-1932)
+    desk = _desk(keys)
+    _pooled(keys)
+    _obeying(keys, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
+    task, session = desk.started()
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    _other_device(keys, MODEL_ACCESS_ORDER, PROGRAM_RECORDS)
+    return str(session)
+
+
+def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer_within_100_ms(
+    keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk, meter, session = _desk(keys), keys.bill.meter, _parent(keys, monkeypatch)
+    # the one device the hub elects renews the organization's records and reports their needs
+    [elected] = [device for device in (meter.low, meter.high) if desk.org in meter.poll_owners(device)]
+    measured = Measured(monkeypatch)
+    measure = measured.requests
 
     def register(_number: int) -> None:
         ops = meter.ops
@@ -175,6 +197,4 @@ def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer
     measure("the same need again", "POST", "/v1/device/outbox", report(10, wanted))
     assert keys.rows(kept, records) == [(TRIES,)]
 
-    for name, request, statement in measured:
-        print(f"\nE-87 {name}: slowest request {request * 1000:.1f} ms, slowest statement {statement * 1000:.1f} ms")
-    assert all(request < BOUND and statement < BOUND for _name, request, statement in measured), measured
+    measured.hold()
