@@ -24,14 +24,14 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    Its paths and its kind stand in `tests/platform/heavy-suites.json`; the kind holds the start commands and the suite whose workflow sets up what the tests need.
 2. A heavy test belongs to the run with the longest path that fits, so to exactly one.
    A light check fails for a test file in no run, for a path that names nothing, and for a test with the marker `linux` or `volume` in a run whose command leaves it out.
-3. The columns are `run`, `last_run` (UTC), `duration_seconds`, `cpu_cores` and `result`.
+3. The columns are `test` (the name of the run), `last_run` (UTC), `duration_seconds`, `cpu_cores` and `result`.
    A run that never ran has the time 0, the duration 0 and no result.
 4. `scripts/last_test_results.py` writes exactly one row per run of the definition.
    A run is `pass` only when the reports of one call hold every test of it with every case, and all passed.
    A run with a failed test is `fail`; which test failed stands in the report of the run.
    A run without the report of a test, and without a failure, is no result: its row stays, and the script names the test.
    Its time is the start of its first test, so a row is as old as its oldest part.
-5. `scripts/heavy_results_check.py` judges the runs by [the rule on affected tests](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects) with the limit `max_age_hours` of the definition.
+5. `scripts/heavy_results_check.py` judges the runs by ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) with the limit `max_age_hours` of the definition.
    It also fails for a run without a row, a row without a run, a heavy test in no run and a test file it cannot read.
 6. No row of the old file is converted, because none stands for a whole run of the new definition; every row starts as one that never ran.
 7. Three runs are a job of `platform-web`, because they hold checks without a test: the build with lint and types, the unit tests with their coverage thresholds, and the static checks of the end-to-end tests.

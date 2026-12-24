@@ -65,7 +65,7 @@ from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "docs" / "platform" / "test-results.csv"
-HEADER = ("run", "last_run", "duration_seconds", "cpu_cores", "result")
+HEADER = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
 PYTEST_ROOTS = ("", "tests/platform/")
 """Where the paths of a pytest report start: the repository (legacy suite) or the rootdir of the platform suite."""
 PLAYWRIGHT_ROOTS = ("web/e2e", "e2e/platform")

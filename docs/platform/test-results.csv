@@ -1,4 +1,4 @@
-run,last_run,duration_seconds,cpu_cores,result
+test,last_run,duration_seconds,cpu_cores,result
 doubles/github and mail,0,0,,
 doubles/model and login,0,0,,
 guest/basics,0,0,,

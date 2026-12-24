@@ -694,7 +694,7 @@ def test_a_call_without_a_report_writes_one_row_per_run(root: Path) -> None:
     assert enter(root) == 0
     assert held(root) == {OLD: OLDER}
     text = (root / "results.csv").read_text(encoding="utf-8")
-    assert text.startswith(f"run,last_run,duration_seconds,cpu_cores,result\n{HUB},0,0,,\n")
+    assert text.startswith(f"test,last_run,duration_seconds,cpu_cores,result\n{HUB},0,0,,\n")
     assert enter(root) == 0
     assert (root / "results.csv").read_text(encoding="utf-8") == text
 

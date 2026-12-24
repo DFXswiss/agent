@@ -38,7 +38,7 @@ CALLED = {
 SUITES = (*CALLED.values(), "platform-guest-linux.yml")
 DEFINITION = ROOT / "tests" / "platform" / "heavy-suites.json"
 RESULTS = "docs/platform/test-results.csv"
-HEADER = "run,last_run,duration_seconds,cpu_cores,result"
+HEADER = "test,last_run,duration_seconds,cpu_cores,result"
 
 
 def load(name: str) -> dict[Any, Any]:
