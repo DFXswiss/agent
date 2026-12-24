@@ -386,7 +386,7 @@ describe('the writes of the rules', () => {
     } as const;
     // no rule of that ID yet (`404`): the rule is stored whole
     t.client.on(route, () => ({ rule: rule(A, { state: 'disabled' }) }));
-    expect((await createRule(t.context, t.org, A, spec)).state).toBe('disabled');
+    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'stored', rule: { state: 'disabled' } });
     expect(t.client.of(route)[0]!.body).toEqual(spec);
     t.client.on(route, () => ({ rule: rule(B) }));
     await expect(createRule(t.context, t.org, A, spec)).rejects.toBeInstanceOf(HubError);
@@ -404,9 +404,26 @@ describe('the writes of the rules', () => {
       actions: [{ kind: 'status', status: 'completed' }],
       enabled: true,
     } as const;
-    // the first save stored the rule and its answer was lost; another admin changed it since (version 2)
-    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({ rule: rule(A, { version: 2, state: 'disabled' }) }));
-    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ version: 2, state: 'disabled' });
+    const read = `GET /v1/orgs/${t.org}/rules/${A}`;
+    // the first save stored the rule as submitted and its answer was lost: the repeat recovers exactly it
+    t.client.on(read, () => ({ rule: rule(A) }));
+    expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'stored', rule: { version: 1 } });
+    // the same rule with its keys in another order is the same rule
+    t.client.on(read, () => ({
+      rule: { ...rule(A), actions: [{ status: 'completed', kind: 'status' }], condition: {} },
+    }));
+    expect((await createRule(t.context, t.org, A, spec)).outcome).toBe('stored');
+    // another admin changed it since (switched off, another action, another topic) or archived it: nothing is written
+    // and the stored rule is told as changed
+    for (const changed of [
+      { version: 2, state: 'disabled' },
+      { version: 2, actions: [{ kind: 'offer' }] },
+      { version: 2, topic_id: A },
+      { version: 2, state: 'archived', archived_at: AT },
+    ]) {
+      t.client.on(read, () => ({ rule: rule(A, changed) }));
+      expect(await createRule(t.context, t.org, A, spec)).toMatchObject({ outcome: 'changed', rule: { version: 2 } });
+    }
     expect(t.client.of(route)).toHaveLength(0);
     // a read that fails tells nothing: nothing is written
     t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => {

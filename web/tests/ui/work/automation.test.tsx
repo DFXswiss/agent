@@ -621,33 +621,96 @@ describe('a new rule', () => {
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
   });
 
-  it('never replaces a rule its lost first save stored: the save again reads it and only names it', async () => {
-    const t = await world();
-    hub(t);
-    let stored: unknown = null;
+  /** A hub that stores the rule a `PUT` sends and loses its answer; `change` then alters the stored rule as another
+   *  admin would (by default it stays as stored). */
+  function lostAnswer(t: World, change: (stored: Record<string, unknown>) => Record<string, unknown> = (s) => s) {
+    const state: { stored: Record<string, unknown> | null } = { stored: null };
     const original = t.client.request.bind(t.client);
     vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) => {
       const own = target.startsWith(`/v1/orgs/${t.org}/rules/`) && !target.includes('?');
       if (method === 'PUT' && own) {
-        // the hub stored the rule, and its answer was lost; another admin then changed it (version 2)
-        stored = rule(t, target.split('/').at(-1)!, { version: 2, state: 'disabled' });
+        const { enabled, ...spec } = (init as { body: Record<string, unknown> }).body;
+        const stored = { ...rule(t, target.split('/').at(-1)!), ...spec, state: enabled ? 'enabled' : 'disabled' };
+        state.stored = change(stored);
         throw new HubError('unavailable', 503);
       }
-      if (method === 'GET' && own && stored !== null) return { rule: stored };
+      if (method === 'GET' && own && state.stored !== null) return { rule: state.stored };
       return original(method, target, init);
     });
+    return state;
+  }
+  const puts = (t: World) => vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
+
+  async function submitLost(t: World) {
     mount(t, org(t));
     await ready('automation.org');
     fireEvent.click(screen.getByTestId('automation.new.open'));
     const dialog = await screen.findByTestId('automation.new');
+    const offer = within(dialog)
+      .getAllByTestId('automation.new.choice')
+      .find((choice) => choice.getAttribute('data-template') === 'in_progress_without_agent_offer')!;
+    fireEvent.click(within(offer).getByRole('radio'));
+    fireEvent.click(within(dialog).getByTestId('automation.new.enabled'));
     fireEvent.click(within(dialog).getByTestId('automation.new.save'));
     expect(await within(dialog).findByTestId('automation.new.failed')).toHaveTextContent('could not be saved');
+    return dialog;
+  }
+
+  it('holds the submitted rule after a lost answer and announces only the rule that is stored', async () => {
+    const t = await world();
+    hub(t);
+    const state = lostAnswer(t);
+    const dialog = await submitLost(t);
+    // the submission is held: no other ready rule, switch, name or description - only "Try again" or close
+    expect(within(dialog).getByTestId('automation.new.held')).toHaveTextContent('exactly this rule');
+    for (const choice of within(dialog).getAllByTestId('automation.new.choice')) {
+      expect(within(choice).getByRole('radio')).toBeDisabled();
+    }
+    expect(within(dialog).getByTestId('automation.new.enabled')).toBeDisabled();
+    expect(within(dialog).getByTestId('automation.dialog.name')).toBeDisabled();
+    expect(within(dialog).getByTestId('automation.dialog.description')).toBeDisabled();
+    expect(within(dialog).getByTestId('automation.new.save')).toHaveTextContent('Try again');
     fireEvent.click(within(dialog).getByTestId('automation.new.save'));
     await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
-    const puts = vi.mocked(t.client.request).mock.calls.filter(([method]) => method === 'PUT');
-    expect(puts).toHaveLength(1);
+    expect(puts(t)).toHaveLength(1);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // the rule announced is the rule stored: the ready rule chosen, switched off as submitted
+    expect(screen.getByTestId('automation.org.notice')).toHaveTextContent(
+      'The rule "In progress without an agent: offer an agent" is saved.',
+    );
+    expect(state.stored).toMatchObject({
+      trigger: { kind: 'status_changed' },
+      actions: [{ kind: 'offer' }],
+      state: 'disabled',
+    });
   });
+
+  const meanwhile: readonly (readonly [string, (stored: Record<string, unknown>) => Record<string, unknown>])[] = [
+    ['changed', (stored) => ({ ...stored, version: 2, state: 'enabled' })],
+    ['archived', (stored) => ({ ...stored, version: 2, state: 'archived', archived_at: AT })],
+  ];
+  for (const [what, change] of meanwhile) {
+    it(`writes nothing more when the rule its lost save stored was ${what} meanwhile, and links the rule`, async () => {
+      const t = await world();
+      hub(t);
+      const state = lostAnswer(t, change);
+      const dialog = await submitLost(t);
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      const changed = await within(dialog).findByTestId('automation.new.changed');
+      expect(changed).toHaveTextContent('The rule exists and was changed');
+      expect(within(changed).getByRole('link')).toHaveAttribute(
+        'href',
+        `/o/${t.org}/settings/automation/rules/${state.stored!.rule_id as string}`,
+      );
+      expect(within(dialog).queryByTestId('automation.new.save')).toBeNull();
+      expect(puts(t)).toHaveLength(1);
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+      expect(screen.queryByTestId('automation.org.notice')).toBeNull();
+      const reads = t.client.of(`GET /v1/orgs/${t.org}/rules`).length;
+      fireEvent.click(within(dialog).getByTestId('automation.new.cancel'));
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).length).toBe(reads + 1));
+    });
+  }
 
   it('says a catalog that could not be read, asks once while the read is on its way, and drops a late answer', async () => {
     const t = await world();
