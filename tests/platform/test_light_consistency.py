@@ -350,10 +350,11 @@ def test_the_light_job_runs_every_listed_test() -> None:
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
     assert "nice -n 19 make platform-web-check" in lines
-    # the platform tests start on every event, the web parts and the launcher check on every event but a push
+    # the platform tests start in every run, the web parts and the launcher check in every run that does not take
+    # the platform tests alone (a push, and a dispatch on staging)
     assert "part platform_tests &" in lines
     web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
-    assert lines[web - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert lines[web - 1] == 'if [ "$alone" = no ]; then'
     assert lines[web + 1 : web + 3] == ['( cd "$tree" && part launcher ) &', "fi"]
     # no step runs the launcher check before the parts any more (a push would run it): the part is the one place
     assert [index for index, other in enumerate(steps) if "launcher-check" in str(other.get("run"))] == [parts]
@@ -388,12 +389,13 @@ def start_parts(
     tmp_path: Path,
     *,
     event: str,
+    ref: str = "refs/heads/feature",
     run: str | None = None,
     env: dict[str, str] | None = None,
     stand_ins: dict[str, str] | None = None,
 ) -> tuple[subprocess.Popen[bytes], Path]:
-    """Starts the parts step as GitHub runs a step without `shell:` (`bash -e` and the script's file) for `event`,
-    with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails, so a dispatch
+    """Starts the parts step as GitHub runs a step without `shell:` (`bash -e` and the script's file) for `event`
+    on `ref`, with stand-ins for `python3`, `npm` and `make` first in `PATH` (`STAND_IN`) and a `git` that fails, so a dispatch
     takes the release build checks. `run` is the script to run instead of the committed one, `env` sets `FAIL`,
     `BLOCK` and `BLOCKED`, `stand_ins` adds commands. Returns the process, the leader of a process group of its own
     (`end_parts` ends the group), and the file that takes its output and that of its parts' last lines."""
@@ -414,8 +416,9 @@ def start_parts(
     full = {
         **os.environ,
         "EVENT": event,
-        "REF": "refs/heads/feature",
+        "REF": ref,
         "GITHUB_EVENT_NAME": event,
+        "GITHUB_REF": ref,
         "GITHUB_WORKSPACE": str(work),
         "RUNNER_TEMP": str(tmp_path / "temp"),
         "FAIL": "",
@@ -452,10 +455,10 @@ def end_parts(proc: subprocess.Popen[bytes], output: Path) -> subprocess.Complet
 
 
 def run_parts(
-    tmp_path: Path, *, event: str, fail: str = "", run: str | None = None
+    tmp_path: Path, *, event: str, ref: str = "refs/heads/feature", fail: str = "", run: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Runs the parts step to its end (`start_parts`, `end_parts`); a command whose call holds `fail` ends with 7."""
-    proc, output = start_parts(tmp_path, event=event, run=run, env={"FAIL": fail})
+    proc, output = start_parts(tmp_path, event=event, ref=ref, run=run, env={"FAIL": fail})
     return end_parts(proc, output)
 
 
@@ -619,6 +622,101 @@ def test_the_push_test_sees_a_push_that_runs_the_launcher_check(tmp_path: Path) 
     assert done.returncode == 0, done.stdout + done.stderr
     assert (tmp_path / "temp" / "check-parts" / "launcher.log").read_text(encoding="utf-8") == LAUNCHER_OUTPUT
     assert (tmp_path / "temp" / "check-parts" / "launcher.result").read_text(encoding="utf-8").split()[0] == "7"
+
+
+ALONE = {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
+"""The groups of a run that takes the platform tests alone: their one group, without `nice`."""
+STAGING = "refs/heads/staging"
+"""The release head: the release gate requires the jobs of platform-web.yml at exactly its commit before main."""
+
+
+def test_a_dispatch_on_staging_runs_what_the_push_run_of_staging_runs(tmp_path: Path) -> None:
+    """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging stands in for the push run of that head.
+    The release gate requires the jobs of platform-web.yml at the same head, and they run the commands of the web
+    part, the release build part and the launcher check. So the dispatch runs the platform tests alone, as the
+    push run does: one group, no `nice`, no copy of the checkout, no `make`, and no part it does not run can
+    fail it."""
+    done = run_parts(tmp_path, event="workflow_dispatch", ref=STAGING)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == ALONE
+    assert "make" not in done.stdout
+    assert sorted(path.name for path in (tmp_path / "temp" / "check-parts").iterdir()) == [
+        "platform_tests.log",
+        "platform_tests.result",
+    ]
+    assert not (tmp_path / "temp" / "check-web").exists()
+    pushed = run_parts(tmp_path / "push", event="push", ref=STAGING)
+    assert groups_of(pushed.stdout) == ALONE
+    red = "light_consistency.py platform"
+    failed = run_parts(tmp_path / "failed", event="workflow_dispatch", ref=STAGING, fail=red)
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    for number, fail in enumerate(("launcher-check", "npm ci", "platform-static-web", "platform-web-check")):
+        passed = run_parts(tmp_path / f"passed-{number}", event="workflow_dispatch", ref=STAGING, fail=fail)
+        assert passed.returncode == 0, passed.stdout + passed.stderr
+        assert "::error" not in passed.stdout
+    # the guard of the launcher's build is told that this run has no launcher check, as on a push
+    proc, output = start_parts(
+        tmp_path / "names", event="workflow_dispatch", ref=STAGING, stand_ins={"python3": LAUNCHER_NAMES}
+    )
+    told = end_parts(proc, output)
+    assert told.returncode == 0, told.stdout
+    assert groups_of(told.stdout) == {TITLES["platform"]: ("0", "result unset binary unset check skipped\n")}
+
+
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        # no gate requires the release suites at a head of develop or main, so a dispatch there keeps every part
+        ("workflow_dispatch", "refs/heads/develop"),
+        ("workflow_dispatch", "refs/heads/main"),
+        ("workflow_dispatch", "refs/heads/feature"),
+        # bash compares the ref with case, as the job's first step does: `Staging` is no release head
+        ("workflow_dispatch", "refs/heads/Staging"),
+        ("workflow_dispatch", "refs/heads/staging-fix"),
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-7-abc"),
+        # the event decides, not the ref alone (the job's first step refuses a queue of any branch but develop)
+        ("merge_group", STAGING),
+    ],
+)
+def test_any_other_dispatch_and_the_merge_queue_run_every_part(tmp_path: Path, event: str, ref: str) -> None:
+    """Only a dispatch on exactly `refs/heads/staging` takes the platform tests alone: a dispatch on develop, on
+    main or on a feature branch and the merge queue run all four parts, and the launcher check still fails the
+    step."""
+    done = run_parts(tmp_path, event=event, ref=ref)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {
+        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
+        TITLES["web"]: ("0", WEB_OUTPUT),
+        TITLES["build"]: ("0", BUILD_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
+    }
+    failed = run_parts(tmp_path / "failed", event=event, ref=ref, fail="launcher-check")
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    error = f"::error title={TITLES['launcher']}::exit code 7; see the group of this name"
+    assert errors_of(failed.stdout) == [error]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "event", "ref", "alone"),
+    [
+        # the staging rule gone: a dispatch on staging runs every part again
+        ('[ "$GITHUB_REF" = refs/heads/staging ]', "false", "workflow_dispatch", STAGING, False),
+        # the rule for every ref: the dispatch of a feature pull request loses every part but the tests
+        ('[ "$GITHUB_REF" = refs/heads/staging ]', "true", "workflow_dispatch", "refs/heads/feature", True),
+        # the rule for every event: a run of the merge queue on a ref named so loses them as well
+        ('[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && ', "", "merge_group", STAGING, True),
+    ],
+)
+def test_the_staging_tests_see_a_rule_that_is_gone_or_wider(
+    tmp_path: Path, old: str, new: str, event: str, ref: str, alone: bool
+) -> None:
+    """Mutation: each change of the one line that names the dispatch on staging makes a run take the other way,
+    which the two tests above refuse."""
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event=event, ref=ref, run=run.replace(old, new))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (groups_of(done.stdout) == ALONE) is alone
 
 
 def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:

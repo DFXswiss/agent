@@ -13,8 +13,9 @@
 # runs it (ADR-1998, amendment of 2026-12-24): the release head gets it in the job `e2e static` of platform-web.yml.
 # When the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
-# web/build/budget.ts; about a minute), on a dispatch on develop, staging or main and every run of the merge queue of
-# develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A push runs no release build
+# web/build/budget.ts; about a minute), on a dispatch on develop or main and every run of the merge queue of
+# develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
+# what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
 # check (ADR-1998): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of
 # platform-web.yml, which the release gate requires before main, and every release build runs build-check.mjs itself
 # and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a build. The
@@ -216,13 +217,22 @@ jobs:
       # tests. A push runs neither web part (ADR-1998): the release suites run them on the release head
       # (platform-web.yml), judged by the gate.
       #
+      # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
+      # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
+      # counts it as that head's `check`. The gate requires the jobs `web` and `e2e static` and every other job of
+      # platform-web.yml green at the same head before main, and they run the commands of the web part, the release
+      # build part and the launcher check. A dispatch on develop or main keeps every part: no gate requires the
+      # release suites at such a head. The job still sets up Node for a dispatch on staging (a few seconds): the
+      # condition of that step would compare the ref without case.
+      #
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A
       # dispatch skips them only when the web client and every file its build reads are byte-identical to the tip of
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the
       # pull request that brought them checked). It fails closed: a fetch or a comparison that does not succeed runs
       # them (`git diff --quiet` skips only on exit 0; 1, differs, and above 1, an error, run them), a run of the merge
-      # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop,
-      # staging or main always runs them (on develop the comparison would compare the tip with itself). A push skips
+      # queue of develop (merge_group, ADR-1458) always runs them on the merge result, and a dispatch on develop
+      # or main always runs them (on develop the comparison would compare the tip with itself; a dispatch on staging
+      # starts no web part at all, above, and this part alone would still run them there). A push skips
       # them (ADR-1998): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of
       # platform-web.yml, which the release gate requires, and every release build runs build-check.mjs itself and
       # refuses a failing build (web/scripts/build.mjs). bash compares the ref with case, as the first step does: a
@@ -241,7 +251,7 @@ jobs:
           # hooks and tests have limits of seconds (a hook of tests/ui/setup.ts ran into its 10 s beside four
           # workers of the platform tests at the same priority, run 51523928787). So does the launcher check: its
           # Go tests bound their calls by a second or two, and a guard of the platform tests waits for its build.
-          # The platform tests step back behind them (`platform_nice`, empty on a push, which runs them alone):
+          # The platform tests step back behind them (`platform_nice`, empty in a run that runs them alone):
           # their limit is minutes per test.
           # Lint, types and the build have no limit of their own and step back behind both, so they take from
           # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
@@ -305,9 +315,19 @@ jobs:
             done
           }
           mkdir "$logs"
+          # Which runs take the platform tests alone: a push (ADR-1998) and a dispatch on staging (amendment of
+          # 2026-12-24). The staging head is the release head: the release gate requires the jobs of platform-web.yml
+          # at exactly that commit before main, and they run every command of the other parts. No gate requires them
+          # at a head of develop or main, so a dispatch there runs every part, as a feature run and the queue do.
+          # bash compares the ref with case, as the first step does: `Staging` is no release head.
+          alone=no
+          if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then
+            alone=yes
+          fi
           platform_nice=()
           names=(platform_tests)
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
+          if [ "$alone" = no ]; then
             names+=(web_static web_build launcher)
             platform_nice=(nice -n 10)
             # copied before any part starts: the platform tests write into the checkout while they run
@@ -318,12 +338,12 @@ jobs:
             export LAUNCHER_CHECK_RESULT="$logs/launcher.result"
             export LAUNCHER_BINARY="$tree/launcher/build/agent-launcher-darwin-arm64"
           else
-            # a push runs no launcher check (ADR-1998), so that guard has no build to read and is skipped
+            # no launcher check runs here (ADR-1998), so that guard has no build to read and is skipped
             export LAUNCHER_CHECK=skipped
           fi
           trap 'show; exit 1' INT TERM
           part platform_tests &
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
+          if [ "$alone" = no ]; then
             ( cd "$tree" && { part web_static; part web_build; } ) &
             ( cd "$tree" && part launcher ) &
           fi

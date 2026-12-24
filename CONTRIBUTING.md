@@ -612,7 +612,8 @@ A test of that kind that is on neither file is added to the list by the change t
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
 A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` in the release suites, which the release gate requires before `main`.
 Every release build runs `web/scripts/build-check.mjs` itself and refuses a build that fails it, so no environment deploys such a build.
-A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
+A dispatch on develop or main always runs them, since on develop that comparison would compare the tip with itself.
+A dispatch on staging runs none of them, like the push run of staging (the amendment of 2026-12-24 to ADR-1998, below).
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
@@ -623,6 +624,9 @@ On the release head they run in `platform-web` of the manual `release suites` on
 The release gate requires all three jobs on exactly the release head before the merge into `main`.
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
 On feature PRs and merge groups `check` runs it as a part beside the platform tests, no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
+A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
+A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.
+A manual run of `check` on develop or main still runs every part, since no gate requires the release suites on such a head.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).

@@ -130,3 +130,42 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
 - A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
 - A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.
+
+## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
+
+### Context
+
+- A person starts `platform-pr-check` by hand on `staging` for a head whose push run did not end green, with `extended` and its limit of 8 minutes.
+- Such a run ran every part, like a feature run: the platform consistency tests, the web part, the release build part and the check of the launcher.
+- Run 51540054670 on `staging` (head `31ec77be`) was cancelled at 8 minutes with the platform consistency tests at 99 %, the web part at `tsc` and the release build part not started; two complete manual runs took 408 and 427 s of the 480 s.
+- The rule that a dispatch on `develop`, `staging` or `main` always runs the release build checks is from [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1268).
+- Its reason there: on `develop` the comparison with the tip of `develop` would compare the tip with itself, and at that time every push run of the three branches ran these checks too, so nothing else checked such a head.
+- The release gate counts, for each light workflow, the newest run of event `push` or `workflow_dispatch` at the release head, which is the head of `staging`.
+- It requires the jobs `web` and `e2e static` and every other job of `platform-web.yml` green at exactly that head before `main`.
+- The gate judges only the release pull request `staging` -> `main`: no gate requires a run of the release suites at a head of `develop` or of `main`.
+
+### Decision
+
+1. A dispatch of `platform-pr-check` on exactly `refs/heads/staging` runs what the push run of `staging` runs: the JSON and Markdown checks and the platform consistency tests alone.
+   The reason of the old rule fell away for `staging` with decisions 2 and 3 above: each part left out has to pass in the release suites at the same head before `main`.
+2. The parts left out and the jobs of `platform-web.yml` that run their commands at the release head:
+   - the web consistency and UI tests: the job `vitest` (`npm run test:coverage`), which must be green like every job of the run;
+   - ESLint, Prettier and tsc of `web/`: the job `web` (`npm run lint`, `npm run typecheck`), required by name;
+   - the static checks of `e2e/platform`: the job `e2e static` (`make platform-static-e2e-js platform-static-e2e-py`), required by name;
+   - the release build checks: the job `web` (`npm ci`, `npm run build:check`), required by name;
+   - the check of the launcher: the job `e2e static` (`make launcher-check`), required by name.
+3. A dispatch on `develop` or `main` keeps every part: no gate requires the release suites at such a head, so the condition of decision 1 does not hold there.
+4. A dispatch of a feature pull request and the merge queue of `develop` keep every part, unchanged.
+5. No limit, no job and no budget sum changes; the job still sets up Node for a dispatch on `staging`, which costs a few seconds.
+
+### Consequences
+
+- A manual run on `staging` takes about what a push run takes and fits its limit of 7 minutes, or 8 with `extended`.
+- A web, E2E static, release build or launcher finding on a `staging` head shows in the release suites and no longer in a manual run of `check`; the release gate holds the merge into `main` on it either way.
+- `tests/platform/test_light_consistency.py` runs the step for a dispatch on each of the three branches, on a feature branch and for the merge queue, with mutations of the rule.
+  `tests/platform/test_ci_start_rule.py` pins the lines of the rule, and `tests/platform/test_develop_merge_gate.py` compares what a dispatch and a push run on each branch.
+
+### Alternatives
+
+- The same for a dispatch on `develop` and `main`: the parts left out would be required at no head of these branches, so the condition does not hold.
+- A higher `extended` limit: the owner kept the limits.

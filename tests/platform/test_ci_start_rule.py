@@ -6956,9 +6956,10 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
-# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
-# platform-web.yml runs the same commands on the release head.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
+# every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998), and so does a dispatch on
+# staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
+# same commands on the release head.
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
 """The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks and
@@ -6980,6 +6981,20 @@ calls by a second or two, and a guard of the platform tests waits for its build)
 test) step back behind them, and what has no limit of its own steps back behind both. Before, a hook of
 `web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
 (run 51523928787)."""
+ALONE_RULE = [
+    "alone=no",
+    'if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi',
+    'if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then',
+    "  alone=yes",
+    "fi",
+]
+"""The lines of the parts step that say which runs take the platform tests alone, without the web parts and the
+launcher check: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging`
+(amendment of 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and
+the release gate counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the
+commands of the parts left out, at the same head before main (tests/platform/test_release_gate.py). No gate
+requires them at a head of develop or main, so a dispatch there, like a feature run and the merge queue, runs every
+part (tests/platform/test_light_consistency.py runs the step for each)."""
 LAUNCHER_STEP_RUN = "make launcher-check"
 """The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step in a
 feature run and in the merge queue. It was a step of its own before the parts (#2230), on every event, and added its
@@ -7054,7 +7069,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
     runner = step["run"].partition(PARTS_END)[2].split("\n")
     start = runner.index('  ( cd "$tree" && { part web_static; part web_build; } ) &')
-    assert runner[start - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert runner[start - 1] == 'if [ "$alone" = no ]; then'
     assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
@@ -7140,10 +7155,14 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     assert runner[names - 1 : names + 4] == [
         "platform_nice=()",
         "names=(platform_tests)",
-        'if [ "$GITHUB_EVENT_NAME" != push ]; then',
+        'if [ "$alone" = no ]; then',
         "  names+=(web_static web_build launcher)",
         "  platform_nice=(nice -n 10)",
     ]
+    # Which runs take the platform tests alone (`ALONE_RULE`): a push, and a dispatch on staging.
+    assert runner[names - 6 : names - 1] == ALONE_RULE
+    assert step["run"].count("alone=") == 3
+    assert step["run"].count('[ "$alone" = no ]') == 2
     assert step["run"].count("nice -n ") == len(PRIORITIES)
     assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
     assert runner.index("part platform_tests &") > runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
@@ -7216,7 +7235,7 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
     assert not any("setup-go" in str(other.get("uses", "")) for other in steps)
     assert _launcher_starts(step["run"]) == [
-        'if [ "$GITHUB_EVENT_NAME" != push ]; then',
+        'if [ "$alone" = no ]; then',
         '  ( cd "$tree" && { part web_static; part web_build; } ) &',
         LAUNCHER_START,
         "fi",
@@ -7225,7 +7244,7 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     runner = step["run"].partition(PARTS_END)[2].split("\n")
     # required only where it runs: named among the parts inside the same condition, never for a push
     names = runner.index("  names+=(web_static web_build launcher)")
-    assert runner[names - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert runner[names - 1] == 'if [ "$alone" = no ]; then'
     assert step["run"].count("launcher)") == 2  # that line and the part's title
     # The guard of tests/platform/launcher that reads the launcher's build: in a feature run the build of the copy,
     # once the part left its result; on a push it is told that there is no launcher check.
@@ -7237,7 +7256,7 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
         '  export LAUNCHER_CHECK_RESULT="$logs/launcher.result"',
         '  export LAUNCHER_BINARY="$tree/launcher/build/agent-launcher-darwin-arm64"',
         "else",
-        "  # a push runs no launcher check (ADR-1998), so that guard has no build to read and is skipped",
+        "  # no launcher check runs here (ADR-1998), so that guard has no build to read and is skipped",
         "  export LAUNCHER_CHECK=skipped",
         "fi",
     ]

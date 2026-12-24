@@ -1028,6 +1028,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     On a dispatch and in the merge queue the same step runs the check of the launcher (`make launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) in a lane of its own in that copy, so its build never appears in the checkout while the platform tests run.
     The one guard of `tests/platform/launcher` that reads that build gets it from the copy and waits for the result of this part (`LAUNCHER_BINARY` and `LAUNCHER_CHECK_RESULT`, `tests/platform/launcher/source.py`).
     A push runs no launcher check and skips that guard ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24): the release head gets `make launcher-check` in the job `e2e static` of `platform-web.yml`.
+    A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the jobs of `platform-web.yml` at the same head.
+    A dispatch on `develop` or `main` runs every part, since no gate requires the release suites at such a head.
     While the lanes run, `nice` gives the processor to the Vitest runs and the launcher check first (limits of seconds), then to the platform tests (`nice -n 10`, 180 s per test), then to lint, types and the release build (`nice -n 19`, no limit of their own); it changes no limit and no check.
     The step prints the output of each part in a group of its own after all parts ended and fails unless every part that had to run left the exit code 0.
 - Workflow: `platform-static.yml`
