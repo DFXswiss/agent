@@ -1645,9 +1645,19 @@ def prepared_columns(series: courses.Series | None, span: history.Query, count: 
     )
 
 
-def _folded(own: Columns, named: Columns) -> Columns:
-    """A record named like a token file (`sources`): the file's part in each step without a sample of the record."""
-    use = [code == NO_SAMPLE for code in own.codes]
+def held_steps(series: courses.Series | None, span: history.Query, count: int) -> list[bool]:
+    """Which of the `count` steps of `span` a prepared series holds (`prepared_columns` gives the others no sample)."""
+    if series is None:
+        return [False] * count
+    first = int((span.since - series.since).total_seconds()) // span.step
+    return [0 <= first + index < len(series.codes) for index in range(count)]
+
+
+def _folded(own: Columns, named: Columns, held: Sequence[bool]) -> Columns:
+    """A record named like a token file (`sources`): the file's part in each step the record's series holds without a
+    sample of the record (`held`: a step its series does not hold - a series a pass left over its budget, prepared
+    before the steps after it - has no part, never the file's: whether the record measured there is not known)."""
+    use = [code == NO_SAMPLE and keep for code, keep in zip(own.codes, held, strict=True)]
     return Columns(
         bytes(theirs if take else mine for take, mine, theirs in zip(use, own.codes, named.codes, strict=True)),
         [theirs if take else mine for take, mine, theirs in zip(use, own.general, named.general, strict=True)],
@@ -1662,7 +1672,8 @@ def prepared_steps(
     preparation of the series used (None without one). A record named like a token file the request's granted
     organizations list now takes the file's part where it has no sample of its own; a record with a reading of its own
     whose series is not prepared yet has no part at all, never the file's (it would take the file's figures over its
-    own samples). A step a series does not hold has no sample, and a series of another scope than the request expects
+    own samples), nor in a step its series does not hold (`held_steps`). A step a series does not hold has no sample,
+    and a series of another scope than the request expects
     (`PreparedCourse.scopes`: a record that changed its owner, a token file whose devices changed, since its
     preparation) is none until the job computes it again. Before the first pass that prepared every series with samples
     (`filled_at` None) no row has a part: the course would be a partial one."""
@@ -1686,7 +1697,9 @@ def prepared_steps(
         times.extend(source.prepared_at for source in (own, named) if source is not None)
         columns = prepared_columns(own, span, count)
         if named is not None:
-            columns = _folded(columns, prepared_columns(named, span, count))
+            # without a series of its own (no sample of its own) the record takes the file's part in every step
+            held = [True] * count if own is None else held_steps(own, span, count)
+            columns = _folded(columns, prepared_columns(named, span, count), held)
         found.append(columns)
     return found, min(times, default=None)
 

@@ -6,9 +6,11 @@ record named like a token file, at the time of the preparation."""
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import math
+import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -25,7 +27,7 @@ from agent_platform import subsummary
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _reading
-from tests.platform.hub.models.test_subscription_summary import NAMED, VIEW, _operator, _record
+from tests.platform.hub.models.test_subscription_summary import NAMED, POOL, VIEW, _operator, _record
 from tests.platform.hub.models.test_subscription_summary import _scene as fixed_scene
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.subscriptions.courses_support import prepared as run_pass
@@ -228,9 +230,7 @@ def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) ->
     span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())
     with keys.hub.pool.connection() as connection:
         owners = {UUID(record): UUID(user) for record in sorted(records)}
-        assert history.record_rows(connection, owners, span, span.since) == history.own_rows(
-            connection, UUID(user), span
-        )
+        assert history.record_rows(connection, owners, span) == history.own_rows(connection, UUID(user), span)
 
 
 def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...], used: int = 90) -> UUID:
@@ -303,14 +303,14 @@ def test_a_record_series_of_another_owner_is_not_read_until_it_is_computed_again
     assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
 
 
-def test_a_former_owners_sample_counts_before_the_window_and_not_inside_it(keys: Keys) -> None:
-    """Review 2 of #2028 at c8cbc3e3: the first record was transferred (`_foreign_samples`), and its only samples before
-    its owner's first (two hours ago) are former owners': one before the prepared window of the 5-minute step (25 hours
-    ago, 90 % used) and one inside it (5 hours ago, 40 % used). The newest sample before the window counts whoever
-    stored it (the second probe of `history.PIECE_BEFORE`), so the steps from the start of the day to the owner's first
-    sample hold its figure; inside the window only the owner's samples count, so the one of 5 hours ago counts in no
-    step. The course equals the one computed from the owner's samples with the newest before the span
-    (`history.own_rows`)."""
+def test_a_former_owners_sample_counts_neither_before_the_window_nor_inside_it(keys: Keys) -> None:
+    """The fourth decided rule of #2028 (the orchestrator's decision on Review 2 of 9ebf9517; until then a test of
+    c8cbc3e3 pinned that the sample before the window counted whoever stored it): the first record came back from
+    another owner (`_foreign_samples`), and its only samples before its owner's first (two hours ago) are the former
+    owner's: one before the prepared window of the 5-minute step (25 hours ago, 90 % used) and one inside it (5 hours
+    ago, 40 % used). A record's own series counts only its owner's samples, before the window as inside it
+    (`history.PIECE_BEFORE`, `history.OWN_BEFORE`), so no step before the owner's first sample holds a figure. The
+    course equals the one computed from the owner's samples (`history.own_rows`)."""
     user, records, query = _records(keys)
     _foreign_samples(keys, records[0], (25 * 60,))
     _foreign_samples(keys, records[0], (5 * 60,), used=40)
@@ -320,12 +320,351 @@ def test_a_former_owners_sample_counts_before_the_window_and_not_inside_it(keys:
     for fable, key in ((False, "general"), (True, "fable")):
         assert _without_time(answer[key]["history"]) == expected[fable]
     columns, _prepared = _columns(keys, user, query, {})
-    first = columns[records[0]]
-    early, later = slice(0, 12), slice(20 * 12, 21 * 12)  # the day's first hour, and 4 to 3 hours ago
-    # the sample of 25 hours ago counts from the day's start on, also after the former owner's sample of 5 hours ago
-    assert summary.NO_SAMPLE not in first.codes[early] + first.codes[later]
-    assert {*first.general[early], *first.general[later]} == {first.general[0]}
-    assert set(columns[records[1]].codes[: 21 * 12]) == {summary.NO_SAMPLE}  # no sample before its first
+    # no sample before each record's first own one, two hours ago: the former owner's count in no step
+    assert set(columns[records[0]].codes[: 21 * 12]) == {summary.NO_SAMPLE}
+    assert set(columns[records[1]].codes[: 21 * 12]) == {summary.NO_SAMPLE}
+
+
+def _samples_of(keys: Keys, record: str, owner: Any, moments: list[datetime], used: float) -> None:
+    """Samples of `record` stored under `owner` at `moments`, each at `used` % of five hours that reset five hours
+    after it (VIEW's reading and states otherwise), `stored_at` now; a sample of the same bucket is replaced."""
+    reading, state, fable = keys.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        VIEW if keys.rows("SELECT 1 FROM hub.subscription_sample WHERE credential_id = %s", VIEW) else record,
+    )[0]
+    for at in moments:
+        keys.bill.meter.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (credential_id, bucket) DO UPDATE SET"
+            " owner_id = EXCLUDED.owner_id, at = EXCLUDED.at, reading = EXCLUDED.reading, state = EXCLUDED.state,"
+            " fable_state = EXCLUDED.fable_state, stored_at = now()",
+            record,
+            owner,
+            bucket_start(at),
+            at,
+            Jsonb({**reading, "windows": [window("five_hour", used, format_time(at + timedelta(hours=5)))]}),
+            Jsonb(state),
+            Jsonb(fable),
+        )
+
+
+def test_a_former_owners_samples_count_in_no_pass_as_the_window_moves(keys: Keys) -> None:
+    """Review 2 of #2028 at 9ebf9517, its scene: the first record came back from another owner, whose samples lie 25
+    hours (90 %) and 23.5 hours (40 %) back; the second record has its owner's samples every 10 minutes. The first pass
+    equals the computation; the samples are then stored a day back, the clock moves an hour and the second pass only
+    advances (8 series). The pass passed the window's start as the bound of a former owner's sample
+    (`origin`), so after the window moved the 24 hours differed at 251 steps (30.0 against 55.0). A record's own series
+    counts only its owner's samples (the fourth decided rule): both passes equal the computation, and the first record
+    holds no figure before its owner's first sample."""
+    user, records, _query = _records(keys)
+    _foreign_samples(keys, records[0], (25 * 60,))
+    _foreign_samples(keys, records[0], (int(23.5 * 60),), used=40)
+    now = keys.hub.clock()
+    _samples_of(keys, records[1], user, [now - timedelta(minutes=10 * back) for back in range(1, 145)], 45)
+    for moved in (0, 3600):
+        if moved:
+            keys.execute("UPDATE hub.subscription_sample SET stored_at = stored_at - interval '1 day'")
+            keys.hub.clock.advance(moved)
+        found = run_pass(keys.hub)
+        if moved:
+            assert (found.advanced, found.filled, found.left) == (2 * len(courses.STEPS), 0, 0)
+        span = courses.window(300, keys.hub.clock())
+        query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+        answer = _course(keys, query)
+        expected = _computed(keys, user, query)
+        for fable, key in ((False, "general"), (True, "fable")):
+            assert _without_time(answer[key]["history"]) == expected[fable], moved
+        columns, _prepared = _columns(keys, user, query, {})
+        first = int((now - timedelta(minutes=120) - parse_time(query["since"])).total_seconds()) // 300
+        assert set(columns[records[0]].codes[:first]) == {summary.NO_SAMPLE}, moved
+
+
+def test_a_record_whose_series_holds_fewer_steps_never_takes_the_files_part_after_them(keys: Keys) -> None:
+    """Review 2 of #2028 at 9ebf9517: a record named like a token file takes the file's part in a step without a sample
+    of its own (`summary.sources`). A series a pass left over its budget holds the steps up to its last preparation
+    only; the steps after them are none of its own, so they took the file's part: its own series 3 steps of 10.0, the
+    file's 4 steps of 70.0 gave [10.0, 10.0, 10.0, 70.0]. A step its series does not hold has no part (whether the
+    record measured there is not known), never the file's."""
+    since = datetime(2026, 12, 24, tzinfo=UTC)
+    span = history.Query(since, since + timedelta(seconds=4 * 300), 300)
+    own_key, file_key = courses.record_series(VIEW), courses.file_series(new_id(), "seat-b")
+
+    def series(count: int, figure: float) -> courses.Series:
+        codes, general, fable = courses.encode(bytes([summary.FRESH]) * count, [figure] * count, [figure] * count)
+        return courses.decoded((own_key, since, since, codes, general, fable, "scope"))[1]
+
+    row = dataclasses.replace(prepared._plain(VIEW), name=summary.name_key("seat-b"))
+    course = summary.PreparedCourse(
+        series={own_key: series(3, 10.0), file_key: series(4, 70.0)},
+        keys=[own_key],
+        files={summary.name_key("seat-b"): file_key},
+        filled_at=since,
+        scopes={own_key: "scope", file_key: "scope"},
+    )
+    [columns], _at = summary.prepared_steps([row], course, span)
+    assert columns.codes == bytes([summary.FRESH] * 3 + [summary.NO_SAMPLE])
+    assert _plain_floats(columns.general) == [10.0, 10.0, 10.0, None]
+    # a step it holds without a sample of its own takes the file's part, as before
+    codes = bytes([summary.FRESH, summary.FRESH, summary.NO_SAMPLE])
+    empty = courses.encode(codes, [10.0, 10.0, math.nan], [math.nan] * 3)
+    held = courses.decoded((own_key, since, since, *empty, "scope"))[1]
+    again = dataclasses.replace(course, series={**course.series, own_key: held})
+    [columns], _at = summary.prepared_steps([row], again, span)
+    assert _plain_floats(columns.general) == [10.0, 10.0, 70.0, None]
+
+
+def _plain_floats(values: Any) -> list[float | None]:
+    """Figures with NaN (no figure) as None, comparable."""
+    return [None if math.isnan(value) else float(value) for value in values]
+
+
+def _live_parts(keys: Keys, user: str, span: history.Query, shared: list[str]) -> dict[str, summary.Columns]:
+    """Every series' parts over `span` computed from every sample read at once, at the hub's now: per record of `user`
+    with samples its own series (`history.own_rows`, with the families' logins), per record of `shared` its series of
+    every sample (`history.shared_rows`), per token file `user` is shown its series (`history.operator_rows`)."""
+    now = keys.hub.clock()
+    at = summary.ms_of(now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        own = history.own_rows(connection, UUID(user), span, families=True)
+        every = history.shared_rows(connection, [UUID(record) for record in shared], span)
+        found = summary.operator_file_rows(connection, UUID(user), platform, now)
+        files = [history.operator_rows(connection, org, span) for org in found.orgs]
+    parts: dict[str, summary.Columns] = {}
+    for rows, keyed in ((own, courses.record_series), (every, courses.shared_series)):
+        for record in sorted({str(row[0]) for row in rows}):
+            plain = prepared._plain(record)
+            mine = [row for row in rows if str(row[0]) == record]
+            course = summary.course_of(summary.Inputs([plain], mine, []), span)
+            [parts[keyed(record)]] = summary.series_steps(course, [plain], span, at)
+    course = summary.course_of(summary.Inputs(found.rows, [], files), span)
+    for row, columns in zip(found.rows, summary.series_steps(course, found.rows, span, at), strict=True):
+        parts[courses.file_series(user, row.key.removeprefix("operator:"))] = columns
+    return parts
+
+
+def _stored_parts(keys: Keys, span: history.Query) -> dict[str, tuple[datetime, list[bool], summary.Columns]]:
+    """Every prepared series of the step of `span`: its preparation, the steps of `span` it holds and its parts."""
+    count = history.steps_of(span)
+    rows = keys.rows("SELECT series FROM hub.subscription_course_series WHERE step = %s", span.step)
+    with keys.hub.pool.connection() as connection:
+        found = courses.read(connection, [row[0] for row in rows], span)
+    return {
+        key: (
+            series.prepared_at,
+            summary.held_steps(series, span, count),
+            summary.prepared_columns(series, span, count),
+        )
+        for key, series in found.items()
+    }
+
+
+def _live_rows(keys: Keys, user: str, query: dict[str, str], names: dict[str, str]) -> dict[str, summary.Columns]:
+    """Each row's parts of the request as computed from every sample read at once (`summary.sources` folds a record
+    named like a token file), by row key: the rows of `summary.read`, so also a login of the second program while the
+    switch `multi_agent` is on."""
+    now = keys.hub.clock()
+    span = history.checked(query["since"], query["until"], query["step"], now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        rows = summary.read(connection, UUID(user), summary.Query(names, span), platform, now).rows
+        own = history.own_rows(connection, UUID(user), span, families=True)
+        others = [UUID(row.key) for row in rows if row.source == "shared"]
+        every = history.shared_rows(connection, others, span) if others else []
+        orgs = summary.operator_file_rows(connection, UUID(user), platform, now).orgs
+        files = [history.operator_rows(connection, org, span) for org in orgs]
+    countable = [row for row in rows if not summary.unverifiable(row)]
+    course = summary.course_of(summary.Inputs(rows, own + every, files), span)
+    columns = summary.series_steps(course, countable, span, summary.ms_of(now))
+    return {row.key: column for row, column in zip(countable, columns, strict=True)}
+
+
+def _same_columns(found: summary.Columns, expected: summary.Columns, steps: list[bool], label: str) -> None:
+    """`found` equals `expected` in the steps of `steps`."""
+    for index, keep in enumerate(steps):
+        if keep:
+            assert found.codes[index] == expected.codes[index], (label, index)
+            pairs = ((found.general, expected.general), (found.fable, expected.fable))
+            for mine, theirs in pairs:
+                assert _plain_floats([mine[index]]) == _plain_floats([theirs[index]]), (label, index)
+
+
+@dataclasses.dataclass
+class _Scene:
+    """The seeded scene of the invariant's test: its random source, the writer, the second device and the records."""
+
+    keys: Keys
+    rng: random.Random
+    writer: str
+    device: Any
+    came_back: str
+    program: str
+    other: UUID
+
+    @property
+    def shared(self) -> list[str]:
+        return [self.came_back, self.program, POOL]
+
+    def moments(self, low: timedelta, high: timedelta, count: int) -> list[datetime]:
+        """`count` random moments between `high` and `low` before the hub's now."""
+        seconds = int((high - low).total_seconds())
+        now = self.keys.hub.clock()
+        return [now - high + timedelta(seconds=self.rng.randrange(seconds)) for _ in range(count)]
+
+    def put(self, high: timedelta, figures: list[int | None]) -> None:
+        """A sample of the token file seat-b of either device, read or not, within `high` before now."""
+        [at] = self.moments(timedelta(0), high, 1)
+        device = self.rng.choice([self.keys.issuer.id, self.device])
+        _put(self.keys, device, "seat-b", at, self.rng.choice(figures))
+
+
+def _invariant_scene(keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seed: int) -> _Scene:
+    """Every kind of series of the invariant's test with its first samples (its docstring)."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    fixed_scene(keys)
+    _operator(keys, writer.id)
+    device, _snapshot = _second_device(keys)
+    scene = _Scene(keys, random.Random(seed), writer.id, device.id, new_id(), new_id(), UUID(new_id()))
+    _record(meter, writer, scene.came_back)
+    owner.execute(
+        _COPY.format(table="credential", key="id"),
+        (Jsonb({"id": scene.program, "kind": "openai_subscription", "is_primary": True}), scene.came_back),
+    )
+    _share(keys, scene.came_back, writer.id)
+    known = prepared._owners
+
+    def owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]:
+        found, shareable = known(context, records)
+        return found, shareable | ({scene.program} & set(found))
+
+    monkeypatch.setattr(prepared, "_owners", owners)
+    hours, days, zero = timedelta(hours=1), timedelta(days=1), timedelta(0)
+    _samples_of(keys, scene.came_back, writer.id, scene.moments(26 * hours, 30 * hours, 3), 20)
+    _samples_of(keys, scene.came_back, scene.other, scene.moments(4 * hours, 26 * hours, 6), 90)
+    _samples_of(keys, scene.came_back, writer.id, scene.moments(zero, 4 * hours, 4), 35)
+    _samples_of(keys, scene.program, writer.id, scene.moments(zero, 9 * days, 12), 60)
+    _samples_of(keys, scene.program, scene.other, scene.moments(9 * days, 10 * days, 1), 95)
+    _samples_of(keys, VIEW, writer.id, scene.moments(zero, 30 * hours, 6), 25)
+    for _ in range(8):
+        scene.put(2 * days, [None, 30, 55, 80])
+    return scene
+
+
+def _arrive(scene: _Scene, *, recent_file: bool = False) -> None:
+    """The clock moves and samples arrive: new ones, late ones for earlier steps, also a former owner's and ones
+    before the window of the 5-minute step. A token file's sample lies within a day, so a pass advances its series
+    (or, `recent_file`, since the last pass: a pass without budget advances it, never leaves it)."""
+    keys, rng = scene.keys, scene.rng
+    moved = rng.choice([300, 1800, 3600, 5400])
+    keys.hub.clock.advance(moved)
+    gap, zero = timedelta(seconds=moved), timedelta(0)
+    _samples_of(keys, scene.came_back, scene.writer, scene.moments(zero, gap, 2), rng.choice([15, 45]))
+    _samples_of(keys, scene.program, scene.writer, scene.moments(zero, gap, 1), rng.choice([10, 70]))
+    _samples_of(keys, VIEW, scene.writer, scene.moments(zero, gap, 1), rng.choice([5, 65]))
+    _samples_of(keys, scene.came_back, scene.other, scene.moments(gap, timedelta(hours=28), 1), 99)
+    late = rng.choice([scene.came_back, VIEW])
+    _samples_of(keys, late, scene.writer, scene.moments(gap, timedelta(hours=27), 1), 50)
+    scene.put(gap if recent_file else timedelta(hours=23), [None, 40, 90])
+
+
+def _series_hold(scene: _Scene, label: str, lagging: bool) -> dict[int, set[str]]:
+    """Every series the last pass prepared equals the live parts at every step of several spans of every step; the
+    series it left per step (only in a pass that ran out of its budget) are returned."""
+    keys, now = scene.keys, scene.keys.hub.clock()
+    left_by_step: dict[int, set[str]] = {}
+    for step in courses.STEPS:
+        left = left_by_step.setdefault(step, set())
+        window_of = courses.window(step, now)
+        count = history.steps_of(window_of)
+        for first in sorted({0, scene.rng.randrange(1, count), scene.rng.randrange(1, count)}):
+            span = history.Query(window_of.since + timedelta(seconds=first * step), window_of.until, step)
+            stored = _stored_parts(keys, span)
+            for key, expected in _live_parts(keys, scene.writer, span, scene.shared).items():
+                prepared_at, held, columns = stored[key]
+                if prepared_at < now:  # left over the budget: as its last preparation left it
+                    assert lagging, (label, key)
+                    left.add(key)
+                    continue
+                assert all(held), (label, key)
+                _same_columns(columns, expected, held, f"{label}/{step}/{first}/{key}")
+    return left_by_step
+
+
+def _rows_hold(scene: _Scene, names: dict[str, str], label: str) -> None:
+    """Every row of the request equals the live row in the steps its series holds; a lagging row has no part after
+    them, never the token file's."""
+    keys, now = scene.keys, scene.keys.hub.clock()
+    span = courses.window(300, now)
+    for since in (span.until - timedelta(days=1), span.until - timedelta(hours=1)):
+        query = {"since": format_time(since), "until": format_time(span.until), "step": "300"}
+        rows, course = _columns(keys, scene.writer, query, names)
+        expected_rows = _live_rows(keys, scene.writer, query, names)
+        asked = history.checked(query["since"], query["until"], query["step"], now)
+        count = history.steps_of(asked)
+        for key, columns in rows.items():
+            file_label = key.removeprefix("operator:")
+            keyed = courses.file_series(scene.writer, file_label) if file_label != key else courses.record_series(key)
+            series = course.series.get(keyed)
+            held = [True] * count if series is None else summary.held_steps(series, asked, count)
+            if series is not None and series.prepared_at < now:
+                after = [code for code, keep in zip(columns.codes, held, strict=True) if not keep]
+                assert set(after) <= {summary.NO_SAMPLE}, (label, key)
+                continue
+            _same_columns(columns, expected_rows[key], held, f"{label}/{key}")
+
+
+@pytest.mark.parametrize("seed", [7, 2028])
+def test_the_stored_value_of_a_step_depends_only_on_the_samples_and_the_record(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    """The invariant of #2028 (the orchestrator's decision on Review 2 of 9ebf9517): the stored value of a step
+    depends only on the samples and the record, never on the pass, the window or the start of the period. A seeded
+    scene of every kind of series: the token files Seat-A and seat-b of two devices (read and unread samples), the
+    writer's own records (VIEW, named like seat-b, and NAMED, named like Seat-A without samples of its own), a further
+    record that came back from another owner (that owner's samples before and inside the windows; shared, so it has a
+    series of every sample), the shared record POOL, and the writer's login of the second program
+    (`openai_subscription`; marked shared as the organization's login of that program is, `shared.ORG_HELD`). Passes
+    move the clock over hours (fills and advances); between them samples arrive, also late ones for earlier steps and
+    ones before the windows, and one pass runs out of its budget, so series it left keep the parts of their last
+    preparation (lagging). After every pass every series it prepared equals at every step of several spans of every
+    step the parts computed from every sample at once (`_live_parts`), every row of the request equals the row
+    computed so (`_live_rows`, also the fold of a record named like a token file) in the steps its series holds, and
+    a lagging row has no part in the steps after them."""
+    scene = _invariant_scene(keys, owner, monkeypatch, seed)
+    names = {NAMED: summary.name_key("Seat-A"), VIEW: summary.name_key("seat-b")}
+    for turn in range(4):
+        lagging = turn == 2
+        if lagging:
+            # the token files' samples stored long before: a pass reads back `LATE_SECONDS` of the database's clock,
+            # which the whole test takes less than, so an old sample of seat-b would make its series a fill again
+            owner.execute("ALTER TABLE hub.operator_sample DISABLE TRIGGER USER")
+            owner.execute("UPDATE hub.operator_sample SET stored_at = now() - interval '2 hours'")
+            owner.execute("ALTER TABLE hub.operator_sample ENABLE TRIGGER USER")
+        if turn:
+            _arrive(scene, recent_file=lagging)
+        before: dict[int, dict[str, tuple[datetime, list[bool], summary.Columns]]] = {}
+        if lagging:
+            # ten days back: VIEW's series of every step are filled again, and the pass has no budget, so they lag
+            # behind seat-b's, whose part VIEW (named like it) took after its steps before Review 2 of 9ebf9517
+            _samples_of(keys, VIEW, scene.writer, [keys.hub.clock() - timedelta(days=10)], 85)
+            monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)
+            before = {step: _stored_parts(keys, courses.window(step, keys.hub.clock())) for step in courses.STEPS}
+        done = run_pass(keys.hub)
+        monkeypatch.setattr(prepared, "BUDGET_SECONDS", 20.0)
+        left = _series_hold(scene, f"{seed}/{turn}", lagging)
+        if lagging:
+            assert done.left > 0
+            assert courses.record_series(VIEW) in left[300]
+            assert all(courses.file_series(scene.writer, "seat-b") not in keys_left for keys_left in left.values())
+            for step, parts in before.items():
+                window_of = courses.window(step, keys.hub.clock())
+                found = _stored_parts(keys, window_of)
+                count = history.steps_of(window_of)
+                for key in left[step] & set(parts):  # as its last preparation left it
+                    _same_columns(found[key][2], parts[key][2], [True] * count, f"left {step}/{key}")
+        _rows_hold(scene, names, f"{seed}/{turn}")
 
 
 def _probes(connection: Any, statement: str, params: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -366,7 +705,7 @@ def test_a_piece_reads_one_row_of_the_samples_per_record_and_step(keys: Keys) ->
     span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())
     steps = history.steps_of(span)
     ids = [UUID(record) for record in records]
-    params = history._params(span, ids=ids, owners=[UUID(user)] * len(ids), origin=span.since, steps=steps)
+    params = history._params(span, ids=ids, owners=[UUID(user)] * len(ids), steps=steps)
     with keys.hub.pool.connection() as connection:
         own = _probes(connection, history.PIECE_SAMPLES, params)
         every = _probes(connection, history.PIECE_EVERY_SAMPLE, params)
@@ -1419,9 +1758,10 @@ def test_passes_that_each_do_one_fill_finish_a_backlog(keys: Keys, monkeypatch: 
     keys.execute("UPDATE hub.subscription_course_pass SET seen_at = now() - interval '45 minutes'")
     fill = prepared._record_steps
 
-    def one(context: Any, owners: dict[str, str], span: Any, now: int, origin: Any, **kwargs: Any) -> Any:
-        found = fill(context, owners, span, now, origin, **kwargs)
-        if span.since == origin or (span.until - span.since).total_seconds() > prepared.PIECE_SECONDS:
+    def one(context: Any, owners: dict[str, str], span: Any, now: int, **kwargs: Any) -> Any:
+        found = fill(context, owners, span, now, **kwargs)
+        whole = span.since == courses.window(span.step, context.clock()).since
+        if whole or (span.until - span.since).total_seconds() > prepared.PIECE_SECONDS:
             monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)  # a fill: the budget is spent
         return found
 

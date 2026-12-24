@@ -17,11 +17,12 @@ the request computed before for every caller. A record's own series (`record_ser
 under the record's owner at its preparation (`record_scope`; `subscription_sample.owner_id`), as the request read the
 caller's own samples (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another
 owner (an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters
-its owner's course; the newest sample before the window counts whoever stored it, as the request's newest sample before
-its span (`history.OWN_BEFORE`). A shared record (`shared.SHAREABLE`: a further one with a `hub.subscription_use` or an
+its owner's course, before the span as inside it (`history.OWN_BEFORE`, the fourth decided rule of #2028). A shared
+record (`shared.SHAREABLE`: a further one with a `hub.subscription_use` or an
 organization's login of a further program, the only ones `shared.usable_by` names to another caller) has a second
 series (`shared_series`, scope `EVERY_SAMPLE`): every sample of the record, as the request read a subscription of
-another owner (`history.SHARED_SAMPLES`), also a former owner's. A token file's series holds the samples of
+another owner (`history.SHARED_SAMPLES`, `history.SHARED_BEFORE`), also a former owner's, of every kind. A token
+file's series holds the samples of
 the devices of the operator's granted organizations that list the file (`file_scope`). An owner, a share or a file's
 devices change without a sample, so the job computes a series whose scope changed again over its whole window
 (and a shared series first when a record becomes shared), and a request reads its row's series only of the scope it
@@ -33,9 +34,10 @@ computed by (`RULE`): a change of the rule computes every series again the same 
 each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
 request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
 per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
-does not hold yet has no sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps
-after it are those of then; a course that used no series (none of its rows had a sample) has the time of the last pass
-that prepared every series with samples (`filled`). Before the first such pass (`filled` None, right after the release)
+does not hold yet has no sample, and a record named like a token file takes the file's part there neither.
+`prepared_at` of the answer is the oldest preparation of the series it used: steps after it are those of then; a
+course that used no series (none of its rows had a sample) has the time of the last pass that prepared every series
+with samples (`filled`). Before the first such pass (`filled` None, right after the release)
 every value of the course is null and the answer has no `prepared_at`: a pass that ran out of its budget leaves series
 unprepared, and a course of the prepared ones only would be a partial one stamped as prepared. The request reads exactly
 the series of its rows and of the token files listed now, by their keys, never a file series by its prefix (a label no

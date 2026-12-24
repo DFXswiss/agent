@@ -319,18 +319,19 @@ def _scope_of(record: str, every: bool, owners: dict[str, str]) -> str:
 
 
 def _record_steps(
-    context: Any, owners: dict[str, str], span: history.Query, now: int, origin: datetime, *, every: bool = False
+    context: Any, owners: dict[str, str], span: history.Query, now: int, *, every: bool = False
 ) -> dict[str, _Parts]:
     """The parts of the records of `owners` (record -> owner) in `span`, in pieces of at most `record_piece`, of the
-    samples stored under the owner (`history.record_rows`; `origin` the start of the window), or with `every` of every
-    sample."""
+    samples stored under the owner, before each piece as inside it (`history.record_rows`), or with `every` of every
+    sample: each piece starts with the sample the course of every sample takes before it, so the parts do not depend on
+    where a piece, a fill or an advance starts."""
     ids = list(owners)
     found = {record: _parts() for record in ids}
     rows = [_plain(record) for record in ids]
     by_id = {UUID(record): UUID(owners[record]) for record in ids}
     for piece in pieces(span.since, span.until, span.step, record_piece(span.step)):
         with transaction(context.pool) as connection:
-            read = history.record_rows(connection, by_id, piece, origin, every=every)
+            read = history.record_rows(connection, by_id, piece, every=every)
         course = summary.course_of(summary.Inputs(rows, read, []), piece)
         for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
             found[record].add(columns)
@@ -590,7 +591,7 @@ def _advance_records(
             mine = {record: owners[record] for record in batch}
             computed: dict[str, tuple[datetime, _Parts, str]] = {
                 _series_of(record, every): (start, parts, _scope_of(record, every, owners))
-                for record, parts in _record_steps(context, mine, span, at, window.since, every=every).items()
+                for record, parts in _record_steps(context, mine, span, at, every=every).items()
             }
             _write(context, window, scope.now, computed)
             if fill:
