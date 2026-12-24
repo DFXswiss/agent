@@ -124,25 +124,25 @@ def test_every_open_pull_request_with_its_state_blockers_and_who_acts_next(desk:
     assert counts["total"] == answer["total"] + release["total"]
 
 
-def test_the_one_review_waiver_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
-    """A waiver author (`one_review_authors`, any case) needs no Review 2 for `waiting` and has no Review 2 blocker;
-    `ci` acts only while the checks run or GitHub computes the merge state, a waiting row without checks names the
-    author."""
+def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
+    """An author `one_review_authors` lists (any case) still needs Review 2, as every merge does (ADR-1153): without it
+    the row is `review` with the Review 2 blocker, like any other author's; `ci` acts only while the checks run or
+    GitHub computes the merge state, a waiting row without checks names the author."""
     now = seed.now
-    app = seed.repo("example-org/app", read_at=now, reconciled_at=now, one_review_authors=["waived-author"])
-    seed.pull(app, 1, author="Waived-Author", ci="pending", **CLEAN, **R1_OK)
-    seed.pull(app, 2, ci="pending", **CLEAN, **R1_OK)  # no waiver: Review 2 is missing
+    app = seed.repo("example-org/app", read_at=now, reconciled_at=now, one_review_authors=["listed-author"])
+    seed.pull(app, 1, author="Listed-Author", ci="pending", **CLEAN, **R1_OK)
+    seed.pull(app, 2, ci="pending", **CLEAN, **R1_OK)
     seed.pull(app, 3, ci="none", **CLEAN, **R1_OK, **R2_OK)
     seed.pull(app, 4, ci="success", mergeable="clean", mergeable_current=False, **R1_OK, **R2_OK)
     put(desk, ["example-org/app"])
     rows = {item["number"]: item for item in read(desk)["pulls"]}
     assert {number: (row["state"], row["blockers"], row["next"]) for number, row in rows.items()} == {
-        1: ("waiting", ["checks_running"], "ci"),
+        1: ("review", ["checks_running", "review2_missing"], "author"),
         2: ("review", ["checks_running", "review2_missing"], "author"),
         3: ("waiting", ["checks_none"], "author"),
         4: ("waiting", ["merge_state"], "ci"),
     }
-    assert sorted(numbers(read(desk, state="waiting"))) == [1, 3, 4]
+    assert sorted(numbers(read(desk, state="waiting"))) == [3, 4]
 
 
 def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
