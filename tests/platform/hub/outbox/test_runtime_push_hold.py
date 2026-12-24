@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from threading import local
 from typing import Any
 
 import pytest
@@ -71,7 +72,7 @@ class Watch:
     def __init__(self) -> None:
         self.pushes: list[Push] = []
         self.requests: list[float] = []
-        self._local = threading.local()
+        self._local = local()
 
     def begun(self, push: Push) -> None:
         self._local.push = push
