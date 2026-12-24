@@ -109,7 +109,9 @@ function ColumnList({ column }: { readonly column: string }) {
   const boardName = useBoardName(board, profile);
   const quick = useQuickFilters(org, profile, settled);
   const query = filterQuery(quick.state);
-  const lane = params.get('lane');
+  // a lane only of a board with a swimlane, as the board reads it (the hub refuses `lane` for a board without one)
+  const asked = params.get('lane');
+  const lane = board !== null && board.swimlane !== 'none' && asked !== null && asked !== '' ? asked : null;
   const columnOf = board?.columns.find((item) => item.id === column) ?? null;
   const nameOf = useColumnName(org, profile);
   const boardId = board?.id ?? null;

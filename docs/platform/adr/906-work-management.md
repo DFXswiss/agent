@@ -4186,7 +4186,7 @@ reused element of the web client a file of the package imports it and uses it be
   - For: a drop on a column (status and rank in one request) and a move in its column (`POST /v1/tasks/rank`)
 - Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:185`) gains the write-only `rank`
   - For: the place of a dropped card sent with its status, so the hub decides both at once
-- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` and `selectTaskLabel` (`web/src/core/work/label.ts:32`, `:13`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
+- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` (`web/src/core/work/label.ts:32`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
   `useOrgView`, `useDirectory`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`, `:44`, `:127`), `personName` (`web/src/ui/names/names.tsx:16`), `useWorkNames` (`web/src/ui/work/hooks.ts:44`), `isCategory` and `isUrgencyCode` (`web/src/core/work/codes.ts:64`, `:69`)
   - For: a card and a row of the full lists (key, title, ticket parts, person), the writer's right, the names of a status and of a lane
 - Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) and its words of a problem `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`)

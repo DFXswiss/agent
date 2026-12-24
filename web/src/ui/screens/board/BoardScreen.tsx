@@ -657,17 +657,28 @@ function ColumnGrid({
     return column.ids.filter((id) => id !== moving.item);
   };
   const [phoneColumn, setPhoneColumn] = useState<string>(targets[0] ?? '');
+  // the card a move names, while it waits or stands refused, and whether this part of the board still shows it (the
+  // read after a refusal may no longer hold it: someone else moved it, or the quick filters changed)
+  const step = drag.state;
+  const standing = step.phase === 'pending' || step.phase === 'refused' ? step.item : null;
+  const onBoard = standing !== null && columns.some((item) => item.ids.includes(standing));
   // a phone shows the column of a card on its way (its drop place) and, after a refusal, its old one, so the card, its
-  // pending mark or its refusal is in sight and its handle keeps the focus; the choice stays there afterwards
+  // pending mark or its refusal is in sight and its handle keeps the focus; it follows once per step of the move, and
+  // the switch is the person's again afterwards (also while a refusal stands)
   const following =
-    drag.state.phase === 'pending' && !isRankTarget(drag.state.to)
-      ? drag.state.to
-      : drag.state.phase === 'pending' || drag.state.phase === 'refused'
-        ? drag.state.from
+    step.phase === 'pending' && !isRankTarget(step.to)
+      ? step.to
+      : (step.phase === 'pending' || step.phase === 'refused') && onBoard
+        ? step.from
         : null;
+  const followKey = following === null ? null : `${step.phase} ${standing ?? ''} ${following}`;
+  const [followed, setFollowed] = useState<string | null>(null);
   // kept as the choice in the same render (React's state adjusted while rendering, no effect)
-  if (following !== null && following !== phoneColumn) setPhoneColumn(following);
-  const chosen = following ?? phoneColumn;
+  if (followKey !== followed) {
+    setFollowed(followKey);
+    if (following !== null) setPhoneColumn(following);
+  }
+  const chosen = following !== null && followKey !== followed ? following : phoneColumn;
   const shownOnPhone = targets.includes(chosen) ? chosen : (targets[0] ?? '');
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -699,6 +710,8 @@ function ColumnGrid({
           />
         </div>
       )}
+      {/* a refusal of a card this part no longer shows stands above the columns, with its "Dismiss" */}
+      {step.phase === 'refused' && !onBoard && <Refusal drag={drag} testId={`${testId}.refused`} />}
       <div
         className="grid min-w-0 grid-cols-1 gap-2 md:[grid-template-columns:var(--board-columns)]"
         style={{ '--board-columns': columnsStyle(columns.length).gridTemplateColumns } as CSSProperties}
