@@ -496,10 +496,9 @@ def test_the_first_program_defaults_are_allowed_for_both_credential_kinds() -> N
     """decisions/CLI-355.md decision 9: the catalog names the first program's default Opus and Sonnet model, each
     allowed for `api_key` and `subscription`; a catalog without them stays valid and names none."""
     base = example_catalog()
-    # the 5.5 Opus model for the release that brings the rule of the guest changes (the rollout amendment to decision
-    # 9); the 5.6 Opus model follows with a later change; the Sonnet slot stays
+    # the 5.6 Opus model since the rollout (the amendments to decision 9); the Sonnet slot stays
     assert parse_model_catalog(base).first_program_defaults() == {
-        "opus": "claude-opus-5-5",
+        "opus": "claude-opus-5-6",
         "sonnet": "claude-sonnet-5-5",
     }
     plain = {key: value for key, value in base.items() if key != "first_program_defaults"}
@@ -544,11 +543,11 @@ def test_a_model_names_the_guest_change_its_program_needs() -> None:
     full["models"]["one-more-model"] = copy.deepcopy(entry)
     with pytest.raises(CatalogInvalid, match=f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change"):
         parse_model_catalog(full)
-    # the first program's default models: while the Opus slot names the 5.5 model (the rollout amendment), neither slot
-    # needs a guest change, so the release that brings the rule runs its defaults on every golden
+    # the first program's default models: the Opus slot names the 5.6 model, which needs the guest change; the Sonnet
+    # slot needs none
     defaults = catalog.first_program_defaults()
     assert defaults is not None
-    assert defaults["opus"] not in catalog.guest_changes()
+    assert catalog.guest_changes()[defaults["opus"]] == "CLI-355-default-models"
     assert defaults["sonnet"] not in catalog.guest_changes()
 
 
