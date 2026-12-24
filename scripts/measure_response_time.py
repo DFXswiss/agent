@@ -1,0 +1,246 @@
+"""Measure one endpoint of the hub alone and enter its row in the response-time file.
+
+    python scripts/measure_response_time.py "GET /v1/tasks/{task}" [--dry-run]
+
+One run measures one endpoint and depends on no other run:
+
+- It starts a PostgreSQL server of its own on a free port in a temporary directory and removes it at the end. It needs
+  the server's programs (`apt-get install -y postgresql`) and the packages of the tests
+  (`pip install -e ".[platform,platform-test]"`), and nothing that another run made.
+- It runs one test of `tests/platform/hub` that calls the endpoint, alone. The test starts its own hub on a database of
+  its own and fills it itself. The tests that hold a time bound come first, because they fill the database like
+  production's; then the others.
+- The first test in which the hub answers the endpoint with success decides. The value is the hub's own figure of its
+  newest such answer (`scripts/response_times_recorder.py`).
+- It changes only the row of this endpoint. Two runs may go at the same time, also in one checkout: writing the file
+  waits for a lock (`scripts/response_times.py`).
+
+A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
+value is entered as well, since the answer was real, and the run ends with 1; no other test is tried in its place, so
+none hides it. Exit code: 0 measured, 1 measured and the test failed, 2 not measured, with the reason; the file is
+unchanged then. `--dry-run` only names the tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import contextlib
+import functools
+import importlib.util
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from types import ModuleType
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = Path("tests", "platform", "hub")
+POSTGRES = "AGENT_HUB_TEST_POSTGRES"
+RECORDER = "response_times_recorder"
+BOUND_MS = 100.0
+SEGMENT = "x"
+"""What stands for a value a test puts into a path."""
+Named = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+class Unmeasured(Exception):
+    """The endpoint was not measured; the message says why."""
+
+
+def beside(name: str) -> ModuleType:
+    """Another script of this directory (`scripts/` is no package)."""
+    spec = importlib.util.spec_from_file_location(f"measure_{name}", Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+times = beside("response_times")
+
+
+def pattern(path: str) -> re.Pattern[str]:
+    """The addresses of a route: `{name}` is one segment, `{name:path}` any rest, a query may follow."""
+    parts = re.split(r"(\{[^}]*\})", path)
+    text = "".join(
+        (".+" if part.endswith(":path}") else "[^/?]+") if part.startswith("{") else re.escape(part) for part in parts
+    )
+    return re.compile(rf"{text}(?:\?.*)?")
+
+
+def addresses(node: ast.AST) -> set[str]:
+    """The texts of `node` that look like an address of the hub, a value put into one as `SEGMENT`."""
+    found = set()
+    inside: set[int] = set()
+    for item in ast.walk(node):
+        if isinstance(item, ast.JoinedStr):
+            inside.update(id(value) for value in item.values)
+            found.add("".join(str(v.value) if isinstance(v, ast.Constant) else SEGMENT for v in item.values))
+        elif isinstance(item, ast.Constant) and isinstance(item.value, str) and id(item) not in inside:
+            found.add(item.value)
+    return {text for text in found if text.startswith("/")}
+
+
+def tests_of(source: str) -> dict[str, tuple[set[str], set[str]]]:
+    """Every test of a file (`test_a`, `TestB::test_a`) with the addresses and the names it uses, through the functions
+    and constants of the same file as well."""
+    tree = ast.parse(source)
+    parts: dict[str, ast.AST] = {}
+    found: dict[str, ast.AST] = {}
+    for node in tree.body:
+        if isinstance(node, Named):
+            parts[node.name] = node
+        elif isinstance(node, ast.Assign):
+            parts.update({target.id: node for target in node.targets if isinstance(target, ast.Name)})
+        inner = node.body if isinstance(node, ast.ClassDef) and node.name.startswith("Test") else [node]
+        for item in inner:
+            if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef) and item.name.startswith("test_"):
+                found[item.name if item is node else f"{node.name}::{item.name}"] = item  # type: ignore[attr-defined]
+    direct = {
+        name: (addresses(node), {item.id for item in ast.walk(node) if isinstance(item, ast.Name)}
+               | {item.arg for item in ast.walk(node) if isinstance(item, ast.arg)}
+               | {item.attr for item in ast.walk(node) if isinstance(item, ast.Attribute)})
+        for name, node in (*parts.items(), *found.items())
+    }
+    answer = {}
+    for test in found:
+        texts, names, todo = set[str](), set[str](), [test]
+        seen = {test}
+        while todo:
+            here, used = direct[todo.pop()]
+            texts |= here
+            names |= used
+            fresh = {name for name in used if name in parts and name not in seen}
+            seen |= fresh
+            todo += sorted(fresh)
+        answer[test] = (texts, names)
+    return answer
+
+
+def candidates(endpoint: str, root: Path = ROOT) -> list[str]:
+    """The pytest IDs of the tests that name an address and the method of the endpoint: those with a time bound first,
+    then the ones with the fewest addresses, which do the least besides."""
+    method, _, path = endpoint.partition(" ")
+    wanted = pattern(path)
+    ranked = []
+    for file in sorted((root / TESTS).rglob("test_*.py")):
+        source = file.read_text(encoding="utf-8")
+        timed = "mark.timing" in source
+        for test, (texts, names) in tests_of(source).items():
+            if any(wanted.fullmatch(text) for text in texts):
+                # a client's call names the method (`client.get`, `client.request("GET", ...)`); a helper may hide it
+                hidden = method.lower() not in names
+                ranked.append((hidden, not timed, len(texts), f"{file.relative_to(root)}::{test}"))
+    return [test for *_, test in sorted(ranked)]
+
+
+def programs() -> Path:
+    """The directory of PostgreSQL's server programs, the newest version."""
+    found = shutil.which("initdb")
+    if found:
+        return Path(found).parent
+    installed = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"), key=lambda path: int(path.parts[-3]))
+    if not installed:
+        raise Unmeasured("no PostgreSQL server here: apt-get install -y postgresql")
+    return installed[-1].parent
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@contextlib.contextmanager
+def server() -> Iterator[str]:
+    """The connection string of a PostgreSQL server of this run alone; it and its data are gone at the end."""
+    binaries = programs()
+    with tempfile.TemporaryDirectory(prefix="response-time-") as directory:
+        data = Path(directory, "data")
+        data.mkdir()
+        prefix: list[str] = []
+        if os.geteuid() == 0:  # the server refuses to run as root
+            shutil.chown(directory, "postgres")
+            shutil.chown(data, "postgres")
+            prefix = ["runuser", "-u", "postgres", "--"]
+
+        def run(*command: str) -> None:
+            done = subprocess.run(
+                [*prefix, *command], cwd=directory, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False
+            )
+            if done.returncode:
+                raise Unmeasured(f"PostgreSQL: {done.stderr.decode(errors='replace').strip()[-500:]}")
+
+        port = free_port()
+        run(str(binaries / "initdb"), "-D", str(data), "-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C")
+        options = f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories={directory}"
+        control = str(binaries / "pg_ctl")
+        run(control, "-D", str(data), "-w", "-l", f"{directory}/log", "-o", options, "start")
+        try:
+            yield f"postgresql://postgres@127.0.0.1:{port}/postgres"
+        finally:
+            run(control, "-D", str(data), "-w", "-m", "immediate", "stop")
+
+
+def run_test(test: str, postgres: str, log: Path) -> int:
+    """Run one test alone, its request lines recorded in `log`; pytest's exit code."""
+    command = [
+        *(sys.executable, "-m", "pytest", "-c", "tests/platform/pytest.ini", "--confcutdir=tests/platform"),
+        *("-q", "-p", "no:cacheprovider", "-p", RECORDER, test),
+    ]
+    paths = [str(ROOT / "scripts"), *filter(None, [os.environ.get("PYTHONPATH")])]
+    env = {**os.environ, POSTGRES: postgres, "AGENT_RESPONSE_TIMES_LOG": str(log), "PYTHONPATH": os.pathsep.join(paths)}
+    return subprocess.run(command, cwd=ROOT, env=env, check=False, stdout=sys.stderr).returncode
+
+
+def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
+    """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when that test
+    failed."""
+    with server() as postgres, tempfile.TemporaryDirectory(prefix="response-time-log-") as directory:
+        for number, test in enumerate(tests):
+            log = Path(directory, f"{number}.log")
+            code = run_test(test, postgres, log)
+            lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+            found, _ = times.newest(lines)
+            if endpoint not in found:
+                continue
+            row = found[endpoint]
+            times.update(file, lines, [endpoint])
+            over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
+            print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
+            if code:
+                print(f"the test failed: {test}", file=sys.stderr)
+            return 1 if code else 0
+    raise Unmeasured(f"no successful answer in the {len(tests)} tests that name it")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Measure one endpoint of the hub alone and enter its row.")
+    parser.add_argument("endpoint", help='the endpoint as the file names it, for example "GET /v1/tasks/{task}"')
+    parser.add_argument("--file", type=Path, default=times.FILE, help="the response-time file (default: %(default)s)")
+    parser.add_argument("--dry-run", action="store_true", help="only name the tests, in their order")
+    args = parser.parse_args(argv)
+    try:
+        if args.endpoint not in times.endpoints():
+            raise Unmeasured("no endpoint of the hub (docs/platform/hub-call-inventory/routes/)")
+        tests = candidates(args.endpoint)
+        if not tests:
+            raise Unmeasured(f"no test of {TESTS} calls it: add one")
+        if args.dry_run:
+            print("\n".join(tests))
+            return 0
+        return measure(args.endpoint, tests, args.file)
+    except Unmeasured as error:
+        print(f"{args.endpoint}: not measured: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
