@@ -822,8 +822,25 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
-        # 20261224111500_pull_record_pull_light)
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at", "read_due_at")),),
+        # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
+        # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none
+        "pull_record_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=(
+                    "updated_at",
+                    "read_at",
+                    "read_due_at",
+                    "merge_head",
+                    "merge_base",
+                    "merge_facts",
+                    "merge_failure",
+                    "merge_built_at",
+                    "merge_asked",
+                ),
+            ),
+        ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),

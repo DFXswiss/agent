@@ -550,9 +550,11 @@ such a pull request from that read and its review records instead of `not_coordi
 `records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
 its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
 start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
-before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
-writer is registered."""
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
+well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
+merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
+Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
+record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
