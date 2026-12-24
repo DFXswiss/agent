@@ -405,8 +405,6 @@ GET /v1/orgs/{org}/costs/value,0,0
 GET /v1/orgs/{org}/costs/value/settings,0,0
 PUT /v1/orgs/{org}/costs/value/settings,0,0
 POST /v1/orgs/{org}/credentials/rotate,38.2,2026-12-24T19:30:01.572Z
-POST /v1/orgs/{org}/credentials/rotations/{id}/finish,0,0
-POST /v1/orgs/{org}/credentials/rotations/{id}/records,0,0
 GET /v1/orgs/{org}/deploy-attention,0,0
 GET /v1/orgs/{org}/devices,80.5,2026-12-24T08:57:31.629Z
 PUT /v1/orgs/{org}/devices/{device}/operator-root,0,0

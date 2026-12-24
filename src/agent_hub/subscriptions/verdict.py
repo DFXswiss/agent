@@ -39,10 +39,10 @@ and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
 40 ms of an access decision right after a restart): every write of a subscription record keeps the check it made itself
 of the record it stores (`keep`, called by `agent_hub.credentials.records.verified_record`), and the job
-`subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` before the hub serves its first
-request and every hour after (`warm`; a failure never stops the start, and a failure of one owner leaves the others to
-it). A verdict that meets bytes not checked yet - a changed key, a record beyond `SIGNED_KEPT`, one a failed pass left
-out - checks them itself, as before: no check is ever skipped, and no record counts as verified without one.
+`subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the hub's start and
+every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to it). A verdict
+that meets bytes not checked yet - a changed key, a record beyond `SIGNED_KEPT`, a decision in the first moments after
+a start before the job has judged its records - checks them itself, as before: no check is ever skipped.
 """
 
 from __future__ import annotations
@@ -95,8 +95,6 @@ WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
 _WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
-_WARM_UPLOADED = "SELECT header_text, ct, sig, author_key FROM hub.org_rotation_record WHERE kind = ANY(%s) LIMIT %s"
-"""The uploaded records of the open rotations (`warm`), which the switch of the key makes stored ones."""
 
 
 def _identities(
@@ -275,23 +273,7 @@ def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: by
     verdict makes itself when they are missing, so a failure never stops it: a page whose verified platform state cannot
     be read (`platform_state`) and an owner whose records cannot be judged (a log that does not verify, `verified_log`;
     a failed statement, in a savepoint of its own) are logged by the kind of the failure and left out, and the next page
-    or owner goes on (`_owner`); a page that cannot be read at all is logged and ends the pass, so it never stops the
-    start of the hub either. The checks of the uploaded records of an open rotation come last (`_WARM_UPLOADED`): a
-    restart between its parts and its end leaves none of them to the requests after it."""
-    judged = 0
-    try:
-        judged = _stored(connect, root_key)
-        with connect() as connection:
-            uploaded = connection.execute(_WARM_UPLOADED, (sorted(KINDS), max(SIGNED_KEPT - judged, 0))).fetchall()
-        for header_text, ct, sig, key in uploaded:
-            _signed_epoch(header_text, bytes(ct), bytes(sig), bytes(key))
-    except Exception as error:  # `warm` only fills a cache; the requests check themselves
-        LOG.warning("subscriptions.warm_signatures page_failed error=%s", type(error).__name__)
-    return judged
-
-
-def _stored(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
-    """The pages of `warm` over the stored records; the number judged."""
+    or owner goes on (`_owner`)."""
     after, judged, kinds = UUID(int=0), 0, sorted(KINDS)
     while judged < SIGNED_KEPT:
         with connect() as connection:

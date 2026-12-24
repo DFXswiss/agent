@@ -1,7 +1,7 @@
 """U-HUB-models (ADR-1191, pull request #1942): the signature checks of the subscription records leave the request path
 of the access decision without ever being skipped - every write of a subscription record keeps the check it made of the
 bytes it stores (`verdict.keep`, from `records.verified_record`), the job `subscriptions.warm_signatures`
-makes the check of every stored record before the hub serves and every hour (`verdict.warm`), and a verdict that meets
+makes the check of every stored record at the hub's start and every hour (`verdict.warm`), and a verdict that meets
 bytes not checked yet checks them itself."""
 
 from __future__ import annotations
@@ -110,22 +110,15 @@ def test_the_job_judges_page_by_page_and_at_most_what_is_kept(
     assert set(_verdicts(keys, [pair for pair in pairs if pair[0] in first]).values()) == {verdict.VERIFIED}
 
 
-def test_the_job_runs_before_the_first_request_and_every_hour_and_never_stops_the_start(
-    keys: Keys, checks: list[bytes], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_the_job_runs_right_after_the_start_and_every_hour_without_holding_the_start(
+    keys: Keys, checks: list[bytes]
 ) -> None:
     _records(keys, 2)
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.warm_signatures"]
-    # a job `at_start`: `JobRunner.prepare` runs it before the hub serves (ADR-1882, "Built: a limit per program")
-    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (True, 3600.0, 0.0)
+    # no job `at_start`: `JobRunner.prepare` neither waits for it nor fails the start for it
+    assert (job.at_start, job.interval_seconds, job.initial_delay_seconds) == (False, 3600.0, 0.0)
     assert job.run(keys.hub.app.state.hub) == 2
     assert len(checks) == 2
-    # a pass that cannot read its page is logged and raises nothing, so `prepare` does not fail the start for it
-    caplog.set_level(logging.WARNING, logger=verdict.LOG.name)
-    monkeypatch.setattr(verdict, "_WARM", "SELECT 1/0 WHERE %s::text[] IS NOT NULL AND %s::uuid IS NOT NULL LIMIT %s")
-    assert job.run(keys.hub.app.state.hub) == 0
-    assert [record.getMessage() for record in caplog.records] == [
-        "subscriptions.warm_signatures page_failed error=DivisionByZero"
-    ]
 
 
 def test_a_failing_owner_or_platform_state_leaves_the_rest_to_the_job(

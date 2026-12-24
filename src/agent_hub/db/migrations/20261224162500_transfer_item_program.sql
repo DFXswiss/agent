@@ -1,4 +1,4 @@
--- 20261224204425_transfer_item_program: the pending items of further subscriptions are counted per agent program (ADR-1882 amendment)
+-- 20261224162500_transfer_item_program: the pending items of further subscriptions are counted per agent program (ADR-1882 amendment)
 -- requires: 20261223172212_subscription_transfer_item_further
 -- requires: 20261224093007_org_program_subscriptions
 --

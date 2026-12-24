@@ -6038,46 +6038,6 @@
       "owner": "ADR-1892"
     },
     {
-      "method": "POST",
-      "path": "/v1/orgs/{org}/credentials/rotations/{id}/records",
-      "name": "org-credentials-rotation-records",
-      "section": "4.8",
-      "auth": "browser",
-      "rights": [
-        "org:admin"
-      ],
-      "path_params": {
-        "org": "uuid",
-        "id": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/org-credentials-rotation-records.request.json",
-      "response": "api/org-credentials-rotation-records.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1882"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/orgs/{org}/credentials/rotations/{id}/finish",
-      "name": "org-credentials-rotation-finish",
-      "section": "4.8",
-      "auth": "browser",
-      "rights": [
-        "org:admin"
-      ],
-      "path_params": {
-        "org": "uuid",
-        "id": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/org-credentials-rotation-finish.request.json",
-      "response": "api/org-credentials-rotation-finish.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1882"
-    },
-    {
       "method": "GET",
       "path": "/v1/orgs/{org}/kas",
       "name": "org-kas-get",

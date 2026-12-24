@@ -333,7 +333,6 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.prune_steps",
         "subscriptions.fill_steps",
         "subscriptions.warm_signatures",
-        "subscriptions.prune_rotations",
     ]
     assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
     assert jobs.prune_history(keys.hub) == 2

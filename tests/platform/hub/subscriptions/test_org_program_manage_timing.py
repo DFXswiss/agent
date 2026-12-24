@@ -6,8 +6,8 @@ and `COMPANY` company GitHub records - 422 records, every one a rotation of the 
 
 Every record is sealed and signed as a client stores it; every subscription has a reading, a need of a login, a sealed
 address and `ENDED` ended limits, the primary one under both of its access keys. Behind them lie the records and limits
-of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the first
-one of the list right after a restart (`_restart`) included, and so is every statement
+of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the cold first
+one of the list right after a restart without a kept signature check included, and so is every statement
 (`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: CI runs it without coverage
 tracing."""
 
@@ -26,8 +26,6 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
 from agent_hub.models import limits
-from agent_hub.subscriptions import jobs
-from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -64,7 +62,6 @@ from tests.platform.hub.subscriptions.test_org_program_subscription_timing impor
     RECORDS,
     _store,
 )
-from tests.platform.hub.subscriptions.test_org_rotation_parts import _finish, _upload
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(900)]
 
@@ -195,22 +192,12 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
 
-def _restart(studio: Studio) -> None:
-    """The hub process as it serves its first request after a restart: no signature check kept but those
-    `subscriptions.warm_signatures` made, which the hub waits for before it serves (`at_start`)."""
-    _restart_without_warmed_signatures()
-    [job] = [job for job in jobs.JOBS if job.name == "subscriptions.warm_signatures"]
-    assert job.at_start
-    job.run(studio.desk.hub.app.state.hub)
-
-
 def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
-    """The list right after a restart and after it, what an admin and a device read of one record, and the admin's own
-    views."""
+    """The list, cold and warm, what an admin and a device read of one record, and the admin's own views."""
     admin, client = studio.scene.admin, studio.desk.client(studio.scene.other_device)
     base = f"/v1/orgs/{studio.org}/subscriptions"
     for query in ("", "?records=sealed"):
-        _restart(studio)
+        _restart_without_warmed_signatures()
         routes.tries(
             f"GET /v1/orgs/{{org}}/subscriptions{query}", lambda q=query: status(admin.browser.get(base + q), 200)
         )
@@ -324,38 +311,14 @@ def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]
 
 
 def _rotations(studio: Studio, routes: Routes) -> None:
-    """`ROTATIONS` rotations of the organization's key over every record it can hold: every part and every end is
-    timed on its own; the first part of each removes the used upload of the rotation before, as many records again."""
+    """`ROTATIONS` rotations of the organization's key over every record it can hold, each one a request of its own."""
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
     for epoch in range(2, 2 + ROTATIONS):
         held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
         assert len(held) == 2 * FURTHER + COMPANY + 2  # the primary record and the KAS login beside them
         sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
-        rotation = str(uuid7())
-        for start in range(0, len(sealed_again), MAX_PART):
-            part = sealed_again[start : start + MAX_PART]
-            routes.once(
-                "POST /v1/orgs/{org}/credentials/rotations/{id}/records",
-                lambda e=epoch, r=part, i=rotation: status(_upload(studio, i, r, e), 200),
-            )
         routes.once(
-            f"POST /v1/orgs/{{org}}/credentials/rotations/{{id}}/finish ({len(held)} records)",
-            lambda e=epoch, i=rotation: status(_finish(studio, i, e, readers=readers), 200),
-        )
-        assert studio.org_epoch() == epoch
-
-
-def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
-    """`ROTATIONS` rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds
-    once those of the first program are gone."""
-    owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
-    readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
-    for epoch in range(2 + ROTATIONS, 2 + 2 * ROTATIONS):
-        held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
-        assert len(held) == MAX_ROTATED
-        sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
-        routes.once(
-            f"POST /v1/orgs/{{org}}/credentials/rotate ({MAX_ROTATED} records)",
+            f"POST /v1/orgs/{{org}}/credentials/rotate ({len(held)} records)",
             lambda e=epoch, r=sealed_again: status(_key_epoch(studio, e, readers, r), 200),
         )
 
@@ -400,7 +363,6 @@ def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
     _changes(studio, routes, second, first)
     _rotations(studio, routes)
     _transfers(studio, routes, first)
-    _rotations_at_once(studio, routes, owner)
     routes.once(
         "DELETE /v1/subscriptions/{id} (primary)",
         lambda: status(studio.scene.admin.browser.delete(f"/v1/subscriptions/{primary}"), 200),

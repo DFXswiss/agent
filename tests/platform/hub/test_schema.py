@@ -283,7 +283,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("subscription_transfer_item_done_seq",),
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further; of either program since
-            # 20261224093007_org_program_subscriptions)
+            # 20261224093007_org_program_subscriptions, with the program since 20261224162500_transfer_item_program)
             ("subscription_transfer_item_further",),
             # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
             # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
