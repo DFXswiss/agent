@@ -26,7 +26,7 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
-`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read. Where the
+`merge_ready`, `release` and `on_head` are `derive.derive`, which waives no Review 2 (ADR-1153). Where the
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
 with its model.
@@ -73,9 +73,6 @@ class Repo:
     reconcile_seconds: int | None
     reader_reset_at: datetime | None
     branches: tuple[str, ...]
-    one_review_authors: tuple[str, ...] | None = None
-    """`one_review_authors` of the repository's `.github/pr-guard.json` as the reader last wrote it; None while it
-    has not read the file."""
 
     @property
     def key(self) -> str:
@@ -89,8 +86,8 @@ def listed(connection: Any) -> list[Repo]:
     (organization, listing, ID) with their listed branches."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.full_name, r.alias, r.default_branch, r.read_error, r.reader, r.reconcile_seconds,"
-        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}'),"
-        " r.one_review_authors FROM hub.core_repo r"
+        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}')"
+        " FROM hub.core_repo r"
         " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
         " WHERE r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
     ).fetchall()
@@ -106,7 +103,6 @@ def listed(connection: Any) -> list[Repo]:
             reconcile_seconds=row[7],
             reader_reset_at=row[8],
             branches=tuple(row[9]),
-            one_review_authors=None if row[10] is None else tuple(row[10]),
         )
         for row in rows
     ]
@@ -376,7 +372,6 @@ class Context:
     """What a pull request's computed state reads of its repository."""
 
     heavy: frozenset[str]
-    one_review_authors: tuple[str, ...]
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
     `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
@@ -399,6 +394,13 @@ HEAD_REVIEWS = (
 """The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
 records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
 record and is never read here: it stays as history and authorizes nothing."""
+HEAD_REVIEWS_OF_ROW = (
+    "SELECT w.run, w.head_sha, w.result, w.defects, w.model, w.at FROM hub.pull_record x"
+    " JOIN hub.core_review w ON w.record_id = x.id WHERE x.repo_id = r.id AND x.number = p.number"
+    " AND x.head_sha = %(head)s AND x.kind = 'review'"
+)
+"""`HEAD_REVIEWS` as the lateral of a statement that names the repository `r`, the pull request `p` and the head
+`%(head)s` (`agent_hub.pulls.device_reviews.BY_NUMBER`, `BY_HEAD`): the same rows by the same unique indexes."""
 RECORD_COUNTS = (
     "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
     " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"
@@ -714,11 +716,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         review2_result=second.result,
         review2_head_sha=second.head,
     )
-    derived = derive.derive(
-        facts,
-        derive.counting_base(repo.branches, repo.default_branch),
-        one_review=rules.one_review(pull.author, context.one_review_authors),
-    )
+    derived = derive.derive(facts, derive.counting_base(repo.branches, repo.default_branch))
     newest = max(pull.comments, key=lambda comment: (comment.at, comment.comment_id), default=None)
     values: dict[str, Any] = {
         "title": pull.title,

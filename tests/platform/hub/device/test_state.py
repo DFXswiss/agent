@@ -18,7 +18,7 @@ from agent_hub.device.state import Section, StateRequest
 from agent_hub.earlystop import rule as early_stop_rule
 from agent_hub.movedtarget import rule as moved_rule
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
-from agent_hub.sessions import question_rule, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import question_rule, review2, run_files, run_lifetime, test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
 
@@ -58,6 +58,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
+        "subagent_max_task_live": 20,  # no 0: the sessions of a task while a first child waits (#2046)
+        "subagent_max_device_waiting": 100,  # no 0: the waiting first children of a device (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
@@ -175,6 +177,8 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "subagent_max_running": 0,
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
+        "subagent_max_task_live": 20,  # the default of `SubagentLimits` (#2046)
+        "subagent_max_device_waiting": 100,  # the default of `SubagentLimits` (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
@@ -308,6 +312,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
+        "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
         "review2_models": review2.models(),
         # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back

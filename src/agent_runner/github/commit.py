@@ -5,7 +5,13 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
-   (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
+   (`checkout.base_sha`; none -> `not_found`). Outside a merge commit the head must be a commit the workspace
+   directory stands on (`on_base`: its newest checkout or pushed commit, or an own commit made on it and not pushed
+   yet, `gittree.stands_on`), else `non_fast_forward` naming both commits, with or without `paths`: the plan below is
+   the workspace against the head, so a head moved past it would be undone - also the head of `github.rebase`, until
+   a checkout of it, the next step the refusal names; while the runner recorded none
+   of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
+   its preparation's head (`merge_outdated` else). `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
    one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
    `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
    listing is `size_exceeded`); the
@@ -113,16 +119,20 @@ as `Co-authored-by: <login> <email>` trailer lines after one blank line (a messa
 more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
 committer identity's seed signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH
 signature is sent as `signature`; a key that is gone or not valid then is `identity_unavailable`. Result
-`{commit_sha, parent_sha, tree_sha, files_changed}`. The commit's tree is recorded for checkpoints
-(`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent, else unknown,
-`_record`). The scratch directory is removed when the operation ends, kept
-after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs and inline
-texts.
+`{commit_sha, parent_sha, tree_sha, files_changed}`. The log line `commit_blobs` counts the blobs the commit posted by
+why (`binary`, `large`, `fallback`; never a path or content). The listing of the new commit's tree is kept as GitHub's
+answer of its recursive listing, built from the parent's kept listing (`own_listing`, ADR-2032): a commit on it reads
+no tree at GitHub, and without a whole kept listing it reads GitHub as before. The commit's tree is recorded for
+checkpoints (`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent,
+else unknown, `_record`). The scratch directory is removed when the operation ends, kept after a retryable failure for
+the next attempt; the snapshot never leaves the device except as these blobs and inline texts.
 """
 
 from __future__ import annotations
 
 import base64
+import json
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -207,11 +217,21 @@ MERGE_OUTDATED = (
     "No prepared merge of this pull request's branch is current in this session (the branch moved or nothing was"
     " prepared): call github.merge_base again."
 )
+MOVED = (
+    "The branch {branch} is at {head} at GitHub, but the workspace directory {directory} stands on {base}: a commit"
+    " would be built against a head the workspace does not hold, so nothing was written. Next step: copy your changes"
+    " aside, check that head out (github.checkout with ref {head}) and make them there; github.checkout replaces the"
+    " directory."
+)
 
 
 INLINE_BYTES = 2 * 1024 * 1024
 """At most this many bytes of text go inline into one commit's `POST /git/trees` (ADR-798); every further file, and
 every file that is no UTF-8 text, is posted as a blob of its own."""
+LISTING_ENTRIES = 100_000
+"""GitHub's bound of the entries of a recursive tree listing, beyond which it cuts the listing (`truncated`): the kept
+listing of an own commit (`own_listing`) stays within it, so no commit reads a whole listing where GitHub would answer
+a cut one. Its bytes are bounded by the response cache's bound of one entry (`quota.CACHE_ENTRY_BYTES`)."""
 
 
 @dataclass(frozen=True)
@@ -331,21 +351,57 @@ def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
             raise CheckFailed("secret_detected", message=f"A secret ({found}) was found in a changed file.")
 
 
-async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, branch: str) -> str:
+async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, branch: str) -> tuple[str, bool]:
     """The head of `branch` in `source` (the repository or the identity's fork), else the commit of the session's
-    latest checkout of the repository."""
+    latest checkout of the repository; and whether it is the head."""
     try:
         answer = await github.request("GET", f"/repos/{source}/git/ref/heads/{quote(branch, safe='/')}")
     except GitHubError as error:
         if error.kind != "not_found":
             raise
     else:
-        return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+        return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE), True
     async with store_session(request.context.pool) as conn:
         found = await checkout.base_sha(conn, request.session.id, str(request.params["repo"]))
     if found is None:
         raise CheckFailed("not_found", message="The branch does not exist and the repository was not checked out.")
-    return found
+    return found, False
+
+
+async def on_base(
+    request: PrecheckRequest,
+    repo: str,
+    branch: str,
+    head: str,
+    *,
+    prep: merge_prep.Prep | None,
+    named: bool,
+    log: Callable[[str], None] | None,
+) -> None:
+    """The branch's `head` at GitHub must be a commit the session's workspace directory stands on (module docstring,
+    step 1; `gittree.stands_on`), else `non_fast_forward` before anything is written: the commit would be built against
+    a head the workspace does not hold. A checkout of that head by its SHA (the step the refusal names) records it as
+    the directory's base on both routes, also for a commit of a fork (GitHub answers it through the repository by its
+    SHA). Without a recorded state of the directory the commit goes on, with a log line. A merge commit's
+    workspace stands on its preparation's head (`merge_outdated` else); the parent of a branch that does not exist yet
+    (`named` false) is the checkout's commit itself."""
+    if prep is not None:
+        if head != prep.head_sha:
+            raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        return
+    if not named:
+        return
+    directory = checkout.directory(repo)
+    async with store_session(request.context.pool) as conn:
+        found = await gittree.stands_on(conn, request.session.id, directory)
+    if not found:
+        if log is not None:
+            log(f"runner.github commit_base_unknown operation_id={request.operation.id} head={head}")
+        return
+    if head not in found:
+        raise CheckFailed(
+            "non_fast_forward", message=MOVED.format(branch=branch, head=head, directory=directory, base=found[-1])
+        )
 
 
 async def _parent_files(
@@ -355,7 +411,9 @@ async def _parent_files(
     `fmt` is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an
     invalid answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
     (`merge_base.listing_tree`): a commit without a changed file keeps that tree, so an answer that names another one is
-    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
+    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`). The walks of the
+    whole listing (`gitobj.flatten`, `gitobj.listing_root`) run in the `bulkio` pool, never in the event loop's
+    thread."""
     if fmt is None:
         fmt = gitobj.object_format(parent)
     elif gitobj.object_format(parent) != fmt:
@@ -365,10 +423,119 @@ async def _parent_files(
     if items is None:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     try:
-        files = gitobj.flatten(items, fmt)
+        files = await bulkio.run(gitobj.flatten, items, fmt)
     except ValueError:
         raise ops.invalid() from None
     return await merge_base.listing_tree(named, items, parent, fmt), files
+
+
+def _git_place(item: Mapping[str, Any]) -> tuple[bytes, ...]:
+    """The place of an entry in a recursive listing: every tree before its entries, siblings in git's order, where a
+    tree sorts as `<name>/` (`gitobj`)."""
+    parts = str(item["path"]).split("/")
+    last = parts[-1] + ("/" if item["type"] == "tree" else "")
+    return tuple(part.encode("utf-8") for part in [*(part + "/" for part in parts[:-1]), last])
+
+
+def _applied(items: list[Any], entries: Sequence[Mapping[str, Any]], fmt: str) -> dict[str, tuple[str, str]] | None:
+    """The leaf entries of a listing with a commit's entries applied (a deletion has no `sha`); None when the listing
+    is not in git's form (`gitobj.flatten`)."""
+    try:
+        files = gitobj.flatten(items, fmt)
+    except ValueError:
+        return None
+    for entry in entries:
+        path, sha = str(entry["path"]), entry["sha"]
+        if sha is None:
+            files.pop(path, None)
+        else:
+            files[path] = (str(entry["mode"]), str(sha))
+    return files
+
+
+def _tree_items(
+    items: list[Any], files: gitobj.Files, *, base: str, tree_sha: str, sizes: Mapping[str, int], fmt: str
+) -> list[dict[str, Any]] | None:
+    """The entries of the listing of `files` in GitHub's form (`own_listing`): a leaf the parent listed as it was, any
+    other with its size and address, every subtree with its address, in the listing's order (`_git_place`). None
+    when `files` make another tree than `tree_sha`, or a new leaf is a submodule or of unknown size."""
+    try:
+        subtrees = gitobj.trees(files, fmt)
+    except ValueError:
+        return None
+    if subtrees[""] != tree_sha:
+        return None
+    listed = {(item["path"], item["mode"], item["sha"]): item for item in items if item["type"] != "tree"}
+    known = {**{item["sha"]: item.get("size") for item in items if item["type"] == "blob"}, **sizes}
+    tree: list[dict[str, Any]] = [
+        {"path": path, "mode": gitobj.LISTED_TREE_MODE, "type": "tree", "sha": sha, "url": f"{base}/git/trees/{sha}"}
+        for path, sha in subtrees.items()
+        if path
+    ]
+    for path, (mode, sha) in files.items():
+        found = listed.get((path, mode, sha))
+        size = known.get(sha)
+        if found is None and (mode == gitobj.SUBMODULE_MODE or type(size) is not int):
+            return None
+        if found is None:
+            found = {"path": path, "mode": mode, "type": "blob", "sha": sha, "size": size}
+            found["url"] = f"{base}/git/blobs/{sha}"
+        tree.append(found)
+    return sorted(tree, key=_git_place)
+
+
+def own_listing(
+    parent: bytes,
+    *,
+    names: Mapping[str, str],
+    tree_sha: str,
+    entries: Sequence[Mapping[str, Any]],
+    sizes: Mapping[str, int],
+    fmt: str,
+) -> bytes | None:
+    """The recursive listing of an own commit's tree in the form of GitHub's answer, from the kept answer `parent` of
+    its parent's listing with the commit's `entries` applied (`sizes`: the bytes of each uploaded blob by SHA), so the
+    next commit on it reads no tree at GitHub (`_parent_files`, `_keep_listing`). `names` maps the parent commit and
+    the parent tree to the new commit and the new tree, as GitHub's answer names one of them. None - the next commit
+    reads GitHub as today - when `parent` is no whole listing in that form, the entries make another tree than
+    `tree_sha`, a new entry's size is not known, or the listing would pass GitHub's bound (`LISTING_ENTRIES`). The
+    checks of the parsed answer come before the walk of the whole repository; call it in the `bulkio` pool."""
+    try:
+        parsed = json.loads(parent)
+    except (ValueError, RecursionError):
+        return None
+    listing = parsed if isinstance(parsed, dict) else {}
+    items, top, named = listing.get("tree"), listing.get("url"), listing.get("sha")
+    if listing.get("truncated") is not False or not isinstance(items, list) or not isinstance(top, str):
+        return None
+    if not isinstance(named, str) or len(items) > LISTING_ENTRIES:
+        return None
+    base, _, last = top.rpartition("/git/trees/")
+    if not base or last not in names or named not in names:
+        return None
+    files = _applied(items, entries, fmt)
+    tree = None if files is None else _tree_items(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
+    if tree is None or len(tree) > LISTING_ENTRIES:
+        return None
+    body = {"sha": names[named], "url": f"{base}/git/trees/{names[last]}", "tree": tree, "truncated": False}
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+async def _keep_listing(
+    github: GitHubClient, repo: str, data: Mapping[str, Any], commit: str, sizes: Mapping[str, int]
+) -> None:
+    """Keep the listing of the new commit's tree (`own_listing`, in the `bulkio` pool: a whole repository's listing is
+    never parsed or built in the event loop's thread) as GitHub's answer of its recursive listing
+    (`merge_base.commit_listing`), from the parent's listing this client keeps already: no request of its own."""
+    parent = str(data["parent_sha"])
+    found = github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
+    if found is None:
+        return
+    names = {parent: commit, str(data["parent_tree"]): str(data["tree_sha"])}
+    fmt, tree_sha, entries = gitobj.object_format(parent), str(data["tree_sha"]), data.get("entries", [])
+    raw = await bulkio.run(own_listing, found, names=names, tree_sha=tree_sha, entries=entries, sizes=sizes, fmt=fmt)
+    if raw is not None:
+        github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
@@ -728,11 +895,10 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         # the branch lives where the commit goes: the fork of an identity that may only read (HOT-33), the
         # repository itself while that fork is still to be created
         source = repo if routed is None or routed["repo"] is None else str(routed["repo"])
-        parent = await _parent(github, request, source, branch)
+        parent, named = await _parent(github, request, source, branch)
         # the repository's object format (SHA-1 or SHA-256) is the one of its commits: blobs and trees are hashed so
         fmt = gitobj.object_format(parent)
-        if prep is not None and parent != prep.head_sha:
-            raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        await on_base(request, repo, branch, parent, prep=prep, named=named, log=progress.log)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha, fmt))[1]
         # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
@@ -848,13 +1014,17 @@ async def upload_tree(
     new: Collection[str],
     read: Callable[[str], Awaitable[bytes]],
     tree_sha: str,
+    kinds: Counter[str] | None = None,
 ) -> bool:
     """`POST /git/trees` on `base` with `entries`, whose blobs named in `new` GitHub does not hold yet (ADR-798 section
     2; `github.rebase` since ADR-809 section 2): every such text (`inline_text`) goes
     inline into the tree, up to `INLINE_BYTES` together and decided per path; every other one is posted as a blob
     first, each content once (`read` gives the bytes of a blob SHA). When GitHub refuses the tree with inline texts (a
     retryable failure aside) or builds another one than `tree_sha`, the texts are posted as blobs and the tree is built
-    again from the SHAs. Whether GitHub's tree is `tree_sha` in the end; a write of N texts costs one request."""
+    again from the SHAs. Whether GitHub's tree is `tree_sha` in the end; a write of N texts costs one request.
+    `kinds` counts the blobs posted by why: `binary` (no inline text), `large` (beyond the inline room), `fallback`
+    (after the tree with inline texts)."""
+    tally: Counter[str] = Counter() if kinds is None else kinds
     inline: dict[str, str] = {}
     posted: set[str] = set()
     room = INLINE_BYTES
@@ -870,6 +1040,7 @@ async def upload_tree(
         elif sha not in posted:
             await _blob(github, repo, sha, content)
             posted.add(sha)
+            tally["binary" if text is None else "large"] += 1
     try:
         made = await _tree(github, repo, base, entries, inline)
     except GitHubError as error:
@@ -882,13 +1053,25 @@ async def upload_tree(
             if entry["path"] in inline and entry["sha"] not in posted:
                 await _blob(github, repo, entry["sha"], inline[entry["path"]].encode("utf-8"))
                 posted.add(entry["sha"])
+                tally["fallback"] += 1
         made = await _tree(github, repo, base, entries, {})
     return made == tree_sha
 
 
-async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
+async def _upload(
+    github: GitHubClient,
+    repo: str,
+    data: Mapping[str, Any],
+    scratch: Any,
+    *,
+    tree_sha: str,
+    kinds: Counter[str] | None = None,
+    sizes: dict[str, int] | None = None,
+) -> None:
     """The new files and the tree of a commit (module docstring, "Executor"): `upload_tree` with the snapshot's files
-    (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs."""
+    (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs.
+    `kinds` counts the posted blobs by why (`upload_tree`), `sizes` takes the bytes of every file read by its SHA."""
+    read_sizes: dict[str, int] = {} if sizes is None else sizes
     entries: list[dict[str, Any]] = list(data.get("entries", []))
     upload = data.get("upload")
     new = {entry["sha"] for entry in entries if entry["sha"] is not None and (upload is None or entry["sha"] in upload)}
@@ -898,9 +1081,11 @@ async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scra
             content: bytes = await bulkio.run(snapshot.read_blob, scratch, sha)
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
+        read_sizes[sha] = len(content)
         return content
 
-    if not await upload_tree(github, repo, data["parent_tree"], entries, new=new, read=read, tree_sha=tree_sha):
+    parent_tree = data["parent_tree"]
+    if not await upload_tree(github, repo, parent_tree, entries, new=new, read=read, tree_sha=tree_sha, kinds=kinds):
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
 
 
@@ -911,8 +1096,10 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     repo = forked or repo
     parent, tree_sha = ops.text(data.get("parent_sha"), ops.SHA_RE), ops.text(data.get("tree_sha"), ops.SHA_RE)
     entries: list[dict[str, Any]] = list(data.get("entries", []))
+    kinds: Counter[str] = Counter()
+    sizes: dict[str, int] = {}
     if entries:
-        await _upload(github, repo, data, scratch, tree_sha=tree_sha)
+        await _upload(github, repo, data, scratch, tree_sha=tree_sha, kinds=kinds, sizes=sizes)
     elif tree_sha != data["parent_tree"]:  # a commit without a changed file keeps the parent's tree
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")
@@ -921,6 +1108,12 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     body = await _attributed(ctx, github, body, data["commit"])
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
     commit = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
+    # why the commit posted blobs of its own (ADR-798): counts only, no path and no content
+    ctx.env.log(
+        f"runner.github commit_blobs operation_id={ctx.operation.id} uploads={kinds.total()}"
+        f" binary={kinds['binary']} large={kinds['large']} fallback={kinds['fallback']}"
+    )
+    await _keep_listing(github, repo, data, commit, sizes)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
     async with store_session(ctx.context.pool) as conn:
         if merge is not None:
@@ -962,12 +1155,12 @@ async def _record(
     entries: Sequence[Mapping[str, Any]],
 ) -> None:
     """The commit's tree when the runner has none of its parent - the parent is the branch head at GitHub (`_parent`),
-    which no checkout or commit of this session need have recorded (the base moved before the branch was made, a
-    branch of another ref, a push of another session or a rebase): the parent's leaf entries, read again as the
-    pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied. When GitHub does
-    not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a checkpoint naming it
-    is uncounted, its reference still names the branch - never are pushed files reported as lost (log line
-    `commit_tree_unknown`)."""
+    which no checkout or commit of this session need have recorded (the head a merge commit's preparation took, a
+    directory without a recorded state, `on_base`, or a commit recorded without its tree): the parent's leaf entries,
+    read again as the pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied.
+    When GitHub does not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a
+    checkpoint naming it is uncounted, its reference still names the branch - never are pushed files reported as lost
+    (log line `commit_tree_unknown`)."""
     branch = str(ctx.params["branch"])
     try:
         files: dict[str, str] | None = gittree.checked_out((await _parent_files(github, repo, parent))[1])

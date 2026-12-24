@@ -5,7 +5,8 @@ statements.
 Volume (`seed`), the rows a long use of a fleet leaves, since the hub never deletes one (E-66): `DEVICES` further
 platform devices and `LINKS` enrolled and heard links over every device, `OWN_LINKS` of them of the measured device, all
 older than `store.RECENT`; and `store.LINKS_MAX - 1` recent links of the measured device, and the one the calls make
-first, so its read answers the largest list (`store.LINKS_MAX` links, asserted). Every ID is a UUIDv7.
+first, so its read answers the largest list (`store.LINKS_MAX` links, asserted); and `LAPSED` codes of the VM whose
+supersession and end are measured that lapsed unused long ago and never ended. Every ID is a UUIDv7.
 
 Calls, each measured by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`, ADR-1191
 section 2), `CALLS` after `WARM` (the launcher's figures, `tests/platform/hub/launcher/timing.py`): `GET` of the
@@ -46,6 +47,10 @@ END = LINKS + "/end"
 
 DEVICES = 200
 LINKS_SEEDED, OWN_LINKS = 1_000_000, 20_000
+LAPSED = 100_000
+"""Codes of the measured VM (`wvm-f0000001`, the measured device's newest enrolled link) that lapsed unused over many
+issuance windows, never ended: the supersession and the end of that VM must not read them (Review 2 of #2235 at
+94bde651)."""
 SEEDED = ("hub.guest_link", "hub.device", "hub.principal")
 SEED = """
 INSERT INTO hub.principal (id, kind, created_at)
@@ -69,7 +74,12 @@ SELECT {V7}, %(device)s::uuid, 'work', 'wvm-f' || lpad(to_hex(n), 7, '0'),
   sha256(int8send(-n::bigint)), %(now)s + interval '10 minutes', decode(repeat('04', 32), 'hex'),
   %(now)s - n * interval '1 second', %(now)s - n * interval '1 second', %(now)s - n * interval '1 second', 1,
   %(now)s - n * interval '1 second', 100, 0, true
-FROM generate_series(1, %(recent)s) n
+FROM generate_series(1, %(recent)s) n;
+INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, created_at, seen_at)
+SELECT {V7}, %(device)s::uuid, 'work', 'wvm-f0000001', sha256(int8send(1000000000 + n::bigint)),
+  %(old)s - n * interval '1 second' + interval '10 minutes', %(old)s - n * interval '1 second',
+  %(old)s - n * interval '1 second'
+FROM generate_series(1, %(lapsed)s) n
 """.replace("{V7}", V7)
 """The volume of the module docstring; every ID a UUIDv7 (`V7`), as the contracts take no other (the read answers the
 measured device's link IDs)."""
@@ -84,6 +94,7 @@ def seed(owner: psycopg.Connection[Any], device: str, now: datetime) -> None:
         "links": LINKS_SEEDED,
         "own": OWN_LINKS,
         "recent": store.LINKS_MAX - 1,
+        "lapsed": LAPSED,
     }
     for statement in SEED.split(";"):
         if statement.strip():
@@ -138,7 +149,7 @@ class Run:
                     connection,
                     uuid.UUID(bench.other.id),
                     LinkRequest(vm_kind="work", vm_id=name),
-                    now=self.hub.clock(),
+                    clock=self.hub.clock,
                     hub="https://agent.example.org",
                 )
             fresh.append(Guest(code=answer["code"], vm=name))
@@ -175,6 +186,7 @@ class Run:
             now - store.RECENT,
         )
         assert recent == [(store.LINKS_MAX - 1,)]  # the intended recent volume of the measured device
+        assert vm_id == "wvm-f0000001"  # the VM that holds the lapsed codes: its supersession and end are measured
         code = secrets.token_bytes(store.CODE_BYTES)
         unused = hashlib.sha256(b"an unused code of the timing").digest()
         other = uuid.UUID(self.bench.other.id)  # not the measured device: its recent links stay `LINKS_MAX - 1`

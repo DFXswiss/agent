@@ -755,6 +755,7 @@ agent-platform type save --org <org_id> --level standard --icon feature --name F
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
 agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug --expected-version 3   # the version you read; a newer one: version_conflict
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
@@ -815,6 +816,12 @@ the whole organization, run by the hub with the rights of the admin who saved th
 Admins save and archive rules; every member reads them and their runs.
 A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
 Names and descriptions of rules are encrypted here.
+A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
+read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
@@ -822,7 +829,9 @@ agent-platform automation save --org <org_id> --template <template> --name "Done
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
 agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -918,7 +927,10 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
-#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); while the hub counts
+#   the tasks again, count is {"source": "hub", "counting": {"reason": "building"|"marked"}} without a total (an
+#   empty or order-only query): the tasks are listed as read, say that they are being counted, never give a figure,
+#   and ask again shortly; locked counts the
 #   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
@@ -1200,12 +1212,10 @@ There, `python3 scripts/check_markdown.py` names every line that breaks the rule
 Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
-head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
-session runs only targeted tests of the changed files (ADR-655).
-While the hub has `records_decide` switched on (docs/platform/pull-request-records.md, "When the comments end"), the
-Review 1 record of that head given with `review.verdict` without a merge blocker takes the place of that comment in a
-coordinated repository, and a review comment is refused there.
+A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1401,11 +1411,13 @@ A bug fix or a switched feature declares its class in the pull request's text, i
 `src/agent_hub/features.json`.
 In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
 `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
-The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
-`Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
-A review that gives its record with `review.verdict` names the class in the record's `automerge_class`, only when the
-pull request's text declares a class and the review confirms it; while records decide, the hub takes the class only
-from the counted Review 1 and Review 2 record of exactly the head.
+The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class in the field
+`automerge_class` of their record of `review.verdict`, only when the pull request's text declares a class and the
+review confirms it at that head, or report a wrong class as a defect (REVIEW.md, "The declared class of auto-merge").
+Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its
+comment instead, outside the machine block.
+While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head,
+never from a comment.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
 fix, for a feature the switch exists and no value of `stg` or `prd` changes and it is off there, no CI, deploy,
 dependency or migration file.
@@ -3025,6 +3037,7 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 `counts` is null while no single request
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
+`counts` is `{"counting": {"reason": "building" | "marked"}}` while the hub counts those tasks again (contracts/changes/KEPT-COUNTS.md): say that they are being counted, never give a figure for them.
 
 Answer or approve only what your user decided; never decide a business decision for them.
 What follows plainly from

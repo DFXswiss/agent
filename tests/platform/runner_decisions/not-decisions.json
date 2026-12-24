@@ -94,6 +94,9 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
+    "agent_guest.run_timeout": {
+      "MAX_SECONDS": "format"
+    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },
@@ -139,6 +142,7 @@
       "BACKOFF_MAX_S": "format",
       "FETCH_SECONDS": "transport",
       "IMAGE_COPY_TIMEOUT": "transport",
+      "ORDER_TIMEOUT_MAX": "transport",
       "schedule_of": "format"
     },
     "agent_runner.ci.budgets": {
@@ -550,6 +554,9 @@
     },
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport"
+    },
+    "agent_runner.workvm.resultfiles": {
+      "COLLECT_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

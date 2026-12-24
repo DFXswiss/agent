@@ -696,6 +696,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the hub's booking of a link's outcome from its own state (ADR-1316 P8, 20261223171153_pr_outcome_booking):
+        # every rebooking and the removal with its link
+        "pr_link_outcome_booking": (
+            Kept(WG, ("wg_id", "epoch", "tag"), watched=("outcome", "outcome_at", "booked_at")),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -777,8 +782,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
-        # deleted; a change of `updated_at` alone keeps nothing
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
+        # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
+        # (`read_at`, 20261224101011_pull_record_pull_hub)
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -983,6 +989,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
+        "task_count_by": (
+            "3c",
+            "the kept counts per dimension, value and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223162335_task_counts_by)",
+        ),
+        "task_count_by_closed": (
+            "3c",
+            "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
+            "tasks.counts (20261223162335_task_counts_by)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -1009,6 +1025,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
+        ),
+        "subscription_step": (
+            "3c",
+            "the figure of a record's newest sample of an owner at the end of each step, replaced only by a sample that"
+            " is not older and deleted once its length no longer keeps it; the samples are in subscription_sample and"
+            " row_history (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "operator_step": (
+            "3c",
+            "the same per device and token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "runner_usage_entity": (
             "3c",
@@ -1113,6 +1140,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
@@ -1124,6 +1157,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
         "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
+        "topic_type_list": ("cursor", "the version of a topic's list of types, counted up (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
@@ -1263,6 +1297,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
             " 20261223040233_pr_outcome_compare)",
+        ),
+        "pr_link_outcome_report_day": (
+            "additive",
+            "an update only adds: the device's items for links the hub booked, agreeing or differing, per UTC day"
+            " (ADR-1316 P8, 20261223171153_pr_outcome_booking)",
         ),
         "github_hook_delivered": (
             "additive",

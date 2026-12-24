@@ -689,6 +689,7 @@ def test_bases_log_nothing_by_default(tmp_path: Path) -> None:
 def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
+        "tmp_dir": home / "tmp",
         "memory_reserve_mib": 4096,
         "vm_pool_memory_mib": 8192,
         "cpu_load_max_percent": 85,

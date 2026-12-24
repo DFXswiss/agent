@@ -24,7 +24,8 @@
   "indexes": [
     "(device_id, seen_at)",
     "(device_id, created_at)",
-    "(device_id, vm_id) WHERE (ended_at IS NULL)"
+    "(device_id, vm_id) WHERE ((ended_at IS NULL) AND (enrolled_at IS NOT NULL))",
+    "(device_id, vm_id, enroll_expires_at) WHERE ((ended_at IS NULL) AND (enrolled_at IS NULL))"
   ],
   "closed": [
     ["vm_kind", ["work"]],
@@ -43,8 +44,9 @@
       "a code signs in once, found by its hash (ML-06, 20261223113814_guest_link)"
     ],
     "indexes": [
-      "ML-06, migration 20261223113814_guest_link: the recent links of one device, the links it made lately and the",
-      "live links of one VM of a device, each one probe"
+      "ML-06, migrations 20261223113814_guest_link and 20261223194408_guest_link_vm_indexes: the recent links of",
+      "one device, the links it made lately and the live links of one VM of a device (its enrolled link, and its",
+      "codes that may still sign in), each one probe"
     ],
     "writer": [
       "a link stays, also after its end (E-66, migration 20261223113814_guest_link)"

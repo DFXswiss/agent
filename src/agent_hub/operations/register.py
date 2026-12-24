@@ -225,6 +225,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -311,6 +312,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
+LOG = logging.getLogger("agent_hub.operations.register")
 Connection = psycopg.Connection[Any]
 OperationType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$", max_length=64)]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -349,6 +351,25 @@ CHILD_VERSION_REFUSAL = "workvm_unavailable"
 version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
 existing code of the closed list that an older runner reads, and that says what is true for the session - no place
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
+CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
+child cannot wait for a device: the parent's runner has not announced `capacity.move` or no other active device of the
+workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
+reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
+list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
+again later. No full or ineligible device is named instead."""
+TASK_LIVE_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and its
+task holds as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows
+(`agent_hub.operations.placement.Waits.full`, only while the hub switch `child_anywhere` is on): the code of every
+subagent limit of the hub (ADR-088 section 2, check H4, `agent_hub.operations.limits.subagent_limit`), which every
+runner answers with the sentence that names the subagent limits and their settings
+(`agent_runner.subagents.limits.denied_message`) and the task's attention shows as `limit_reached`."""
+DEVICE_WAITING_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and as
+many first children of the sessions of its parent's device wait without a device as the hub setting
+`AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows (`agent_hub.operations.placement.Waits.full` naming that setting, only
+while the hub switch `child_anywhere` is on): the code of every subagent limit, as `TASK_LIVE_REFUSAL`."""
 
 
 class DedupeRequest(Strict):
@@ -800,6 +821,8 @@ def _replay(
         org=session.org_id,
         wg_id=session.wg_id,
         task_id=session.task_id,
+        switches=switches,
+        now=now,
     )
     # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
     body.update(readying.refused_field(readied) | _kept_answers(audited, announced=REVIEW_ENDED in announced_now))
@@ -1276,7 +1299,9 @@ def _review_fallback(
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
-        if device is not None:
+        # a reviewer of its own program never waits for a device (`placement.Waits`, never routable for it): no device
+        # now is `no_device`, as without the hub switch `child_anywhere`
+        if isinstance(device, UUID):
             _placed()[request.operation_id] = device
             return request
         found = _no_device(request)
@@ -1341,7 +1366,7 @@ def _device_facts(
     session's, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
-    readied = _ready_decision(connection, decided, task, announced, running)
+    readied = _ready_decision(connection, decided, task, announced, running, switches=switches, now=now)
     recorded = _record_decision(
         connection, decided, task, parent, switches=switches, running=running, now=now, responsible=responsible
     )
@@ -1568,12 +1593,16 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device. A reviewer of the preferred Review 2 model takes the device
-    `_review_fallback` found for it (one that runs its program, else it fell back before the checks)."""
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); one with
+    no usable eligible device with room that cannot wait for one (`placement.Waits`, not `routable`, only while the
+    hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
+    take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
+    version), a routable one is accepted and waits without a device; every other decision unchanged, without a
+    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it (one that runs
+    its program, else it fell back before the checks)."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -1584,10 +1613,19 @@ def _child_placement(
         if reviewer is not None
         else _place(connection, task, parent, request, now=now, reviewer=None)
     )
-    if device is None:
+    if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
+        if old:
+            return "denied", CHILD_VERSION_REFUSAL, None
+        if isinstance(device, placement.Waits) and device.full is not None:
+            # a subagent limit of the hub's settings (ADR-088 section 2): the runners know the one code, the hub's log
+            # names the setting reached
+            LOG.info("subagent.limit_reached operation=%s setting=%s", request.operation_id, device.full)
+            by_task = device.full == placement.TASK_LIVE
+            return "denied", TASK_LIVE_REFUSAL if by_task else DEVICE_WAITING_REFUSAL, None
+        # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
+        return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device
 
 
@@ -1599,7 +1637,7 @@ def _place(
     *,
     now: datetime,
     reviewer: combinations.Combination | None,
-) -> UUID | None:
+) -> UUID | placement.Waits | None:
     """The child's device (`children.child_device`) for the request's model, with the reviewer's own program."""
     return children.child_device(
         connection,
@@ -1772,12 +1810,16 @@ def _ready_decision(
     task: TaskRow,
     features: frozenset[str],
     running: int | None,
+    *,
+    switches: Switches = OFF,
+    now: datetime | None = None,
 ) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
     answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
     device announced `ready.hub` and its runner version (`running`, which refuses a runner below
     `policy.GATE_WORK_MINIMUM`, `readying.refuses_below_gate_work`) come from the one read of the device of the
-    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own."""
+    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own; `switches` and
+    `now` decide a pull request outside the core repositories (`readying.outside_decision`)."""
     if request.local_check != "passed":
         return None
     return readying.decide(
@@ -1789,6 +1831,8 @@ def _ready_decision(
         task_id=task.id,
         announced=lambda: readying.FEATURE in features,
         version=lambda: running,
+        switches=switches,
+        now=now,
     )
 
 

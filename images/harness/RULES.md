@@ -440,17 +440,27 @@ Operation types and parameter examples:
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
-  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
+  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 5280 and `vault` - items of the agent vault, as
   for `workvm_exec` below - optional).
+  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
+  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
+  limit; split a longer suite into several runs.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs.
+  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
+  `timed_out` with the reason `lifetime`.
   Its test VM has exactly 1 core like every work VM, and a larger size is refused with `vm_size_invalid` (section
   "Your work VM", point 4):
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
+  takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
+  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
+  combine their coverage in a last run.
+  Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
+  VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
+  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`

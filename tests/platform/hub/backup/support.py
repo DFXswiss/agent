@@ -579,11 +579,14 @@ class Estate:
             ),
             (
                 # a pull request outside the core repositories a session of the task pushed to and its review record
-                # (docs/platform/pull-request-records.md, last step)
+                # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
+                # accepted and wrote, every column filled (migration 20261224101011_pull_record_pull_hub)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
-                " open_blockers, todos_left, created_at, updated_at)"
-                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s)",
-                (outside_pull, org, wg, "d" * 40, self.task, now, now, now),
+                " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
+                " ready_operation, ready_actor, ready_at, ready_outcome)"
+                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open', '{\"draft\": false}',"
+                " %s, %s, %s, 7, %s, 'done')",
+                (outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
             ),
             (
                 "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
@@ -1612,6 +1615,12 @@ class Estate:
                     Jsonb({"usable": True, "binding": None, "release": None}),
                 ),
             ),
+            # a step of that course (migration 20261224091001_subscription_step)
+            (
+                "INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1772,6 +1781,11 @@ class Estate:
                 " VALUES (%s, 'seat-a', %s, %s, %s)",
                 (device.id, now, now, Jsonb({"label": "seat-a"})),
             ),
+            (
+                "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (
                 "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at, issuer_device_id, key_ref,"
@@ -1918,6 +1932,16 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
+                (now.date(),),
+            ),
+            # the hub's booking of its outcome and the day's count of a device's item for it (ADR-1316 P8)
+            (
+                "INSERT INTO hub.pr_link_outcome_booking (wg_id, epoch, tag, outcome, outcome_at, booked_at)"
+                " VALUES (%s, 1, 'tag', 'merged', %s, %s)",
+                (wg, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_report_day (day, kind, items) VALUES (%s, 'agrees', 1)",
                 (now.date(),),
             ),
             # its auto-merge setting and the hub's decision on it (ADR-695)

@@ -494,6 +494,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/board/BoardScreen.tsx': {
+    count: 7,
+    reason:
+      'the status board of a topic, each list bounded: the boards of the topic as choices (a handful), the figures of ' +
+      'the summary (at most five), its columns (a handful) and their heads beside the lanes (from md and on a phone), ' +
+      'the first ten cards of each column (the hub page of CARDS_SHOWN; every other one is on ' +
+      'the full list /o/:org/topics/:topic/board/columns/:column) and the first ten lanes (every other one is on ' +
+      '/o/:org/topics/:topic/board/lanes)',
+  },
   'src/ui/screens/timeline/TimelineScreen.tsx': {
     count: 6,
     reason:
@@ -710,10 +719,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
-      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+      'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
+      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,

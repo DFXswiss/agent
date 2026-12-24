@@ -15,8 +15,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
    never reviewed in the middle of its work. After `DELIVERY_BOUND` the job's result counts as its delivery, and a
    session that is gone counts as one whose turn ended ("An unconfirmed job" below; the addendum of 2026-12-21).
-4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
-   waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
+4. A conflict GitHub reports for the head: the job `conflict` - while auto-fix (ADR-1088) orders it, the machine
+   first waits in `conflict` for `AUTO_FIX_WAIT`, then gives the job, whose wait asks the person after `FIX_WAIT` as
+   every fix job's does. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
    and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
 4a. No review job while GitHub's merge state is not known for the current head (`Facts.mergeable` `unknown`: a push to
    the head or to the base made the stored answer not current, and the reader has no fresh one yet): the machine waits
@@ -61,6 +62,25 @@ recorded): a step that waits without a job names why (`State.wait_reason`, `_wai
 read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in `conflict` it is `auto_fix` or
 `conflict_list`; after the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
+
+**A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
+subagent sessions (`Facts.helpers_read`). A delivered review job whose run has no result while no subagent of the task
+runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2` job's step 0b, for
+example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a subagent - its turn
+ended without an answer, or no subagent was started at all - starts the run once more as its `REVIEW_WAIT` would
+(`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run open, still bounded by
+`REVIEW_WAIT`. The first job of a review run waits with the reason
+`review_running` while a subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`),
+so a review started on another order is not started twice. A defect fixed without a new head (only in the pull
+request's text) is reviewed again the same way: the review job tells the session to give its subagent the run once
+more (`texts.REVIEW_LOOP`), and a run that ends without a result is started again.
+
+**An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
+(`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
+(`_interrupted`, kinds `REOFFER_KINDS`, at most `REOFFERS` times) - so `store.wake` starts a main session for exactly
+that job within the driver's interval, instead of the next job the facts would give.
+
+Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
 **A head without change** (live run of 2026-12-22, task #2407: `review_1` of the signed empty start commit of
 DFXswiss/agent#2041 at `09f9515` and #2144 at `0367779`): a head whose diff against its merge base with the base branch
@@ -151,6 +171,7 @@ CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "l
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
 NO_CHANGE_YET = "no_change_yet"
 MERGE_UNKNOWN = "merge_unknown"
+REVIEW_RUNNING = "review_running"
 CLEAN, UNKNOWN = "clean", "unknown"
 """GitHub's merge state of the head without a conflict, and a merge state that is not current (`Facts.mergeable`)."""
 WAITS = (
@@ -163,6 +184,7 @@ WAITS = (
     TURN_OPEN,
     NO_CHANGE_YET,
     MERGE_UNKNOWN,
+    REVIEW_RUNNING,
 )
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
@@ -174,7 +196,10 @@ the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the se
 decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
 nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change;
 `merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`), so no review is
-ordered on a head that may conflict with the base, for at most `MERGE_WAIT` (module docstring, point 4a)."""
+ordered on a head that may conflict with the base, for at most `MERGE_WAIT` (module docstring, point 4a);
+`review_running` - a subagent of the task started after the step began still runs, so the first job of a review run
+waits for its result instead of starting the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review
+that runs or ended")."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -194,6 +219,18 @@ base (point 4a): the delivery bound of the hub's supervision (ADR-1490), the bou
 the machine silently either."""
 PREPARE_WAIT = timedelta(minutes=10)
 """How long a conflict job waits for the hub's list of the files of both sides (ADR-1469); then it goes without."""
+REVIEW_IDLE = DELIVERY_BOUND
+"""How long a delivered review job may go without a result while no subagent of the task runs and the session's turn
+has ended before the run is started again (module docstring, "A review that runs or ended"): the delivery bound of the
+hub's supervision (ADR-1490), as `MERGE_WAIT`. Test (a) of 2026-12-23: a Review 1 subagent whose turn the GitHub quota
+ended and a Review 2 whose start failed waited the whole `REVIEW_WAIT` (4 hours) instead."""
+AUTO_FIX_WAIT = 2 * DELIVERY_BOUND
+"""How long a conflict waits for auto-fix (ADR-1088) without a new head before the session gets the conflict job
+(module docstring, point 4). Test (a) of 2026-12-23: the wait `auto_fix` had no bound, and the session merged the base
+on an orchestrator's order instead."""
+REOFFERS = 2
+"""How often the job a session that ended left without its result is offered again to a new session (module docstring,
+"An interrupted job"); after that the step's own waits decide, as before."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -441,6 +478,23 @@ class Facts:
     """The reader's count of changed files names exactly this head (`hub.core_pull.changed_files_head`): only then does
     `unchanged` decide; a newly observed head waits up to `CARRY_WAIT` for it (module docstring, "A head without
     change")."""
+    helpers_read: bool = False
+    """The hub read the task's subagent sessions (`store.helpers_of`): only then do `helper_busy_since` and
+    `helper_quiet_since` decide (module docstring, "A review that runs or ended"); false, the waits are as before."""
+    helper_busy_since: datetime | None = None
+    """When the newest subagent of the task that still runs (any state but `idle`, `suspended`, `stopped`, `failed`) was
+    created; None while none runs."""
+    helper_quiet_since: datetime | None = None
+    """The newest state change of the task's newest main session or of any of its subagents (their newest
+    `hub.session_transition`); None without one."""
+    gone: bool = False
+    """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
+    (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
+    job")."""
+    operating: bool = False
+    """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
+    full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
+    ended (`_run_ended`)."""
 
     @property
     def labelled(self) -> bool:
@@ -508,11 +562,15 @@ class Order:
     review2: str | None = None
     """The model a `review_2` job names instead of the base's decision (`Facts.review2_model`, ADR-1882 second
     amendment of 2026-12-23); None: the base's decision."""
+    reoffered: int = 0
+    """How often this job was offered again after the session it was delivered to ended without its result (module
+    docstring, "An interrupted job"), at most `REOFFERS`."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
             **({"review2": self.review2} if self.review2 is not None else {}),
+            **({"reoffered": self.reoffered} if self.reoffered else {}),
             **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
             **({"records": True} if self.records else {}),
@@ -564,6 +622,7 @@ class Order:
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             review2=value.get("review2"),  # none in a job written before ADR-1882's second amendment of 2026-12-23
+            reoffered=int(value.get("reoffered") or 0),  # none in a job written before an interrupted job came again
             carried_records=_records_of(value),
             id=UUID(value["id"]),
             kind=value["kind"],
@@ -902,6 +961,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
         state = _merge_known(state)  # point 4a: also while the turn runs or the head awaits a judgement
     if state.waiting:
         state = _unconfirmed(facts, state, now)
+    elif facts.gone:
+        state = _interrupted(facts, state, now, make_id)
     if not facts.turn_ended and state.wait_reason is not None:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
         state = _waiting(state, (TURN_OPEN, None, ()))
@@ -921,6 +982,40 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
     return state if order.overdue else replace(state, order=replace(order, overdue=True))
+
+
+REOFFER_KINDS = frozenset({REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT})
+"""The jobs offered again after their session ended without their result (`_interrupted`): those whose result the hub
+reads - a review comment of the run, or a new head - or that are harmless twice (a re-run GitHub refuses). Not a
+closing, ask or write-back job: their comment or question may have reached GitHub or the person already."""
+
+
+def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """An interrupted job (module docstring): the step's own job was delivered, the session it went to is gone
+    (`Facts.gone`) and the head carries no result of it, so the same job - kind, run and facts - is offered again as a
+    new, undelivered job of the step, at most `REOFFERS` times; `store.wake` starts a main session for it at once. Its
+    step's wait counts from its new delivery. The light checks a first `review_1` job named are not named again: they
+    were dispatched on this head already (ADR-1478, `State.lit`). Test (c) of 2026-12-23: the recovery took 41 minutes
+    and the next session got `fix_checks` instead of the interrupted job."""
+    order = state.order
+    if order is None or order.delivered_at is None or order.kind not in REOFFER_KINDS:
+        return state
+    if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
+        return state  # not the step's own job any more, or offered often enough: the step's waits decide
+    if _answered(facts, order):
+        return state
+    again = replace(
+        order,
+        id=make_id(),
+        at=now,
+        delivered_at=None,
+        session_id=None,
+        woken=None,
+        overdue=False,
+        reoffered=order.reoffered + 1,
+        light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
+    )
+    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
 
 
 def _answered(facts: Facts, order: Order) -> bool:
@@ -1032,11 +1127,16 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """GitHub reports a conflict for the head (module docstring, point 4)."""
-    if facts.fixer:
-        return _waiting(state if state.step == CONFLICT else _step(state, CONFLICT, now), (AUTO_FIX, None, ()))
+    """GitHub reports a conflict for the head (module docstring, point 4): auto-fix (ADR-1088) has `AUTO_FIX_WAIT` from
+    the step's start to bring a new head, then the session gets the conflict job, whose wait asks the person after
+    `FIX_WAIT` (`NO_PUSH`) as without auto-fix; while auto-fix also works on it, that wait names `AUTO_FIX`."""
     if _fixing(state, CONFLICT):
-        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+        return _conflict_given(facts, state, now, make_id)
+    if facts.fixer:
+        if state.step != CONFLICT:
+            return _waiting(_step(state, CONFLICT, now), (AUTO_FIX, None, ()))
+        if now - _began(state) <= AUTO_FIX_WAIT:
+            return _waiting(state, (AUTO_FIX, None, ()))
     if facts.overlap_pending:  # ADR-1469: the hub's list of the files of both sides comes with the next build
         if state.step != CONFLICT:
             return _waiting(_step(state, CONFLICT, now), (CONFLICT_LIST, None, ()))
@@ -1044,6 +1144,14 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
             return _waiting(state, (CONFLICT_LIST, None, ()))
     paths = {} if facts.overlap is None else {"paths": facts.overlap[0], "overlap": facts.overlap[1]}
     return _round(state, CONFLICT, now, make_id, **paths)
+
+
+def _conflict_given(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """The conflict job of the head was given: its wait asks the person after `FIX_WAIT` (`NO_PUSH`); while auto-fix
+    also works on the conflict the wait names `AUTO_FIX` (Review 1 of #1944), bounded the same (test (a), gap 6)."""
+    if facts.fixer and now - _began(state) <= FIX_WAIT:
+        return _waiting(state, (AUTO_FIX, None, ()))
+    return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
 
 
 def _review(
@@ -1069,7 +1177,7 @@ def _review(
         return _first_review(facts, state, run, now, make_id, reviews=reviews)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
-    if not fresh_invalid and now - began <= REVIEW_WAIT:
+    if not fresh_invalid and now - began <= REVIEW_WAIT and not _run_ended(facts, began, now):
         # the machine waits for the review's result, whose job is the reason: a re-run that has shown is no reason now
         return _waiting(state, NO_WHY)
     if state.tries >= REVIEW_TRIES:
@@ -1080,13 +1188,39 @@ def _review(
     return _labelled(facts, again, now, make_id)
 
 
+def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
+    """The review run of a delivered job ended without a result (module docstring, "A review that runs or ended"): the
+    hub read the task's subagents, none of them runs, and `REVIEW_IDLE` passed since the job's delivery and since the
+    newest state change of the task's main session or of a subagent - a subagent whose turn ended without an answer
+    (the GitHub quota), or none started at all (a failed start). The session's turn has ended too: the machine decides
+    only then (`decide`). An operation of the task that has not ended keeps the run open (`Facts.operating`): the
+    platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
+    if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
+        return False
+    quiet = began if facts.helper_quiet_since is None else max(began, facts.helper_quiet_since)
+    return now - quiet > REVIEW_IDLE
+
+
+def _review_running(facts: Facts, state: State, now: datetime) -> bool:
+    """A review of the head may run already (module docstring, "A review that runs or ended"): a subagent of the task
+    created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
+    not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
+    ran on another order)."""
+    busy = facts.helper_busy_since
+    since = cast(datetime, state.since)
+    return facts.helpers_read and busy is not None and busy >= since and now - since <= REVIEW_WAIT
+
+
 def _first_review(
     facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
 ) -> State:
-    """The first job of review run `run` for the head (`_review`), unless the merge state is not known (point 4a)."""
+    """The first job of review run `run` for the head (`_review`), unless the merge state is not known (point 4a) or a
+    review of the head may run already (`_review_running`)."""
     kind = REVIEW_1 if run == 1 else REVIEW_2
     if facts.mergeable != CLEAN:
         return _merge_unknown(state, now, make_id)  # point 4a: no review of a head that may conflict
+    if _review_running(facts, state, now):
+        return _waiting(state, (REVIEW_RUNNING, None, ()))
     first = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
         # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
@@ -1300,7 +1434,9 @@ def _red(
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).
-    if facts.rerun and not state.reran and not light.manual_retry(facts.repo):
+    # Nor where the platform runs the light checks itself: its GitHub runs are no light checks (`light.PLATFORM`).
+    retry = not light.manual_retry(facts.repo) and not light.platform_runs(facts.repo)
+    if facts.rerun and not state.reran and retry:
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)

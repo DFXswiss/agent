@@ -308,9 +308,15 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # deploy request and its sub-page of every approval key (ADR-849 section 7); and the automation rules (WM-15a): the
     # organization's page and its full list, the page of a rule and the full list of its runs, and a topic's view
     # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
-    # pull request in one workgroup (its section "Heavy checks"); and the deploy requests waiting for the reader (ADR-849
-    # section 7)
-    assert len(SPA_ROUTES) == 127
+    # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
+    # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
+    # and the deploy requests waiting for the reader (ADR-849 section 7)
+    assert len(SPA_ROUTES) == 130
+    assert {
+        "/o/{org}/topics/{topic}/board",
+        "/o/{org}/topics/{topic}/board/columns/{column}",
+        "/o/{org}/topics/{topic}/board/lanes",
+    } <= set(SPA_ROUTES)
     assert {
         "/o/{org}/settings/automation",
         "/o/{org}/settings/automation/all",

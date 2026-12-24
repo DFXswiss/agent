@@ -664,3 +664,96 @@ def test_packfile_names_an_executable_file(
     with tarfile.open(fileobj=out, mode="r|") as archive:
         members = [(member.name, member.mode) for member in archive]
     assert members[1] == ("shot.png", mode)
+
+
+# -- the result files of a test run (ADR-2488) -------------------------------------------------------------------------
+
+
+def collect(job: Any, paths: object, files: int = 100, size: int = 10_000) -> tuple[dict[str, Any], list[str]]:
+    out = io.BytesIO()
+    listing: dict[str, Any] = job.collect(paths, files, size, out)
+    out.seek(0)
+    with tarfile.open(fileobj=out) as archive:
+        return listing, archive.getnames()[1:]
+
+
+def test_collect_takes_exactly_what_is_named_also_what_git_ignores(job: Any) -> None:
+    root = ws(job)
+    (root / ".gitignore").write_text("out/\n")
+    (root / "out" / "deep").mkdir(parents=True)
+    (root / "out" / "a").write_text("1")
+    (root / "out" / "deep" / "b").write_text("2")
+    (root / "other").write_text("3")
+    listing, names = collect(job, ["out", "out/a", "other", "gone", "gone/below"])
+    assert names == listing["files"] == ["other", "out/a", "out/deep/b"]
+    assert listing["excluded"] == ["gone"]
+
+
+def test_collect_follows_no_link_and_takes_no_protected_or_special_entry(job: Any, tmp_path: Path) -> None:
+    root = ws(job)
+    (tmp_path / "secret").mkdir()
+    (tmp_path / "secret" / "key").write_text("s")
+    (root / "out").mkdir()
+    (root / "link").symlink_to(tmp_path / "secret")
+    (root / "out" / "link").symlink_to(tmp_path / "secret" / "key")
+    os.mkfifo(root / "out" / "pipe")
+    protected = sorted(job.PROTECTED)[0]
+    listing, names = collect(job, ["link", "link/key", "out", f"{protected}/x"])
+    assert names == []
+    assert sorted(listing["excluded"]) == sorted(["link", f"{protected}/x", "out/link", "out/pipe"])
+    listing, names = collect(job, ["link/key"])
+    assert (names, listing["excluded"]) == ([], ["link/key"])
+
+
+def test_collect_names_what_its_format_cannot_hold(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = ws(job) / "out"
+    (out / "deep").mkdir(parents=True)
+    (out / "deep" / "much-too-long").write_text("1")
+    for name in (b"ok", b"a\\b.xml", b"\xff.x"):
+        Path(os.fsdecode(os.path.join(os.fsencode(out), name))).write_text("1")
+    monkeypatch.setattr(job, "MAX_PATH", 16)
+    listing, names = collect(job, ["out"])
+    assert names == listing["files"] == ["out/ok"]
+    assert listing["excluded"] == ["out/a%5Cb.xml", "out/deep/", "out/%FF.x"]
+
+
+def test_collect_counts_what_it_leaves_out(job: Any) -> None:
+    for number in range(3):
+        (ws(job) / "out").mkdir(exist_ok=True)
+        (ws(job) / "out" / f"link{number}").symlink_to("gone")
+    assert len(collect(job, ["out"], files=3)[0]["excluded"]) == 3
+    with pytest.raises(job.TooLarge):
+        collect(job, ["out"], files=2)
+
+
+@pytest.mark.parametrize("limits", [(1, 10_000), (100, 3)])
+def test_collect_beyond_a_limit_exits_with_the_code_of_pack(
+    job: Any, limits: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a", "b"):
+        (ws(job) / name).write_text("12")
+    monkeypatch.setattr(job.sys, "stdin", Stdio(json.dumps(["a", "b"]).encode()))
+    monkeypatch.setattr(job.sys, "stdout", Stdio())
+    monkeypatch.setattr(job.sys, "stderr", io.StringIO())
+    with pytest.raises(SystemExit) as caught:
+        job.main(["collect", *map(str, limits)])
+    assert caught.value.code == job.TOO_LARGE_EXIT == jobs.PACK_TOO_LARGE
+
+
+@pytest.mark.parametrize("asked", [b"no json", b'"a"', b"[1]", b'["../a"]', b'["/a"]'])
+def test_collect_refuses_paths_of_another_form(job: Any, asked: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(job.sys, "stdin", Stdio(asked))
+    monkeypatch.setattr(job.sys, "stdout", Stdio())
+    monkeypatch.setattr(job.sys, "stderr", io.StringIO())
+    with pytest.raises(SystemExit) as caught:
+        job.main(["collect", "10", "10"])
+    assert caught.value.code == 2
+
+
+def test_main_collects(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    (ws(job) / "a").write_text("1")
+    stdout = Stdio()
+    monkeypatch.setattr(job.sys, "stdin", Stdio(b'["a"]'))
+    monkeypatch.setattr(job.sys, "stdout", stdout)
+    job.main(jobs.collect_argv(10, 10)[3:])
+    assert b".workvm-pack.json" in stdout.buffer.getvalue()[:2048]

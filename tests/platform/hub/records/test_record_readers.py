@@ -34,12 +34,16 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/records/test_review_plan.py`).
     - The records of a pull request outside the core are written by `records/outside.py`, only while
       `pull_records_all_repositories` is on.
+    - The hub's own Ready outside the core reads and marks that row by `records/outside_ready.py`, only while
+      `pull_records_outside_hub` is on (`tests/platform/hub/contexts/test_ready_outside_hub.py`).
     - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
       their kind are on (`tests/platform/hub/records/test_hub_records.py`).
     - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
       read of the reviews (`pulls/device_reviews.py`) and the reader's columns (`recorded_runs`, `pulls/records.py`),
       and by the review columns of the decisions (`automerge/review_columns.py`), each only while its switch of the
-      review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`).
+      review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`); the due facts builds take a
+      head with a review record by `review_columns.RECORDED` only while `records_decide` is on (`automerge/hubfacts.py`,
+      `due`; `tests/platform/hub/automerge/test_hubfacts_recorded_due.py`).
     - The local CI records are read by the registration's duplicate check (`operations/local_ci_records.py`) and the
       device read (`records/device_local_ci.py`), each only while `pull_records` and `pull_records_local_ci` are on
       (`tests/platform/hub/operations/test_local_ci_records.py`,
@@ -66,6 +70,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/hub_records.py",
         "records/operations.py",
         "records/outside.py",
+        "records/outside_ready.py",
         "records/review.py",
         "records/routes.py",
         "records/store.py",

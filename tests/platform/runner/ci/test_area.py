@@ -1227,6 +1227,19 @@ def test_the_size_of_an_earlier_controller_is_read_as_cores(name: str, vm_class:
     assert cpus_in({"size": name}, vm_class) == cpus
 
 
+@pytest.mark.parametrize("timeout", [60, 5280, 5281, 21600])
+def test_an_order_of_an_older_controller_keeps_its_time_limit(timeout: int) -> None:
+    """ADR-1849, addendum of 2026-12-24: `.agent/ci.json` asks for at most 5280 now, but an order a controller placed
+    from a definition it read with the former bound still runs; the VM's life cuts it, as before."""
+    assert spec_of(check(timeout_seconds=timeout)).timeout_seconds == timeout
+
+
+@pytest.mark.parametrize("timeout", [59, 21601, True])
+def test_an_order_beyond_the_transport_bound_is_refused(timeout: object) -> None:
+    with pytest.raises(LinkRefused, match="request_invalid"):
+        spec_of(check(timeout_seconds=timeout))
+
+
 @pytest.mark.parametrize("body", [{}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"size": "huge"}, {"size": 4}])
 def test_cores_out_of_range_are_refused_vm_size_invalid(body: dict[str, Any]) -> None:
     with pytest.raises(LinkRefused, match="vm_size_invalid"):

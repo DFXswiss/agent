@@ -25,6 +25,12 @@ ABSENT = "absent"
 EXTRAS: dict[str, Any] = {"wait_until": AT, "dfx_choice": True, "resync": True, "jobs": True}
 
 
+@pytest.fixture(autouse=True)
+def fresh_chains() -> None:
+    """Replaces the fixture of this directory's conftest.py for this file: it discovers the handler chains anew
+    before and after every test, and these tests read no chain - they compare a body model with a contract schema."""
+
+
 def _body(state: str, reason: str | None, **fields: Any) -> dict[str, Any]:
     body: dict[str, Any] = {"session_id": SESSION, "state": state, "reason": reason, "at": AT}
     body.update({name: value for name, value in fields.items() if value != ABSENT})

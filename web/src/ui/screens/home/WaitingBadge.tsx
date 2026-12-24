@@ -2,6 +2,8 @@
 // for them - the same list and number as Home's card "Waiting for you" (`WAITING_KEY`). Loaded lazily by the badge: the
 // counters of the task list and the task modules they use are no part of the first load (the initial JS budget,
 // `web/build/budget.ts`); until they are there the badge shows what it shows before the hub's number arrives - nothing.
+// While the hub counts the tasks again (KEPT-COUNTS `counting`) it shows a grey dash instead (`PendingCount`), which
+// does not read as zero and names no earlier number.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import type { StoreState } from '../../../core/store';
@@ -11,7 +13,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import { useTaskCounts } from '../tasks/TaskCounters';
-import { RedCount } from './RedCount';
+import { PendingCount, RedCount } from './RedCount';
 import { WAITING_KEY } from './waiting';
 
 /** The hub's number of Home's card "Waiting for you" (module comment), read once the organization's log is verified -
@@ -65,6 +67,8 @@ function WaitingFigure(props: {
     const timer = setTimeout(onFailed, RETRY_MS);
     return () => clearTimeout(timer);
   }, [loaded.failed, onFailed]);
+  // while the hub counts the tasks again (KEPT-COUNTS) no badge would read as zero: a quiet mark says it is counting
+  if (loaded.counting !== undefined && !loaded.failed) return <PendingCount phrase={t('tasks.dashboard.counting')} />;
   const count = loaded.counts?.total ?? 0;
   return <RedCount count={count} phrase={t('attention.badge.waiting', { count })} />;
 }
