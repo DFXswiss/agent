@@ -641,8 +641,9 @@ No pull request event, label, ready for review, Review 1 comment, push or schedu
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
-In a repository whose controller entry names `release=staging>main` the controller starts every heavy check on the head of the release pull request `staging` -> `main` by itself ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
-The entry of this repository never names it ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+For this repository the CI controller starts no heavy check by itself, on a release pull request neither ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+Its code can do that for a repository whose controller entry names `release=staging>main` ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), so the live controller entry of this repository must not name it.
+The owner checks that setting on the controller's device; `tests/platform/runner/ci/test_start_rule.py` pins only the documented entry.
 The command:
 
 ```text

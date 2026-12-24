@@ -60,27 +60,58 @@ HEAVY_RESULTS_FILE = "heavy-results.yml"
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
-"""The canceller (ADR-957): one run per push or closed pull request; its job `<target stem>` enters the group of
-`<target>` on that branch and cancels its running or waiting run (no runner)."""
+"""The canceller (ADR-957): one run per push or closed pull request; its one job `cancel` starts the chain of
+`CANCEL_CHAIN`, whose link of each target enters the group of `<target>` on that branch and cancels its running or
+waiting run (no runner, ADR-957, addendum "One canceller row")."""
 CANCEL_NOTHING = "ci-cancel-nothing.yml"
-"""The workflow every job of the canceller calls: one job, skipped by `if: false`, so no job of a canceller run takes a
-runner."""
+"""The end of the canceller's chain: one job, skipped by `if: false`, so no job of a canceller run takes a runner and
+only this job lists a check."""
 CANCEL_USES = f"./.github/workflows/{CANCEL_NOTHING}"
-CANCELLERS = frozenset({CANCEL_FILE, CANCEL_NOTHING})
+CANCEL_JOB = "cancel"
+"""The one job of the canceller and of each link of its chain."""
+CANCEL_CHAIN = (
+    "test.yml",
+    "platform-runner.yml",
+    "platform-web.yml",
+    "platform-web-e2e.yml",
+    "platform-static.yml",
+    "platform-pr-check.yml",
+)
+"""The targets in the order of the chain: the heavy suites first, so a light run the hub dispatches in the seconds the
+chain runs, which cancels the link that holds its group and the links after it, never keeps a heavy suite's older run
+going; its own group cancels the older light run."""
+
+
+def stem(target: str) -> str:
+    """The canceller link's name of a target (`platform-static.yml` -> `platform-static`)."""
+    return target.rsplit(".", 1)[0]
+
+
+def link(target: str) -> str:
+    """The workflow file of the chain's link of `target` (`test.yml` -> `ci-cancel-test.yml`)."""
+    return f"ci-cancel-{stem(target)}.yml"
+
+
+CANCEL_LINKS = {link(target): target for target in CANCEL_CHAIN}
+"""Each link of the chain and the target whose group it holds."""
+CANCEL_CALLS = dict(
+    zip(
+        (CANCEL_FILE, *(link(target) for target in CANCEL_CHAIN)),
+        (*(f"./.github/workflows/{link(target)}" for target in CANCEL_CHAIN), CANCEL_USES),
+        strict=True,
+    )
+)
+"""What the job of the canceller and of each link calls: the next link, the last one `ci-cancel-nothing.yml`."""
+CANCELLERS = frozenset({CANCEL_FILE, CANCEL_NOTHING, *CANCEL_LINKS})
 CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 ADR_957 = "957-fewer-ci-runs-per-head.md"
 """The ADR of one canceller run per push, the release pull requests' light results from the push runs of their heads
 and the guard's filtered `workflow_run`."""
 
 
-def stem(target: str) -> str:
-    """The canceller's job ID of a target (`platform-static.yml` -> `platform-static`)."""
-    return target.rsplit(".", 1)[0]
-
-
 def canceller_job(workflows: dict[str, dict[Any, Any]], target: str) -> dict[str, Any]:
-    """The job of the canceller that cancels `target`."""
-    job: dict[str, Any] = workflows[CANCEL_FILE]["jobs"][stem(target)]
+    """The job of the canceller's chain that cancels `target`: the one job of its link."""
+    job: dict[str, Any] = workflows[link(target)]["jobs"][CANCEL_JOB]
     return job
 
 
@@ -132,8 +163,14 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
-    f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
-    f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
+    f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
+    f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
+    f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
+    f"{WF}ci-cancel-platform-web.yml": "d8124c2f3d0c79615fd7d147c20f607faf43bc784eb927b9b2a2cc1b96ea656c",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "a305b9817f482e288dcde794d9dea792509caf8f5f8531fd9884dfc0f682d195",
+    f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
+    f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
+    f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
     f"{WF}{RELEASE_GATE_FILE}": "90420909c6e40822d253de452cd08d3e9a683af68c23f145b692144c0f41a3d5",
     f"{WF}{HEAVY_CHECK_FILE}": "1aa98cd83bc24edf2578153a18ffe583512ec97a9aac1f05c560bfdc852f833a",
@@ -564,6 +601,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "ci-after-review-1.yml": {"issue_comment": {"types": ["created"]}, "workflow_dispatch": {"inputs": ["pr"]}},
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
+    **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
     # by hand only: every heavy suite on one commit of develop, and the pull request with their results
     "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
     "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
@@ -768,11 +806,12 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
 
 
 def _takes_no_runner(job: dict[str, Any]) -> bool:
-    """A job that is skipped by `if: false`, or that only calls `ci-cancel-nothing.yml` (whose own job is skipped by
-    `if: false`, `_canceller_breaches`) with no `if`, `needs`, `strategy` or `with` of its own (ADR-957)."""
+    """A job that is skipped by `if: false`, or that only calls a link of the canceller's chain or its end
+    `ci-cancel-nothing.yml` (whose own job is skipped by `if: false`, `_canceller_breaches`) with no `if`, `needs`,
+    `strategy` or `with` of its own (ADR-957)."""
     if job.get("if") is False:
         return True
-    return job.get("uses") == CANCEL_USES and set(job) <= {"name", "concurrency", "uses"}
+    return job.get("uses") in set(CANCEL_CALLS.values()) and set(job) <= {"name", "concurrency", "uses"}
 
 
 def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str]:
@@ -922,14 +961,15 @@ def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newe
 
 
 def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902() -> None:
-    """Review 2: the gate, the six jobs of the canceller and the job it calls are exclusions of `.github/a38.json` with
-    their reasons, and the reason of `platform-pr-check` states ADR-902, not the label rule of ADR-889
-    (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
+    """Review 2: the gate, the job of the canceller, the job of each link of its chain and the job at its end are
+    exclusions of `.github/a38.json` with their reasons, and the reason of `platform-pr-check` states ADR-902, not the
+    label rule of ADR-889 (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
     manifest = json.loads((ROOT / ".github" / "a38.json").read_text(encoding="utf-8"))
     reasons = {(entry["workflow"], entry["job"]): entry["reason"] for entry in manifest["exclusions"]}
     assert "part of the review process" in reasons[(f"{WF}{GATE_FILE}", GATE_JOB)]
-    for target in sorted(CANCEL_TARGETS):
-        assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_FILE}", stem(target))]
+    assert set(CANCEL_CHAIN) == CANCEL_TARGETS
+    for name in sorted({CANCEL_FILE, *CANCEL_LINKS}):
+        assert "skipped by if: false" in reasons[(f"{WF}{name}", CANCEL_JOB)]
     assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_NOTHING}", "nothing")]
     check = reasons[(f"{WF}platform-pr-check.yml", "check")]
     assert "ADR-902" in check
@@ -1279,33 +1319,44 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         return _nothing_breaches(name, data)
     found: list[str] = []
     on = triggers(data)
-    if set(on) != {"push", "pull_request"} or on.get("push") != CANCEL_PUSH or on.get("pull_request") != CANCEL_CLOSE:
-        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
+    if name == CANCEL_FILE:
+        if (
+            set(on) != {"push", "pull_request"}
+            or on.get("push") != CANCEL_PUSH
+            or on.get("pull_request") != CANCEL_CLOSE
+        ):
+            found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
+    elif trigger_set(data) != {"workflow_call": {}}:
+        found.append(f"{name}: canceller trigger {trigger_set(data)} is not workflow_call alone")
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     if "concurrency" in data:
         found.append(f"{name}: canceller with a workflow-level group (one run would cancel only one target)")
     jobs = data.get("jobs") or {}
-    wanted = {stem(target): target for target in CANCEL_TARGETS}
-    for job_name in sorted(set(jobs) - set(wanted)):
+    for job_name in sorted(set(jobs) - {CANCEL_JOB}):
         found.append(f"{name}/{job_name}: cancels {job_name}, which is no light workflow or heavy suite")
-    for job_name, target in sorted(wanted.items()):
-        job = jobs.get(job_name)
-        if not isinstance(job, dict):
-            found.append(f"{name}/{job_name}: {target} has no canceller job")
-            continue
-        found += _canceller_job_breaches(f"{name}/{job_name}", job, target, workflows.get(target))
+    job = jobs.get(CANCEL_JOB)
+    target = CANCEL_LINKS.get(name, CANCEL_CHAIN[0])
+    if not isinstance(job, dict):
+        found.append(f"{name}/{CANCEL_JOB}: {target} has no canceller job")
+    elif name == CANCEL_FILE:
+        # the start of the chain holds no group: it only calls the first link
+        if job != {"name": "cancel older runs", "uses": CANCEL_CALLS[name]}:
+            found.append(f"{name}/{CANCEL_JOB}: canceller job runs (keys {sorted(job)}, uses {job.get('uses')!r})")
+    else:
+        found += _canceller_job_breaches(f"{name}/{CANCEL_JOB}", job, target, workflows.get(target), CANCEL_CALLS[name])
     return found
 
 
-def _canceller_job_breaches(where: str, job: dict[str, Any], target: str, target_data: Any) -> list[str]:
-    """One job of the canceller: its exact keys, the call of `ci-cancel-nothing.yml`, its name, `cancel-in-progress`
-    and its group, which is the target's group with the canceller key."""
+def _canceller_job_breaches(where: str, job: dict[str, Any], target: str, target_data: Any, uses: str) -> list[str]:
+    """The one job of a link of the canceller's chain: its exact keys, the call of the next link (`uses`, the last one
+    `ci-cancel-nothing.yml`), its name, `cancel-in-progress` and its group, which is the target's group with the
+    canceller key."""
     found: list[str] = []
-    if set(job) != {"name", "concurrency", "uses"} or job.get("uses") != CANCEL_USES:
+    if set(job) != {"name", "concurrency", "uses"} or job.get("uses") != uses:
         found.append(f"{where}: canceller job runs (keys {sorted(job)}, uses {job.get('uses')!r})")
-    if job.get("name") != f"cancel older runs ({stem(target)})":
-        found.append(f"{where}: canceller job name {job.get('name')!r} is not 'cancel older runs ({stem(target)})'")
+    if job.get("name") != stem(target):
+        found.append(f"{where}: canceller job name {job.get('name')!r} is not {stem(target)!r}")
     concurrency = job.get("concurrency")
     if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not True:
         found.append(f"{where}: canceller without cancel-in-progress: true")
@@ -1579,8 +1630,8 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run. Only the
-    # canceller's jobs have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
-    if "concurrency" in job and name != CANCEL_FILE:
+    # jobs of the canceller's links have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
+    if "concurrency" in job and name not in CANCEL_LINKS:
         found.append(f"{where}: job-level concurrency")
     # c) the exact light gate on every light job
     if light:
@@ -2528,25 +2579,25 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"concurrency": {"group": "gate", "cancel-in-progress": True}}),
         "serialized workflow got a concurrency group",
     ),
-    # X) the canceller (ADR-957): one run per push, one job per target, each in exactly its target's group
+    # X) the canceller (ADR-957): one run per push, one chain of links, each link in exactly its target's group
     (
         "X-group-differs",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"]["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
         "canceller group",
     ),
     (
         "X-heavy-group-differs",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["test"]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
+        link("test.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
         "canceller group",
     ),
     # the push-only guard of the former key is redundant since the trigger leaves those pushes out: one key for all
     *[
         (
             f"X-keeps-the-push-guard-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
+            link(f"{job}.yml"),
+            lambda d, job=job: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
             "canceller group",
         )
         for job in (
@@ -2560,22 +2611,22 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ],
     (
         "X-two-targets-share-a-group",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web-e2e"]["concurrency"].update(
-            {"group": d["jobs"]["platform-web"]["concurrency"]["group"]}
+        link("platform-web-e2e.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
+            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("platform-web-e2e-", "platform-web-", 1)}
         ),
         "canceller group",
     ),
     (
         "X-no-cancel",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update({"cancel-in-progress": False}),
+        link("platform-pr-check.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"cancel-in-progress": False}),
         "without cancel-in-progress",
     ),
     (
         "X-no-group",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"].pop("concurrency"),
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].pop("concurrency"),
         "without cancel-in-progress",
     ),
     (
@@ -2586,32 +2637,56 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-target-missing",
-        CANCEL_FILE,
-        lambda d: d["jobs"].pop("platform-web-e2e"),
+        link("platform-web.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": f"./.github/workflows/{link('platform-static.yml')}"}),
+        "canceller job runs",
+    ),
+    (
+        "X-link-without-its-job",
+        link("platform-web-e2e.yml"),
+        lambda d: d["jobs"].pop(CANCEL_JOB),
         "has no canceller job",
+    ),
+    (
+        "X-start-holds-a-group",
+        CANCEL_FILE,
+        lambda d: d["jobs"][CANCEL_JOB].update({"concurrency": {"group": "x", "cancel-in-progress": True}}),
+        "canceller job runs",
+    ),
+    (
+        "X-start-skips-the-chain",
+        CANCEL_FILE,
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": CANCEL_USES}),
+        "canceller job runs",
+    ),
+    (
+        "X-link-on-push",
+        link("test.yml"),
+        lambda d: d[True].update({"push": None}),
+        "is not workflow_call alone",
     ),
     (
         "X-unknown-target",
         CANCEL_FILE,
-        lambda d: d["jobs"].update({"lint": dict(d["jobs"]["test"])}),
+        lambda d: d["jobs"].update({"lint": dict(d["jobs"][CANCEL_JOB])}),
         "which is no light workflow or heavy suite",
     ),
     (
         "X-job-runs-on-a-runner",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["test"].update({"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}),
+        link("test.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}),
         "canceller job runs",
     ),
     (
         "X-job-calls-another-workflow",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"].update({"uses": "./.github/workflows/platform-runner.yml"}),
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": "./.github/workflows/platform-runner.yml"}),
         "canceller job runs",
     ),
     (
         "X-job-with-a-condition",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"].update({"if": "github.event_name == 'push'"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"if": "github.event_name == 'push'"}),
         "canceller job runs",
     ),
     (
@@ -2640,8 +2715,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-required-name",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"].update({"name": "static"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"name": "static"}),
         "carries the required check name",
     ),
     (
@@ -2652,8 +2727,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-other-name",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web"].update({"name": "cancel older runs (test)"}),
+        link("platform-web.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"name": "test"}),
         "canceller job name",
     ),
     (
@@ -2742,10 +2817,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     *[
         (
             f"X-release-close-cancels-nothing-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update(
+            link(f"{job}.yml"),
+            lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
                 {
-                    "group": d["jobs"][job]["concurrency"]["group"].replace(
+                    "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                         "github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) ||",
                         "github.head_ref) || format('closed-{0}', github.run_id)) ||",
                     )
@@ -2758,10 +2833,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     *[
         (
             f"X-release-close-cancels-develop-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update(
+            link(f"{job}.yml"),
+            lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
                 {
-                    "group": d["jobs"][job]["concurrency"]["group"].replace(
+                    "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                         "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && ",
                         "",
                     )
@@ -3199,16 +3274,16 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-key-is-the-merge-ref",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
         "canceller group",
     ),
     (
         "X-closed-fork-joins-a-branch",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"]["concurrency"].update(
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
             {
-                "group": d["jobs"]["platform-runner"]["concurrency"]["group"].replace(
+                "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                     "github.event.pull_request.head.repo.full_name == github.repository && ", ""
                 )
             }
@@ -3217,13 +3292,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-release-pr-cancels-develop",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update(
-            {
-                "group": d["jobs"]["platform-pr-check"]["concurrency"]["group"].replace(
-                    "github.head_ref != 'develop' && ", ""
-                )
-            }
+        link("platform-pr-check.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
+            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("github.head_ref != 'develop' && ", "")}
         ),
         "canceller group",
     ),
@@ -6397,8 +6468,35 @@ def test_a_feature_push_starts_one_canceller_run_without_a_runner() -> None:
         return "push" in on and not long_lived_only
 
     assert [name for name, data in sorted(workflows.items()) if feature_push(data)] == [CANCEL_FILE]
-    assert all(_takes_no_runner(job) for job in workflows[CANCEL_FILE]["jobs"].values())
+    for name in (CANCEL_FILE, *CANCEL_LINKS):
+        assert all(_takes_no_runner(job) for job in workflows[name]["jobs"].values()), name
     assert all(job.get("if") is False for job in workflows[CANCEL_NOTHING]["jobs"].values())
+
+
+def test_the_canceller_lists_one_check_through_its_chain() -> None:
+    """ADR-957, addendum "One canceller row": the canceller's run follows one chain of calls from `ci-cancel.yml`
+    through one link per target, heavy suites first, to `ci-cancel-nothing.yml`; only that skipped job lists a check, so
+    a head shows one canceller row (shown on #2526 at 1bc6fda0) instead of one per target, and the chain stays within
+    the ten workflows GitHub nests."""
+    workflows = committed()
+    name, order, rows = CANCEL_FILE, [], []
+    while name != CANCEL_NOTHING:
+        job = workflows[name]["jobs"][CANCEL_JOB]
+        rows.append(job["name"])
+        if name in CANCEL_LINKS:
+            order.append(CANCEL_LINKS[name])
+        name = job["uses"].removeprefix("./.github/workflows/")
+    assert order == list(CANCEL_CHAIN)
+    assert [target for target in order if target in HEAVY_SUITES] == order[: len(HEAVY_SUITES)]
+    assert len(rows) + 1 <= 10
+    leaves = list(workflows[CANCEL_NOTHING]["jobs"].values())
+    assert len(leaves) == 1
+    assert leaves[0]["if"] is False
+    row = " / ".join([*rows, leaves[0]["name"]])
+    assert row == (
+        "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / "
+        "platform-pr-check / nothing to run"
+    )
 
 
 GATE_PIN_RULE = (

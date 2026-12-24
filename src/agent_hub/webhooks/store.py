@@ -33,7 +33,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   migration `20261222181539_github_hook_kind`).
 - `next_step`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads
   the row, and its own position in it as well, also when no row waits (ADR-2032 S1b).
-- `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
+- `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery, in one
+  statement (`FEED`, ADR-1191).
 - `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`), with each hook's
   kind and an `app` hook's App.
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
@@ -411,34 +412,49 @@ read of the feed never grows with the deliveries of the past (every device reads
 names no owner whose webhooks are live, so it is not listed (ADR-2032 S2)."""
 
 
+FEED = (
+    "SELECT (SELECT COALESCE(max(seq), 0) FROM hub.github_delivery), (SELECT max(epoch) FROM hub.platform_key),"
+    " p.seqs, p.events, p.actions, p.epochs, p.sealed, p.received, o.owners, o.lasts"
+    " FROM (SELECT array_agg(d.seq ORDER BY d.seq) AS seqs, array_agg(d.event ORDER BY d.seq) AS events,"
+    " array_agg(d.action ORDER BY d.seq) AS actions, array_agg(d.epoch ORDER BY d.seq) AS epochs,"
+    " array_agg(d.sealed ORDER BY d.seq) AS sealed, array_agg(d.received_at ORDER BY d.seq) AS received"
+    " FROM (SELECT seq, event, action, epoch, sealed, received_at FROM hub.github_delivery"
+    " WHERE seq > %(after)s ORDER BY seq LIMIT %(limit)s) d) p,"
+    " (SELECT array_agg(f.owner ORDER BY f.owner) AS owners, array_agg(f.last ORDER BY f.owner) AS lasts"
+    " FROM (" + FEED_HOOKS + ") f (owner, last)) o"
+)
+"""The feed's one statement (`feed`, ADR-1191): the current end, the newest epoch of the platform key, the page after
+`after` (one probe of `github_delivery_pkey` and at most `limit` rows of it, oldest first) and the active `owner` hooks'
+owners with their last delivery (`FEED_HOOKS`: one row of the index `github_delivery_hook` per hook) - one row, each
+list as an array in `seq` or owner order, so a read of the feed is one round trip at one snapshot. Before, five
+statements in the route's transaction (the device's row, the end, the epoch, the page and the hooks: 7 round trips with
+`BEGIN` and `COMMIT`) held a thread and a connection of the device lane at each of the about five reads a second of the
+platform devices (`agent_hub.http.timing.TimedExecutor`, `agent_hub.db.pool.HubPool`)."""
+
+
 def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
     """`{events, next, more, epoch, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without
     `after` none, only `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask
     after, `epoch` the platform key's epoch new deliveries are sealed for (`sealed_fields`; absent while none is
     certified, so a device knows whether it can route what comes), and the active hooks' owners with the time of their
     last delivery (`delivered_at`: a runner of before the sealing reads `last_delivery_at` and so never counts an owner
-    live against this hub, whose events it cannot route - the hub is updated first, ADR-758 section 6)."""
-    top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
-    newest = connection.execute("SELECT max(epoch) FROM hub.platform_key").fetchone()
-    events: list[dict[str, Any]] = []
-    if after is not None:
-        rows = connection.execute(
-            "SELECT seq, event, action, epoch, sealed, received_at FROM hub.github_delivery"
-            " WHERE seq > %s ORDER BY seq LIMIT %s",
-            (after, limit),
-        ).fetchall()
-        events = [_item(row) for row in rows]
-    following = events[-1]["seq"] if events else (int(top[0]) if after is None else max(after, 0))
+    live against this hub, whose events it cannot route - the hub is updated first, ADR-758 section 6). One statement
+    (`FEED`)."""
     where, params = _active(now)
-    hooks = connection.execute(FEED_HOOKS.format(where=where), params).fetchall()
+    page = {"after": 0, "limit": 0} if after is None else {"after": after, "limit": limit}
+    found = connection.execute(FEED.format(where=where), {**params, **page}).fetchone()
+    top, newest, seqs, kinds, actions, epochs, sealed, received, owners, lasts = found
+    rows = zip(seqs or (), kinds or (), actions or (), epochs or (), sealed or (), received or (), strict=True)
+    events = [_item(row) for row in rows]
+    following = events[-1]["seq"] if events else (int(top) if after is None else max(after, 0))
     return {
         "events": events,
         "next": following,
-        "more": len(events) == limit,
-        **({} if newest is None or newest[0] is None else {"epoch": int(newest[0])}),
+        "more": after is not None and len(events) == limit,
+        **({} if newest is None else {"epoch": int(newest)}),
         "hooks": [
             {"owner": str(owner), **({} if last is None else {"delivered_at": format_time(last)})}
-            for owner, last in hooks
+            for owner, last in zip(owners or (), lasts or (), strict=True)
         ],
     }
 

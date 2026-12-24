@@ -8,7 +8,8 @@ cancelled, and the step `not_run` of the job `cancelled` after the aggregator po
 aggregator ended `skipped` or `cancelled` (ADR-2111, amendment of 2026-12-23). Each step is pinned whole here; only its
 context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a heavy suite, a
 `working-directory` (in a job whose default directory does not exist before the checkout) and the condition of the step
-`not_run` (`not_run_condition`) differ.
+`not_run` (`not_run_condition`) differ. The two steps of each light job run `LIGHT_RUN` instead of `STATUS_RUN`, so
+their description says what is happening (#2526); the heavy suites keep `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -47,6 +48,79 @@ STATUS_RUN = "\n".join(
 """The one script of every status step, the same text in every file: the state and description from the job's result
 (fixed words), the head input of a light workflow when it is a full lower-case SHA (else the run's commit), the run's
 link, three tries two seconds apart; a `pending` that is not posted only warns, any other result fails the step."""
+
+LIGHT_RUN = r"""# ADR-2111: values come through env or a read of the run; a failed read only shortens the text
+sha="$COMMIT"
+if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+api="repos/$GITHUB_REPOSITORY"
+jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+now=$(date -u +%s)
+read -r start job < <(gh api "$jobs" \
+  --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+  2> /dev/null || true) || true
+if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
+took=$((now - start))
+case "$RESULT" in
+  pending)
+    state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
+    file="${GITHUB_WORKFLOW_REF%@*}"
+    usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+      --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+        | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+    if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+    ;;
+  success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+  failure)
+    state=failure description=failed
+    part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
+      2> /dev/null || true)
+    if [ -n "$part" ]; then description="failed: $part"; fi
+    ;;
+  cancelled)
+    state=error description=cancelled
+    tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+    limit=""
+    if [[ "$job" =~ ^[0-9]+$ ]]; then
+      limit=$(gh api "$api/check-runs/$job/annotations" \
+        --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
+    fi
+    if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+      description="cancelled by a newer commit"
+    elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+      description="cancelled by the time limit"
+    fi
+    ;;
+  *) state=error description="unknown result" ;;
+esac
+description="${description:0:140}"
+for try in 1 2 3; do
+  if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+    -f description="$description" -f target_url="$url" > /dev/null; then
+    exit 0
+  fi
+  if [ "$try" -lt 3 ]; then sleep 2; fi
+done
+if [ "$state" = pending ]; then
+  echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+  exit 0
+fi
+echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+exit 1
+"""
+"""The script of the two status steps of each light job (#2526): the description says what is happening. `pending` reads
+`running since HH:MM UTC` from the start of this job (the attempt's job whose runner is this one) and adds `usually
+about N min`, the median of the last ten successful dispatched runs of the workflow, rounded, at least 1; `success`
+reads `passed in M:SS`; `failure` names the first failed step of the attempt (`failed: <step>`); `cancelled` reads
+`cancelled by a newer commit` when the tip of the branch (`BRANCH`, the run's `github.ref_name`) is no longer the head,
+`cancelled by the time limit` when GitHub's annotation of this job says it exceeded its maximum execution time, else
+`cancelled`; it reads no limit of its own, so a change of `timeout-minutes` needs no change here. Every read is
+`|| true`: a read that fails leaves the shorter text, never a failed step. The description is cut to the 140 characters
+GitHub keeps; the post, its three tries and the end are those of `STATUS_RUN`. The context names stay."""
+
+LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
+"""The job permissions of a light job: `actions: read` for the reads of its own run's jobs and of the workflow's last
+runs, `checks: read` for the annotations of its job, which `LIGHT_RUN` makes."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -205,14 +279,21 @@ def needs_workdir(job: dict[str, Any]) -> bool:
     return bool(((job.get("defaults") or {}).get("run") or {}).get("working-directory"))
 
 
+def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
+    step = status_step(kind, LIGHT_CONTEXTS[(name, job_name)], head_input=True)
+    step["env"]["BRANCH"] = "${{ github.ref_name }}"
+    step["run"] = LIGHT_RUN
+    return step
+
+
 def light_final(name: str, job_name: str) -> dict[str, Any]:
     """The last step of a light job: its result as the commit status of a dispatched run."""
-    return status_step("final", LIGHT_CONTEXTS[(name, job_name)], head_input=True)
+    return _light("final", name, job_name)
 
 
 def light_start(name: str, job_name: str) -> dict[str, Any]:
     """The second step of a light job, right after the fail-closed head check: `pending` for a dispatched run."""
-    return status_step("start", LIGHT_CONTEXTS[(name, job_name)], head_input=True)
+    return _light("start", name, job_name)
 
 
 def all_contexts() -> frozenset[str]:

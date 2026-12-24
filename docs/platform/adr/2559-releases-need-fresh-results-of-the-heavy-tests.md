@@ -81,9 +81,12 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
 
 19. A pull request into `develop` has none, and no ruleset of `develop` requires one.
 20. This decision covers `DFXswiss/agent` only; the other core repositories keep [ADR-1065](1065-a38-test-and-review-protocol.md) as it is.
-21. The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) in the CI controller serves other repositories and stays.
-    It acts only for a repository whose controller entry names `release=staging>main`; the entry of `DFXswiss/agent` never does, and `tests/platform/runner/ci/test_start_rule.py` checks the documented entry.
-    So no runner code changes, and no new runner version is needed ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+21. For `DFXswiss/agent` the CI controller starts no heavy check, on no pull request and on no release.
+    The rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) stays in the controller's code, because it serves other repositories and acts only for one whose controller entry names `release=staging>main`.
+    So the live entry of `DFXswiss/agent` on the controller's device must not name `release=staging>main`.
+    That is a setting outside the repository, which no test sees; the owner checks it when this decision is merged and after every change of the entry.
+    `tests/platform/runner/ci/test_start_rule.py` pins the documented entry, so no document of the repository names that rule for it.
+    No runner code changes, so no new runner version is needed ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 22. The workflow `platform-release-suites.yml` is removed.
 
 ### The light checks
@@ -102,6 +105,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the releas
   The summary of the release gate lists the tests that hold a release back.
 - A change of the check or of the scripts it uses needs new pins in `tests/platform/test_ci_start_rule.py`, so a person's review sees it.
 - `docs/platform/test-results.csv` has to be complete before this decision is merged; otherwise both releases are locked from that moment on.
+- If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 21).
 - An administrator adds `heavy results check` to the required statuses of `staging` as in `docs/platform/runbooks/ci-rules/staging.json`; until then nothing enforces point 18.
 
 ## Alternatives considered

@@ -237,7 +237,7 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
-        if "run" not in step or step["run"] == dispatch_status.STATUS_RUN:
+        if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
             continue
         env = {**runner, **_env(step, event, ref)}
         script = STUBS + str(step["run"])

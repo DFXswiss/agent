@@ -22,7 +22,7 @@
 # On staging and main the new push cancels the older check.
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
-# pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
+# pull request shows. A newer commit on a branch cancels a dispatched run at once (the chain link `platform-static` of
 # ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, and no
 # release needs one on its head (ADR-2559). staging
 # and main are the branches of the STG and production environments (ADR-758).
@@ -81,6 +81,8 @@ jobs:
     runs-on: ubuntu-latest
     # statuses: the commit status of a dispatched run (ADR-2111); a push or merge queue run posts none
     permissions:
+      actions: read
+      checks: read
       contents: read
       statuses: write
     # Within the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (tests/platform/test_ci_budget.py):
@@ -134,20 +136,55 @@ jobs:
           RESULT: pending
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
           if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          read -r start job < <(gh api "$jobs" \
+            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+            2> /dev/null || true) || true
+          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
+          took=$((now - start))
+          case "$RESULT" in
+            pending)
+              state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
+              file="${GITHUB_WORKFLOW_REF%@*}"
+              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              ;;
+            success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+            failure)
+              state=failure description=failed
+              part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
+                2> /dev/null || true)
+              if [ -n "$part" ]; then description="failed: $part"; fi
+              ;;
+            cancelled)
+              state=error description=cancelled
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              if [[ "$job" =~ ^[0-9]+$ ]]; then
+                limit=$(gh api "$api/check-runs/$job/annotations" \
+                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
+              fi
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+                description="cancelled by a newer commit"
+              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+                description="cancelled by the time limit"
+              fi
+              ;;
+            *) state=error description="unknown result" ;;
+          esac
+          description="${description:0:140}"
           for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
               -f description="$description" -f target_url="$url" > /dev/null; then
               exit 0
             fi
@@ -172,8 +209,6 @@ jobs:
       # The same light checks on every event (ADR-1998): no web or E2E part, so no setup-node and no `npm ci`.
       - name: Static checks for this branch
         run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
-      # The result of a dispatched run as its commit status (ADR-2111): the one step after a failure, pinned whole by
-      # tests/platform/test_ci_start_rule.py; it runs no code of the head, and a failed post fails the job.
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'
         env:
@@ -182,20 +217,55 @@ jobs:
           RESULT: ${{ job.status }}
           HEAD_INPUT: ${{ inputs.head }}
           COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
           sha="$COMMIT"
           if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          read -r start job < <(gh api "$jobs" \
+            --jq '[.jobs[] | select(.runner_name == $ENV.RUNNER_NAME) | "\(.started_at | fromdate) \(.id)"][0] // empty' \
+            2> /dev/null || true) || true
+          if ! [[ "$start" =~ ^[0-9]+$ ]]; then start="$now"; fi
+          took=$((now - start))
+          case "$RESULT" in
+            pending)
+              state=pending description="running since $(date -u -d "@$start" +%H:%M) UTC"
+              file="${GITHUB_WORKFLOW_REF%@*}"
+              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              ;;
+            success) state=success description="passed in $((took / 60)):$(printf %02d $((took % 60)))" ;;
+            failure)
+              state=failure description=failed
+              part=$(gh api "$jobs" --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name][0] // empty' \
+                2> /dev/null || true)
+              if [ -n "$part" ]; then description="failed: $part"; fi
+              ;;
+            cancelled)
+              state=error description=cancelled
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              if [[ "$job" =~ ^[0-9]+$ ]]; then
+                limit=$(gh api "$api/check-runs/$job/annotations" \
+                  --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' 2> /dev/null || true)
+              fi
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+                description="cancelled by a newer commit"
+              elif [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+                description="cancelled by the time limit"
+              fi
+              ;;
+            *) state=error description="unknown result" ;;
+          esac
+          description="${description:0:140}"
           for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
               -f description="$description" -f target_url="$url" > /dev/null; then
               exit 0
             fi
