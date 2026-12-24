@@ -217,9 +217,9 @@ INLINE_BYTES = 2 * 1024 * 1024
 """At most this many bytes of text go inline into one commit's `POST /git/trees` (ADR-798); every further file, and
 every file that is no UTF-8 text, is posted as a blob of its own."""
 LISTING_ENTRIES = 100_000
-LISTING_BYTES = 7_000_000
-"""GitHub's bounds of a recursive tree listing, beyond which it cuts the listing (`truncated`): the kept listing of an
-own commit (`own_listing`) stays within both, so no commit reads a whole listing where GitHub would answer a cut one."""
+"""GitHub's bound of the entries of a recursive tree listing, beyond which it cuts the listing (`truncated`): the kept
+listing of an own commit (`own_listing`) stays within it, so no commit reads a whole listing where GitHub would answer
+a cut one. Its bytes are bounded by the response cache's bound of one entry (`quota.CACHE_ENTRY_BYTES`)."""
 
 
 @dataclass(frozen=True)
@@ -435,7 +435,7 @@ def _tree_items(
 
 
 def own_listing(
-    parent: object,
+    parent: bytes,
     *,
     names: Mapping[str, str],
     tree_sha: str,
@@ -443,41 +443,47 @@ def own_listing(
     sizes: Mapping[str, int],
     fmt: str,
 ) -> bytes | None:
-    """The recursive listing of an own commit's tree in the form of GitHub's answer, from the kept listing `parent` of
-    its parent with the commit's `entries` applied (`sizes`: the bytes of each uploaded blob by SHA), so the next commit
-    on it reads no tree at GitHub (`_parent_files`, `_keep_listing`). `names` maps the parent commit and the parent
-    tree to the new commit and the new tree, as GitHub's answer names one of them. None - the next commit reads GitHub
-    as today - when `parent` is no whole listing in that form, the entries make another tree than `tree_sha`, a new
-    entry's size is not known, or the listing would pass GitHub's bounds (`LISTING_ENTRIES`, `LISTING_BYTES`)."""
-    listing = parent if isinstance(parent, dict) else {}
+    """The recursive listing of an own commit's tree in the form of GitHub's answer, from the kept answer `parent` of
+    its parent's listing with the commit's `entries` applied (`sizes`: the bytes of each uploaded blob by SHA), so the
+    next commit on it reads no tree at GitHub (`_parent_files`, `_keep_listing`). `names` maps the parent commit and
+    the parent tree to the new commit and the new tree, as GitHub's answer names one of them. None - the next commit
+    reads GitHub as today - when `parent` is no whole listing in that form, the entries make another tree than
+    `tree_sha`, a new entry's size is not known, or the listing would pass GitHub's bound (`LISTING_ENTRIES`). The
+    checks of the parsed answer come before the walk of the whole repository; call it in the `bulkio` pool."""
+    try:
+        parsed = json.loads(parent)
+    except (ValueError, RecursionError):
+        return None
+    listing = parsed if isinstance(parsed, dict) else {}
     items, top, named = listing.get("tree"), listing.get("url"), listing.get("sha")
     if listing.get("truncated") is not False or not isinstance(items, list) or not isinstance(top, str):
         return None
-    if not isinstance(named, str):
+    if not isinstance(named, str) or len(items) > LISTING_ENTRIES:
         return None
     base, _, last = top.rpartition("/git/trees/")
-    files = _applied(items, entries, fmt)
-    if not base or last not in names or named not in names or files is None:
+    if not base or last not in names or named not in names:
         return None
-    tree = _tree_items(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
+    files = _applied(items, entries, fmt)
+    tree = None if files is None else _tree_items(items, files, base=base, tree_sha=tree_sha, sizes=sizes, fmt=fmt)
     if tree is None or len(tree) > LISTING_ENTRIES:
         return None
     body = {"sha": names[named], "url": f"{base}/git/trees/{names[last]}", "tree": tree, "truncated": False}
-    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return raw if len(raw) <= LISTING_BYTES else None
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def _keep_listing(
+async def _keep_listing(
     github: GitHubClient, repo: str, data: Mapping[str, Any], commit: str, sizes: Mapping[str, int]
 ) -> None:
-    """Keep the listing of the new commit's tree (`own_listing`) as GitHub's answer of its recursive listing
+    """Keep the listing of the new commit's tree (`own_listing`, in the `bulkio` pool: a whole repository's listing is
+    never parsed or built in the event loop's thread) as GitHub's answer of its recursive listing
     (`merge_base.commit_listing`), from the parent's listing this client keeps already: no request of its own."""
     parent = str(data["parent_sha"])
     found = github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
+    if found is None:
+        return
     names = {parent: commit, str(data["parent_tree"]): str(data["tree_sha"])}
-    fmt = gitobj.object_format(parent)
-    entries = data.get("entries", [])
-    raw = own_listing(found, names=names, tree_sha=str(data["tree_sha"]), entries=entries, sizes=sizes, fmt=fmt)
+    fmt, tree_sha, entries = gitobj.object_format(parent), str(data["tree_sha"]), data.get("entries", [])
+    raw = await bulkio.run(own_listing, found, names=names, tree_sha=tree_sha, entries=entries, sizes=sizes, fmt=fmt)
     if raw is not None:
         github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
 
@@ -1058,7 +1064,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         f"runner.github commit_blobs operation_id={ctx.operation.id} uploads={kinds.total()}"
         f" binary={kinds['binary']} large={kinds['large']} fallback={kinds['fallback']}"
     )
-    _keep_listing(github, repo, data, commit, sizes)
+    await _keep_listing(github, repo, data, commit, sizes)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
     async with store_session(ctx.context.pool) as conn:
         if merge is not None:

@@ -284,7 +284,7 @@ Not built:
 - `github.update_pull_request` without its first read R-062: it saves at most one request per update, and the meter cannot show how many.
 - `github.push` without the comparison R-090: it saves no request, and the comparison is one per push and also gives the verification of every pushed commit.
 
-`github.commit` keeps the tree listing of its own commit, so the next commit on it reads no parent listing R-085 (#2452): `core`, at most about 116, 465 tree reads in four hours.
+`github.commit` keeps the tree listing of its own commit up to GitHub's bound of 100 000 entries, so the next commit on it reads no parent listing R-085 (#2452): `core`, at most about 116, 465 tree reads in four hours.
 
 Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170.
 

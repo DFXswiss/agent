@@ -81,7 +81,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
-from agent_runner import hub_binding
+from agent_runner import bulkio, hub_binding
 from agent_runner.github import quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
@@ -609,12 +609,12 @@ class GitHubClient:
         if self._token is not None:
             self._read_token, self._token_key = token, cache_key
 
-    def kept(self, path: str, params: Mapping[str, str | int]) -> object | None:
-        """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL),
-        parsed, without a request and without counting one; None when this client keeps none."""
+    def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
+        """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL), as
+        GitHub sent it (not parsed), without a request and without counting one; None when this client keeps none."""
         key, fixed = self._cache_key("GET", self.api_url + path, params)
         found = self.cache.get(key) if key is not None and fixed else None
-        return None if found is None or found.etag is not None else _parse(found.raw)
+        return None if found is None or found.etag is not None else found.raw
 
     def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
         """Keep `raw` as the answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API
@@ -825,7 +825,9 @@ class GitHubClient:
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.count(resource, endpoint, "cached")
-            return _from_cache(cached)
+            # parsed in the `bulkio` pool, never in the event loop's thread: such an answer may be the recursive tree
+            # listing of a whole repository (`commit.own_listing`)
+            return await bulkio.run(_from_cache, cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
             return kept
