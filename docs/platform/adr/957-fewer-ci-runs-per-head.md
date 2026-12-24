@@ -295,3 +295,5 @@ The groups, their keys and what a push or a close cancels are unchanged.
 ### Verification
 
 - The push of #2526 at 1bc6fda0 listed exactly the one skipped row above as the head's only check run.
+- That the chain cancels a running check is not yet proven on GitHub: no push of #2526 met a running light check before the merge, by the owner's decision.
+  The first real pull request whose push meets a running check after the merge proves it; its run numbers are added here, and a chain that does not cancel is repaired at once.
