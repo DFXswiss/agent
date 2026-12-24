@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import declared, hubfacts
+from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
 from agent_hub.prflow import plan as prflow_plan
 from agent_hub.pulls.github_app import GitHubAppError
@@ -242,6 +244,7 @@ EXPECTED = {
     "red_checks": False,
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
+    "check_details": {"not_started": [], "helpers": [], "time_limit": []},
 }
 
 
@@ -521,6 +524,70 @@ def test_a_head_github_merges_with_open_checks_is_told_from_a_conflict(
     read.pulls = [pull(mergeable=mergeable, mergeable_state=word)]
     facts = build(read).facts
     assert (facts["mergeable"], facts.get(hubfacts.UNSTABLE)) == (word == "clean", kept)
+
+
+def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:
+    return {"id": suite, "path": f".github/workflows/{path}", "status": status, "conclusion": None,
+            "created_at": "2026-12-15T10:00:00Z", "check_suite_id": suite, "pull_requests": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("workflows", "runs", "expected"),
+    [
+        # the workflow never ran; another required one names no check and stands under its file name
+        ([], [], [["check", False], ["plain.yml", False]]),
+        # its run is going and has not reached the check
+        ([_workflow("check.yml", "queued", 1), _workflow("plain.yml", "queued", 2)], [], [["check", True]]),
+        # the check runs, a job of a called workflow counts as it
+        ([_workflow("check.yml", "in_progress", 1), _workflow("plain.yml", "completed", 2)],
+         [run_("check / unit", status="in_progress")], []),
+    ],
+    ids=["never", "waits", "ran"],
+)  # fmt: skip
+def test_the_details_name_the_required_checks_without_a_run(
+    rules: Rules, workflows: list[Any], runs: list[Any], expected: list[Any]
+) -> None:
+    lifecycle = {
+        "required_workflows": [".github/workflows/check.yml", ".github/workflows/plain.yml"],
+        "ignored_workflows": [],
+        "required_checks": {".github/workflows/check.yml": ["check"]},
+    }
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": workflows}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+    assert build(read).facts["check_details"]["not_started"] == expected
+
+
+def test_the_details_name_the_helper_jobs_and_the_runs_the_time_limit_stopped(rules: Rules) -> None:
+    read = world()
+    canceller = "cancel older runs (check) / nothing to run"
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("check", "cancelled", ident=21),
+            run_("unit", "cancelled", ident=22),
+            run_("types", "failure", ident=23),
+            run_(canceller, "skipped", suite=9, ident=24),
+            run_("lint", "skipped", suite=9, ident=25),  # the merge commit has a check of this name
+            run_("${{ matrix.name }}", "skipped", ident=26),
+        ]
+    }
+    limit = "The job has exceeded the maximum execution time of 3m0s"
+    for ident, message in ((21, limit), (22, "The run was canceled by @someone."), (24, limit)):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    read.answers[f"/repos/{REPO}/check-runs/23/annotations"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["check_details"] == {
+        "not_started": [],
+        "helpers": ["${{ matrix.name }}", canceller],
+        "time_limit": [21],
+    }
+
+
+def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
+    facts = build(world()).facts
+    kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, facts, True)
+    changed = replace(kept, facts={**facts, "check_details": {"not_started": [["x", False]]}})
+    assert hubfacts.facts_of(kept, Conditions()) == hubfacts.facts_of(changed, Conditions())
 
 
 @pytest.mark.parametrize(

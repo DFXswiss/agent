@@ -4490,7 +4490,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
-  Der Start der Light-Checks und der Merge solcher Pull Requests durch den Hub folgen in eigenen Pull Requests hinter demselben Schalter.
+  Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
+  Ein Head ohne jeden Check gilt nie als grün: Ready verweigert dann `no_checks`, der Hub setzt weder Ready noch merged er, und eine Person setzt Ready und merged wie bisher (#2549).
   Dieser Eintrag trägt keine Kennung `E-NN` (Entscheid des Auftraggebers vom 2026-12-23, [Teil D](#teil-d--pflege) Punkt 1).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
@@ -4823,7 +4824,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
     G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
-    Von G1 offen bleiben `recovery new`, `vnc` und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
+    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas` bei eingeschaltetem `org_kas` und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.

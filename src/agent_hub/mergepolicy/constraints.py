@@ -414,23 +414,39 @@ def checks_state(found: Sequence[Sequence[Any]]) -> str:
     return checks.checks_state(runs, statuses)
 
 
+State = tuple[str, bool | None]
+"""One constraint by its reason: whether it holds, None while the hub cannot tell."""
+
+
+def fact_states(
+    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime
+) -> tuple[State, ...]:
+    """Each constraint on the checks and approvals of exactly the head `head_sha` by itself, on the hub's kept facts
+    (a row of `FACTS`; module docstring), in the order it is checked. A constraint the workgroup does not ask for
+    holds."""
+    if not green and approvals <= 0:
+        return ((UNREAD, True), (NOT_GREEN, True), (APPROVALS, True))
+    if row is None or row[0] != head_sha or not hubfacts.fresh(tuple(row[:10]), now):
+        return ((UNREAD, False), (NOT_GREEN, None if green else True), (APPROVALS, None if approvals > 0 else True))
+    facts = row[2] if isinstance(row[2], dict) else {}
+    read = not green or row[10] is True
+    passed = (checks_state(row[11]) == "success" if read else None) if green else True
+    counted = facts.get("approvals")
+    enough = approvals <= 0 or (type(counted) is int and counted >= approvals)
+    return ((UNREAD, read), (NOT_GREEN, passed), (APPROVALS, enough))
+
+
+def refusal(states: Sequence[State]) -> str | None:
+    """The reason of the first constraint that is known not to hold, None when there is none. A constraint that is None
+    stands behind the one that says why the hub cannot tell, which does not hold."""
+    return next((reason for reason, holds in states if holds is False), None)
+
+
 def _facts_refusal(
     row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
 ) -> str | None:
     """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
-    if row is None or row[0] != request.head_sha or not hubfacts.fresh(tuple(row[:10]), now):
-        return UNREAD
-    facts = row[2] if isinstance(row[2], dict) else {}
-    if green:
-        if row[10] is not True:
-            return UNREAD
-        if checks_state(row[11]) != "success":
-            return NOT_GREEN
-    if approvals > 0:
-        counted = facts.get("approvals")
-        if type(counted) is not int or counted < approvals:
-            return APPROVALS
-    return None
+    return refusal(fact_states(row, request.head_sha, green, approvals, now))
 
 
 class KeptCriteria:
@@ -470,19 +486,27 @@ def hold_but_checks(connection: Connection, request: Pinned, now: datetime) -> s
     return _facts_refusal(facts, request, False, int(row[4]), now)
 
 
+def kept_states(row: Sequence[Any] | None) -> tuple[State, ...]:
+    """Each of a workgroup's kept constraints that needs no fact of the head by itself (a row of `KEPT`), in the order
+    it is checked: kept, current and undisputed at all, the base not protected, no passed verdicts and no separate
+    duties. While the first does not hold, the hub does not know the others."""
+    if row is None or row[1] is None:
+        return ((CRITERIA, False), (PROTECTED, None), (VERDICTS, None), (DUTIES, None))
+    base, seq, verdicts, _green, _approvals, patterns, newest_seq, disputed, separate = row
+    if int(seq) != (0 if newest_seq is None else int(newest_seq)) or disputed:
+        return ((CRITERIA, False), (PROTECTED, None), (VERDICTS, None), (DUTIES, None))
+    return (
+        (CRITERIA, True),
+        (PROTECTED, not protected(str(base), list(patterns))),
+        (VERDICTS, int(verdicts) <= 0),
+        (DUTIES, not separate),
+    )
+
+
 def _kept_refusal(row: Sequence[Any] | None) -> str | None:
     """The refusal of a request on its workgroup's kept constraints alone (`KEPT`, module docstring), before any fact
     of the head: none kept, stale or disputed, a protected base, passed verdicts or separate duties."""
-    if row is None or row[1] is None:
-        return CRITERIA
-    base, seq, verdicts, _green, _approvals, patterns, newest_seq, disputed, separate = row
-    if int(seq) != (0 if newest_seq is None else int(newest_seq)) or disputed:
-        return CRITERIA
-    if protected(str(base), list(patterns)):
-        return PROTECTED
-    if int(verdicts) > 0:
-        return VERDICTS
-    return DUTIES if separate else None
+    return refusal(kept_states(row))
 
 
 def judged(connection: Connection, wgs: Iterable[UUID]) -> set[UUID]:

@@ -298,6 +298,10 @@
       "group": "credential"
     },
     {
+      "action": "credential.reveal",
+      "group": "credential"
+    },
+    {
       "action": "subscription.transfer_start",
       "group": "credential"
     },
@@ -823,6 +827,10 @@
     },
     {
       "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.kas",
       "group": "read"
     },
     {
@@ -1519,6 +1527,10 @@
     },
     {
       "action": "read.workgroup.merge_constraints",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_conditions",
       "group": "read"
     },
     {

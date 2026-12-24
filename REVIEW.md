@@ -115,6 +115,7 @@ A check of the repository that fails, the coverage measurement among them, still
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
 Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
+The exception is a merge into `develop` of DFXswiss/agent, which Review 2 no longer holds but still follows ([ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
 
 ## The to-do list of the task
 
@@ -488,6 +489,7 @@ Each of these is a defect:
 - An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+- A pull request adds a switch that, when on, deactivates a service, a function or a process (an inverted switch such as `disable_x: true` or a feature whose only effect is to stop an existing service, whatever its name), or gives an existing switch such an effect.
 
 ## Every hub call within 100 ms (E-87)
 

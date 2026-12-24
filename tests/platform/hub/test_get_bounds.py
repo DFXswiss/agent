@@ -416,8 +416,12 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/subscriptions": "capped:200",
     "/v1/orgs/{org}/subscription-transfers": "capped:20",
     "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
+    # ADR-418 as amended on 2026-12-23: the organization's one KAS login (`orgkas`)
+    "/v1/orgs/{org}/kas": ONE,
     # ADR-1316 D-7: the one row of the workgroup's kept merge constraints (at most 100 patterns, the settings' bound)
     "/v1/workgroups/{wg}/merge-constraints": ONE,
+    # HUB-MERGE-REQUESTS.md: one pull request's tree, at most three levels of `mergepolicy.tree.WIDTH` (10) entries
+    "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and
     # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist
     "/v1/orgs/{org}/merge-managers": "capped:200",

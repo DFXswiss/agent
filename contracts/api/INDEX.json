@@ -3915,6 +3915,28 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions",
+      "name": "workgroup-merge-conditions",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-conditions.request.json",
+      "response": "api/workgroup-merge-conditions.response.json",
+      "read_resource": "workgroup.merge_conditions",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/merge-freeze",
       "name": "org-merge-freeze",
       "section": "4.5",
@@ -5995,6 +6017,101 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1892"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-get.request.json",
+      "response": "api/org-kas-get.response.json",
+      "read_resource": "org.kas",
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-put.request.json",
+      "response": "api/org-kas-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/orgs/{org}/kas",
+      "name": "org-kas-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-kas-delete.request.json",
+      "response": "api/org-kas-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/reveal",
+      "name": "org-kas-reveal",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-reveal.request.json",
+      "response": "api/org-kas-reveal.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/kas/move",
+      "name": "org-kas-move",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-kas-move.request.json",
+      "response": "api/org-kas-move.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ORG-KAS"
     },
     {
       "method": "GET",

@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import check_details, hubfacts
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubAppError
@@ -305,9 +305,10 @@ def same(found: World) -> None:
     assert hub.get("class_check") is None
     # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
     # which auto-merge's decision does not read and no device ever built; so are the Ready rule's facts (WP-29b,
-    # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, and what the
-    # lifecycle still waits for by name and GitHub's word `unstable`, for the release page alone (ADR-1821 section 12)
-    own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ}
+    # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, the details of the
+    # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's word
+    # `unstable`, for the release page alone (ADR-1821 section 12)
+    own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.checks.LIFECYCLE_OPEN, hubfacts.UNSTABLE}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")

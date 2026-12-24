@@ -41,10 +41,26 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    fails keeps what was read before;
 5. **instruction**: the instruction of every obligation the hub orders goes to the session it names
    (`obligations.instruct`).
+
+**Covered** (ADR-2032, the hub's switch `pr_outcomes_book`; `agent_runner.github.watch.covered_outcome`): a pull request
+whose link the hub covers - its conflict watch's assignment named `covered` - is never read at GitHub, every round,
+before the reads of step 2 and outside their bounds (`_take`): a merge at GitHub's time the hub named, a close at
+GitHub's time and the open state only until the hub's `served_until` (an outdated close never counts as ended); a merge
+stored stays (final), a close stored turns open again when the hub
+names the open state (a reopen, which ends the reports of the close). When the hub names nothing current of it, the
+round reads nothing, logs `pr_outcome_unread` with the reason `hub_not_current` (once per `RECHECK`, never with
+repository or number) and asks again next round; a close stored stays then. The hub books an end only once the watch
+reported it, so the watch keeps the end after the link leaves its assignment. The review facts of a covered merged pull
+request take its head and base from what the hub named (`obligations.read`, `pulled`). A link the hub does not cover
+is read as in step 2, also one the hub covered whose assignment names no state of it any more (its reader's state is no
+longer served; the hub then takes the device's report again), unless the hub named its merge. After a start the
+first round waits for the watch's first assignment, at most one `ROUND_S` (`after_first_assignment`), so it reads no
+link the hub covers before the hub named it.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -75,6 +91,8 @@ NIL = "00000000-0000-0000-0000-000000000000"
 FINAL = ("merged", "closed")
 DONE_STATES = ("completed", "closed")
 UNKNOWN = "unknown"
+NOT_CURRENT = "hub_not_current"
+"""Why a covered pull request was not taken (module docstring, "Covered"): the hub names nothing current of it."""
 WORKING = (*records.START_CHAIN, "resuming", "working")
 """Local session states in which an agent works: its pull requests are not read meanwhile."""
 WORK = (
@@ -163,11 +181,13 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
 
 
 async def _reviews(env: ContextEnv, pull: Pull) -> None:
-    """The review facts at the merged head of a pull request (module docstring, step 4; `obligations.read`);
-    `Unread` when they cannot be read."""
+    """The review facts at the merged head of a pull request (module docstring, step 4; `obligations.read`), with the
+    merged head and base the hub named of a covered link (`pulled`); `Unread` when they cannot be read."""
+    key = _key(pull)
+    pulled: tuple[str, str] | None = None if key is None else _watch().covered_pull(env.sessions.context, key)
 
     async def read(client: GitHubClient) -> None:
-        await obligations.read(env, pull.operation_id, client, pull.repo, pull.number)
+        await obligations.read(env, pull.operation_id, client, pull.repo, pull.number, pulled=pulled)
 
     # the review rule's reads: the pull request, its files, commits and comments, `REVIEW.md` and the trusted files
     await _with_client(env, pull, ops.READ_CONTENTS, tuple(merge.REVIEW_READS), read)
@@ -225,21 +245,70 @@ async def _store_read(env: ContextEnv, pull: Pull, outcome: str | None, at: date
         )
 
 
+def _watch() -> Any:
+    """This daemon's conflict watch (`agent_runner.github.watch`), which keeps what the hub served it."""
+    from agent_runner.github import watch  # noqa: PLC0415 - the watch imports the session area
+
+    return watch
+
+
+def _key(pull: Pull) -> tuple[str, int, str] | None:
+    """The link of the pull request at the hub (`(wg, epoch, tag)`), None without its epoch and tag."""
+    return None if pull.epoch is None or pull.tag is None else (pull.wg_id, pull.epoch, pull.tag)
+
+
 def _served(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None] | None:
     """The state of the pull request as the hub served it to this daemon's conflict watch (module docstring, step 2;
     `agent_runner.github.watch.served_outcome`), None when it must be read at GitHub: a link without its epoch and tag,
     or one the hub served nothing current of."""
-    if pull.epoch is None or pull.tag is None:
+    key = _key(pull)
+    if key is None:
         return None
-    from agent_runner.github import watch  # noqa: PLC0415 - the watch imports the session area
+    served: tuple[str, datetime | None] | None = _watch().served_outcome(env.sessions.context, key, env.now())
+    return served
 
-    return watch.served_outcome(env.sessions.context, (pull.wg_id, pull.epoch, pull.tag), env.now())
+
+def _covered(env: ContextEnv, pull: Pull) -> tuple[str | None, datetime | None] | None:
+    """The hub's outcome of a pull request whose link the hub covers (module docstring, "Covered";
+    `agent_runner.github.watch.covered_outcome`), None for one it does not cover."""
+    key = _key(pull)
+    if key is None:
+        return None
+    covered: tuple[str | None, datetime | None] | None = _watch().covered_outcome(env.sessions.context, key, env.now())
+    return covered
+
+
+async def _take(env: ContextEnv, pull: Pull, taken: tuple[str | None, datetime | None]) -> Pull:
+    """Take the hub's outcome of a covered pull request (module docstring, "Covered"): a merge stays; nothing current
+    is logged once per `RECHECK` and asked again next round, a booked close stays then; a state that changed is stored,
+    a reopen as well, which ends the reports of the close."""
+    outcome, at = taken
+    if pull.outcome == "merged":
+        return pull
+    if outcome is None:
+        logged = pull.checked_at is not None and pull.checked_at > env.now() - RECHECK
+        if pull.outcome not in FINAL and not logged:
+            env.line(f"pr_outcome_unread operation_id={pull.operation_id} reason={NOT_CURRENT}")
+            await _store_read(env, pull, None, None)
+        return pull
+    if (outcome, at) == (pull.outcome, pull.outcome_at):
+        return pull
+    await _store_read(env, pull, outcome, at)
+    return replace(pull, outcome=outcome, outcome_at=at)
 
 
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
-    """Step 2 of the module docstring: the work with the states read this round."""
+    """Step 2 of the module docstring: the work with the states read this round, the covered ones taken first."""
     found = {pull.operation_id: pull for pull in pulls}
-    for pull in due(pulls, env.now()):
+    _watch().keep_covered_of(env.sessions.context, {key for pull in pulls if (key := _key(pull)) is not None})
+    uncovered: list[Pull] = []
+    for pull in pulls:
+        taken = _covered(env, pull)
+        if taken is None:
+            uncovered.append(pull)
+        else:
+            found[pull.operation_id] = await _take(env, pull, taken)
+    for pull in due(uncovered, env.now()):
         try:
             served = _served(env, pull)
             outcome, at = served if served is not None else await _read(env, pull)
@@ -363,6 +432,16 @@ async def report(env: ContextEnv, pulls: Sequence[Pull]) -> int:
             env.line("pr_outcome_report_retry answer_invalid")
             return start
     return len(items)
+
+
+async def after_first_assignment(env: ContextEnv, stopping: asyncio.Event, wait: float) -> None:
+    """The first round after a start waits for the conflict watch's first assignment (module docstring, "Covered"), at
+    most `wait` seconds or until the daemon stops."""
+    assigned: asyncio.Event = _watch().memory(env.sessions.context).assigned
+    waiters = [asyncio.ensure_future(stopping.wait()), asyncio.ensure_future(assigned.wait())]
+    await asyncio.wait(waiters, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+    for waiter in waiters:
+        waiter.cancel()
 
 
 async def round(env: ContextEnv) -> int:

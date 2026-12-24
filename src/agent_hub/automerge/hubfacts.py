@@ -116,7 +116,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import declared, review_columns, visual_carry
+from agent_hub.automerge import check_details, declared, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -470,7 +470,8 @@ async def _check_facts(
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open) and what the link's named checks need (`Checked`:
-    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`); with `triage` (the pull request of a task in the
+    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), and the hub's own `check_details` (the module of that
+    name); with `triage` (the pull request of a task in the
     working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -492,6 +493,7 @@ async def _check_facts(
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
     still_open: dict[str, Any] | None = None
+    details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": []}
     if both is not None:
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
@@ -522,7 +524,13 @@ async def _check_facts(
             )
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
+        details = {
+            "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
+            "helpers": check_details.helpers(both[0], ignored or frozenset()),
+            "time_limit": await coordinator_checks.time_limited(read, repo, both[0], verdicts),
+        }
     facts: dict[str, Any] = {
+        check_details.KEY: details,
         "checks": checks_fact,
         "light_missing": light_missing,
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
@@ -1381,8 +1389,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, checks.LIFECYCLE_OPEN, UNSTABLE):
-        # the Ready rule's and the release page's alone: never part of auto-merge's key or decision
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, check_details.KEY, checks.LIFECYCLE_OPEN, UNSTABLE):
+        # the Ready rule's, the tree's and the release page's alone: never part of auto-merge's key or decision
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

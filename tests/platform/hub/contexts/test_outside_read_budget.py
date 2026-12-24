@@ -1,0 +1,173 @@
+"""The read budget and the writer's comparisons outside the core repositories (#2549;
+docs/platform/pull-request-records.md, "The hub acts outside the core repositories"; `agent_hub.records.outside_read`,
+`agent_hub.records.outside_write`), on a real PostgreSQL:
+
+- a row nobody works on is read every `QUIET_SECONDS`, a busy one every `READ_SECONDS`, and a change after its last
+  read (a Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
+- the reads of any hour stop at `HOUR_MAX`, and the hour after has room again;
+- a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write;
+- a Ready GitHub answered without its head is `unconfirmed`, the first read after it turns it into `compare`, and the
+  writer decides it once from that read: `done` for the decided head out of draft, `unwritten` for a draft, back to
+  draft (`reverted`) for a newer head the hub's own App took out of draft, and `stale` for one a person took out."""
+
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub import features
+from agent_hub.prflow import live
+from agent_hub.records import outside_read, outside_write
+from tests.platform.hub.contexts.test_ready_outside_hub import (
+    ANSWER,
+    CLEAN,
+    OWN,
+    Installation,
+    Lifecycle,
+    Reader,
+    accepted,
+    carried,
+    context,
+    fresh_budget,
+    installation,
+    kept,
+    marks,
+    ops,
+    read,
+    writer,
+)
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER
+from tests.platform.hub.operations.support import Ops
+
+ON = features.Switches("local", frozenset(features.FEATURES))
+__all__ = ["fresh_budget", "installation", "ops", "writer"]
+"""The fixtures of `test_ready_outside_hub`, which this module takes as its own."""
+
+
+def _pass(ops: Ops, reader: Reader, budget: outside_read.Budget | None = None) -> int:
+    """One pass of the read with the installation reaching `REPO` and a budget of its own."""
+    scope = Installation(ops.desk.org)
+    return asyncio.run(outside_read.read_due(context(ops, ON), reader, scope, budget or outside_read.Budget()))
+
+
+def _quiet(ops: Ops) -> Reader:
+    """A row nobody changed for longer than `RECENT_SECONDS`, read once: its next read is `QUIET_SECONDS` away."""
+    kept(ops)
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    reader = Reader(ANSWER)
+    assert _pass(ops, reader) == 1
+    return reader
+
+
+def test_a_row_nobody_works_on_is_read_only_after_the_quiet_time(ops: Ops) -> None:
+    reader = _quiet(ops)
+    ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 0
+    ops.hub.clock.advance(outside_read.QUIET_SECONDS)
+    assert _pass(ops, reader) == 1
+    assert len(reader.asked) == 2
+
+
+def test_a_busy_row_is_read_every_minute(ops: Ops) -> None:
+    kept(ops)  # its head and records changed just now
+    reader = Reader(ANSWER)
+    assert _pass(ops, reader) == 1
+    assert _pass(ops, reader) == 0
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+
+
+def test_a_change_after_the_read_makes_a_quiet_row_due_after_a_minute(ops: Ops) -> None:
+    reader = _quiet(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock() + timedelta(seconds=1))
+    ops.hub.clock.advance(outside_read.READ_SECONDS / 2)
+    assert _pass(ops, reader) == 0  # never twice within `READ_SECONDS`
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 1
+    [(due,)] = ops.desk.rows("SELECT read_due_at - read_at FROM hub.pull_record_pull")
+    assert due == timedelta(seconds=outside_read.READ_SECONDS)  # changed within `RECENT_SECONDS`: busy
+
+
+def test_the_reads_of_an_hour_stop_at_the_bound(ops: Ops) -> None:
+    kept(ops)
+    budget, now = outside_read.Budget(), ops.hub.clock()
+    for _read in range(outside_read.HOUR_MAX):
+        budget.spend(now)
+    reader = Reader(ANSWER)
+    assert _pass(ops, reader, budget) == 0
+    assert reader.asked == []
+    ops.hub.clock.advance(3600)
+    assert budget.room(ops.hub.clock()) == outside_read.HOUR_MAX
+    assert _pass(ops, reader, budget) == 1
+    assert budget.room(ops.hub.clock()) == outside_read.HOUR_MAX - 1
+
+
+def test_a_ready_of_a_pull_request_out_of_draft_already_is_stale_at_once(ops: Ops) -> None:
+    accepted(ops)
+    read(ops, {**CLEAN, "draft": False})
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+    assert marks(ops) == [(HEAD, OWN, "stale", True)]
+
+
+class Headless(Lifecycle):
+    """The organization's writer whose Ready answer names no head."""
+
+    def write(self, write: live.Write) -> str | None:
+        super().write(write)
+        return None
+
+
+def _answer(*, head: str, draft: bool, by: str | None = None) -> dict[str, Any]:
+    """GitHub's answer of `outside_read.QUERY` at `head`; `by` the type of the actor of its newest Ready."""
+    found = deepcopy(ANSWER)
+    pull = found["repository"]["pullRequest"]
+    pull.update({"headRefOid": head, "isDraft": draft})
+    pull["commits"]["nodes"][0]["commit"]["oid"] = head
+    if by is not None:
+        login = "dfx-agent[bot]" if by == "Bot" else "someone"
+        actor: dict[str, Any] = {"__typename": by, "login": login, **({"databaseId": 99} if by == "User" else {})}
+        event: dict[str, Any] = {
+            "__typename": "ReadyForReviewEvent",
+            "createdAt": "2026-12-24T12:00:00Z",
+            "actor": actor,
+        }
+        pull["timelineItems"] = {"totalCount": 1, "nodes": [event]}
+    return found
+
+
+def _unconfirmed(ops: Ops) -> None:
+    """A Ready the writer carried out without GitHub naming its head (`UNCONFIRMED`)."""
+    accepted(ops)
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert carried(ops, Headless()) == {outside_write.UNCONFIRMED: 1}
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome", "written"),
+    [
+        (_answer(head=HEAD, draft=False), "done", []),
+        (_answer(head=HEAD, draft=True), outside_write.UNWRITTEN, []),
+        (_answer(head=NEWER, draft=False, by="Bot"), "reverted", [("draft_hold", NEWER)]),
+        (_answer(head=NEWER, draft=False, by="User"), "stale", []),
+    ],
+    ids=["done", "unwritten", "reverted", "a-persons-ready"],
+)
+def test_a_ready_without_its_head_is_compared_once_with_the_next_read(
+    ops: Ops, answer: dict[str, Any], outcome: str, written: list[tuple[str, str]]
+) -> None:
+    _unconfirmed(ops)
+    assert marks(ops) == [(HEAD, OWN, outside_write.UNCONFIRMED, True)]
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {}  # nothing to compare before a read
+    assert _pass(ops, Reader(answer)) == 1
+    assert marks(ops) == [(HEAD, OWN, outside_write.COMPARE, True)]
+    assert carried(ops, lifecycle) == {outcome: 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == written
+    assert marks(ops) == [(HEAD, OWN, outcome, True)]
+    assert carried(ops, lifecycle) == {}  # once
