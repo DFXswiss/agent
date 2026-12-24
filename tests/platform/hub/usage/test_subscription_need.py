@@ -125,8 +125,8 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
 
 def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(meter: Meter) -> None:
     """ADR-1882 as amended on 2026-12-24: the device that renews an organization's records of the second program reports
-    what each of them needs by its ID; a report without a need clears exactly that one. The owner is an organization,
-    so no person is notified."""
+    what each of them needs by its ID; a report without a need clears exactly that one. The organization's admin is told
+    once per record, as for its subscriptions of the first program."""
     org = meter.desk.org
     records = [new_id(), new_id()]
     for record, primary in zip(records, (True, False), strict=True):
@@ -146,5 +146,7 @@ def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(me
         assert report(record, meter.time(-9), wanted) == ("ok", None)
     kept = "SELECT credential_id::text, cause, blocker FROM hub.subscription_need ORDER BY credential_id"
     assert meter.rows(kept) == [(record, "renewal_failed", "manual") for record in sorted(records)]
+    told = [notice["ref"] for notice in _notices(meter.scene.admin)]
+    assert sorted(told) == sorted(f"manual:{record}:renewal_failed" for record in records)
     assert report(records[1], meter.time(-3), None) == ("ok", None)
     assert meter.rows(kept) == [(records[0], "renewal_failed", "manual")]

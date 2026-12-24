@@ -510,6 +510,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The renewing device reports per record ID what the record needs (`quota.need` with `unavailable`), and reads no quota for it.
    It sends a report once per change, and a report without a need clears that record's need.
    The hub keeps it for the kind (`agent_hub.subscriptions.need`) and passes a record over whose renewal the provider refused (`access.NEEDS_LOGIN`).
+   It tells the organization's admins once per record, as for the first program's subscriptions.
 9. **The announcement.**
    The runner announces `model.program_records`.
    It lists, renews and reports records by ID only towards a hub that announces `subscriptions.api` 9; towards an older one it does what the release before did.
