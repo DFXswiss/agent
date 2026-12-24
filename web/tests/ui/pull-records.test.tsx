@@ -345,22 +345,24 @@ describe('the stored decision', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
-  it('names every blocker in words of its own as a plain list, and when it was assessed', async () => {
+  it('names every blocker in words as a plain list, and when it was assessed', async () => {
     const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({ head_records: [], decision: decision('wait', ['draft', 'review2', 'brand_new_rule']) }),
-    );
+    const codes = ['draft', 'changes_requested', 'merge_blockers', 'brand_new_rule'];
+    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('wait', codes) }));
     features(t, { pull_records: true });
     show(t);
     const list = await screen.findByRole('list', { name: 'Still missing' });
     expect(screen.getByRole('heading', { name: 'Still missing' })).toBeVisible();
     const blockers = within(list).getAllByRole('listitem');
-    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['draft', 'review2', 'brand_new_rule']);
+    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(codes);
     expect(blockers.map((item) => item.textContent)).toEqual([
-      'The pull request is still a draft.',
-      'Review 2 of this head is missing or found defects.',
+      // the words of auto-merge for the same condition, which claim nothing the hub could not read
+      'the pull request is a draft',
+      'a review requests changes, or the hub could not read the reviews at GitHub',
+      // a code of the decision alone
+      'a review of this head names an open merge blocker, or no review is recorded yet',
       // a code the page has no words for is named, never only "another reason"
-      'A reason this page does not know yet: brand_new_rule',
+      'a reason this page does not know yet: brand_new_rule',
     ]);
     // nothing to unfold: the line says all there is
     expect(list.querySelector('details, button')).toBeNull();

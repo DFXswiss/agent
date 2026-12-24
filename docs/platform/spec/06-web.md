@@ -3445,7 +3445,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
@@ -3657,7 +3657,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
-  The blockers stand under "Still missing" as a plain list, one line each in words of its own (`records.decision.blocker.<code>` for every code of `DECISION_BLOCKERS`, `core/records/model.ts`), not in the words of the merge requests (§5.6), whose reasons are other codes.
+  The blockers stand under "Still missing" as a plain list, one line each: in the words of auto-merge (`pulls.auto-merge.reason.<code>`) for the codes that are the same condition there (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`), in words of its own (`records.decision.blocker.<code>`) for the others (`DECISION_BLOCKERS`), never in the words of the merge requests (§5.6), whose reasons are other codes.
+  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
   The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
