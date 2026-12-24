@@ -47,9 +47,14 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -n 4 -m \"not timing\" --junitxml=results.xml {paths}",
-        "python -m pytest -m timing --junitxml=results-timing.xml {paths}"
-      ]
+        "python -m pytest -n 4 -m \"not timing\" --junitxml={out}/results.xml {paths}",
+        "python -m pytest -m timing --junitxml={out}/results-timing.xml {paths}"
+      ],
+      "needs": [
+        "AGENT_TEST_PG",
+        "AGENT_CORE_TEST_POSTGRES"
+      ],
+      "alone": null
     },
     {
       "name": "platform",
@@ -58,9 +63,14 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live and not timing\" --junitxml=results.xml {paths}",
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 0 -m \"timing and not linux and not live\" --junitxml=results-timing.xml {paths}"
-      ]
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live and not timing\" --junitxml={out}/results.xml {paths}",
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 0 -m \"timing and not linux and not live\" --junitxml={out}/results-timing.xml {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES",
+        "contracts/node_modules/"
+      ],
+      "alone": null
     },
     {
       "name": "linux as root",
@@ -69,8 +79,12 @@
       "job": null,
       "directory": "",
       "commands": [
-        "sudo -E env \"PATH=$PATH\" python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml=results.xml {paths}"
-      ]
+        "sudo -E env \"PATH=$PATH\" python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml={out}/results.xml {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES"
+      ],
+      "alone": "the user, the services and the network rules of the machine"
     },
     {
       "name": "volume",
@@ -79,8 +93,12 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -p no:cacheprovider -n 0 -m volume -s --junitxml=results.xml {paths}"
-      ]
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -p no:cacheprovider -n 0 -m volume -s --junitxml={out}/results.xml {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES"
+      ],
+      "alone": "the processor and the disk, which its time bounds measure"
     },
     {
       "name": "vitest",
@@ -89,8 +107,12 @@
       "job": null,
       "directory": "web",
       "commands": [
-        "VITEST_RESULTS=results.json npx vitest run {paths}"
-      ]
+        "VITEST_RESULTS={out}/results.json npx vitest run {paths}"
+      ],
+      "needs": [
+        "web/node_modules/"
+      ],
+      "alone": null
     },
     {
       "name": "web checks",
@@ -103,7 +125,11 @@
         "npm run lint",
         "npm run typecheck",
         "npm run build"
-      ]
+      ],
+      "needs": [
+        "web/node_modules/"
+      ],
+      "alone": "the fixed addresses of its servers and the build of the web client"
     },
     {
       "name": "vitest coverage",
@@ -113,7 +139,11 @@
       "directory": "web",
       "commands": [
         "npm run test:coverage"
-      ]
+      ],
+      "needs": [
+        "web/node_modules/"
+      ],
+      "alone": null
     },
     {
       "name": "e2e static checks",
@@ -125,7 +155,14 @@
         "make platform-static-e2e-js",
         "make platform-static-e2e-py",
         "make launcher-check"
-      ]
+      ],
+      "needs": [
+        "web/node_modules/",
+        "python",
+        "ruff",
+        "mypy"
+      ],
+      "alone": null
     },
     {
       "name": "playwright",
@@ -134,8 +171,13 @@
       "job": null,
       "directory": "web",
       "commands": [
-        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=desktop --project=mobile --project=mobile-iphone {paths}"
-      ]
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE={out}/results.json npx playwright test --reporter=json --project=desktop --project=mobile --project=mobile-iphone {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES",
+        "web/node_modules/"
+      ],
+      "alone": "the fixed addresses of its servers and the build of the web client"
     },
     {
       "name": "playwright devices",
@@ -144,8 +186,13 @@
       "job": null,
       "directory": "web",
       "commands": [
-        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=devices --project=attention-volume --project=mobile-devices --project=mobile-iphone-devices {paths}"
-      ]
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE={out}/results.json npx playwright test --reporter=json --project=devices --project=attention-volume --project=mobile-devices --project=mobile-iphone-devices {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES",
+        "web/node_modules/"
+      ],
+      "alone": "the fixed addresses of its servers and the build of the web client"
     },
     {
       "name": "playwright volume",
@@ -154,8 +201,13 @@
       "job": null,
       "directory": "web",
       "commands": [
-        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=volume --project=volume-mobile {paths}"
-      ]
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE={out}/results.json npx playwright test --reporter=json --project=volume --project=volume-mobile {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES",
+        "web/node_modules/"
+      ],
+      "alone": "the fixed addresses of its servers and the build of the web client"
     },
     {
       "name": "playwright performance",
@@ -164,8 +216,13 @@
       "job": null,
       "directory": "web",
       "commands": [
-        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE=results.json npx playwright test --reporter=json --project=performance --project=performance-mobile --project=performance-mobile-iphone --no-deps {paths}"
-      ]
+        "WEB_E2E_SHARD=run PLAYWRIGHT_JSON_OUTPUT_FILE={out}/results.json npx playwright test --reporter=json --project=performance --project=performance-mobile --project=performance-mobile-iphone --no-deps {paths}"
+      ],
+      "needs": [
+        "AGENT_HUB_TEST_POSTGRES",
+        "web/node_modules/"
+      ],
+      "alone": "the fixed addresses of its servers and the build of the web client"
     }
   ],
   "runs": [
@@ -2445,6 +2502,44 @@
       "paths": []
     }
   ],
+  "code": {
+    "src/agent_cli/": [
+      "tests/"
+    ],
+    "src/agent_core/": [
+      "tests/"
+    ],
+    "src/agent_doubles/": [
+      "tests/platform/doubles/"
+    ],
+    "src/agent_guest/": [
+      "tests/platform/guest/"
+    ],
+    "src/agent_hub/": [
+      "tests/platform/hub/"
+    ],
+    "src/agent_platform/": [
+      "tests/platform/tool/"
+    ],
+    "src/agent_runner/": [
+      "tests/platform/runner/"
+    ],
+    "web/src/": [
+      "web/tests/"
+    ],
+    "web/src/core/": [
+      "web/tests/core/"
+    ],
+    "web/src/ui/": [
+      "web/tests/ui/"
+    ],
+    "web/src/ui/screens/": [
+      "web/tests/ui/",
+      "web/e2e/",
+      "web/e2e/devices/",
+      "web/e2e/volume/"
+    ]
+  },
   "discovery": {
     "pytest": {
       "root": "tests/",

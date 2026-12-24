@@ -540,6 +540,7 @@ changes.
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1.
+  The device request `github.release_review` of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7 (2026-12-24) goes to a central executor only, as `model.check` does: no runner device ever takes it, neither of the platform nor of an organization.
   Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*` - whose
   MDM call goes to the central executor (section 2) -, task operations).

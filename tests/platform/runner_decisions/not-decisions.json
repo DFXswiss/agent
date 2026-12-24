@@ -216,6 +216,12 @@
       "Meter.fallback": "format",
       "ResponseCache.fallback": "format"
     },
+    "agent_runner.github.release_review": {
+      "GRANT_S": "transport",
+      "LIMIT_S": "transport",
+      "PAUSE_S": "transport",
+      "WRITE_S": "transport"
+    },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"
     },
