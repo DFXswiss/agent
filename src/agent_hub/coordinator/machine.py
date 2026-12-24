@@ -225,6 +225,8 @@ class Review:
     comment_id: int | None
     at: datetime
     carried_from: str | None = None
+    record_id: str | None = None
+    """The review record of the older head a carried review names while `records_decide` is on (`Carry.record_id`)."""
 
 
 @dataclass(frozen=True)
@@ -467,6 +469,9 @@ class Order:
     carried: tuple[str | None, str | None] = (None, None)
     """The older head each review of `comments` was carried over from (Review 1, Review 2), None for a review of the
     head itself (ADR-1468)."""
+    carried_records: tuple[str | None, str | None] = (None, None)
+    """The review record of the older head each review of `carried` names while `records_decide` is on, None for a
+    comment; kept only when one is named, so a job of comments keeps its form."""
     scope: Scope | None = None
     """The hub's scope of the job `review_1` of a later head (ADR-1476), None for a review of the whole diff."""
     paths: tuple[str, ...] | None = None
@@ -508,6 +513,7 @@ class Order:
         return {
             **_overlap_json(self),
             **({"review2": self.review2} if self.review2 is not None else {}),
+            **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
             **({"records": True} if self.records else {}),
             **({"findings": True} if self.findings else {}),
@@ -558,6 +564,7 @@ class Order:
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             review2=value.get("review2"),  # none in a job written before ADR-1882's second amendment of 2026-12-23
+            carried_records=_records_of(value),
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -574,6 +581,18 @@ class Order:
             scope=None if scope is None else Scope.of(scope),
             **_overlap_of(value),
         )
+
+
+def _records_json(found: tuple[str | None, str | None]) -> dict[str, Any]:
+    """The carried review records of a job or a write in its JSON (`Order.carried_records`); nothing when none is
+    named, so a job or a write of comments is written as before."""
+    return {} if found == (None, None) else {"carried_records": list(found)}
+
+
+def _records_of(value: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The carried review records of a job or a write from its JSON (`_records_json`); none when it names none."""
+    found = value.get("carried_records") or (None, None)
+    return (found[0], found[1])
 
 
 def _overlap_json(order: Order) -> dict[str, Any]:
@@ -607,6 +626,8 @@ class Write:
     comments: tuple[int | None, ...] = ()
     """As `Order.comments`: None for a review row of a review record."""
     carried: tuple[str | None, str | None] = (None, None)
+    carried_records: tuple[str | None, str | None] = (None, None)
+    """As `Order.carried_records`."""
     run: int | None = None
     session_id: UUID | None = None
     passes: int | None = None
@@ -644,6 +665,7 @@ class Write:
             "claimed_at": None if self.claimed_at is None else format_time(self.claimed_at),
             "outcome": self.outcome,
             **({"back": True} if self.back else {}),
+            **_records_json(self.carried_records),
         }
 
     @staticmethod
@@ -657,6 +679,7 @@ class Write:
             at=parse_time(value["at"]),
             comments=tuple(value.get("comments") or ()),
             carried=(carried[0], carried[1]),
+            carried_records=_records_of(value),
             run=value.get("run"),
             session_id=None if session is None else UUID(session),
             passes=value.get("passes"),
@@ -730,9 +753,19 @@ class State:
         """The state holds a job not delivered yet."""
         return self.order is not None and self.order.delivered_at is None
 
-    def judged(self, run: int) -> Carry | None:
-        """The hub's judgement of review run `run` for the head, None while it has none."""
-        return next((found for found in self.carry if found.run == run), None)
+    def judged(self, run: int, records: bool | None = None) -> Carry | None:
+        """The hub's judgement of review run `run` for the head, None while it has none. With `records` (the switch
+        `records_decide`, docs/platform/pull-request-records.md, "With the record deciding") only a judgement of the
+        same source is one: while the switch is on a judgement that names a comment is none, after the way back one that
+        names a record is none, so neither counts and the run is judged again or reviewed."""
+        return next(
+            (
+                found
+                for found in self.carry
+                if found.run == run and (records is None or (found.record_id is not None) == records)
+            ),
+            None,
+        )
 
     def write_of(self, kind: str, run: int | None = None) -> Write | None:
         """The hub's write of `kind` (and review run `run`) for the head, None while there is none."""
@@ -942,7 +975,7 @@ def _reviews_of(facts: Facts, state: State, now: datetime) -> tuple[State, dict[
     light checks within `LIGHT_WAIT` (module docstring, "Carry-over")."""
     first = _carried(facts, state, 1)
     if first is not None and first.carried_from is not None and not facts.light_ran:
-        judged = cast(Carry, state.judged(1))
+        judged = cast(Carry, state.judged(1, facts.records))
         if now - judged.at > LIGHT_WAIT:  # the carried Review 1 started no light checks: the head gets its own
             state, first = replace(state, own_review1=True), None
     return state, {1: first, 2: _carried(facts, state, 2)}
@@ -969,14 +1002,15 @@ def _light_red(facts: Facts, state: State, now: datetime, make_id: MakeId, revie
 def _carried(facts: Facts, state: State, run: int) -> Review | None:
     """The review of run `run` the head counts (module docstring, "Carry-over"): its own comment, else the hub's
     judgement `carried` of the run - for Review 1 only while the head needs no own Review 1, and never in a private
-    repository, whose full suite and local CI report need review comments of the head (ADR-655) -, else None."""
+    repository, whose full suite and local CI report need review comments of the head (ADR-655) -, else None. Only a
+    judgement of the source the switch `records_decide` names counts (`State.judged`)."""
     own = facts.review1 if run == 1 else facts.review2
-    judged = state.judged(run)
+    judged = state.judged(run, facts.records)
     if own is not None or judged is None or judged.outcome != CARRIED or facts.private or not facts.carry_on:
         return own
     if run == 1 and state.own_review1:
         return own
-    return Review(NO_DEFECT, judged.comment_id, judged.at, carried_from=judged.head)
+    return Review(NO_DEFECT, judged.comment_id, judged.at, carried_from=judged.head, record_id=judged.record_id)
 
 
 def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
@@ -987,7 +1021,7 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
         return False
     if run == 1 and facts.scopable and state.scope is None:
         return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
-    return run in facts.carriable and state.judged(run) is None
+    return run in facts.carriable and state.judged(run, facts.records) is None
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -1201,6 +1235,7 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
         "labels": labels,
         "report": facts.private,
         "carried": (review1.carried_from, None),
+        "carried_records": (review1.record_id, None),
         "base": facts.base or None,
         "review2": facts.review2_model,
     }
@@ -1212,15 +1247,19 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         if state.closed_head:
             return state if state.step == DONE else _step(state, DONE, now)
         review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
-        comments = (review1.comment_id, review2.comment_id)
-        carried = (review1.carried_from, review2.carried_from)
+        named: dict[str, Any] = {
+            "comments": (review1.comment_id, review2.comment_id),
+            "carried": (review1.carried_from, review2.carried_from),
+            # the review record each carried review names while `records_decide` is on (texts name it, not a comment)
+            "carried_records": (review1.record_id, review2.record_id),
+        }
         if facts.records_decide:  # the hub's closing record alone counts: no comment (`Facts.records_decide`)
-            closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, recorded=True)
+            closing = _order(state, now, make_id, CLOSING, recorded=True, **named)
             return replace(closing, closed_head=True)
         hub = facts.hub_writes  # the hub posts the closing comment itself (module docstring, "The hub's own writes")
-        closing = _order(state, now, make_id, CLOSING, comments=comments, carried=carried, hub=hub)
+        closing = _order(state, now, make_id, CLOSING, hub=hub, **named)
         if hub:
-            closing = _recorded(closing, CLOSING_COMMENT, now, make_id, comments=comments, carried=carried)
+            closing = _recorded(closing, CLOSING_COMMENT, now, make_id, **named)
         return replace(closing, closed_head=True)
     if facts.ci == "failure":
         return _red(facts, state, now, make_id)

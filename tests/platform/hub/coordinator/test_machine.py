@@ -1718,6 +1718,79 @@ def test_the_texts_name_a_carried_review() -> None:
     assert "102 of head" not in comment
     assert "Review 1" not in comment
     assert "Review 2" not in comment
+    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment  # ADR-1468 section 6: a person merges a carried head
+    plain = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)
+    assert texts.MERGED_BY_PERSON not in plain  # a head reviewed itself names no such wait
+
+
+CARRIED_RECORD = "0193002d-0000-7000-8000-0000000000a3"
+"""The clean review record of `OTHER` a carried review names while `records_decide` is on."""
+
+
+def _judged(run: int, *, record: str | None) -> machine.Carry:
+    """The hub's judgement `carried` of run `run` from `OTHER`: of a comment, or of the review record `record`."""
+    return machine.Carry(run, machine.CARRIED, OTHER, None if record else 300 + run, NOW, "tree", "e" * 40, record)
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+def test_a_judgement_counts_only_from_the_source_the_switch_names(records: bool) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 with the records): while
+    `records_decide` is on a judgement kept in the driver state that names a comment from before the activation does
+    not count - the head waits for its judgement from the records and then gets its own review - and one naming a
+    record counts as a carried review does today; after the way back (switch off) a judgement naming a record does not
+    count and one naming a comment counts as before."""
+    stale = _judged(1, record=None if records else CARRIED_RECORD)
+    fresh = _judged(1, record=CARRIED_RECORD if records else None)
+    found = facts(records=records, carriable=frozenset({1}), light_ran=True)
+    start = observed(stale)
+    assert machine._carried(found, start, 1) is None
+    assert step(found, start) == start  # it waits for a judgement of its source
+    reviewed = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert (cast(Order, reviewed.order).kind, cast(Order, reviewed.order).run) == ("review_1", 1)
+    counted = cast(Review, machine._carried(found, observed(stale, fresh), 1))
+    assert (counted.carried_from, counted.record_id, counted.comment_id) == (
+        OTHER,
+        fresh.record_id,
+        fresh.comment_id,
+    )
+
+
+def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
+    """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
+    head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
+    closing record keeps codes only, so the closing job names it, and a closing comment names it as a fact line."""
+    found = facts(carriable=frozenset({1, 2}), light_ran=True, records=True)
+    both = observed(_judged(1, record=CARRIED_RECORD), _judged(2, record=CARRIED_RECORD))
+    carried = step(replace(found, ci="pending"), both)
+    assert (carried.step, carried.order) == ("checks", None)  # no review job: both reviews carried from records
+    reviewed = {"ci": "success", "records": True, "light_ran": True}
+    closing = step(facts(**reviewed, records_decide=True), carried)
+    order = cast(Order, closing.order)
+    assert (order.kind, order.recorded, order.carried, order.carried_records) == (
+        "closing",
+        True,
+        (OTHER, OTHER),
+        (CARRIED_RECORD, CARRIED_RECORD),
+    )
+    assert Order.of(order.json()) == order
+    prompt = texts.text(order, REPO, 7)
+    assert f"the review record {CARRIED_RECORD} of head {OTHER}" in prompt
+    assert texts.MERGED_BY_PERSON in prompt
+    assert "None" not in prompt
+    hub = step(facts(**reviewed, hub_writes=True), carried)
+    [write] = hub.writes
+    assert machine.Write.of(write.json()) == write
+    comment = texts.hub_closing_comment(write, REPO, 7)
+    assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
+    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
+    assert "comment None" not in comment
+    review2 = texts.text(
+        _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
+        REPO,
+        7,
+    )
+    assert f"0. Review 1 of head {OTHER[:12]} (review record {CARRIED_RECORD}) carries over to this head" in review2
+    assert "carried_records" not in _order("closing", comments=(101, 102)).json()  # a job of comments keeps its form
 
 
 def test_every_question_names_its_reason() -> None:

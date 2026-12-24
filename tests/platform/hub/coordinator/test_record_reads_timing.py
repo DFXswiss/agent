@@ -1,10 +1,12 @@
 """U-HUB-coordinator (timing, ADR-1191): the coordinator's reads of the review records while `records_decide` is on
 (docs/platform/pull-request-records.md, "With the record deciding"; ADR-1468 and ADR-1476 with the records) - the
 candidates of the carry-over and of a scoped Review 1 (`carry.RECORD_CANDIDATES`) and the earlier records with merge
-blockers a scope names (`scope.RECORD_FINDINGS`) - each below 100 ms in every one of `CALLS` calls on a real
-PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records of other pull requests
-of the same repository with their review rows. Both read the records of one pull request by `pull_record_by_pull` and
-each review row by `core_review_record`."""
+blockers a scope names (`scope.RECORD_FINDINGS`), and the reader pass's tasks of the carry-over with the
+judgements that name a record counted (`carry.RECORD_DUE`, through `carry.due`) - each below 100 ms in every one of
+`CALLS` calls on a real PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records
+of other pull requests of the same repository with their review rows. The first two read the records of one pull
+request by `pull_record_by_pull` and each review row by `core_review_record`; `RECORD_DUE` is the plan of `_DUE`
+with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above."""
 
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import pytest
 from agent_hub.coordinator import carry, scope
 from agent_hub.db.pool import transaction
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _pull
+from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _on, _pull
 from tests.platform.hub.coordinator.test_coordinator_timing import CALLS, _timed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -50,7 +52,7 @@ _REVIEWS = (
 def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    task, _session = ops.session()
+    task, _session = _on(ops)
     repo = _pull(ops, task)
     now = _now(ops)
     # the measured pull request's earlier heads (step 0), then the other pull requests' records (step 1)
@@ -70,7 +72,17 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
         with transaction(pool) as connection:
             assert len(scope.record_findings(connection, repo_id, NUMBER, head, since)) == scope.FINDINGS_MAX
 
+    def tasks() -> None:
+        with transaction(pool) as connection:
+            assert len(carry.due(connection, records=True)[0]) <= 1  # the one task with the mode on
+
     def kept() -> None:
         return None
 
-    _timed((("RECORD_CANDIDATES", candidates, kept), ("RECORD_FINDINGS", findings, kept)))
+    _timed(
+        (
+            ("RECORD_CANDIDATES", candidates, kept),
+            ("RECORD_FINDINGS", findings, kept),
+            ("RECORD_DUE", tasks, kept),
+        )
+    )

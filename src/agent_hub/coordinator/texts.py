@@ -418,6 +418,10 @@ def _closing(order: Order, repo: str, number: int, classes: bool = False) -> lis
     """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
     given back (`write_back`)."""
     if order.kind == machine.CLOSING and order.recorded:
+        carried = _carried_lines(order)  # the record keeps codes only: the job names what was carried and the merge
+        if carried:
+            facts = "; ".join(line.removeprefix("- Carried over: ") for line in carried)
+            return [RECORDED_CLOSING, f"1a. Carried over to this head: {facts}. {MERGED_BY_PERSON}", CLOSING_STEPS[1]]
         return [RECORDED_CLOSING, CLOSING_STEPS[1]]
     if order.kind == machine.CLOSING:
         posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
@@ -560,6 +564,8 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
         named = "its review record" if order.records or order.comments[0] is None else f"comment {order.comments[0]}"
+        if order.carried_records[0] is not None:  # a carried review record names the record (`records_decide`)
+            named = f"review record {order.carried_records[0]}"
         if order.carried[0] is not None:
             steps.append(
                 f"0. Review 1 of head {_short(order.carried[0])} ({named}) carries over to this"
@@ -668,6 +674,18 @@ CARRIED_RECORD_LINE = (
 )
 """`CARRIED_LINE` of a review row that a review record wrote (`comment_id` None, switch `records_decide`): it names
 no comment."""
+CARRIED_RECORD_ID_LINE = (
+    "- Carried over: the review record {record} of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""`CARRIED_LINE` of a carried review record while `records_decide` is on (`Order.carried_records`): the record and its
+head, never a comment ID."""
+MERGED_BY_PERSON = (
+    "A person merges this pull request: auto-merge and github.merge count only reviews of exactly this head, not a"
+    " carried one (ADR-1468 section 6)."
+)
+"""The sentence of a carried head's closing (ADR-1468 section 6): it names why nothing merges it by itself, so the pull
+request never waits without a stated reason; the closing comment carries it as a fact line, the job of a closing the
+record keeps as a step."""
 RECORDS_LINE = "- A38 records: {first} and {second}"
 """The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
 one by its comment, or as the hub's review record; never a comment `None`."""
@@ -681,11 +699,7 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
     reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
     record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
-    carried = [
-        CARRIED_RECORD_LINE.format(head=head) if comment is None else CARRIED_LINE.format(comment=comment, head=head)
-        for comment, head in zip(order.comments, order.carried, strict=True)
-        if head is not None
-    ]
+    carried = _carried_lines(order)
     where = "of this head" if not carried else "that count for this head"
     # a review row of a review record names no comment (`records_decide`): the text then names the hub's records
     recorded = review1 is None or review2 is None
@@ -707,12 +721,29 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Head: {order.head}",
             named,
             *carried,
+            *([f"- Merge: {MERGED_BY_PERSON}"] if carried else []),
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",
             "</details>",
         )
     )
+
+
+def _carried_lines(order: Order) -> list[str]:
+    """The fact line of each A38 record the hub carried over to the head: by its comment, or by its review record while
+    `records_decide` is on (`CARRIED_RECORD_ID_LINE`), each with its head."""
+    lines: list[str] = []
+    for comment, head, record in zip(order.comments, order.carried, order.carried_records, strict=True):
+        if head is None:
+            continue
+        if record is not None:
+            lines.append(CARRIED_RECORD_ID_LINE.format(record=record, head=head))
+        elif comment is None:
+            lines.append(CARRIED_RECORD_LINE.format(head=head))
+        else:
+            lines.append(CARRIED_LINE.format(comment=comment, head=head))
+    return lines
 
 
 def _named(comment: int | None) -> str:
@@ -724,7 +755,13 @@ def hub_closing_comment(write: machine.Write, repo: str, number: int) -> str:
     """The closing comment the hub posts itself (`machine.CLOSING_COMMENT`): the same text as the session's
     (`closing_comment`), built from the facts of the hub's write."""
     order = Order(
-        id=write.id, kind=machine.CLOSING, head=write.head, at=write.at, comments=write.comments, carried=write.carried
+        id=write.id,
+        kind=machine.CLOSING,
+        head=write.head,
+        at=write.at,
+        comments=write.comments,
+        carried=write.carried,
+        carried_records=write.carried_records,
     )
     return closing_comment(order, repo, number)
 

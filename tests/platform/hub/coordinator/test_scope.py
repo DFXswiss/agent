@@ -27,6 +27,7 @@ from tests.platform.hub.coordinator.test_carry import (
     OLD,
     PREFIX,
     _observed,
+    _record,
     _reviewed,
     app,
     changed_file,
@@ -224,45 +225,6 @@ def test_the_findings_are_review_comments_only(ops: Ops) -> None:
         assert scope.findings(connection, UUID(repo), NUMBER, HEAD, earlier) == (303,)
         [item], _after = scope.due(connection)
     assert item.findings == (303,)
-
-
-def _record(ops: Ops, ids: tuple[str, str, str], run: int, head: str, *, blockers: int, at: datetime) -> str:
-    """A review record of `head` (its task and session of `ids`, with the repository) with its review row, as
-    `records_store.decide_review` writes it while `records_decide` is on; the record's ID."""
-    task, session, repo = ids
-    record = str(uuid7())
-    ops.desk.execute(
-        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
-        " passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s, 1,"
-        " ARRAY['model-a', 'model-a'], %s, 0, 0)",
-        record,
-        ops.desk.org,
-        ops.desk.wg,
-        repo,
-        NUMBER,
-        head,
-        session,
-        task,
-        at,
-        run,
-        blockers,
-    )
-    ops.desk.execute(
-        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
-        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
-        str(uuid7()),
-        ops.desk.org,
-        repo,
-        NUMBER,
-        record,
-        run,
-        head,
-        "defects" if blockers else "no_defect",
-        blockers,
-        at,
-        at,
-    )
-    return record
 
 
 def test_with_the_records_deciding_the_scope_comes_from_the_records(ops: Ops) -> None:
