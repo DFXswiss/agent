@@ -551,7 +551,7 @@ def test_neither_the_cancellers_skipped_runs_nor_a_status_are_a_light_check(owne
     to run`; they, a skipped run of a light workflow, a run of another workflow, a check suite and a commit status (the
     hub's own `agent/hub` among them) are no run of the light checks, so the record still starts them
     (`plan.record_dispatch`) and a lost dispatch is still recovered."""
-    repo = _repo(owner, "DFXswiss/agent")
+    repo = _repo(owner, "dfxswiss/agent")
     _pull(owner, repo, 7)
     assert not _seen(owner, repo)
     _canceller(owner, repo)
@@ -576,8 +576,8 @@ def test_a_light_workflows_run_that_was_not_skipped_is_a_seen_light_check(
     owner: psycopg.Connection[Any], workflow: str, name: str, status: str, conclusion: str | None
 ) -> None:
     """A run of `platform-pr-check` or `platform-static` (`light.RUNS`) beside the canceller's skipped runs is a run of
-    the light checks in every state but `skipped`, the repository's name in any case."""
-    repo = _repo(owner, "DFXswiss/agent")
+    the light checks in every state but `skipped`."""
+    repo = _repo(owner, "dfxswiss/agent")
     _pull(owner, repo, 7)
     _canceller(owner, repo)
     _check(owner, repo, "check_run", workflow, name, status=status, conclusion=conclusion)

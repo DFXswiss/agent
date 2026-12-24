@@ -292,7 +292,8 @@ def facts_of(owner: psycopg.Connection[Any], scene: Scene, **changes: Any) -> No
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
         (scene.repo, NUMBER, scene.org, HEAD, kept_facts(**changes)),
     )
-    owner.execute("UPDATE hub.core_repo SET reader = 'ok' WHERE id = %s", (scene.repo,))  # the reader reads it
+    # the reader reads it; a reading reader has its reconciliation period (`core_repo`'s check of `reader = 'ok'`)
+    owner.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60 WHERE id = %s", (scene.repo,))
 
 
 def recorded(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[str, str, str, str]]:
@@ -653,19 +654,20 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         kept.WRITE,
     } <= statements
     expected = {
-        store.COORDINATED: "core_repo_pkey",
-        kept.PULL: "core_pull_repo_id_number_key",
-        kept.REPO: "core_repo_pkey",
+        # by the primary key, or by the organization's range of its repositories: both one bounded index read
+        store.COORDINATED: ("core_repo_pkey", "core_repo_org"),
+        kept.PULL: ("core_pull_repo_id_number_key",),
+        kept.REPO: ("core_repo_pkey",),
         # the review row of each record of the head by the record's unique key
-        pulls.HEAD_REVIEWS: "core_review_record",
-        pulls.RECORD_COUNTS: "core_review_number",
-        kept.WRITE: "core_pull_repo_id_number_key",
+        pulls.HEAD_REVIEWS: ("core_review_record",),
+        pulls.RECORD_COUNTS: ("core_review_number",),
+        kept.WRITE: ("core_pull_repo_id_number_key",),
     }
     for query, found in explaining.plans:
         if query in expected:  # the flow's own statements are those of its passes, planned there
             assert "Seq Scan" not in found, found
             assert "Sort" not in found, found
-            assert expected[query] in found, found
+            assert any(index in found for index in expected[query]), found
         if query == pulls.HEAD_REVIEWS:
             # the records of the head: one range of an index of `hub.pull_record` by pull request and head, never the
             # pull request's many kept review rows

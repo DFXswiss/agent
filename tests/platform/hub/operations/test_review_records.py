@@ -423,7 +423,7 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
-    monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
+    monkeypatch.setattr(a38_reviews, "read_comment_once", lambda body, **_: parsed.get(body))
     read_pull(ops, repo, "agrees", "differs")
     assert pull_counts(ops) == (0, 0, 1)
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
