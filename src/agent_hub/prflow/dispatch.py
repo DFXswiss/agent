@@ -42,10 +42,14 @@ E-93): only this job calls, from the hub.
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
 which the hub's reader keeps with the facts of the head (`mergepolicy.inputs.config_subset`) and this job reads for
-exactly the intent's head (`trusted_of`, one statement by the primary key of `hub.core_pull_facts`). Those are the
-workflows the CI controller dispatched after the Review 1 comment and starts no more while the records decide
-(`agent_runner.ci.controller`, `_gate`); every one of them takes the inputs `head` and `pr`. A kept list with a path
-out of form starts none of them.
+exactly the intent's head (`trusted_of`, one statement by the primary keys of `hub.core_repo` and
+`hub.core_pull_facts`). A start for which neither names any is held as `held:no_light_workflows` like the starts
+above, so facts built before the reader kept the list do not spend it. Those are the workflows the CI controller
+dispatched after the Review 1 comment and starts no more while the records decide (`agent_runner.ci.controller`,
+`_gate`); every one of them declares the inputs `head` and `pr` today, and none `base`. The hub reads no workflow file
+(its operation `actions.dispatch` may only dispatch), so it sends `head` and `pr` (`live._inputs`) instead of the
+declared inputs the controller read; a workflow that declares neither is answered `422` by GitHub, recorded as
+`refused:github_422`, recovered once and asked about with `ci_lost`. A kept list with a path out of form starts none.
 """
 
 from __future__ import annotations
@@ -96,12 +100,14 @@ reads its own: the page is found on the partial index `core_pull_intent_start` a
 so an intent that already ran is never fetched from the table; only the at most `LIMIT` rows of the page are read whole
 (`core_pull_intent_key`)."""
 _TRUSTED = (
-    "SELECT f.facts -> %s -> 'config' -> 'lifecycle' -> %s FROM hub.core_pull_facts f"
-    " WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+    "SELECT r.full_name, f.facts -> %s -> 'config' -> 'lifecycle' -> %s FROM hub.core_repo r"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s AND f.head_sha = %s WHERE r.id = %s"
 )
-"""The `lifecycle.light_workflows` of the repository's trusted `.github/pr-guard.json` as the hub's reader kept it with
-the facts of exactly the intent's head (`mergepolicy.inputs.config_subset`), by the primary key of
-`hub.core_pull_facts`."""
+"""The repository's name and the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json` as the hub's reader
+kept it with the facts of exactly the intent's head (`mergepolicy.inputs.config_subset`), by the primary keys of
+`hub.core_repo` and `hub.core_pull_facts`."""
+NO_LIGHT = "no_light_workflows"
+"""Why a start is held while neither `light.LIGHT` nor the kept facts of its head name light workflows (`_one`)."""
 _WORKFLOW_PATH = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,100}\.ya?ml)")
 """A path of `lifecycle.light_workflows` and the file name it is dispatched by."""
 
@@ -139,6 +145,10 @@ class Dispatcher:
         if not self._coordination.known():
             return "scope_unknown"
         return None
+
+    def lists(self, repo: str) -> bool:
+        """Whether `light.LIGHT` names light workflows of `repo` (`owner/name`, any case)."""
+        return bool(self._workflows.get(repo.lower()))
 
     def bound(self, trusted: Sequence[str]) -> _Bound:
         """This dispatcher for one intent whose repository's trusted file names the light workflows `trusted`."""
@@ -211,12 +221,14 @@ def names_of(found: object) -> tuple[str, ...]:
     return tuple(names) if len(names) == len(found) else ()
 
 
-def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, ...]:
-    """The light workflows the trusted file of the intent's repository names, as kept with the facts of exactly its
-    head (`_TRUSTED`); none without such facts."""
+def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
+    """The name of the intent's repository and the light workflows its trusted file names, as kept with the facts of
+    exactly its head (`_TRUSTED`); none without such facts."""
     with transaction(pool) as connection:
-        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[1], row[2], row[3])).fetchone()
-    return names_of(found[0] if found is not None else None)
+        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[2], row[3], row[1])).fetchone()
+    if found is None:
+        return "", ()
+    return str(found[0]), names_of(found[1])
 
 
 def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor: Assessor) -> str:
@@ -229,7 +241,10 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     held = dispatcher.held(cast(UUID, row[0]))
     if held is not None:
         return f"held:{held}"
-    return live._one(pool, row, now, dispatcher.bound(trusted_of(pool, row)), assessor)
+    name, trusted = trusted_of(pool, row)
+    if not trusted and not dispatcher.lists(name):
+        return f"held:{NO_LIGHT}"  # facts without the trusted list yet: held, never spent on a refusal
+    return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
 
 
 def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:

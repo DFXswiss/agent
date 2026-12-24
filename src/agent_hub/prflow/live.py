@@ -10,8 +10,8 @@ newer ones. An intent recorded in the mode `shadow` is never carried out: the sh
 `hub_pr_live` is on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a
 head planned before keeps its shadow record and is written from its next change. The one exception is the start of the
 light checks while the review records decide (`plan.hub_starts`): it is always recorded `live`, and the job
-`prflow.dispatch` carries it out through this module's claim (`_one`) without `hub_pr_live`, so it runs at most once
-whichever of the two jobs claims it first.
+`prflow.dispatch` alone carries it out, through this module's claim (`_one`) and without `hub_pr_live`; this job's
+pending read leaves it out (`_PENDING`), so it runs at most once and only through the role `coordinator`.
 
 Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
 clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
@@ -136,10 +136,13 @@ _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
     " FROM hub.core_pull_intent i"
     " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.kind = ANY(%s) AND i.mode = 'live'"
+    " AND (i.detail ->> 'records') IS DISTINCT FROM 'true'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
-"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass."""
+"""The next page of pending intents after a position (`recorded_at`, `id`) of the pass; never a start of the light
+checks marked while the review records decide (`plan.RECORDS`), which only `prflow.dispatch` carries out, so this job
+cannot claim it first with its own writer (Review 2 of #2441)."""
 _RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s LIMIT 1"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"

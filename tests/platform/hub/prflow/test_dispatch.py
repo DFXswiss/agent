@@ -240,13 +240,18 @@ def test_the_shipped_dispatcher_writes_through_the_shared_provider() -> None:
 class Dispatching(Recording):
     """A fake dispatcher: keeps every write, holds every intent with `holding` while it is set."""
 
-    def __init__(self, holding: str | None = None) -> None:
+    def __init__(self, holding: str | None = None, listed: frozenset[str] | None = None) -> None:
         super().__init__()
         self.holding = holding
+        self.listed = listed
         self.trusted: list[tuple[str, ...]] = []
 
     def held(self, _org: UUID) -> str | None:
         return self.holding
+
+    def lists(self, repo: str) -> bool:
+        """`light.LIGHT` names the repository: every one unless `listed` says otherwise."""
+        return self.listed is None or repo.lower() in self.listed
 
     def bound(self, trusted: tuple[str, ...]) -> Dispatching:
         self.trusted.append(tuple(trusted))
@@ -297,6 +302,40 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     assert sorted(write.kind for write in writer.writes) == ["ci_dispatch", "status"]  # never the two claimed starts
 
 
+def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 2 of #2441, finding 1: with `hub_pr_live` and a writer of the organization, `prflow.live` passing first
+    claims none of the marked starts - its own writer would send them without the trusted workflows or refuse them -
+    and this job then carries them out through the role `coordinator`."""
+    repo = _seed(owner)
+    start = _start(owner, repo, clock())
+    recover = _start(owner, repo, clock(), kind="ci_recover")
+    unmarked = _start(owner, repo, clock(), marked=False)
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
+    assert _runs(owner) == {unmarked: "done"}
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2}
+    assert _runs(owner) == {unmarked: "done", start: "done", recover: "done"}
+
+
+def test_a_start_without_any_light_workflows_is_held_not_spent(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 2 of #2441, hint 4: a repository that `light.LIGHT` does not name and whose kept facts of exactly the
+    head name no `light_workflows` yet (facts built before this change, or of another head) is held without a record,
+    so the start is not spent on `refused:no_light_workflows`; once the facts name them it is carried out."""
+    repo = _seed(owner, name="invented-org/listed-in-its-file")
+    started = _start(owner, repo, clock())
+    dispatcher = Dispatching(listed=frozenset())
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:no_light_workflows": 1}
+    assert (_claims(owner), _runs(owner), dispatcher.writes) == (set(), {}, [])
+    _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert (_runs(owner), dispatcher.trusted) == ({started: "done"}, [("ci.yml",)])
+
+
 def test_a_held_start_gets_no_record_and_is_tried_again(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
@@ -330,12 +369,13 @@ def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_he
 ) -> None:
     repo = _seed(owner)
     row = (ORG, repo, 7, HEAD)
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())  # no facts yet
     _kept(owner, repo, HEAD, [".github/workflows/ci.yml", ".github/workflows/notice.yaml"])
-    assert dispatch.trusted_of(hub_pool, row) == ("ci.yml", "notice.yaml")
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ("ci.yml", "notice.yaml"))
     _kept(owner, repo, HEAD, None)  # a trusted file without the key
-    assert dispatch.trusted_of(hub_pool, row) == ()
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
     _kept(owner, repo, "b" * 40, [".github/workflows/ci.yml"])  # the facts of another head say nothing of this one
-    assert dispatch.trusted_of(hub_pool, row) == ()
+    assert dispatch.trusted_of(hub_pool, row) == (REPO, ())
     _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
     _start(owner, repo, clock())
     dispatcher = Dispatching()
