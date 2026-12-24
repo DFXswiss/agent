@@ -229,6 +229,8 @@ function Flow({
     setView({ kind: 'loading' });
     setAttempt((value) => value + 1);
   }, []);
+  // reads again with the page as it stands: the key area keeps its own notice
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
   useEffect(() => {
     let live = true;
     const read = async (): Promise<View> => {
@@ -395,7 +397,7 @@ function Flow({
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         // the keys stay in reach once one is registered: a further key replaces a lost one
         <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">
-          <ApprovalKeys needed={REQUIRED_KEYS} onAdded={reread} />
+          <ApprovalKeys needed={REQUIRED_KEYS} onAdded={refresh} />
         </Disclosure>
       )}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (

@@ -181,7 +181,7 @@ export interface ApprovalRequest {
   readonly state: ApprovalState;
   readonly mergeRequest: MergeRequest | null;
   /** Why the hub counts fewer approvals than it stored, or why the request is void (for example a key withdrawn
-   *  from the target's allowlist leaves it open without a counting one); null when the hub names none. */
+   *  from the target's allowlist after its approval); null when the hub names none. */
   readonly reason: string | null;
 }
 

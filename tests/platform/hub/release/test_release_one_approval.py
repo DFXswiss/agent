@@ -6,12 +6,13 @@ Red on the old state: the first approval left the request open and ordered nothi
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 
 from agent_hub.merging import requests
-from agent_hub.release import approvals, gate
+from agent_hub.release import approvals, gate, trust
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import grant
 from tests.platform.hub.release.support import (
@@ -21,6 +22,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     facts,
+    fingerprint_of,
     release_text,
     scene_release,
     withdraw,
@@ -69,6 +71,51 @@ def test_the_executor_takes_the_one_approval_and_refuses_it_once_withdrawn(check
     assert _refusal(checkpoints) is None
     withdraw(key)
     assert _refusal(checkpoints) == "release_unapproved"
+
+
+def test_an_order_without_the_trust_or_its_delivered_entry_is_refused(checkpoints: Checkpoints) -> None:
+    writer, device, release = _ready(checkpoints)
+    key = enroll(checkpoints, writer.id)
+    status, refused = approve(checkpoints, writer, device, key, release, deliver=False)
+    assert (status, refused["detail"]) == (409, {"reason": "signature_undelivered"})
+    assert _merges(checkpoints) == []
+    assert approve(checkpoints, writer, device, key, release)[1]["state"] == "ordered"
+    assert _refusal(checkpoints) is None
+    kept = trust.current()
+    trust.install(None)
+    assert _refusal(checkpoints) == "release_untrusted"
+    trust.install(kept)
+    # the mailbox holds the entry of this request only: under another request ID it is not delivered
+    checkpoints.outbox.desk.execute("UPDATE hub.release_request SET request_id = %s", "0" * 64)
+    assert _refusal(checkpoints) == "release_unapproved"
+
+
+def test_two_first_approvals_at_once_order_one_merge(checkpoints: Checkpoints) -> None:
+    writer, device, release = _ready(checkpoints)
+    keys = [enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)]
+    seq, signed = device.propose(release)
+    signatures = [key.approve(release) for key in keys]
+    for key in keys:
+        device.deliver(release, fingerprint_of(key), writer.id)
+
+    def give(at: int) -> tuple[int, Any]:
+        return approve(
+            checkpoints,
+            writer,
+            device,
+            keys[at],
+            release,
+            seq=seq,
+            proposal_sig=signed,
+            signature=signatures[at],
+            deliver=False,
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = sorted(pool.map(give, range(2)), key=lambda answer: answer[0])
+    assert [status for status, _body in answers] == [200, 409]
+    assert (answers[0][1]["state"], answers[1][1]["detail"]) == ("ordered", {"reason": "request_ordered"})
+    assert len(_merges(checkpoints)) == 1
 
 
 @pytest.mark.parametrize(

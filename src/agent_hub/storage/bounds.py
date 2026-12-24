@@ -745,10 +745,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
         ),
-        "release_approval": (
-            "record",
-            "one per release request, a few when a key was withdrawn, append-only (ADR-1821)",
-        ),
+        "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",

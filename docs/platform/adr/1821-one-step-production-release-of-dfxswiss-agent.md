@@ -48,6 +48,7 @@ What existed before:
 - The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create approval key" (pull request #1819).
 - The step asks first for a fresh assertion of a sign-in passkey (KOR-01), then for the new key's own gesture with user verification, on the existing routes of ADR-849 section 5.
 - The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
+- Once a key is registered, the same place offers a further one, the replacement of a lost key; it is one more line for an operator to allowlist and changes no other key.
 - The hub excludes the person's existing approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
 - Each key's public fingerprint and allowed-signers line sit under "Details for an operator"; creating a key never allowlists it, and an operator adds a line to the target's own list by hand after comparing the fingerprint outside the platform.
 
@@ -96,8 +97,9 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the key's fingerprint is a line of the receiving device's own allowlist for the target, and the target is the one real production target, both read from the trusted configuration of section 10; a registered key that is not allowlisted never counts;
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request.
-- The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`) and one in the web client.
+- The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
 - The action shows whether the approval is given; there is no second round for the same request.
+- With several registered keys the page names the one it asks for, and the person can use another one.
 - When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
 
@@ -130,7 +132,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 - The target reads the sealed signature entry through ADR-849's device API, as for every proposal; there is no signature after the merge and no other message of the hub.
 - The target verifies everything itself and trusts nothing of the hub:
-  - a valid signature over exactly the text by a key of its own allowlist, as many as its own `REQUIRED_KEYS` asks (one; the checks T1, T2, T6, T7 and T8 of ADR-849 section 6);
+  - a valid signature over exactly the text by a key of its own allowlist, as many as its own `REQUIRED_KEYS` asks (it must be one before an operator sets the trusted configuration of section 10; the checks T1, T2, T6, T7 and T8 of ADR-849 section 6);
   - `repository`, `environment`, `target` and `branch` are its own mapping;
   - `M` is fetched from `main` itself, its parents are exactly `[base, head]` in this order and its tree is exactly `tree`; never the branch tip, never the staging commit;
   - the nonce was never seen before.

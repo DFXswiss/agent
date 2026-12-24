@@ -1,15 +1,17 @@
 // The one release action on the release pull request's page in jsdom (ADR-1821 on ADR-849's mailbox,
 // `ui/release/ReleaseSection.tsx`) against the simulated routes: shown only for an open `staging` -> `main` pull request
-// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key step inline without
-// a registered key; the device's proposal with every line; one gesture, and the approval is the merge order; every reason no approval is offered or stored, in words.
+// of DFXswiss/agent to a person with a live release grant while the hub serves merge requests; the key step inline
+// without a registered key; the device's proposal with every line; one gesture, and the approval is the merge order;
+// every reason no approval is offered or stored, in words.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
 import { fingerprint, skKeyBlob } from '../../src/core/deploy/sshsig';
 import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
+import { enrollApprovalKey } from '../../src/core/release/approvalKeys';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -20,6 +22,12 @@ import { approvalAuthenticator, device, NOW, proposal, releaseText, requestIdOf 
 import { T0 } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+
+// the registration itself is covered by release-keys.test.tsx; here one test stands in for it
+vi.mock('../../src/core/release/approvalKeys', async (original) => {
+  const real = await original<typeof import('../../src/core/release/approvalKeys')>();
+  return { ...real, enrollApprovalKey: vi.fn(real.enrollApprovalKey) };
+});
 
 const RP = 'agent.dfx.swiss';
 const ORIGIN = 'https://agent.dfx.swiss';
@@ -424,6 +432,16 @@ describe('the release action', () => {
     expect(screen.queryByTestId('release.approve.other_key')).toBeNull();
     fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
     expect(await screen.findByTestId('release.keys.further')).toBeVisible();
+    // a further key is read without closing the key area, so what its registration said stays readable
+    const reads = () => made.t.client.of('GET /v1/me/approval-passkeys').length;
+    const before = reads();
+    vi.mocked(enrollApprovalKey).mockResolvedValueOnce(undefined as never);
+    fireEvent.click(screen.getByTestId('release.keys.further'));
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 2));
+    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'done'));
+    expect(flow()).toHaveAttribute('data-view', 'ready');
+    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('An operator allowlists it on the target');
   });
 
   it('says every refusal of an approval in words', async () => {
