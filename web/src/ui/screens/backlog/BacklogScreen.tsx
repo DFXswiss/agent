@@ -7,10 +7,11 @@
 // - **The board** - the topic's boards as the hub orders them; with several a choice (`?board=`, the board's own,
 //   `board/parts.tsx`). "Board" leads back to the board of the same address.
 // - **The sprints** - each by its name (its sealed `sprint.profile`, else its number), its state and days, the hub's
-//   count and estimate in the board's unit, and its goal. The active sprint stands open (without one the first planned
-//   one), the others closed until opened or until a task is moved into one (C6; at most 20, the hub's bound). Its health
-//   is the board's (its one place). A task is one line where the page is wide enough, and a sprint's goal and acts share
-//   its heading line (C2).
+//   count and estimate in the board's unit, and its goal. The page shows the first sprint (the active one, else the
+//   first planned one) open, and of the further ones (at most 19, the hub's bound of 20) one at a time through the
+//   choice "Further sprints", closed until opened or until a task is moved into it (C6); a sprint shows its first three
+//   tasks, "Show all" the rest. Its health is the board's (its one place). A task is one line where the page is wide
+//   enough, and a sprint's goal, acts and "Show all" share its heading line (C2: the fullest backlog fits its height).
 // - **Planning** (a member of the organization, D-906-2) - "Create sprint" (a name and a goal, both optional: the hub
 //   numbers the sprint, the name is sealed), "Start sprint" (its days) while the board has no active sprint, "Complete
 //   sprint" (its open tasks to a planned sprint or the backlog; the page says how many the hub moved) and "Archive" of a
@@ -88,6 +89,13 @@ import '../../../core/i18n/lazy/work';
 
 /** The drop target of the backlog proper (a sprint is its ID). */
 export const BACKLOG = 'backlog';
+
+/** The sprints the backlog shows by themselves: the first one (the active one, else the first planned one); every
+ *  further one shows through the choice "Further sprints", one at a time (calm page C2 with the hub's twenty). */
+export const SPRINTS_LEAD = 1;
+
+/** The tasks a sprint shows on the backlog: its first three by rank; "Show all" leads to its full list (C2). */
+export const SPRINT_TASKS_SHOWN = 3;
 
 /** The address of a part's full list (`BacklogPartScreen.tsx`), with the board of the address. */
 export function partPath(org: string, topic: string, sprint: string | null, params: URLSearchParams): string {
@@ -356,13 +364,23 @@ function Planning({
   const isOpen = (sprint: string): boolean => toggled.get(sprint) ?? sprint === firstOpen;
   const toggle = (sprint: string) =>
     setToggled((was) => new Map(was).set(sprint, !(was.get(sprint) ?? sprint === firstOpen)));
+  // the further sprints show one at a time, the one chosen (else the first of them): a calm page with the hub's twenty
+  const [further, setFurther] = useState<string | null>(null);
+  const lead = backlog.sprints.slice(0, SPRINTS_LEAD);
+  const rest = backlog.sprints.slice(SPRINTS_LEAD);
+  const chosen = rest.find((item) => item.sprint.id === further) ?? rest[0] ?? null;
+  const show = (sprint: string) => {
+    if (rest.some((item) => item.sprint.id === sprint)) setFurther(sprint);
+    setToggled((was) => new Map(was).set(sprint, true));
+  };
   const drag = useDragDrop({
     targets,
     itemName: words,
     targetName,
     place: `backlog ${org} ${board.id}`,
     onMove: async (task, to) => {
-      if (!isRankTarget(to) && to !== BACKLOG) setToggled((was) => new Map(was).set(to, true));
+      // a sprint a task is moved into shows, open, with the task at its drop place
+      if (!isRankTarget(to) && to !== BACKLOG) show(to);
       try {
         if (isRankTarget(to)) {
           await rankTask(app.tasks, task, rankOf(to));
@@ -397,14 +415,36 @@ function Planning({
     drag.state.phase === 'pending' && !isRankTarget(drag.state.to)
       ? { item: drag.state.item, to: drag.state.to }
       : null;
-  const shownIds = (part: string, ids: readonly string[]): readonly string[] => {
+  const movedIds = (part: string, ids: readonly string[]): readonly string[] => {
     if (moving === null) return ids;
     if (moving.to === part) return ids.includes(moving.item) ? ids : [moving.item, ...ids];
     return ids.filter((id) => id !== moving.item);
   };
+  // the tasks a sprint shows here: its first three (the task on its way first); "Show all" leads to the rest
+  const sprintIds = (item: BacklogSprint): readonly string[] =>
+    isOpen(item.sprint.id) ? movedIds(item.sprint.id, item.ids).slice(0, SPRINT_TASKS_SHOWN) : [];
+  const shownSprints = chosen === null ? lead : [...lead, chosen];
   const step = drag.state;
   const standing = step.phase === 'refused' ? step.item : null;
-  const shown = standing !== null && parts.some((part) => part.ids.includes(standing));
+  const shown =
+    standing !== null &&
+    (backlog.backlog.ids.includes(standing) || shownSprints.some((item) => sprintIds(item).includes(standing)));
+  const sprintPart = (item: BacklogSprint) => (
+    <SprintPart
+      key={item.sprint.id}
+      board={board}
+      item={item}
+      ids={sprintIds(item)}
+      name={names.name(item.sprint)}
+      goal={names.goal(item.sprint)}
+      drag={drag}
+      planner={planner}
+      hasActive={hasActive}
+      open={isOpen(item.sprint.id)}
+      onToggle={() => toggle(item.sprint.id)}
+      onAct={onAct}
+    />
+  );
   return (
     <div
       ref={box}
@@ -414,26 +454,20 @@ function Planning({
     >
       {/* a refusal of a task the backlog no longer shows stands above the parts, with its "Dismiss" */}
       {step.phase === 'refused' && !shown && <Refusal drag={drag} testId="backlog.refused" />}
-      {backlog.sprints.map((item) => (
-        <SprintPart
-          key={item.sprint.id}
-          board={board}
-          item={item}
-          ids={shownIds(item.sprint.id, item.ids)}
-          name={names.name(item.sprint)}
-          goal={names.goal(item.sprint)}
-          drag={drag}
-          planner={planner}
-          hasActive={hasActive}
-          open={isOpen(item.sprint.id)}
-          onToggle={() => toggle(item.sprint.id)}
-          onAct={onAct}
+      {lead.map(sprintPart)}
+      {rest.length > 1 && chosen !== null && (
+        <FurtherChoice
+          sprints={rest.map((item) => item.sprint)}
+          chosen={chosen.sprint.id}
+          name={names.name}
+          onChange={show}
         />
-      ))}
+      )}
+      {chosen !== null && sprintPart(chosen)}
       <Part
         board={board}
         part={BACKLOG}
-        ids={shownIds(BACKLOG, backlog.backlog.ids)}
+        ids={movedIds(BACKLOG, backlog.backlog.ids)}
         count={backlog.backlog.count}
         more={backlog.backlog.more}
         drag={drag}
@@ -476,6 +510,43 @@ function PartFigures({
     <span className="text-sm font-normal tabular-nums text-theme-text-muted" data-testid="backlog.part.figures">
       {more ? t('backlog.figures.more', { figures: text }) : text}
     </span>
+  );
+}
+
+/** The choice of the further sprint the backlog shows (after the first one): the board's further open sprints by name
+ *  and state, as the board's own choice of a sprint (`SprintChoice` of `parts.tsx`). */
+function FurtherChoice({
+  sprints,
+  chosen,
+  name,
+  onChange,
+}: {
+  readonly sprints: readonly Sprint[];
+  readonly chosen: string;
+  readonly name: (sprint: Pick<Sprint, 'id' | 'number'>) => string;
+  readonly onChange: (sprint: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-1" data-testid="backlog.further">
+      <label htmlFor={id} className="text-sm font-medium text-theme-text">
+        {t('backlog.further', { count: formatNumber(sprints.length, locale) })}
+      </label>
+      <select
+        id={id}
+        className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
+        value={chosen}
+        onChange={(event) => onChange(event.target.value)}
+        data-testid="backlog.further.choice"
+      >
+        {sprints.map((sprint) => (
+          <option key={sprint.id} value={sprint.id}>
+            {`${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -625,9 +696,21 @@ function Part({
       data-state={sprint?.state ?? 'backlog'}
       {...(drag.options.targets.includes(part) ? dropZone(drag, part) : {})}
     >
-      <h2 id={headingId} className="min-w-0 px-1 text-sm font-semibold text-theme-text">
-        {heading}
-      </h2>
+      {/* "Show all" shares the heading's line where the page is wide enough (C2) */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 id={headingId} className="min-w-0 flex-1 basis-64 px-1 text-sm font-semibold text-theme-text">
+          {heading}
+        </h2>
+        {!closed && (count > ids.length || more) && (
+          <Link
+            className="inline-flex min-h-11 items-center px-1 text-sm text-theme-accent-text underline md:min-h-9"
+            to={partPath(org, topic, sprint?.id ?? null, params)}
+            data-testid="backlog.part.all"
+          >
+            {t(more ? 'backlog.part.all.more' : 'backlog.part.all', { count: formatNumber(count, locale) })}
+          </Link>
+        )}
+      </div>
       {!closed &&
         (rows.length === 0 ? (
           <p
@@ -655,15 +738,6 @@ function Part({
             ))}
           </ol>
         ))}
-      {!closed && (count > ids.length || more) && (
-        <Link
-          className="inline-flex min-h-11 items-center self-start px-1 text-sm text-theme-accent-text underline md:min-h-9"
-          to={partPath(org, topic, sprint?.id ?? null, params)}
-          data-testid="backlog.part.all"
-        >
-          {t(more ? 'backlog.part.all.more' : 'backlog.part.all', { count: formatNumber(count, locale) })}
-        </Link>
-      )}
     </section>
   );
 }

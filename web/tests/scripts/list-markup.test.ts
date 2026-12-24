@@ -531,10 +531,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/backlog/BacklogScreen.tsx': {
     count: 3,
     reason:
-      'the backlog of a topic, each list bounded: its open sprints (at most 20, the hub bound of a board), the first ' +
-      'tasks of a part (five of a sprint, ten of the backlog proper; every other one is on the full list ' +
-      '/o/:org/topics/:topic/backlog/sprints/:sprint or /backlog/tasks), and native <option>s of the planned sprints a ' +
-      'completed sprint hands its tasks to (at most 19)',
+      'the backlog of a topic, each list bounded: native <option>s of its further open sprints (at most 19 of the hub ' +
+      'bound of 20; the page shows two sprints), the first tasks of a part (three of a sprint, ten of the backlog ' +
+      'proper; every other one is on the full list /o/:org/topics/:topic/backlog/sprints/:sprint or /backlog/tasks), ' +
+      'and native <option>s of the planned sprints a completed sprint hands its tasks to (at most 19)',
   },
   'src/ui/screens/backlog/parts.tsx': {
     count: 2,

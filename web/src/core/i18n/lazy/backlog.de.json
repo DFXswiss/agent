@@ -36,6 +36,7 @@
   "part.sprint.empty": "Dieser Sprint enthält keine Aufgaben.",
   "part.all": "Alle {count} anzeigen",
   "part.all.more": "Alle anzeigen, mehr als {count}",
+  "further": "Weitere Sprints ({count})",
   "task.down.hidden": "{task} ist die letzte gezeigte Aufgabe: Die Aufgaben darunter stehen in der vollen Liste",
   "dnd.pending": "{task} wird in {target} eingeplant …",
   "dnd.accepted": "{task} ist jetzt in {target}.",

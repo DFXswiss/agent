@@ -36,6 +36,7 @@
   "part.sprint.empty": "This sprint holds no tasks.",
   "part.all": "Show all {count}",
   "part.all.more": "Show all, more than {count}",
+  "further": "Further sprints ({count})",
   "task.down.hidden": "{task} is the last task shown: the tasks below it are on the full list",
   "dnd.pending": "{task} is being planned into {target} …",
   "dnd.accepted": "{task} is now in {target}.",
