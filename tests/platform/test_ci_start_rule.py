@@ -1611,7 +1611,10 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     """The rule K on the job level: the workflow's group decides what a newer commit cancels, and a job's own group
     would keep the older run. Only the jobs of the canceller's links have one each, exactly their target's group
     (`_canceller_job_breaches`, ADR-957), and the jobs of the heavy suites, which share the one runner of their
-    branch."""
+    branch. The job `cancelled` of a suite tests nothing: it posts one status and would keep it back behind a heavy
+    run."""
+    if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
+        return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
     if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
         return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
     if "concurrency" in job and name not in CANCEL_LINKS:
@@ -3601,6 +3604,12 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         HEAVY_RESULTS_FILE,
         lambda d: d["jobs"]["test"].update({"concurrency": dict(HEAVY_RUNNER)}),
         "waits for itself",
+    ),
+    (
+        "K-status-of-a-cancelled-run-in-the-heavy-queue",
+        "test.yml",
+        lambda d: d["jobs"]["cancelled"].update({"concurrency": dict(HEAVY_RUNNER)}),
+        "waits in a group",
     ),
     (
         "K-heavy-matrix-side-by-side",

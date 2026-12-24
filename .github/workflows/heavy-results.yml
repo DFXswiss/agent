@@ -10,7 +10,8 @@
 # whoever started its workflow. `queue: max` lets the jobs wait in order; without it GitHub keeps one waiting job of a
 # group and cancels the one that waited before. A group holds 100 waiting jobs, so every matrix has `max-parallel: 1`
 # and only one of its jobs waits there. A job that calls a workflow is in no group: it would hold the runner's place its
-# own jobs wait for. tests/platform/test_ci_start_rule.py holds every suite to this. The run takes longer for it,
+# own jobs wait for. The job `cancelled` of a suite is in none either: it tests nothing and posts the status of a
+# cancelled run at once. tests/platform/test_ci_start_rule.py holds every suite to this. The run takes longer for it,
 # which is accepted.
 #
 # A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job

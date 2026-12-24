@@ -385,9 +385,6 @@ jobs:
     needs: [merge]
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    concurrency:
-      group: heavy-runner-${{ github.ref_name }}
-      queue: max
     permissions:
       contents: read
       statuses: write
