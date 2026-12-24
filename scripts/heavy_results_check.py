@@ -1,9 +1,13 @@
 """The heavy results check: has every heavy test passed within the last 72 hours?
 
-    python3 -I scripts/heavy_results_check.py [--json <file>] [--list <file>]
+    python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>] [--list <file>]
 
 It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. No workflow requires it yet.
+(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. Both releases require it
+(ADR-2559): the release gate runs it for `staging` -> `main`, a person starts it for `develop` -> `staging`.
+
+With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
+data: nothing of the commit is run, and a symbolic link in it stays a plain file.
 
 It passes only when every heavy test of the source has a row with the result `pass` and a last run younger than
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
@@ -12,9 +16,9 @@ definition names under `jobs` (a build, a lint, a coverage gate) counts like a t
 it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
 failed, when its result has another form or when the source does not hold its test any more.
 
-The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
-now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
-uses a green verdict later compares that time with the clock.
+The limit holds at the moment of judging, without a reserve: a run is too old once it is `max_age_hours` old.
+`valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever uses a green verdict later
+compares that time with the clock.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs. `--list` writes the tests of the source in the format of the result file, so that
@@ -26,8 +30,8 @@ since the rows of its tests would be dropped. The two files of an earlier run ar
 are regular files or links to such. An option is refused and its file stays as it is when it names a file the check
 reads or any other file that exists in the repository, and so are both when they name the same file; the file of an
 option that is not refused is deleted all the same. Exit code: 0 passed, 1 not passed, 2 not judged, because the
-definition, the result file or a test file cannot be opened or has another form, an option was refused or one of the two
-files was not written.
+definition, the result file, a test file or the commit cannot be read or has another form, an option was refused or one
+of the two files was not written.
 """
 
 from __future__ import annotations
@@ -38,7 +42,9 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -46,11 +52,15 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = "https://github.com/DFXswiss/agent.git"
 SCHEMA = "heavy-results-check/v1"
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 NAMED = 20
 """How many tests of a reason the reports name."""
+COMMIT = re.compile(r"[0-9a-f]{40}")
+GIT_SECONDS = 40
+"""How long one call of Git may take: the release gate has a minute for everything."""
 
 RUN = (
     "run its suite on develop, for a row `job::` by the workflow `heavy-results`, "
@@ -107,7 +117,7 @@ class Verdict(NamedTuple):
         return not self.problems
 
 
-def reason_of(run: Any, now: datetime, max_age: timedelta, margin: timedelta) -> str | None:
+def reason_of(run: Any, now: datetime, max_age: timedelta) -> str | None:
     """Why the row of a heavy test does not pass, None when it does."""
     if run.result == "fail":
         return "failed"
@@ -120,7 +130,7 @@ def reason_of(run: Any, now: datetime, max_age: timedelta, margin: timedelta) ->
         return "future"
     if run.result == "":
         return "no_result"
-    return "too_old" if last + max_age <= now + margin else None
+    return "too_old" if last + max_age <= now else None
 
 
 def reason_of_skip(run: Any) -> str | None:
@@ -181,7 +191,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     tested: set[str] = set()
     to_run: set[str] = set()
     last_runs: list[datetime] = []
-    max_age, margin = timedelta(hours=definition.max_age_hours), timedelta(minutes=definition.margin_minutes)
+    max_age = timedelta(hours=definition.max_age_hours)
     owned, left = rows_by_test(list(rows), inventory)
     for name, own in owned.items():
         suite = definition.suite_of(name)
@@ -198,7 +208,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
             if not name.startswith(heavy.JOB):
                 tested.add(suite)
             for row in own or [name]:
-                reason = reason_of(rows[row], now, max_age, margin) if own else "no_row"
+                reason = reason_of(rows[row], now, max_age) if own else "no_row"
                 if reason:
                     problems[reason].add(row)
                     to_run.add(suite)
@@ -313,21 +323,56 @@ def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[st
     return dict.fromkeys(names, results.NEVER)
 
 
+def fetched(commit: str, url: str, into: Path) -> Path:
+    """The files the check reads, of the commit `commit` of the repository `url`, in the empty directory `into`."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("the commit is no full lower-case SHA")
+
+    def git(*args: str) -> None:
+        command = ["git", "-C", str(into), *args]
+        quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        subprocess.run(command, check=True, capture_output=True, timeout=GIT_SECONDS, env=quiet)
+
+    results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
+    try:
+        git("init", "--quiet")
+        git("config", "core.symlinks", "false")
+        git("remote", "add", "origin", url)
+        git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
+        git("sparse-checkout", "set", "--no-cone", "/tests/", f"/{results_file}")
+        git("checkout", "--quiet", "FETCH_HEAD")
+        roots = {place.root for place in heavy.load(into).discovery.values()}
+        git("sparse-checkout", "add", *(f"/{root}" for root in sorted(roots)))
+    except subprocess.SubprocessError as error:
+        raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
+    return into
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check that every heavy test passed within the last 72 hours.")
+    parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
+    parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
-    held = root / results.RESULTS.relative_to(results.ROOT)
+    with tempfile.TemporaryDirectory() as empty:
+        return run(args, root, Path(empty), now)
+
+
+def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None) -> int:
+    """The check itself. `empty` takes the files of `--commit`; the files of the options are held against the
+    repository `root`, whatever commit is judged."""
     targets = {option: target for option, target in (("--json", args.json), ("--list", args.list)) if target}
-    refused = refusals(targets, root, held)
+    refused = refusals(targets, root, root / results.RESULTS.relative_to(results.ROOT))
     try:
         clear(target for option, target in targets.items() if option not in refused)
         if refused:
             raise results.ReportError(next(iter(refused.values())))
+        if args.commit is not None:
+            root = fetched(args.commit, args.url, empty)
         definition = heavy.load(root)
         # the bytes: reading as text would turn other line ends into the ones of the script
-        text = held.read_bytes().decode("utf-8")
+        text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
         rows = results.table(text)
         if results.text_of(rows) != text:
             why = "a row twice, the order or the line ends"
@@ -339,7 +384,8 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        return not_judged(str(error), None if "--json" in refused else args.json)
+        # the directory of a commit is a random name that says nothing
+        return not_judged(str(error).replace(f"{empty}/", ""), None if "--json" in refused else args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
     if args.list and inventory.unreadable:
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
@@ -381,7 +427,7 @@ def files_read(root: Path) -> list[Path]:
         definition = heavy.load(root)
         return [*found, root / definition.light_list, *(path for _kind, path in heavy.sources(root, definition))]
     except (OSError, ValueError, TypeError):
-        return found  # `main` says why
+        return found  # `run` says why
 
 
 def clear(targets: Iterable[Path]) -> None:

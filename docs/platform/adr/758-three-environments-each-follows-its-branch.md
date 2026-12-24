@@ -17,7 +17,7 @@ Corrected again on 2026-12-21 (decision of the owner, [Correction](#correction-2
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand, ADR-1065 section 11), a release review and the Cloudflare
 security review have passed on its head.
-In `DFXswiss/agent` a person starts those heavy suites as one run of `release suites` on `staging`; no push and no gate starts them ([ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` no heavy suite runs on that head; both releases need every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -312,6 +312,35 @@ def test_a_check_that_turns_red_after_the_decision_is_shown_red_at_once(checkpoi
     assert entry(found, "fresh_facts")["state"] == "running"
 
 
+@pytest.mark.parametrize(
+    ("conclusion", "later", "state", "code"),
+    [("failure", True, "open", "check_failed"), ("failure", False, "not_needed", "check_ignored"),
+     ("success", True, "met", "check_passed")],
+)  # fmt: skip
+def test_a_check_of_the_merge_commit_that_turns_red_after_the_decision_is_shown_red_at_once(
+    checkpoints: Checkpoints, conclusion: str, later: bool, state: str, code: str
+) -> None:
+    """A later build of the facts writes the checks of GitHub's merge commit without a change of the pull request (red
+    on the old state: the red check read as ignored and the checks as met)."""
+    pull(checkpoints, NUMBER)
+    check(checkpoints, "tests", 101)
+    check(checkpoints, "merged", 102, head=NEW_HEAD, conclusion=conclusion)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_pull_facts SET merge_sha = %s WHERE repo_id = %s", NEW_HEAD, repo_id(checkpoints))
+    if later:
+        desk.execute(
+            "UPDATE hub.core_check SET read_at = read_at + interval '5 minutes' WHERE repo_id = %s AND name = 'merged'",
+            repo_id(checkpoints),
+        )
+    found = read(checkpoints)
+    one = entry(found, "check", "merged")
+    assert (one["state"], one["found"]["code"]) == (state, code)
+    assert entry(found, "checks")["state"] == ("open" if state == "open" else "met")
+    assert entry(found, "fresh_facts")["state"] == ("running" if state == "open" else "met")
+
+
 def test_a_hub_that_cannot_merge_now_says_so(checkpoints: Checkpoints) -> None:
     pull(checkpoints, NUMBER)
     facts(checkpoints)

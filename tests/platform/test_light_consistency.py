@@ -340,8 +340,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 def test_the_light_job_runs_every_listed_test() -> None:
     """Every feature gets the platform suite in check, and the web suite when it changes what the web checks read
-    (ADR-2546). A push runs no web or UI command (ADR-1998): the release head gets them
-    in the job `vitest` of platform-web.yml, which the release gate requires before main."""
+    (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of platform-web.yml runs them, and both
+    releases need its fresh result (ADR-2559)."""
     steps = check_job()["steps"]
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
     install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
@@ -792,7 +792,7 @@ def test_a_dispatch_on_staging_runs_what_the_push_run_of_staging_runs(tmp_path: 
 @pytest.mark.parametrize(
     ("event", "ref"),
     [
-        # no gate requires the release suites at a head of develop or main, so a dispatch there keeps every part
+        # a dispatch on develop or main keeps every part
         ("workflow_dispatch", "refs/heads/develop"),
         ("workflow_dispatch", "refs/heads/main"),
         ("workflow_dispatch", "refs/heads/feature"),
