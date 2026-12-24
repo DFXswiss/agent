@@ -10,7 +10,9 @@ import type { AppSession } from '../../../src/core/account/session';
 import { openEvent } from '../../../src/core/crypto/event';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
-import { createI18n } from '../../../src/core/i18n';
+import { createI18n, type Locale } from '../../../src/core/i18n';
+import de from '../../../src/core/i18n/lazy/topicconfig.de.json';
+import en from '../../../src/core/i18n/lazy/topicconfig.en.json';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
@@ -140,7 +142,7 @@ const PROFILE = {
 
 const CONTEXT = (org: string): TopicViewContext => ({ org, topic: TOPIC, name: 'Payments', prefix: null });
 
-function mount(t: World) {
+function mount(t: World, locale: Locale = 'en') {
   const router = createMemoryRouter(
     [
       {
@@ -152,7 +154,7 @@ function mount(t: World) {
     { initialEntries: [`/o/${t.org}/topics/${TOPIC}/settings`] },
   );
   render(
-    <I18nProvider value={createI18n('en')}>
+    <I18nProvider value={createI18n(locale)}>
       <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
         <RouterProvider router={router} />
       </AppEnvProvider>
@@ -228,6 +230,118 @@ describe('the boards of a topic in its settings', () => {
     // sealed name is a stand-in that stores nothing)
     await waitFor(() =>
       expect(screen.getByTestId('topicconfig.board.words')).toHaveTextContent('Scrum, counts in points'),
+    );
+  });
+
+  it('names a new board before its row, so no reader sees it unnamed, and finishes it after a lost answer', async () => {
+    const t = await world();
+    const state = boards(t, [computed()], 0);
+    const prefix = `/v1/orgs/${t.org}/boards/`;
+    let created = '';
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'PUT' && target.startsWith(prefix)) {
+        if (created !== '') {
+          // the hub holds the board already: a new board's version 0 no longer fits
+          t.client.calls.push({ method, target, body: options?.body });
+          throw new HubError('version_conflict', 409, { expected: 1 });
+        }
+        // the hub stores the board, and its answer is lost on the way
+        created = target.slice(prefix.length);
+        puts(t, state, created);
+        await request(method, target, options);
+        throw new HubError('unavailable', 503);
+      }
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    mount(t);
+    await listed();
+    fireEvent.click(screen.getByTestId('topicconfig.boards.add'));
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Team' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await within(dialog).findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the sealed name went first: the row the hub stored is named from its first moment
+    const order = t.client.calls.map((call) => call.method).filter((method) => method === 'POST' || method === 'PUT');
+    expect(order).toEqual(['POST', 'PUT']);
+    // the repeat sends the same board; the hub holds it already, so the dialog finishes without a second name
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Team is added.');
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.target)).toEqual([
+      `${prefix}${created}`,
+      `${prefix}${created}`,
+    ]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('says a board archived meanwhile and reads the section again on request', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    t.client.on(`PUT /v1/orgs/${t.org}/boards/${BOARD}`, () => {
+      throw new HubError('conflict', 409, { reason: 'archived' });
+    });
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    const failed = await within(dialog).findByTestId('topicconfig.board.failed');
+    expect(failed).toHaveAttribute('data-code', 'board_archived');
+    expect(failed).toHaveTextContent('archived meanwhile, so nothing was saved');
+    fireEvent.click(within(failed).getByTestId('topicconfig.board.failed.reload'));
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+  });
+
+  it('saves the row once when only the name fails, and the repeat writes only the name', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    let posts = 0;
+    t.client.on('POST /v1/events', () => {
+      posts += 1;
+      if (posts === 1) throw new HubError('unavailable', 503);
+      return { results: [{ scope_id: t.org, scope_seq: 9100 }] };
+    });
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await within(dialog).findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Delivery is saved.');
+    // one PUT at the version read: the repeat did not send the old version again
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('has every text of the section in English and German, the counted ones without a plural form to choose', () => {
+    const keys = [
+      ...['scrum', 'kanban'].map((mode) => `boards.mode.${mode}`),
+      ...['none', 'assignee', 'epic', 'urgency'].map((lane) => `boards.swimlane.${lane}`),
+      ...['points', 'time', 'tasks'].map((unit) => `boards.unit.${unit}`),
+      ...['name', 'query', 'order'].map((problem) => `boards.filter-${problem}-problem`),
+      'boards.archived-meanwhile',
+    ];
+    for (const catalog of [en, de] as Record<string, string>[]) {
+      for (const key of keys) expect(catalog[key], key).toBeTruthy();
+      // a number stands after a colon or as a place, never before a noun that would need its plural
+      expect(catalog['boards.count']).toMatch(/: \{live\}.*: \{archived\}/);
+    }
+    for (const word of Object.values(de)) expect(word).not.toContain('\u00df');
+  });
+
+  it('shows the section in German', async () => {
+    const t = await world({ member: true });
+    boards(t, [computed()], 0);
+    mount(t, 'de');
+    const [row] = await listed();
+    expect(within(row!).getByTestId('topicconfig.board.name')).toHaveTextContent('Standard-Board');
+    expect(within(row!).getByTestId('topicconfig.board.words')).toHaveTextContent(
+      'Kanban, zählt in Aufgaben, Bahnen: keine',
     );
   });
 
