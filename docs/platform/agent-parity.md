@@ -1401,8 +1401,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `task list --wg|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view`
   - State: done
 - Action: session-starts
-  - Screen: screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session, every subagent at any depth with short ID, model, start time and how many it started;
-    the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715)
+  - Screen: screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session,
+    every subagent at any depth with model, start time and how many it started (the short ID in the agent tool);
+    the tasks of a creator in groups by state with the hub's figures; the time of the data and the sessions per model;
+    pin a task, which the hub lists first among its creator's tasks, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview

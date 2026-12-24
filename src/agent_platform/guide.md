@@ -3214,14 +3214,18 @@ Two main agents may have the same name; the handle tells them apart.
 **Who started whom.**
 One read gives the start tree of every session you may read in an organization: who created each
 task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
-session that started it, each with its short ID, model, start time and how many it started; also the number of
-sessions per model.
+session that started it, each with its short ID, model, start time and `started`, the rows directly below it (its
+subagents and the main sessions of tasks it created); also the number of sessions per model.
+A creator at the top names the hub's figures of its card: `started` is the number of its distinct tasks (no longer the
+number of rows below it) and `groups` its tasks per group, both null when the hub cut the read or sends no figures.
 No content of a session is part of it.
-A pin puts a task first, for you on every device.
+Pinned tasks come first, the newest pin first (pinning again keeps the time): a pinned task stands first among its
+creator's tasks, and the node at the top that holds it comes first - its creator, or, for a creator inside another
+task's tree, that tree; for you on every device.
 
 ```sh
 agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
-agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task pin --task <task_id>                             # first among its creator's tasks, newest pin first
 agent-platform task unpin --task <task_id>
 ```
 

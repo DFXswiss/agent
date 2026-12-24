@@ -322,7 +322,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    # the tasks a person pinned in "Who started whom" (ADR-715; listed first there), open and ended ones: the org's
+    # rows
     TableRule("task_pin", ORG_ROWS),
     # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
     TableRule("repo_watch", ORG_ROWS),

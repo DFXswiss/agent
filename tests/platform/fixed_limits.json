@@ -4118,6 +4118,7 @@
    "/properties/transitions/maxItems": "answer"
   },
   "contracts/api/session-starts.response.json": {
+   "/properties/creators/anyOf/0/maxItems": "page",
    "/properties/sessions/maxItems": "page",
    "/properties/tasks/maxItems": "page"
   },
