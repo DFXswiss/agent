@@ -1,0 +1,59 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["source_commit", "text"],
+    ["task_id", "uuid"],
+    ["cpus", "integer"],
+    ["timeout_seconds", "integer"],
+    ["max_bytes", "bigint"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["device_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["placements", "integer"],
+    ["sha256", "text"],
+    ["size_bytes", "bigint"],
+    ["created_at", "timestamp with time zone"],
+    ["placed_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["checked_at", "timestamp with time zone"],
+    ["ordinal", "bigint"],
+    ["disk_mib", "bigint"],
+    ["started_at", "timestamp with time zone"],
+    ["memory_mib", "bigint"],
+    ["refused", "ARRAY"],
+    ["refused_at", "ARRAY"]
+  ],
+  "indexes": [
+    "(checked_at NULLS FIRST, created_at, id) WHERE (state = 'waiting'::text)",
+    "(kind, id) WHERE (state = 'waiting'::text)",
+    "(checked_at NULLS FIRST, id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
+    "(device_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
+    "(executor_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
+    "(kind, source_commit) WHERE (state <> ALL (ARRAY['failed'::text, 'superseded'::text]))",
+    "(created_at DESC, id DESC)",
+    "(kind, ordinal DESC)"
+  ],
+  "closed": [
+    ["kind", ["golden", "work"]],
+    ["state", ["waiting", "placed", "started", "built", "published", "failed", "superseded"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the builds of the images of the VMs the hub orders once and every device fetches by digest (ADR-2020 D-2020-8,",
+      "ML-05, migration 20261223114500_vm_images)"
+    ],
+    "indexes": [
+      "ML-05, migration 20261223114500_vm_images: the waiting builds tried longest ago, a kind's waiting ones (the",
+      "order's claim without a wait), the live ones checked longest",
+      "ago, a device's and an executor's live ones (also the placement's admission and, while central_images is on,",
+      "the occupancy's count), one live build per kind and commit, and the operator's newest list, each with a fixed",
+      "bound"
+    ],
+    "writer": [
+      "an ended build stays (E-66, migration 20261223114500_vm_images)"
+    ]
+  }
+}

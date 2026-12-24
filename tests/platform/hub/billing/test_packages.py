@@ -168,11 +168,12 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
-def test_the_list_of_2026_12_22_names_every_dfx_model_of_the_catalog_at_its_catalog_price() -> None:
+def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog() -> None:
     """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offers through DFX
-    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models - added at the catalog's
-    prices, so `agent-hub billing price-list add` takes it (`cli.missing_models` finds none); no start of its own,
-    everything else unchanged."""
+    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list lacks no DFX
+    model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), and each
+    of the twelve added models stands at its catalog price. The models kept from 2026-12-14 keep their prices, also
+    where the catalog names another price; no start of its own, everything else unchanged."""
     new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
     before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
     catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))

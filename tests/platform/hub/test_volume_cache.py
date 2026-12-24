@@ -66,10 +66,14 @@ def tree(root: Path) -> Path:
         "scripts/other.py": "# not part of the key",
         "src/agent_hub/orgs/append.py": "# append",
         "src/agent_hub/orgs/sub/deep.py": "# deep",
+        "src/agent_hub/orgs/flows.json": '{"branches": ["develop", "staging", "main"]}',
+        "src/agent_hub/orgs/notes.md": "# no data file the code reads",
         "src/agent_hub/platform/log.py": "# platform",
         "src/agent_hub/device/enroll.py": "# device",
         "src/agent_hub/unused/x.py": "# not imported",
         "src/agent_hub/top.py": "# a top-level module",
+        "src/agent_hub/vm_packages.json": '{"sold": "one"}',
+        "src/agent_hub/features.json": '{"not": "named"}',
     }.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
@@ -86,14 +90,18 @@ def test_the_key_follows_migrations_suite_scripts_and_the_packages_of_the_seed(
     assert cache_module.key(root, modules) == first
     (root / "scripts/other.py").write_text("# changed")
     (root / "src/agent_hub/unused/x.py").write_text("# changed")
+    (root / "src/agent_hub/orgs/notes.md").write_text("# changed")
+    (root / "src/agent_hub/features.json").write_text('{"changed": true}')
     assert cache_module.key(root, modules) == first
     for changed in (
         "src/agent_hub/db/migrations/0001_a.sql",
         "scripts/hub_test_server.py",
         "src/agent_hub/orgs/sub/deep.py",
+        "src/agent_hub/orgs/flows.json",  # a data file the package's code reads (Review 1 of #2146)
         "src/agent_hub/platform/log.py",
         "src/agent_hub/device/enroll.py",
         "src/agent_hub/top.py",
+        "src/agent_hub/vm_packages.json",  # a named data file of a top-level module (`DATA_FILES`)
     ):
         before = cache_module.key(root, modules)
         (root / changed).write_text(f"# changed {changed}")
@@ -104,6 +112,14 @@ def test_the_key_of_the_repository_covers_the_seed_and_the_device_double(cache_m
     assert cache_module.key() == cache_module.key()
     assert "hub_test_director" in sys.modules
     assert cache_module.key(server_major=16) != cache_module.key(server_major=17)
+    # the seed's core pull requests follow the flow of `core_repos.json` (`Seeder.core_pulls`): a change of it makes a
+    # new entry (Review 1 of #2146)
+    found = cache_module.inputs()
+    assert cache_module.ROOT / "src/agent_hub/pulls/core_repos.json" in found
+    # the seed writes the sold work VM size of `agent_hub/vm_size.py`, a top-level module that loads it from
+    # `vm_packages.json` (Review 1 of #2146); the feature switches the seed does not depend on stay out
+    assert cache_module.ROOT / "src/agent_hub/vm_packages.json" in found
+    assert cache_module.ROOT / "src/agent_hub/features.json" not in found
 
 
 def test_the_postgres_tools_match_the_server(

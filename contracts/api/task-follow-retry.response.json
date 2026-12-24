@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-follow-retry.response.json",
+  "title": "POST /v1/tasks/{task}/follow/retry response",
+  "description": "The follow after the retry, in the form of GET /v1/tasks/{task}/follow (ADR-906 section 2): running again for the job, or done at once when no sub-task was left without the task's topic and no frames were owed. A task whose sub-tasks never followed it, a task the caller does not read and an unknown task are 404 not_found alike; a follow that did not end failed is 409 conflict with detail.reason follow_not_failed.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "follow": {
+      "$ref": "task-follow.response.json#/$defs/follow"
+    }
+  },
+  "required": [
+    "task_id",
+    "follow"
+  ],
+  "additionalProperties": false
+}

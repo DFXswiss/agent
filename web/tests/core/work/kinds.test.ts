@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { OTHER_KINDS } from '../../../src/core/store/focus';
-import { AUTO_FIX_CONFLICTS, MILESTONES, WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { AUTO_FIX_CONFLICTS, MILESTONES, TASK_TODOS, WORK_MANAGEMENT } from '../../../src/core/work/features';
 import {
   KIND_FEATURES,
   kindServed,
@@ -49,7 +49,9 @@ function withoutAuditActions(path: string, text: string): string {
 describe('the event kinds of a feature (ADR-906 section 11)', () => {
   it('holds the table of the shared vectors, which the hub holds too', () => {
     expect(KIND_FEATURES).toEqual(vectors.kind_features);
-    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT, MILESTONES, AUTO_FIX_CONFLICTS]));
+    expect(new Set(Object.values(KIND_FEATURES))).toEqual(
+      new Set([WORK_MANAGEMENT, MILESTONES, AUTO_FIX_CONFLICTS, TASK_TODOS]),
+    );
     // the kinds of milestones (ADR-1049 section 2), named by the code of milestones through these constants
     expect([KIND_FEATURES[MILESTONE_PROFILE], KIND_FEATURES[MILESTONE_ITEM]]).toEqual([MILESTONES, MILESTONES]);
     const milestones = { ...older, features: { milestones: true } } as PlatformConfig;
@@ -116,6 +118,10 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
       'core/work/names.ts',
       // the saved filters (WM-11): code of the feature, read only while the hub has it on
       'core/query/filters.ts',
+      // the automation rules (WM-15a): code of the feature, read only by its pages, which exist only while it is on
+      'core/work/automation.ts',
+      // the status board (WM-20): code of the feature, read only by its pages, which exist only while it is on
+      'core/work/board.ts',
     ]);
     // the closed list of audit actions names actions, no event kinds; the action `task.worklog` (ADR-906 section 9) is
     // only spelled like the kind of a work log's note, so the list is no reader of a kind

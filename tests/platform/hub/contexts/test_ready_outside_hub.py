@@ -1,0 +1,481 @@
+"""U-HUB-ready outside the core repositories (docs/platform/pull-request-records.md, "The hub acts outside the core
+repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through the device API on a real PostgreSQL
+(`agent_hub.operations.readying.outside_decision`, `agent_hub.records.outside_ready`):
+
+- with the switch `pull_records_outside_hub` on (with `pull_records` and `pull_records_all_repositories`), a Ready of a
+  pull request with a row of `hub.pull_record_pull` is decided from that row, its Review 1 and Review 2 records of the
+  row's head and the hub's own read of it (`facts`, `read_at`); accepted, the hub marks the row once per operation and
+  answers `{accepted: true}` - its own writer marks it ready, the device writes nothing;
+- every reason in its order: `not_own`, `guard_sets_ready`, `facts_unavailable` (no read, an old read, a read of
+  another head, no draft, a hold that does not read), `not_open`, `stale_head`, `draft_hold` (the draft events of the
+  account the operation acts as hold nothing), `review1_missing`, `review2_defects`, `review2_missing`,
+  `merge_blockers`, `checks_not_green`, `conflict`, `mergeability_unknown`, and `hub_writer_unavailable` without a
+  writer for the organization; a refusal stays one on a repetition (`replayed`);
+- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`, as do one
+  while the process has no installation, one of another organization than the installation's and one in a repository
+  the installation does not reach (`outside_ready.reached`), and the row is not marked;
+- the reader's pass writes a row it does not read here (outside the installation, or listed) as `out_of_scope` and
+  takes it again only at a new head (`outside_read.DUE`);
+- with `pull_records_outside_hub` or `pull_records_all_repositories` off the answer is `not_coordinated` exactly as
+  before, also for a pull request with a row and a fresh read, and the row is not marked."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub import features, github_access
+from agent_hub.operations import limits
+from agent_hub.prflow import live
+from agent_hub.pulls.graphql import GUARD_FILE
+from agent_hub.records import outside_read, outside_ready, outside_write
+from tests.platform.feature_switches import without
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, noted, overview
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops, tag
+from tests.platform.hub.operations.test_readying_register import EveryOrg
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+
+TYPE = "github.update_pull_request"
+NUMBER = 544
+OWN = 4242
+"""The account the operation acts as (`ready_target.actor`)."""
+CLEAN: dict[str, Any] = {
+    "node_id": "PR_kwDOexample",
+    "head_sha": HEAD,
+    "draft": True,
+    "checks": "success",
+    "mergeable": "clean",
+    "auto_ready": False,
+    "ready_hold": {"state": "none", "holder": None, "else": "none", "ready": None},
+}
+"""The hub's read of a draft that may leave draft (`outside_read.facts_of`)."""
+ANY_GUARD = f"HEAD:{GUARD_FILE}"
+HUB_OFF = without(features.PULL_RECORDS_OUTSIDE_HUB)
+OUTSIDE_OFF = without(features.PULL_RECORDS_ALL_REPOSITORIES)
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget() -> Iterator[None]:
+    limits.configure()
+    yield
+    limits.configure()
+
+
+@pytest.fixture(autouse=True)
+def writer(monkeypatch: pytest.MonkeyPatch) -> EveryOrg:
+    """The Ready-only writer of the organization (`agent_hub.prflow.ready_writer`), here a writer of every one."""
+    found = EveryOrg(True)
+    monkeypatch.setattr(live, "WRITER", [found])
+    return found
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def installed(org: Any, *repos: str) -> github_access.Scope:
+    """The scope of the installation of `org` the hub process reads with, reaching `repos` (`github_access.Scope`)."""
+    found = github_access.Scope(str(org))
+    found.set_installed(frozenset(repos))
+    return found
+
+
+@pytest.fixture(autouse=True)
+def installation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process's installation (`github_access.process_scope`): of the test's organization, reaching `REPO`."""
+    scope = installed(ops.desk.org, REPO)
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+
+
+def target(*, head: str = HEAD) -> dict[str, Any]:
+    """The target of a Ready of `REPO#544` at `head`."""
+    return {
+        "wanted": True,
+        "repo": REPO,
+        "number": NUMBER,
+        "head_sha": head,
+        "pull": {"epoch": 1, "tag": tag("outside-544")},
+        "actor": {"id": OWN, "login": "agent-account"},
+    }
+
+
+def kept(ops: Ops, *, review1: bool = True, review2: bool = True) -> tuple[str, str]:
+    """A task whose session created `REPO#544` at `HEAD` (its row) and recorded a clean Review 1 and Review 2 there."""
+    task, session = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    for run, wanted in ((1, review1), (2, review2)):
+        if wanted:
+            recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=run, findings=[])).json()
+            assert told(recorded) == ACCEPTED
+    return task, session
+
+
+def read(ops: Ops, facts: dict[str, Any] | None = CLEAN, *, state: str = "open", age: float = 0.0) -> None:
+    """The hub's own read of the row (`outside_read.WRITE`), `age` seconds before the hub's time."""
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET state = %s, facts = %s, read_at = %s",
+        state,
+        None if facts is None else Jsonb(facts),
+        ops.hub.clock() - timedelta(seconds=age),
+    )
+
+
+def asked(ops: Ops, session: str, ready_target: dict[str, Any]) -> dict[str, Any]:
+    answer: dict[str, Any] = ops.register(ops.request(session, TYPE, ready_target=ready_target)).json()
+    return answer
+
+
+def refusal(reason: str) -> dict[str, Any]:
+    return {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": reason}}
+
+
+def marks(ops: Ops) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT ready_head, ready_actor, ready_outcome, ready_operation IS NOT NULL FROM hub.pull_record_pull"
+    )
+    return found
+
+
+def intents(ops: Ops) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows("SELECT kind FROM hub.core_pull_intent")
+    return found
+
+
+def test_a_ready_the_records_and_the_read_allow_is_marked_for_the_hubs_writer(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    request = ops.request(session, TYPE, ready_target=target())
+    answer = ops.register(request).json()
+    assert answer == {"state": "accepted", "ready_target": {"accepted": True}}
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+    assert intents(ops) == []  # no intent of the core repositories' writer
+    # a repetition answers from the audit and marks nothing again
+    assert ops.register(request).json() == {**answer, "replayed": True}
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+
+
+def test_the_draft_events_of_the_account_the_operation_acts_as_hold_nothing(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops, {**CLEAN, "ready_hold": {"state": "held", "holder": OWN, "else": "none", "ready": None}})
+    assert asked(ops, session, target())["state"] == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        (None, "facts_unavailable"),
+        ({**CLEAN, "auto_ready": True}, "guard_sets_ready"),
+        ({**CLEAN, "auto_ready": None}, "facts_unavailable"),
+        ({**CLEAN, "head_sha": NEWER}, "facts_unavailable"),
+        ({**CLEAN, "draft": False}, "facts_unavailable"),
+        ({**CLEAN, "ready_hold": {"state": "held", "holder": None, "else": "held", "ready": None}}, "draft_hold"),
+        ({**CLEAN, "ready_hold": None}, "facts_unavailable"),
+        ({**CLEAN, "checks": "pending"}, "checks_not_green"),
+        ({**CLEAN, "checks": "failure"}, "checks_not_green"),
+        ({**CLEAN, "checks": "none"}, "no_checks"),
+        ({**CLEAN, "checks": "unknown"}, "checks_not_green"),
+        ({**CLEAN, "mergeable": "unknown"}, "mergeability_unknown"),
+        ({**CLEAN, "mergeable": "conflict"}, "conflict"),
+    ],
+)
+def test_the_hubs_read_refuses_with_its_reason(ops: Ops, facts: dict[str, Any] | None, reason: str) -> None:
+    _task, session = kept(ops)
+    read(ops, facts)
+    request = ops.request(session, TYPE, ready_target=target())
+    assert ops.register(request).json() == refusal(reason)
+    assert marks(ops) == [(None, None, None, False)]
+    assert ops.register(request).json() == {**refusal(reason), "replayed": True}
+
+
+def test_an_old_read_or_a_closed_pull_request_refuses(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops, age=outside_ready.FRESH.total_seconds())
+    assert asked(ops, session, target()) == refusal("facts_unavailable")
+    read(ops, state="closed")
+    assert asked(ops, session, target()) == refusal("not_open")
+
+
+@pytest.mark.parametrize(
+    ("review1", "review2", "blocked", "reason"),
+    [
+        (False, False, None, "review1_missing"),
+        (False, False, 1, "review1_missing"),  # a Review 1 record with a merge blocker
+        (True, False, None, "review2_missing"),
+        (True, False, 2, "review2_defects"),  # a Review 2 record with a merge blocker
+    ],
+)
+def test_the_records_refuse_with_their_reason(
+    ops: Ops, review1: bool, review2: bool, blocked: int | None, reason: str
+) -> None:
+    _task, session = kept(ops, review1=review1, review2=review2)
+    if blocked is not None:  # the default findings of a verdict name a merge blocker
+        recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=blocked)).json()
+        assert told(recorded) == ACCEPTED
+    read(ops)
+    assert asked(ops, session, target()) == refusal(reason)
+
+
+def test_an_open_merge_blocker_of_the_row_refuses(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET open_blockers = 1")
+    assert asked(ops, session, target()) == refusal("merge_blockers")
+
+
+def test_another_head_or_another_task_is_refused(ops: Ops) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    assert asked(ops, session, target(head=NEWER)) == refusal("stale_head")
+    _other, stranger = ops.session()
+    assert asked(ops, stranger, target()) == refusal("not_own")
+
+
+def test_without_a_writer_for_the_organization_it_is_refused(ops: Ops, writer: EveryOrg) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    writer.on = False
+    assert asked(ops, session, target()) == refusal("hub_writer_unavailable")
+    assert marks(ops) == [(None, None, None, False)]
+
+
+def test_without_a_row_or_in_a_repository_listed_for_the_overview_it_stays_not_coordinated(ops: Ops) -> None:
+    _task, session = ops.session()
+    assert asked(ops, session, target()) == refusal("not_coordinated")
+    overview(ops)
+    assert asked(ops, session, target()) == refusal("not_coordinated")
+
+
+@pytest.mark.parametrize("scope", ["no_installation", "other_organization", "not_reached"])
+def test_a_pull_request_the_installation_does_not_reach_stays_not_coordinated(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    found = {
+        "no_installation": None,
+        "other_organization": installed(uuid4(), REPO),
+        "not_reached": installed(ops.desk.org, "example-org/another"),
+    }[scope]
+    monkeypatch.setattr(github_access, "process_scope", lambda: found)
+    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert marks(ops) == [(None, None, None, False)]
+    assert intents(ops) == []
+
+
+class Lifecycle:
+    """A fake of the Ready-only writer (`prflow.ready_writer.ReadyWriter`): records each write and answers `answered`
+    as the head GitHub marked ready (None: the write's own)."""
+
+    def __init__(self, answered: str | None = None, error: BaseException | None = None) -> None:
+        self.written: list[live.Write] = []
+        self.answered, self.error = answered, error
+
+    def available(self) -> bool:
+        return True
+
+    def write(self, write: live.Write) -> str | None:
+        if self.error is not None:
+            raise self.error
+        self.written.append(write)
+        if write.kind != "ready":
+            return None
+        return self.answered or write.head_sha
+
+
+def carried(ops: Ops, lifecycle: Lifecycle, *, seconds: float = 0.0) -> dict[str, int]:
+    """One pass of the job `records.outside_write` with `lifecycle` as the organization's writer."""
+    writers = live.OrgWriters({UUID(str(ops.desk.org)): lifecycle})
+    return outside_write.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writers)
+
+
+def accepted(ops: Ops) -> str:
+    """A Ready of `REPO#544` at `HEAD` the hub accepted and marked; the session."""
+    _task, session = kept(ops)
+    read(ops)
+    assert asked(ops, session, target())["state"] == "accepted"
+    return session
+
+
+def test_the_hubs_writer_marks_an_accepted_ready_once_at_its_head(ops: Ops) -> None:
+    accepted(ops)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"done": 1}
+    [written] = lifecycle.written
+    assert (written.repo, written.number, written.head_sha, written.kind) == (REPO.lower(), NUMBER, HEAD, "ready")
+    assert (written.org, written.detail) == (UUID(str(ops.desk.org)), {"node_id": CLEAN["node_id"]})
+    assert marks(ops) == [(HEAD, OWN, "done", True)]
+    assert carried(ops, lifecycle) == {}
+    assert len(lifecycle.written) == 1
+
+
+def test_a_newer_head_github_marked_is_put_back_to_draft(ops: Ops) -> None:
+    accepted(ops)
+    lifecycle = Lifecycle(answered=NEWER)
+    assert carried(ops, lifecycle) == {"reverted": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("ready", HEAD), ("draft_hold", NEWER)]
+    assert marks(ops) == [(HEAD, OWN, "reverted", True)]
+
+
+def test_a_refusal_of_the_writer_is_its_outcome(ops: Ops) -> None:
+    accepted(ops)
+    assert carried(ops, Lifecycle(error=live.WriteRefused("not_found"))) == {"refused:not_found": 1}
+    assert marks(ops) == [(HEAD, OWN, "refused:not_found", True)]
+
+
+def test_the_writer_waits_for_a_fresh_read_and_a_writer_and_drops_what_changed(ops: Ops) -> None:
+    accepted(ops)
+    read(ops, age=outside_ready.FRESH.total_seconds())
+    assert carried(ops, Lifecycle()) == {"deferred": 1}
+    read(ops)
+    assert outside_write.run_pass(ops.hub.pool, ops.hub.clock(), live.OrgWriters()) == {"deferred": 1}
+    read(ops, {**CLEAN, "checks": "failure"})
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+    assert marks(ops) == [(HEAD, OWN, "stale", True)]
+
+
+def test_an_old_ready_expires(ops: Ops) -> None:
+    accepted(ops)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle, seconds=2 * 3600) == {"expired": 1}
+    assert lifecycle.written == []
+
+
+def context(ops: Ops, switches: features.Switches) -> SimpleNamespace:
+    return SimpleNamespace(pool=ops.hub.pool, clock=ops.hub.clock, config=SimpleNamespace(features=switches))
+
+
+class Installation:
+    """The installation's scope (`github_access.Scope`): by default it reaches `REPO` and lists nothing."""
+
+    def __init__(self, org: Any, *, reached: bool = True, listed: bool = False) -> None:
+        self.org_id, self.known = org, True
+        self.reached, self.listed = reached, listed
+
+    def reaches(self, repo: str) -> bool:
+        return self.reached and repo.lower() == REPO.lower()
+
+    def lists(self, _org: Any, _repo: str | None) -> bool:
+        return self.listed
+
+
+class Elsewhere(Installation):
+    """An installation that reaches no repository."""
+
+    def reaches(self, repo: str) -> bool:
+        return False
+
+
+def test_the_writer_drops_a_ready_outside_the_installations_reach(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    accepted(ops)
+    elsewhere = Elsewhere(ops.desk.org)
+    monkeypatch.setattr(github_access, "process_scope", lambda: elsewhere)
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {"stale": 1}
+    assert lifecycle.written == []
+
+
+class Reader:
+    """The reader's client (`GitHubApp.graphql`): answers `data` and keeps the variables of each query."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+        self.asked: list[dict[str, Any]] = []
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
+        assert query == outside_read.QUERY
+        self.asked.append(variables)
+        return SimpleNamespace(data=self.data)
+
+
+ANSWER: dict[str, Any] = {
+    "repository": {
+        "guard": None,
+        "pullRequest": {
+            "id": CLEAN["node_id"],
+            "state": "OPEN",
+            "isDraft": True,
+            "headRefOid": HEAD,
+            "mergeable": "MERGEABLE",
+            "commits": {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"state": "SUCCESS"}}}]},
+            "timelineItems": {"totalCount": 0, "nodes": []},
+        },
+    }
+}
+"""GitHub's answer of `outside_read.QUERY` for an open draft at `HEAD`: green checks, no guard, no draft events."""
+
+
+def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:
+    _task, session = kept(ops)
+    reader, scope = Reader(ANSWER), Installation(ops.desk.org)
+    on = features.Switches("local", frozenset(features.FEATURES))
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
+    assert reader.asked == [{"owner": "example-org", "name": "outside", "number": NUMBER, "guardPath": ANY_GUARD}]
+    [(state, facts)] = ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull")
+    assert (state, facts["head_sha"], facts["checks"], facts["mergeable"]) == ("open", HEAD, "success", "clean")
+    assert asked(ops, session, target())["state"] == "accepted"
+    # read just now: not due again within `READ_SECONDS`
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
+
+
+@pytest.mark.parametrize(("reached", "listed"), [(False, False), (True, True)], ids=["not-reached", "listed"])
+def test_a_row_the_hub_does_not_read_here_is_due_again_only_at_a_new_head(
+    ops: Ops, reached: bool, listed: bool
+) -> None:
+    kept(ops)
+    reader, scope = Reader(ANSWER), Installation(ops.desk.org, reached=reached, listed=listed)
+    on = features.Switches("local", frozenset(features.FEATURES))
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
+    assert reader.asked == []
+    assert ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull") == [(outside_read.OUT_OF_SCOPE, None)]
+    # no longer due, however long ago its read was
+    ops.hub.clock.advance(10 * outside_read.READ_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
+    # a registration moves the row to a new head: due again, and read once the installation reaches it
+    ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, Installation(ops.desk.org))) == 1
+    assert len(reader.asked) == 1
+    [(state, facts)] = ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull")
+    assert (state, facts["head_sha"]) == ("open", HEAD)
+
+
+@pytest.mark.parametrize("off", [HUB_OFF, OUTSIDE_OFF], ids=["hub-off", "outside-off"])
+def test_with_a_switch_off_the_jobs_read_and_write_nothing(ops: Ops, off: features.Switches) -> None:
+    kept(ops)
+    reader = Reader(ANSWER)
+    assert asyncio.run(outside_read.read_due(context(ops, off), reader, Installation(ops.desk.org))) == 0
+    assert reader.asked == []
+    assert outside_write.sweep(context(ops, off)) == {}
+    assert ops.desk.rows("SELECT state, facts, read_at FROM hub.pull_record_pull") == [(None, None, None)]
+
+
+@pytest.mark.parametrize("switches", [HUB_OFF, OUTSIDE_OFF], ids=["hub-off", "outside-off"])
+def test_with_a_switch_off_it_stays_not_coordinated(ops: Ops) -> None:
+    task, session = ops.session()
+    wg = ops.scene.sessions[session][1]
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, now(), now(), now())",
+        ops.desk.org,
+        wg,
+        REPO.lower(),
+        NUMBER,
+        HEAD,
+        task,
+    )
+    read(ops)
+    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert marks(ops) == [(None, None, None, False)]
+    assert intents(ops) == []

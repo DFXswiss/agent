@@ -12,11 +12,14 @@
   noticed it - also a guest that refused the request before it made a session, which writes no journal record: the
   next start of the task takes the reported emergency path instead of the same checkpoint (`contexts.restore`). To a
   hub that reads it (`reports_restore`) the `failed` transition of such a start names that checkpoint
-  (`restored_object`), so the hub keeps the same rule on every device of the workgroup. A failure with
-  `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume) marks the session
-  `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused resource
-  (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's `get_subagent_result` names
-  them (`subagents.retries`).
+  (`restored_object`), so the hub keeps the same rule on every device of the workgroup. A failure decided at the
+  session's model (`failure.model_step`: the VM's golden lacks the guest change of its model, or the hub named no
+  decision the model needs) does neither: it comes before the request reaches the guest, also when an earlier
+  attempt of the same start restored the checkpoint (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
+  A failure with `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume)
+  marks the session `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused
+  resource (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's
+  `get_subagent_result` names them (`subagents.retries`).
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.contexts import store as contexts
 from agent_runner.crypto.ids import uuid7
-from agent_runner.sessions import records
+from agent_runner.sessions import failure, records
 from agent_runner.sessions.records import LocalSession, Outbox
 from agent_runner.sync.outbox import event_draft
 
@@ -83,7 +86,9 @@ async def fail(
     extra: dict[str, object] = {}
     if reason == CROSSED_REASON:
         fields = {**(fields or {}), "model_crossed": True}
-    if report_restore and reason in contexts.START_FAILURES:
+    # a failure decided at the session's model is no failed start from its checkpoint (`failure.model_step`)
+    restore_failed = reason in contexts.START_FAILURES and not failure.model_step(details)
+    if report_restore and restore_failed:
         restored = await contexts.unstarted_restore(conn, session_id)
         if restored is not None:
             extra["restored_object"] = restored
@@ -102,7 +107,7 @@ async def fail(
         if details:
             status["details"] = dict(details)
         await session_event(conn, outbox, moved, kind="session.status", body=status, ts=at)
-        if reason in contexts.START_FAILURES and moved.depth == 0:
+        if restore_failed and moved.depth == 0:
             await contexts.mark_restore_failed(conn, session_id)
     return moved
 

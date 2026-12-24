@@ -689,6 +689,7 @@ def test_bases_log_nothing_by_default(tmp_path: Path) -> None:
 def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
+        "tmp_dir": home / "tmp",
         "memory_reserve_mib": 4096,
         "vm_pool_memory_mib": 8192,
         "cpu_load_max_percent": 85,
@@ -696,6 +697,7 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "vm_prefix": "agent",
         "workvm_slots_self": False,
         "workvm_max_cpus": 8,
+        "workvm_run_limit": None,
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
@@ -740,6 +742,32 @@ def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
     overcommit of the admission: two accounts."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
+
+
+@pytest.mark.parametrize(
+    ("device", "limit", "largest"),
+    [
+        (("M6", 12, 32), None, 12),  # above the default of 8: only the hardware bounds a test VM
+        (("M5", 18, 64), None, 16),
+        (("M6", 10, 32), None, 8),  # fewer cores than the largest size
+        (("M6", 12, 16), None, 4),  # the RAM of 8 cores does not fit beside the host's base need
+        (("M6", 12, 32), 4, 4),  # a limit a person set for the device
+        (("M6", 4, 32), 8, 4),  # never more than the hardware
+        (("M6", 1, 4), None, 1),
+    ],
+)
+def test_the_largest_test_vm_is_what_the_device_physically_has(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    device: tuple[str, int, int],
+    limit: int | None,
+    largest: int,
+) -> None:
+    vm_class, cores, memory_gib = device
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: memory_gib * 1024)
+    assert service.run_max_cpus(config(tmp_path, vm_class=vm_class, workvm_run_limit=limit)) == largest
 
 
 def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
@@ -829,6 +857,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.settings == Settings(
         slots=2,
         max_cpus=8,
+        run_max_cpus=4,  # 8500 MiB above the reserve hold the 8192 MiB of 4 cores with their host share of 208
         idle_seconds=14400,
         queue_seconds=900,
         ssh_port_base=47200,
@@ -1525,6 +1554,26 @@ def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch,
         assert workvms.pool_target() == (1 if expected else 0)
     env.desired = {"warm_pool": "on"}  # no boolean: kept off and reported (ADR-820 §5)
     assert (workvms.deps.warm_pool(), workvms.deps.warm_pool_unreadable()) == (False, True)
+
+
+def test_the_guest_links_follow_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """ML-06 (Review 2 of #2235 at fb6ceffa): the health pass calls the hub's guest link routes only while the hub's
+    device state names `guest_links` true; a value that is no boolean is off and reported (ADR-820 §5), as
+    `warm_pool`."""
+    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    cases: tuple[tuple[Any, bool, bool], ...] = (
+        (None, False, False),
+        ({}, False, False),
+        ({"guest_links": True}, True, False),
+        ({"guest_links": False}, False, False),
+        ({"guest_links": "on"}, False, True),
+    )
+    for desired, named, unreadable in cases:
+        env.desired = desired
+        assert (workvms.deps.guest_links(), workvms.deps.guest_links_unreadable()) == (named, unreadable)
 
 
 def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:

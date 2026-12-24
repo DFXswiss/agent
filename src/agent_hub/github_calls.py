@@ -8,22 +8,29 @@ it leaves, answered or not, whatever function of the client sent it. Nothing els
 its transport, the mounts of the environment's proxy settings (`HTTPS_PROXY`, `NO_PROXY`, `trust_env`), the limits,
 timeouts and HTTP versions exactly as before, so the measurement never changes the route a request takes
 (`tests/platform/hub/test_github_calls.py`). Every client of the hub sends with `follow_redirects=False`, so one `send`
-is one request.
+is one request. Each answered request is also handed to the echo of package S1b (`agent_hub.github_echo`), which
+keeps only writes and never touches the request; while its switch is off it takes no time and keeps nothing.
 
 | `exit` | Exit of the plan | Client |
 |---|---|---|
 | `reader` | E1 | `pulls.github_app.GitHubApp._send`: the reader App's GraphQL, conditional REST and token exchange |
 | `dfx_app` | E2 | `dfx_app.provider.DfxAppProvider._exchange`: every request of the App "DFX Agent" |
 | `installation` | E3 | `github_access._AppHttp`: the token mint and the installed repositories of the reader App |
+|  |  | and, since ADR-2032 S1a, the list of the reader App's webhook's deliveries (`AppHookDeliveries`) |
 | `merge_writer` | E4 | `merging.github_writer.AppWriter`: the merge executor's reads and writes |
 | `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
-clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it
-is built on, with the caller `job prflow.live`. E7 to E9 (the legacy hub's person token, the platform CLI and `pr who`)
-run in other processes, spend no budget of the platform (plan section 6.1) and are not counted here.
-`tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of `src/agent_hub` that is not built
-inside `counted` and is not one of the named clients of other services, and on any other way to send with httpx.
+clients, so its requests count under the exit of the client it is built on: `prflow.live` binds none yet (`hub.md`,
+second finding), and `prflow.dispatch` binds it to E2 (the shared provider's role `coordinator`) for the workflow
+dispatch alone while the switch `records_decide` is on. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no
+client of its own either: it lists and, since S1c, asks the redeliveries through E2 and E3, with the caller `job
+deliveryledger.compare` (endpoints `GET /app/hook/deliveries`, `POST /app/hook/deliveries/*/attempts` and `GET
+/app/hook/config`). E7 to E9 (the
+legacy hub's person token, the platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan
+section 6.1) and are not counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of
+`src/agent_hub` that is not built inside `counted` and is not one of the named clients of other services, and on any
+other way to send with httpx.
 
 The labels:
 
@@ -81,6 +88,7 @@ from typing import Any
 
 import httpx
 
+from agent_hub import github_echo
 from agent_hub.http import timing
 
 NAME = "agent_hub_github_requests_total"
@@ -129,6 +137,7 @@ WORDS = frozenset(
         "annotations",
         "app",
         "approve",
+        "attempts",
         "blobs",
         "branches",
         "cancel",
@@ -138,13 +147,16 @@ WORDS = frozenset(
         "comments",
         "commits",
         "compare",
+        "config",
         "contents",
+        "deliveries",
         "dispatches",
         "events",
         "files",
         "git",
         "graphql",
         "heads",
+        "hook",
         "installation",
         "installations",
         "issues",
@@ -363,12 +375,14 @@ def counted[ClientT: (httpx.Client, httpx.AsyncClient)](
 
     @functools.wraps(original)
     def send(request: httpx.Request, *args: Any, **kwargs: Any) -> httpx.Response:
+        started = github_echo.ECHO.started()
         try:
             response = original(request, *args, **kwargs)
         except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
             into.count(exit_name, request, failure_of(error))
             raise
         into.count(exit_name, request, status_of(response.status_code, response.headers))
+        github_echo.ECHO.sent(exit_name, request, response, started)
         return response
 
     setattr(client, "send", send)  # noqa: B010 - an instance attribute in place of the bound method
@@ -379,11 +393,14 @@ async def _measured(
     into: Calls, exit_name: str, request: httpx.Request, sending: Awaitable[httpx.Response]
 ) -> httpx.Response:
     """Await the asynchronous `send` of `request` and count it (`counted`); a cancellation - the caller's
-    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged."""
+    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged. An answered write goes to
+    the echo of ADR-2032 S1b as well (`github_echo.ECHO`)."""
+    started = github_echo.ECHO.started()
     try:
         response = await sending
     except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
         into.count(exit_name, request, failure_of(error))
         raise
     into.count(exit_name, request, status_of(response.status_code, response.headers))
+    github_echo.ECHO.sent(exit_name, request, response, started)
     return response

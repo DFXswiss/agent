@@ -36,6 +36,7 @@ LABELS = {
     "route", "le",  # the histogram of the reads of the core pull requests (ADR-1137 section 7) and its buckets
     "event",
     "method", "statement", "sql",  # the durations of hub requests and statements (08 section 3.1, ADR-1191)
+    "hook", "reason", "closed_by",  # the ledger of GitHub's deliveries (08 section 2, ADR-2032 S1)
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -187,6 +188,10 @@ SPEC_RULES = {
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-hub-github-deliveries-fill-disk": "60m",  # ADR-2032 S0: W4 of ADR-1937, the growth of the deliveries
+    "agent-hub-github-hook-unhealthy": "5m",  # ADR-2032 S1: a webhook not compared, failing or with gaps
+    "agent-hub-github-deliveries-lost": "0m",  # ADR-2032 S1: a delivery GitHub no longer sends
+    "agent-hub-github-redelivery-refused": "0m",  # ADR-2032 S1c: GitHub refused a redelivery of the hub
+    "agent-hub-github-redelivery-failing": "0m",  # ADR-2032 S1c: a redelivery of the hub without GitHub's answer
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -399,6 +404,24 @@ def test_section_5_lists_and_classifies_every_rule_once() -> None:
     assert missing == []
 
 
+def test_the_self_check_alert_leaves_out_the_planned_restarts_until_their_bound() -> None:
+    """The planned restarts (a decision of the hub: `vm_class`, `decisions` of #1966) raise no critical alert until
+    `RESTARTS_PER_HOUR` of them came within an hour, so a flapping decision still shows as a loop. The list comes from
+    the runner, so a new planned reason cannot be forgotten in the rule."""
+    found = rules(alert_doc())
+    expr = " ".join(found["agent-runner-self-check-failed"]["data"][0]["model"]["expr"].split())
+    planned = "|".join(selfcheck.PLANNED_REASONS)
+    assert set(selfcheck.PLANNED_REASONS) <= set(selfcheck.ASKED_REASONS)
+    assert {"metrics_stalled", "metrics_stuck"}.isdisjoint(selfcheck.PLANNED_REASONS)
+    assert expr == (
+        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
+        f' + sum by (server) (increase(agent_runner_device_self_restarts_total{{reason!~"{planned}"}}[15m]))'
+        f' + (clamp_min(sum by (server) (increase(agent_runner_device_self_restarts_total{{reason=~"{planned}"}}[1h]))'
+        f" - {selfcheck.RESTARTS_PER_HOUR - 0.5}, 0)"
+        f' or 0 * sum by (server) (increase(agent_runner_device_self_restarts_total{{reason!~"{planned}"}}[15m])))'
+    )
+
+
 def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     found = rules(alert_doc())
 
@@ -423,10 +446,6 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
     assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [100]}
-    assert expr("agent-runner-self-check-failed") == (
-        "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
-        ' + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))'
-    )
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}

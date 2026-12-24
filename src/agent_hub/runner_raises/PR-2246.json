@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ignores the hub's floor of the fair share and still holds a session's reads by the fair share while the reads' demand until the reset is covered"}

@@ -61,6 +61,7 @@ production the operator decides the next attempt, and every attempt needs the ap
     A broken connection can give `failed owner` or `failed checksum` once, so the commit is tried again on the next run and marked only when the same `failed <step>` repeats (then an alert).
     Where to look: `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files: <rule>: <file> ...` (the image's migration files; the line names the rule and every file that breaks it, both files of a duplicate number): the commit, fixed by a new commit, never on the host; `failed config`: a variable of the host, or the new image's libpq is too old;
     `failed owner`: the owner connection or role, the host or the database
+    The plan runs no migration, so a migration's own refusal (`failed migrate: <message>`, SQLSTATE `HM001`) shows only in the step that applies the migrations: its message names the tables and counts a person settles before the migration can run.
 - #: 3
   - Step: only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1)
   - Red means: nothing changed; the commit is not marked.
@@ -322,6 +323,39 @@ In DEV and STG the host's timer switches the hub at the merge by itself (§0): t
 Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
 #1966 (ADR-820, WP-00) adds the raise file `runner_raises/ADR-820.json` (runner version 19, kind `vm`) and keeps `MINIMUM` at 6, and its runners need its hub's `decisions` (§0.2): its hub first, then its runners; an organisation's own device keeps working on its older runner until it updates itself.
 
+### 1.3 Closing the devices and proving their release
+
+A production rollout closes the runner devices for its release request, opens them again and proves what they run with the operator commands of the hub ([ADR-075 addendum 12](../adr/075-resource-choice.md)).
+They run on the hub's host with the hub's environment, like `agent-hub migrate`, and talk to the database directly:
+
+```sh
+agent-hub release devices                                  # one JSON line: every runner device of the platform
+agent-hub release pause  <device_id> <commit> <request>    # close it for new sessions
+agent-hub release runs   <device_id> <commit>              # prove that it runs this release
+agent-hub release reopen <device_id> <commit> <request>    # open it again
+```
+
+`<commit>` is the release commit (40 lower-case hex), `<request>` the ID of the release request (64 lower-case hex).
+`devices` prints `{"devices":[{"device_id","kind","state","online","runner_commit","pause"}]}`; the other three print one sentence.
+Every command may be repeated at any time, also in parallel.
+
+| Exit code | `pause` | `reopen` | `runs` |
+|---|---|---|---|
+| 0 | the device is closed: for this request, by an operator before, or for a newer request | the device is open, or an operator or another request holds it closed and it stays so | the device is connected and runs exactly this commit |
+| 1 | no such runner device, or one that belongs to an organization | the same | not connected, another release, no commit named, no such runner device, or one that belongs to an organization |
+| 2 | an argument or the hub's configuration is wrong | the same | the same |
+| 3 | the database is not reachable or refused the work: repeat the call | the same | the same |
+| 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it | the same | the same |
+
+A rollout of the platform never closes a device an organization owns: the commands refuse it with exit 1 and `devices` does not list it; it updates itself (§1.2).
+A newer release request takes over the pause of an older one, never that of an operator: then the older request's `reopen` leaves the device closed (exit 0) and the newer one's opens it.
+A rollout waits for `runs` by repeating it: exit 1 is normal until the new runner has connected.
+A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
+A device closed for new sessions keeps what runs on it (no drain, §2.2).
+After a rollout that ended early, open its devices with `reopen` and the same request, or as a platform operator with `agent-platform device resume` ([device-certification.md §5](device-certification.md#5-closing-a-device-for-new-sessions)).
+Before you roll the hub back to a release from before the migration `20261224111851_device_release_pause`, open every device a release holds closed (`devices` shows `pause.release`).
+The older hub knows no such pause: its overview shows a device closed by nobody, and an operator's `device resume` there fails on the check of the table, so the device stays closed.
+
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
@@ -362,6 +396,7 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+The hub host has no npm: there the step writes the pinned native package to `/usr/local/bin/claude` instead ([central-executor.md §12](central-executor.md#12-update-with-every-release)).
 A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
 A host red with another exit code after a failed image build is the red line instead.
 A device has work VMs when the daemon's settings carry the retired quota setting or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image and installs the work VM host part on both, never with a quota (#1855).
@@ -372,7 +407,8 @@ runs, decision A of the ADR-1027 amendment), that program's login program: on a 
 still has the link `host/bin/codex` keeps it at the pin like a left-over `claude`, so the strip removes the link and
 its build folders, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 4), otherwise the build of the release's
 `scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
-`darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
+`darwin-x86-64`; the package's pin; `linux-arm64` for the central executor on the hub host, the golden's musl build of
+`images/versions.json`, which a test keeps equal), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
@@ -526,7 +562,13 @@ The daily backup and the organization exports
   - Action: read the install's lines in `/var/log/agent-runner-release.log` and act as work-vms.md §3 says for its reason; the next release that changes the device runs it again
 - Line: `reason=claude_pin_unreadable` / `claude_admin_unknown` / `claude_install` (phase `images`, exit 4)
   - Meaning: the release's `images/versions.json` names no version; `sudo` named no administrator (the release command signs in as root); or `npm install -g` failed or left another version in the daemon's `PATH`
-  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1)
+  - Action: the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1).
+    The line before it says which: `release.host claude_install_output <npm's last output>` when `npm install -g` ended red, `release.host claude_found=<path|none> version=<version|none> wanted=<pin>` when the install ended green and the program the daemon's `PATH` finds first is another one (on the hub host the install goes to `/usr/local/bin/claude`, the first directory of the unit's `PATH`).
+  - On the hub host, which has no npm and takes the pinned native package ([central-executor.md §12](central-executor.md#12-update-with-every-release)): `claude_pin_unreadable` also means that `images/versions.json` names no `https` address or no SHA-256 of that package.
+    `claude_install_output` then holds what the new program answered instead of the pinned version, or the error of the write (`<error> errno=<n>`, for example a full disk); the program that was there stays, so free the disk or correct the pin and release again
+- Line: `reason=claude_download` / `claude_digest` / `claude_archive` (phase `images`, exit 4, the hub host only)
+  - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
+  - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

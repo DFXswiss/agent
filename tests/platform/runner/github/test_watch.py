@@ -868,40 +868,42 @@ def test_the_notice_text_is_one_line_and_bound_to_its_prompt_id() -> None:
     assert item.key() == (item.session_id, "octo-org/hello", 7)
 
 
-def test_the_daemon_tick_runs_the_watch_before_the_moved_target_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The daemon task `github_pr_watch` (the branch keeper's task `github_branch_keeper` left with ADR-1316 P9a):
-    every tick the watch, then the moved-target check; a failing watch round or tick is logged and the loop goes on."""
-    from agent_runner.github import events, moved_target, tasks  # noqa: PLC0415
+def test_the_daemon_tick_runs_the_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon task `github_pr_watch` (the branch keeper's task `github_branch_keeper` left with ADR-1316 P9a, the
+    moved-target check that ran after the watch with P9b): every tick the watch's round; a failing watch round or tick
+    is logged and the loop goes on."""
+    from agent_runner.github import events, tasks  # noqa: PLC0415
 
     order: list[str] = []
     stopping = asyncio.Event()
     pauses: list[float] = []
 
-    async def step(name: str) -> None:
-        order.append(name)
-        if order.count("moved") == 1 and name == "moved":
-            raise RuntimeError("boom")  # a failing check: logged, the next tick runs
-        if order.count("moved") == 2:
-            stopping.set()
-
     async def watched(_deliverer: object) -> None:
         order.append("watch")
-        raise ValueError("watch")  # a failing watch round never stops the tick's moved-target check
+        if len(order) == 2:
+            stopping.set()
+        raise ValueError("watch")  # a failing watch round: logged, the tick ends
 
     async def pause(_context: object, seconds: float) -> None:
         pauses.append(seconds)
 
-    found = iter([None, object(), object()])
-    monkeypatch.setattr(tasks, "deliverer_for", lambda _context: next(found))
+    found = iter([None, RuntimeError("boom"), object(), object()])
+
+    def deliverer_for(_context: object) -> object:
+        value = next(found)
+        if isinstance(value, RuntimeError):
+            raise value  # a failing tick: logged, the next tick runs
+        return value
+
+    monkeypatch.setattr(tasks, "deliverer_for", deliverer_for)
     monkeypatch.setattr(watch, "run_once", watched)
-    monkeypatch.setattr(moved_target, "run_once", lambda _d: step("moved"))
     monkeypatch.setattr(events, "keeper_pause", pause)
     lines: list[str] = []
     log = SimpleNamespace(write=lines.append, flush=lambda: None)
     context = SimpleNamespace(stopping=stopping, log=log)
     asyncio.run(tasks.run_watch(context))
-    assert order == ["watch", "moved", "watch", "moved"]
-    assert pauses == [events.TICK_S] * 3
+    assert order == ["watch", "watch"]
+    assert pauses == [events.TICK_S] * 4
     assert sum("watch_tick_failed error=ValueError" in line for line in lines) == 2
     assert sum("watch_round_failed error=RuntimeError" in line for line in lines) == 1
     assert [spec.name for spec in tasks.TASKS] == [
@@ -1221,9 +1223,9 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
             assert len(files.prompts) == 2  # nothing told again
             contents = [path for path in paths if "/contents/" in path]
             assert sorted(contents) == [
-                f"GET /repos/{REPO}/contents/.github/CONTRIBUTING.md",
+                f"GET /repos/{REPO}/contents/.github",
                 f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
-            ]  # the rule: one read for the base, shared by both pull requests
+            ]  # the rule: one read for the base, shared by both pull requests (the listing of `.github` first)
             assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
         await watch.run_once(deliverer)  # the base did not move: not even the rule is read
         assert len(files.prompts) == 2

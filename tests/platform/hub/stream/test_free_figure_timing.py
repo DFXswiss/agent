@@ -180,6 +180,13 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
     )
 
 
+@pytest.fixture
+def fleet(world: World) -> Fleet:
+    """The fleet of the device suites (`tests/platform/hub/device/conftest.py`), which this directory's conftest does
+    not define."""
+    return Fleet(world)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_free_figure_answers_within_100_ms_at_production_volume(

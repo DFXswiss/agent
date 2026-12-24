@@ -111,6 +111,9 @@ class GitHub:
     answers: dict[tuple[str, str], tuple[int, Any, dict[str, str]]] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
     minted: int = 0
+    issued: list[str] = field(default_factory=list)
+    """The token each successful default mint answered, in their order; a mint refused with 422 or answered by `mint`
+    adds none, so it lines up with `mints()` only where every mint is such a success."""
 
     def _token(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         self.minted += 1
@@ -121,6 +124,7 @@ class GitHub:
         if any(str(name).lower() not in self.selected for name in names):
             self.minted -= 1
             return 422, {"message": "There is at least one repository that is not accessible to the installation."}
+        self.issued.append(token)
         login = self.installation["account"]["login"]
         return 201, {
             "token": token,
@@ -215,14 +219,16 @@ def provider(
     *,
     tenant: str = TENANT,
     binding: Callable[[str, int], Binding | None] | None = None,
+    transport: httpx.BaseTransport | None = None,
 ) -> DfxAppProvider:
+    """A provider of `github`'s double; `transport` in its place (a test that wraps the double's answers)."""
     return DfxAppProvider(
         DfxAppCredentials(github.installation_id, key),
         identity_file.load(),
         tenant=tenant,
         origin=PRD,
         binding=binding if binding is not None else Bindings(),
-        transport=httpx.MockTransport(github.handler),
+        transport=transport if transport is not None else httpx.MockTransport(github.handler),
         clock=lambda: github.clock[0],
     )
 

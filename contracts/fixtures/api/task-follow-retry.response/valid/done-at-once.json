@@ -1,0 +1,13 @@
+{
+  "task_id": "0193a000-0000-7000-8000-000000000019",
+  "follow": {
+    "state": "done",
+    "topic_id": "0193a000-0000-7000-8000-000000000020",
+    "requested_at": "2026-12-23T09:00:00.000Z",
+    "finished_at": "2026-12-23T09:00:00.000Z",
+    "attempts": 0,
+    "reason": null,
+    "subtasks": 2,
+    "pending": 0
+  }
+}

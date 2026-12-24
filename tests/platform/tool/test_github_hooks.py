@@ -47,6 +47,30 @@ def test_create_prints_what_to_enter_at_github(tool: Tool, hub: HubFake, account
     assert tool.run("github", "webhook", "create", "--owner", "example-org")[1]["hub_error"] == "forbidden"
 
 
+def test_create_with_an_app_asks_for_the_app_s_webhook(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-2032 S2: `--app` asks for the webhook of that App (`kind` `app`, `app_id`) and prints the kind and the App
+    the hub names; a malformed App ID never reaches the hub."""
+    seen: list[Any] = []
+
+    def created(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        seen.append(body)
+        return 200, {**HOOK, "kind": "app", "app_id": 6080269}
+
+    hub.hooks[("POST", "/v1/platform/github-hooks")] = created
+    code, shown = tool.run("github", "webhook", "create", "--owner", "example-org", "--app", "6080269")
+    assert code == 0, shown
+    shown.pop("ok", None)
+    assert shown == {**HOOK, "kind": "app", "app_id": 6080269}
+    assert seen == [{"owner": "example-org", "kind": "app", "app_id": 6080269}]
+    for wrong in ("0", "-1", "app", "1" * 19, str(2**53), "9" * 16):
+        refused = tool.run("github", "webhook", "create", "--owner", "x", "--app", wrong)[1]
+        assert (refused["error"], refused.get("field")) == ("invalid_argument", "app"), wrong
+    assert len(seen) == 1
+    # Review 1 of #2092: the hub's bound itself, 2^53-1, reaches the hub
+    assert tool.run("github", "webhook", "create", "--owner", "x", "--app", str(2**53 - 1))[0] == 0
+    assert seen[-1] == {"owner": "x", "kind": "app", "app_id": 2**53 - 1}
+
+
 def test_list_and_retire(tool: Tool, hub: HubFake, account: User) -> None:
     listed = [{"id": HOOK["id"], "owner": "example-org", "active": True, "deliveries": 3}]
     hub.hooks[("GET", "/v1/platform/github-hooks")] = lambda body, request: (200, {"hooks": listed, "truncated": True})

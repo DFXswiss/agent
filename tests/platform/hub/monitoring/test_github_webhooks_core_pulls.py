@@ -20,10 +20,20 @@ from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue, Key
-from agent_hub.webhooks import deliveries
+from agent_hub.webhooks import deliveries, relay
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
-from tests.platform.hub.monitoring.test_github_webhooks import create, secret_of, send, stored
+from tests.platform.hub.monitoring.test_github_webhooks import (
+    BOUND,
+    bind,
+    counts,
+    create,
+    create_app,
+    of_installation,
+    secret_of,
+    send,
+    stored,
+)
 
 HEAD = "a" * 40
 ORG = "01a274bd-0000-7000-8000-0000000000cc"
@@ -95,8 +105,11 @@ def test_a_signed_delivery_changes_the_stored_pull_request_at_once(watch: Watch,
     failed = gh.deliver("check_run", gh.check_run(repo(), run, "completed", 1200, [12]), secret)
     assert send(watch, failed).status_code == 200
     assert state(watch) == [(12, "01a274bd - Add a thing", False, "open", HEAD, "failure", "red", "delivery")]
+    # a check reads no field of the pull request: the row keeps the payload's `seq`, its change row the check's
     seq = int(watch.desk.rows("SELECT delivery_seq FROM hub.core_pull")[0][0])
-    assert seq == int(watch.desk.rows("SELECT max(seq) FROM hub.github_delivery")[0][0])
+    newest = int(watch.desk.rows("SELECT max(seq) FROM hub.github_delivery")[0][0])
+    assert seq < newest
+    assert int(watch.desk.rows("SELECT max(delivery_seq) FROM hub.core_pull_change")[0][0]) == newest
 
     # the delivery itself stays sealed as ADR-798 keeps it
     assert [item[1:4] for item in stored(watch)] == [
@@ -112,6 +125,45 @@ def test_a_signed_delivery_changes_the_stored_pull_request_at_once(watch: Watch,
     assert queue.stats() == queued
     assert watch.desk.rows("SELECT count(*) FROM hub.core_pull_change") == written
     assert int(watch.desk.rows("SELECT delivery_seq FROM hub.core_pull")[0][0]) == seq
+
+
+def test_an_app_hook_s_delivery_is_stored_and_fed_but_never_handed_to_the_pull_reader(
+    watch: Watch, queue: DirtyQueue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2032 S2, the main session's decision on finding 1 of Review 1 of #2092: until S5 a delivery that came through
+    an `app` hook - accepted on an organization's unverified binding - is stored and fed to the platform devices, but
+    the relay never hands it to the pull reader, whose rows the members of the listing organization read; the skipped
+    hand-off is counted and the relay moves on. The same delivery through the owner's own hook is handed on as
+    before."""
+    repo_id = core(watch)
+    operator = admin(watch)
+    owner_hook = create(operator, owner="Invented-Org", watch=watch)
+    app_hook = create_app(operator)
+    bind(watch, BOUND)
+    opened = gh.pull_request(repo(), pull(), "opened", 1000)
+    through_app = gh.deliver("pull_request", of_installation(opened, BOUND), secret_of(app_hook))
+    answer = send(watch, through_app)
+    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
+    assert [item[1:4] for item in stored(watch)] == [("pull_request", "opened", "invented-org/core")]
+    assert state(watch) == []
+    assert waiting(queue) == []
+    assert watch.desk.rows("SELECT count(*) FROM hub.core_pull_change") == [(0,)]
+    assert counts(watch)[("handoff_skipped", "app_hook")] == 1
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == watch.desk.rows(
+        "SELECT max(seq) FROM hub.github_delivery_raw"
+    )
+    through_owner = gh.deliver("pull_request", gh.pull_request(repo(), pull(), "opened", 1000), secret_of(owner_hook))
+    assert send(watch, through_owner).status_code == 200
+    assert state(watch) == [(12, "01a274bd - Add a thing", False, "open", HEAD, "none", "waiting", "delivery")]
+    assert waiting(queue) == [(Key.pull(repo_id, 12), frozenset({"pull_request"}))]
+    assert counts(watch)[("handoff_skipped", "app_hook")] == 1
+    # the one step S5 lifts: with `APP_HOOK_HANDOFF` on, an `app` hook's delivery is handed on like an owner hook's
+    monkeypatch.setattr(relay, "APP_HOOK_HANDOFF", True)
+    renamed = gh.pull_request(repo(), pull(title="01a274bd - Renamed"), "edited", 1100)
+    handed = gh.deliver("pull_request", of_installation(renamed, BOUND), secret_of(app_hook))
+    assert send(watch, handed).status_code == 200
+    assert [row[1] for row in state(watch)] == ["01a274bd - Renamed"]
+    assert counts(watch)[("handoff_skipped", "app_hook")] == 1
 
 
 def test_every_event_of_the_reader_is_subscribed_and_queues_its_read(watch: Watch, queue: DirtyQueue) -> None:

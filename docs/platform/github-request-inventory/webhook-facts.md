@@ -611,3 +611,22 @@ FROM (SELECT event, received_at, t.updated_at,
       WHERE event = 'pull_request') AS d
 GROUP BY event;
 ```
+
+V13: Whether the `sender` of the delivery a write of the hub causes is the account that wrote, for every family of ADR-2032 S1b.
+`P-EV` does not settle it, because `hub.github_delivery` stores no sender.
+The pages read for this plan do not say whose account `sender` names for a cancel, whose `workflow_run` `completed` also names the run's `triggering_actor`, nor for a merge, a dispatch or a status an App writes.
+The echo of S1b compares the sender with the exit's actor and leaves a cancel out (plan section 8, S1); the query shows, per event and action, how often an App's bot is the sender and how often a cancelled run names another `triggering_actor`.
+
+```sql
+SELECT event,
+       action,
+       j #>> '{sender,login}' LIKE '%[bot]' AS sender_is_a_bot,
+       (j #>> '{workflow_run,conclusion}') = 'cancelled'
+         AND (j #>> '{workflow_run,triggering_actor,login}') IS DISTINCT FROM (j #>> '{sender,login}') AS cancel_names_another_starter,
+       count(*) AS deliveries
+FROM (SELECT event, action, convert_from(body, 'UTF8')::jsonb AS j
+      FROM hub.github_delivery_raw
+      WHERE event IN ('issue_comment', 'pull_request', 'issues', 'push', 'status', 'check_run', 'workflow_run')) AS d
+GROUP BY 1, 2, 3, 4
+ORDER BY 1, 2, 3, 4;
+```

@@ -112,7 +112,10 @@ test('a workgroup released to support: nothing before, read, write, the organiza
   // the organization sees support: in the chat, in the audit, in the notifications
   await navigateInApp(page, `/o/${ada.org}/t/${task}`);
   await openChat(page); // the plain link opens "Details" (ADR-105 addendum of 2026-12-02); the prompts are in the chat
-  await expect(page.getByTestId('chat.prompt.author').last()).toHaveText(`Support ${SUPPORT_NAME}`, {
+  // the task's chat shows the newest item first (the DFX Work design, #1608), the support area's view the oldest: the
+  // prompt is found by its text
+  const supportPrompt = page.getByTestId('chat.prompt').filter({ hasText: 'Support looked at it' });
+  await expect(supportPrompt.getByTestId('chat.prompt.author')).toHaveText(`Support ${SUPPORT_NAME}`, {
     timeout: 30_000,
   });
   await navigateInApp(page, `/o/${ada.org}/audit`);

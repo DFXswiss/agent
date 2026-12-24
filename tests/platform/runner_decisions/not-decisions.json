@@ -94,6 +94,9 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
+    "agent_guest.run_timeout": {
+      "MAX_SECONDS": "format"
+    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },
@@ -139,6 +142,7 @@
       "BACKOFF_MAX_S": "format",
       "FETCH_SECONDS": "transport",
       "IMAGE_COPY_TIMEOUT": "transport",
+      "ORDER_TIMEOUT_MAX": "transport",
       "schedule_of": "format"
     },
     "agent_runner.ci.budgets": {
@@ -321,8 +325,14 @@
       "PERIOD_S": "transport",
       "STORE_ATTEMPTS": "transport"
     },
+    "agent_runner.operations.record_kinds": {
+      "decides": "format"
+    },
     "agent_runner.operations.register": {
       "parse_decision": "format"
+    },
+    "agent_runner.operations.review_record": {
+      "decides": "format"
     },
     "agent_runner.operations.tasks": {
       "LISTEN_RETRY_S": "transport"
@@ -530,19 +540,28 @@
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
+      "LINK_PHASE_SECONDS": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.calls": {
+      "BUSY_SECONDS": "transport",
+      "KEY_SECONDS": "transport"
+    },
     "agent_runner.workvm.remote": {
       "ATTEMPTS": "transport",
+      "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
       "TIMEOUT_MAX": "transport"
     },
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport"
+    },
+    "agent_runner.workvm.resultfiles": {
+      "COLLECT_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

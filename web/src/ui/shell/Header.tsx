@@ -7,32 +7,33 @@
 // page with the brand at its left and the sign-in link at its right; on the sign-in page itself (`/login`) that link
 // is left out, the page's own button signs in. The header holds no navigation (ADR-765): the
 // account entry is the one way to the category "Account" (`/settings` and its pages). Its notice row is the next
-// shell-grid item, directly below the bar.
-import { useState } from 'react';
+// shell-grid item, directly below the bar. The header items and the account entry are shown only while signed in: they
+// load with the first signed-in screen (`HeaderSignedIn.tsx`), not with the first load of the app (06-web.md section
+// 12.2).
+import { lazy, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { headerItems, type HeaderItem } from '../registries/header-items';
+import type { HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { AccountMenu } from './AccountMenu';
+import { Deferred } from '../lazy/Deferred';
 import { Brand } from './Brand';
 import { ConnectionAnnouncer } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { HeaderNoticeSlot } from './header/joined';
 
-export { isAccountPage } from './AccountMenu';
+export { isAccountPage } from './accountPage';
 
-/** The header item at the bar's left (the design's topbar starts with the organization switcher). */
-export const START_ITEM = 'org-switcher';
+const HeaderStart = lazy(() => import('./HeaderSignedIn').then((module) => ({ default: module.HeaderStart })));
+const HeaderEnd = lazy(() => import('./HeaderSignedIn').then((module) => ({ default: module.HeaderEnd })));
 
-export function Header({ items = headerItems() }: { readonly items?: readonly HeaderItem[] }) {
+/** `items`: the header items; the discovered ones (`registries/header-items.ts`) when absent. */
+export function Header({ items }: { readonly items?: readonly HeaderItem[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const phase = useStore((state) => state.session.phase, app.store);
   const unlocked = phase === 'unlocked';
   const onSignIn = useLocation().pathname === '/login';
   const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
-  const Start = items.find((item) => item.id === START_ITEM)?.Component;
-  const end = items.filter((item) => item.id !== START_ITEM);
   return (
     <>
       <header
@@ -50,13 +51,18 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
         <HeaderNoticeSlot.Provider value={noticeSlot}>
           <div className="flex h-16 min-w-0 flex-1 items-center gap-2" data-testid="shell.header.actions">
             <div className="mr-auto flex min-w-0 items-center" data-testid="shell.header.start">
-              {unlocked && Start !== undefined && <Start />}
+              {unlocked && (
+                <Deferred>
+                  <HeaderStart items={items} />
+                </Deferred>
+              )}
             </div>
             <div className="flex h-16 min-w-0 items-center justify-end gap-2" data-testid="shell.header.items">
               {unlocked && <ConnectionAnnouncer />}
-              {unlocked && end.map(({ id, Component }) => <Component key={id} />)}
               {unlocked ? (
-                <AccountMenu />
+                <Deferred>
+                  <HeaderEnd items={items} />
+                </Deferred>
               ) : onSignIn ? null : (
                 <Link
                   className="flex min-h-11 shrink-0 items-center text-blue-800 hover:underline"

@@ -79,9 +79,6 @@ agent_runner_operator_github_connect_failures_total 0
 # HELP agent_runner_device_reads_slow_total Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.
 # TYPE agent_runner_device_reads_slow_total counter
 agent_runner_device_reads_slow_total 0
-# HELP agent_runner_device_target_moved_idle_total Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no conflict (ADR-497).
-# TYPE agent_runner_device_target_moved_idle_total counter
-agent_runner_device_target_moved_idle_total 0
 # HELP agent_runner_github_identity_foreign_total GitHub steps refused because they named another person's own GitHub account than the task owner's (ADR-628).
 # TYPE agent_runner_github_identity_foreign_total counter
 agent_runner_github_identity_foreign_total 0
@@ -137,6 +134,7 @@ agent_runner_device_self_restarts_total{reason="memory"} 0
 agent_runner_device_self_restarts_total{reason="metrics_stalled"} 0
 agent_runner_device_self_restarts_total{reason="metrics_stuck"} 0
 agent_runner_device_self_restarts_total{reason="vm_class"} 0
+agent_runner_device_self_restarts_total{reason="decisions"} 0
 # HELP agent_runner_vm_probe_ok 1 when the guest of a VM that should run answered.
 # TYPE agent_runner_vm_probe_ok gauge
 agent_runner_vm_probe_ok{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1

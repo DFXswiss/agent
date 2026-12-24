@@ -8,7 +8,8 @@ import { grantOwnAccess, sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
-const TIME = /^\d{2}:\d{2}:\d{2}\.\d{3}$/;
+// a log time as the design writes it: HH:MM:SS, never milliseconds (06-web.md sections 12.3c C7 and 12.4, #1608)
+const TIME = /^\d{2}:\d{2}:\d{2}$/;
 
 const OUTPUT =
   '# Overview\n\nSee [the docs](https://example.com/docs) and [bad](javascript:alert(1)).\n\n' +
@@ -45,16 +46,16 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
     { kind: 'session.status', body: { state: 'failed', reason: 'oom' } },
   ]);
   const items = page.getByTestId('chat.item');
-  // the allowed hook is not shown
+  // the allowed hook is not shown; the newest item first (the DFX Work design, #1608)
   await expect(items).toHaveCount(7);
   expect(await items.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-kind')))).toEqual([
-    'prompt',
-    'countdown',
-    'session.output',
-    'session.tool',
-    'session.file',
-    'session.hook',
     'session.status',
+    'session.hook',
+    'session.file',
+    'session.tool',
+    'session.output',
+    'countdown',
+    'prompt',
   ]);
   await expect(page.getByTestId('chat.prompt.text')).toHaveText('Explain the repository');
   await expect(page.getByTestId('chat.prompt.author')).toHaveText('You');
@@ -90,7 +91,7 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
   // a transition becomes a system row
   await walk(session.session_id, ['idle', 'suspended']);
   await expect(page.locator('[data-testid="chat.status"][data-source="transition"]')).toHaveText(
-    /^Session suspended \d{2}:\d{2}:\d{2}\.\d{3}$/,
+    /^Session suspended \d{2}:\d{2}:\d{2}$/,
   );
 });
 
@@ -160,7 +161,8 @@ test('a writer sends follow-ups, stops and ends the session and closes the task'
   await page.getByTestId('chat.composer.prompt').fill('And now the tests');
   await page.getByTestId('chat.composer.prompt').press('Control+Enter');
   await prompt;
-  await expect(page.getByTestId('chat.prompt.text')).toHaveText(['Long running work', 'And now the tests']);
+  // the chat shows the newest item first (the DFX Work design, #1608)
+  await expect(page.getByTestId('chat.prompt.text')).toHaveText(['And now the tests', 'Long running work']);
   await expect(page.getByTestId('chat.composer.prompt')).toHaveValue('');
   // Stop = interrupt
   const interrupt = posted(`/v1/sessions/${session.session_id}/control`);
@@ -183,14 +185,21 @@ test('a writer sends follow-ups, stops and ends the session and closes the task'
   await expect(page.getByTestId('chat.control.stop')).toHaveCount(0);
   await expect(page.getByTestId('chat.control.menu')).toHaveCount(0);
   await expect(page.locator('[data-testid="chat.status"][data-state="stopped"]')).toBeVisible();
-  // Close task, with a confirmation that can be cancelled
-  await page.getByTestId('task.close').click();
+  // Close task, the destructive action of the task menu (the design's three dots, #1608), with a confirmation that can
+  // be cancelled
+  const closeTask = async () => {
+    await page.getByTestId('task.menu.actions.more').click();
+    await page.getByTestId('task.close').click();
+  };
+  await closeTask();
   await page.getByTestId('task.close.cancel').click();
-  await page.getByTestId('task.close').click();
+  await closeTask();
   const close = posted(`/v1/tasks/${task}/close`);
   await page.getByTestId('task.close.confirm').click();
   await close;
+  await page.getByTestId('task.menu.actions.more').click();
   await expect(page.getByTestId('task.close')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.locator('[data-testid="chat.status"][data-state="closed"]')).toBeVisible();
   // the task's state line is the card "Agent" of the tab "Details" (the DFX Work design)
   await page.getByTestId('task.tabs.details').click();
@@ -209,7 +218,8 @@ test('a reader sees the chat with "You have read access" and no controls', async
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await expect(page.getByTestId('chat.control.stop')).toBeVisible();
-  await expect(page.getByTestId('task.close')).toBeVisible();
+  // a writer has the task menu with "Close task" (the design's three dots, #1608)
+  await expect(page.getByTestId('task.menu')).toBeVisible();
   await grantOwnAccess(api, user.org, wg, 'read');
   await page.reload();
   await page.getByTestId('login.submit').click();

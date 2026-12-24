@@ -8,6 +8,7 @@ commands import (the tool in the image takes only the distributions its imports 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 OPERATION_ERROR_CODES = frozenset(
@@ -56,6 +57,7 @@ OPERATION_ERROR_CODES = frozenset(
         "merge_release_base",
         "runner_outdated",
         "params_lost",
+        "question_needs_reason",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -88,6 +90,16 @@ HUB_REASONS = {
 """The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
 
 
+REVIEW_ENDED = (
+    "The hub refused this review comment: the review of this pull request is a record, so give it with review.verdict"
+    " and its record (run, passes, findings) and post no review comment on GitHub; nothing was done."
+)
+"""The reason of the hub's `params_invalid` for a review comment that check H3b ended while the switch `records_decide`
+is on (`agent_hub.operations.reviews.ended`, docs/platform/pull-request-records.md, "When the comments end"), named only
+when the hub's answer says so (`register.Decision.review_ended`, contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the
+code and the facts alone do not tell it from a merge signal of the wrong shape or a registration without facts."""
+
+
 OUTDATED_CODE = "runner_outdated"
 """The hub's refusal of a registration that needs the runner of the hub's release (`agent_hub.compat`)."""
 
@@ -105,7 +117,8 @@ def outdated_reason(op_type: str, needs: str | None) -> str:
 def hub_reason(op_type: str, state: str, code: str, needs: str | None = None) -> str:
     """The sentence of a refusal the hub decided and named only by its code: every refusal names its reason. A
     `params_invalid` of a type whose registration names facts is the hub's refusal of a registration without them
-    (ADR-983, ADR-1145); `runner_outdated` names the field the hub needs (`needs`, `outdated_reason`)."""
+    (ADR-983, ADR-1145) - a review comment whose registration named them gets `review_shape_reason` instead (the
+    pipeline's `_refusal`); `runner_outdated` names the field the hub needs (`needs`, `outdated_reason`)."""
     if code == OUTDATED_CODE:
         return outdated_reason(op_type, needs)
     if code == "params_invalid" and (op_type in LABEL_TYPES or op_type in REVIEW_TYPES):
@@ -118,6 +131,89 @@ def hub_reason(op_type: str, state: str, code: str, needs: str | None = None) ->
     if found is not None:
         return found
     return f"The hub {state} this {op_type} with the code {code}; nothing was done."
+
+
+SHAPE_RULE = 'docs/a38.md "Review completion", ADR-2294'
+"""Where the shape of a review block's merge signal is defined (`review_shape_reason`)."""
+
+
+def _count(value: object) -> int | None:
+    """A count of the facts (an integer >= 0, never a boolean), else None (unknown)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _counted(defects: int | None) -> str:
+    """The count a Review 2 block of the switch `finding_classes` names: its `defects`, where they are known."""
+    return f'"merge_blockers": {defects}' if defects is not None else '"merge_blockers" equal to "defects"'
+
+
+def _flag_reason(head: str, flag: object, defects: int | None) -> str:
+    """The reason of a Review 2 whose facts name `blocks_merge` and no `merge_blockers`, which the hub refuses only
+    while its switch `finding_classes` is on (`review_shape_reason`). Its flag tells the count to write: a blocking
+    block (`true`) counts its `defects` as merge blockers; a block that does not block (`false`) counts none, so its
+    defects, which did not block the merge, are to-dos of the review and no defects of the comment (ADR-2294). A flag
+    null is a block of schema `a38-review/v1`, which names neither and takes no `merge_blockers`: it becomes schema
+    `a38-review/v2`."""
+    rule = (
+        "while the hub's switch finding_classes is on a Review 2 block names merge_blockers in place of blocks_merge,"
+        f" equal to defects ({SHAPE_RULE})"
+    )
+    if flag is None:
+        return (
+            f"{head} its Review 2 block names no merge_blockers (a block of schema a38-review/v1 takes none), but"
+            f' {rule}; write a block of "schema": "a38-review/v2" with {_counted(defects)} and post the comment again;'
+            " nothing was done."
+        )
+    if flag is True or defects == 0:
+        value = _counted(defects)
+    else:
+        value = (
+            '"merge_blockers": 0 with "defects": 0 and the sentence "No defects." (a defect that does not block the'
+            " merge is a to-do of the review, no defect of the comment)"
+        )
+    return (
+        f"{head} its Review 2 block names blocks_merge, but {rule}; write {value} in place of"
+        ' "blocks_merge" and post the comment again; nothing was done.'
+    )
+
+
+def review_shape_reason(op_type: str, facts: object, classes: bool) -> str | None:
+    """The reason of the hub's `params_invalid` for a review comment whose registration named its facts (`facts`, the
+    `review_once` this runner sent; None for anything that is no mapping): the hub refused the merge signal of the
+    block in the shape of its switch `finding_classes` (`agent_hub.operations.reviews.shaped`, ADR-2294), so the
+    sentence names the field to change, never an outdated runner. `classes` is the switch of the hub's device state,
+    which tells a `merge_blockers` apart: a `blocks_merge` of a Review 2 (also one null, schema `a38-review/v1`) is
+    refused only while the switch is on, so it needs no switch (`_flag_reason`); a `merge_blockers` is refused while
+    the switch is off, and while it is on only unequal to the `defects` of a Review 2. Facts of a shape the hub takes
+    in either state (a Review 1 names `blocks_merge` null) get a sentence that names no outdated runner and no
+    `review.verdict` either: the code alone does not tell the hub's end of the comment (`reviews.ended`) to a device
+    the hub does not flag it to. Without facts None: the registration named none, and the code's own reason holds
+    (`hub_reason`)."""
+    if not isinstance(facts, Mapping):
+        return None
+    second, defects = facts.get("run") == "second", _count(facts.get("defects"))
+    blockers = _count(facts.get("merge_blockers"))
+    head = f"The hub refused this {op_type}:"
+    if second and "blocks_merge" in facts and "merge_blockers" not in facts:
+        return _flag_reason(head, facts.get("blocks_merge"), defects)
+    unequal = blockers is not None and defects is not None and blockers != defects
+    if second and unequal and classes:
+        return (
+            f"{head} its Review 2 block names merge_blockers {blockers} but defects {defects}, and a Review 2 block"
+            f" names merge_blockers equal to defects ({SHAPE_RULE}); write {_counted(defects)}, the number of merge"
+            " blockers it counts as defects, and post the comment again; nothing was done."
+        )
+    if "merge_blockers" in facts and not classes:
+        return (
+            f"{head} its review block names merge_blockers, but while the hub's switch finding_classes is off a"
+            f" Review 2 block names the boolean blocks_merge and a Review 1 block neither ({SHAPE_RULE}); write"
+            ' "blocks_merge" in place of "merge_blockers" and post the comment again; nothing was done.'
+        )
+    return (
+        f"{head} its registration named the facts of the review comments, and the merge signal of its block has a shape"
+        f" the hub takes ({SHAPE_RULE}), so this runner is not older than the hub; the hub named no other reason than"
+        " its code params_invalid; nothing was done."
+    )
 
 
 def message_text(message: object) -> str | None:

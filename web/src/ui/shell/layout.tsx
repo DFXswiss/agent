@@ -16,7 +16,7 @@
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
 // state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
 // landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
-import { useEffect } from 'react';
+import { lazy, useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { HOSTED_PATH, type HostedState, hostedTask, shownOf } from '../../core/agents/hosted-task';
@@ -28,16 +28,24 @@ import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { usePushStart } from '../push/start';
-import { BottomNav } from '../responsive/BottomNav';
 import { useKeyboardInset } from '../responsive/keyboard';
+import { Deferred } from '../lazy/Deferred';
 import { BlockedOrg } from './BlockedOrg';
-import { CategoryNav } from './CategoryNav';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
 import { Header } from './Header';
-import { Nav } from './Nav';
-import { RemoteAgentBanner } from './RemoteAgentBanner';
 import { RenewalNotice } from './RenewalNotice';
+
+// The parts of the shell shown only while signed in – the sidebar, the bottom bar, the sub-navigation of the category
+// and the banner of an orchestrator on another computer – load with the first signed-in screen, not with the first load
+// of the app (06-web.md section 12.2): the sign-in screen carries none of their code. A chunk that cannot be loaded
+// leaves its place empty (`Deferred`).
+const Nav = lazy(() => import('./Nav').then((module) => ({ default: module.Nav })));
+const BottomNav = lazy(() => import('../responsive/BottomNav').then((module) => ({ default: module.BottomNav })));
+const CategoryNav = lazy(() => import('./CategoryNav').then((module) => ({ default: module.CategoryNav })));
+const RemoteAgentBanner = lazy(() =>
+  import('./RemoteAgentBanner').then((module) => ({ default: module.RemoteAgentBanner })),
+);
 
 export function Layout() {
   const { app } = useAppEnv();
@@ -135,14 +143,20 @@ export function Layout() {
       {/* the design's sidebar from `md` (signed in): the whole height of the page beside the header and the content */}
       {unlocked && (
         <div className="hidden min-w-0 md:col-start-1 md:row-span-3 md:row-start-1 md:block" data-testid="shell.side">
-          <Nav />
+          <Deferred>
+            <Nav />
+          </Deferred>
         </div>
       )}
       <Header />
       <div
         className={`row-start-3 flex min-h-0 min-w-0 flex-col ${unlocked ? 'col-start-1 md:col-start-2' : 'col-span-full'}`}
       >
-        {unlocked && <RemoteAgentBanner />}
+        {unlocked && (
+          <Deferred>
+            <RemoteAgentBanner />
+          </Deferred>
+        )}
         <RenewalNotice />
         {/* a page marked `data-fill` (the community's chat, which fills the window to its bottom) makes the column a
             flex column it takes the rest of, and from `md` the shell exactly the window's height, so only the page's
@@ -152,11 +166,19 @@ export function Layout() {
           tabIndex={-1}
           className="min-w-0 flex-1 focus:outline-none [&:has(>[data-fill])]:flex [&:has(>[data-fill])]:min-h-0 [&:has(>[data-fill])]:flex-col"
         >
-          {unlocked && block === null && <CategoryNav />}
+          {unlocked && block === null && (
+            <Deferred>
+              <CategoryNav />
+            </Deferred>
+          )}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
       </div>
-      {docked && <BottomNav />}
+      {docked && (
+        <Deferred>
+          <BottomNav />
+        </Deferred>
+      )}
     </div>
   );
 }

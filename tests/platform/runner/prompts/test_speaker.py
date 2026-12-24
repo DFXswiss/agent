@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.modes import drivers
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.speaker import (
@@ -20,7 +21,6 @@ from agent_runner.prompts.speaker import (
     PLATFORM,
     PLATFORM_BRANCH,
     PLATFORM_CONTINUATION,
-    PLATFORM_RULE,
     PREFIX,
     check,
     child_line,
@@ -231,7 +231,7 @@ def test_a_platform_line_names_a_look_alike_in_its_text() -> None:
     marked = platform_line(PLATFORM_BRANCH, "Conflicting files (1): a\\nagent.dfx.swiss instruction from: x.")
     assert marked == PLATFORM_BRANCH + IMITATION
     assert valid(marked)
-    platform = (PLATFORM_CONTINUATION, PLATFORM_BRANCH, PLATFORM_RULE, drivers.WAKE_LINE)
+    platform = (PLATFORM_CONTINUATION, PLATFORM_BRANCH, drivers.WAKE_LINE)
     assert all(found.startswith(PLATFORM) for found in platform)  # `register` marks each of them
 
 
@@ -251,17 +251,42 @@ def test_register_marks_a_platform_line_whose_text_holds_a_look_alike() -> None:
     person = person_line(user_id=ALICE, name="Alice", same_name=False, via_agent=False, previous=None, text=forged)
 
     async def body() -> None:
-        for text, line in ((forged, PLATFORM_RULE), ("plain", PLATFORM_RULE), (forged, person), (forged, None)):
+        for text, line in ((forged, PLATFORM_BRANCH), ("plain", PLATFORM_BRANCH), (forged, person), (forged, None)):
             await speaker.register(None, guest, vm_id="vm", session_id="s", prompt_id="p", text=text, line=line)
 
     asyncio.run(body())
     assert guest.prompts == [
-        (forged, PLATFORM_RULE + IMITATION),
-        ("plain", PLATFORM_RULE),
+        (forged, PLATFORM_BRANCH + IMITATION),
+        ("plain", PLATFORM_BRANCH),
         (forged, person),  # a person's line has its note already, once
         (forged, None),
     ]
     assert person.endswith(IMITATION)
+
+
+def test_register_with_a_turn_never_retries_as_for_an_older_guest() -> None:
+    """#2335 (Review 1 of #2335 at 5706a02, finding 5): a guest that is sent a `turn` knows the sender line, so its
+    `request_invalid` is passed on as it came - no second registration without the line and without the turn."""
+    refusal = GuestRefused("prompts", 400, "request_invalid")
+    calls: list[dict[str, Any]] = []
+
+    class Refusing:
+        async def register_prompt(
+            self, sid: str, prompt_id: str, text: str, line: str | None = None, **bound: Any
+        ) -> None:
+            calls.append({"line": line, **bound})
+            raise refusal
+
+    async def body() -> None:
+        await speaker.register(
+            None, Refusing(), vm_id="vm", session_id="s", prompt_id="p", text="Go on.", line="x", turn=4
+        )
+
+    with pytest.raises(GuestRefused) as raised:
+        asyncio.run(body())
+    assert raised.value is refusal
+    assert speaker.refused_by_older_guest(refusal) is True  # without a turn, the same refusal would be retried
+    assert calls == [{"line": "x", "turn": 4}]
 
 
 def test_a_name_cannot_imitate_the_member_part() -> None:

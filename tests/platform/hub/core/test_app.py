@@ -21,13 +21,21 @@ from agent_core.signing import b64url_encode, format_time, request_text, sha256_
 from agent_hub.app import collect_routes, create_app
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
+from agent_hub.device import decisions as device_decisions
+from agent_hub.device import state as device_state
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import policy as merging_policy
-from agent_hub.registry import RegistryError
+from agent_hub.registry import (
+    DECISION_FIELDS,
+    DEVICE_STATE_SECTIONS,
+    SESSION_DECISION_FIELDS,
+    RegistryError,
+    discover,
+)
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, start_hub
 
 ws_router = HubRouter()
@@ -181,6 +189,22 @@ def test_the_one_apps_tokens_are_in_place_before_merging_starts(
     assert [name for name, _ in seen] == ["merge_assessment", "job"]
     assert all(found is tokens for _, found in seen)
     assert isinstance(tokens, HubTokens) if configured else tokens is None
+
+
+def test_the_build_discovers_the_registries_of_the_device_state(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """V1 (ADR-1191): the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions are
+    discovered when the app is built, not by the first device state of the process."""
+    monkeypatch.setattr(device_state, "_state", {})
+    monkeypatch.setattr(device_decisions, "_registered", {})
+    create_app(hub_config, pool=hub_pool, clock=clock, jobs=[], run_jobs=False)
+    assert device_state._state["sections"] == device_state.collect(discover(DEVICE_STATE_SECTIONS))
+    for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS):
+        assert device_decisions._registered[point.module] == device_decisions.collect(discover(point), point)
 
 
 def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(

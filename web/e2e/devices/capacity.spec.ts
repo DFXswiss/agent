@@ -94,7 +94,8 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
   );
   const badge = item.getByTestId('devices.item.capacity-low');
   await expect(badge).toHaveText('VM starts queued');
-  await expect(badge).toHaveAttribute('data-tone', 'amber');
+  // amber is the design's tone `warn` of the ring and word (#1608; `Capacity.tsx`)
+  await expect(badge).toHaveAttribute('data-tone', 'warn');
   expect(await layoutProblems(page)).toEqual([]);
   await item.getByTestId('devices.item.capacity-low.why').click();
   await expect(page.getByTestId('devices.capacity-low.why.queued')).toHaveText(
@@ -112,7 +113,8 @@ test('every VM place promised while the RAM is free: an amber badge that says so
   await expect(item.getByTestId('devices.item.memory.promise')).toHaveText('128 of at most 128 GiB promised to VMs');
   const badge = item.getByTestId('devices.item.capacity-low');
   await expect(badge).toHaveText('All VM places promised');
-  await expect(badge).toHaveAttribute('data-tone', 'amber');
+  // amber is the design's tone `warn` of the ring and word (#1608; `Capacity.tsx`)
+  await expect(badge).toHaveAttribute('data-tone', 'warn');
   await item.getByTestId('devices.item.capacity-low.why').click();
   await expect(page.getByTestId('devices.capacity-low.why.promised')).toHaveText(
     'Promises: 128 of at most 128 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (6.4 GiB) – all VM places promised.',

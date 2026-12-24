@@ -2,16 +2,50 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-hooks-create.request.json",
   "title": "POST /v1/platform/github-hooks request",
-  "description": "The GitHub owner (organization or user account) whose webhook the hub makes a secret for (ADR-798 addendum 1).",
-  "type": "object",
-  "properties": {
+  "description": "The GitHub owner (organization or user account) whose webhook the hub makes a secret for (ADR-798 addendum 1). kind (ADR-1937 section 4.3, ADR-2032 S2, since 2026-12-22): owner (the default) for an owner's own webhook, which takes no app_id, or app for the webhook of a GitHub App, which needs the App's numeric app_id (at most 2^53-1, a safe integer, as the audit chain and every JSON answer take it) and names as owner the account the App belongs to - the two branches of anyOf (the contract keywords have no if/then); app only while the switch github_hook_kinds is on.",
+  "$defs": {
     "owner": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
     }
   },
-  "required": [
-    "owner"
-  ],
-  "additionalProperties": false
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "kind": {
+          "const": "owner"
+        }
+      },
+      "required": [
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "kind": {
+          "const": "app"
+        },
+        "app_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "owner",
+        "kind",
+        "app_id"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

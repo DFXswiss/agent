@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule for the guests of a device (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/moved-target-rule",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

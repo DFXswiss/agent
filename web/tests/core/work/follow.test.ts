@@ -1,17 +1,18 @@
 // U-WEB-work-follow (ADR-906 section 2; inventory V39): the follow of a moved task's sub-tasks as the hub answers it,
-// and every answer that is not in its form refused as no answer of the hub.
+// and every answer that is not in its form refused as no answer of the hub; the retry of a failed follow likewise.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { TasksContext } from '../../../src/core/tasks/pull';
-import { readFollow } from '../../../src/core/work/follow';
+import { readFollow, retryFollow } from '../../../src/core/work/follow';
 
 const TASK = '0190f000-0000-7000-8000-0000000000f1';
 
-const context = (body: unknown, asked: string[] = []): TasksContext =>
+const context = (body: unknown, asked: string[] = [], sent: unknown[] = []): TasksContext =>
   ({
     client: {
-      request: async (method: string, target: string) => {
+      request: async (method: string, target: string, options?: { body?: unknown }) => {
         asked.push(`${method} ${target}`);
+        sent.push(options?.body);
         return body;
       },
     },
@@ -61,5 +62,34 @@ describe('readFollow', () => {
     ['a count that is no integer', { task_id: TASK, follow: follow({ pending: 1.5 }) }],
   ])('refuses %s as no answer of the hub', async (_name, body) => {
     await expect(readFollow(context(body), TASK)).rejects.toEqual(new HubError('unavailable', 200));
+  });
+});
+
+describe('retryFollow', () => {
+  it('asks the hub with an empty body and answers the follow it started', async () => {
+    const asked: string[] = [];
+    const sent: unknown[] = [];
+    expect(await retryFollow(context({ task_id: TASK, follow: follow({ pending: 3 }) }, asked, sent), TASK)).toEqual({
+      state: 'running',
+      reason: null,
+      subtasks: 2,
+      pending: 3,
+    });
+    expect(asked).toEqual([`POST /v1/tasks/${TASK}/follow/retry`]);
+    expect(sent).toEqual([{}]);
+    expect(await retryFollow(context({ task_id: TASK, follow: follow({ state: 'done', pending: 0 }) }), TASK)).toEqual({
+      state: 'done',
+      reason: null,
+      subtasks: 2,
+      pending: 0,
+    });
+  });
+
+  it.each([
+    ['no follow', { task_id: TASK, follow: null }],
+    ['another task', { task_id: 'other', follow: follow() }],
+    ['a follow out of its form', { task_id: TASK, follow: follow({ state: 'paused' }) }],
+  ])('refuses %s as no answer of the hub', async (_name, body) => {
+    await expect(retryFollow(context(body), TASK)).rejects.toEqual(new HubError('unavailable', 200));
   });
 });

@@ -4,12 +4,15 @@ belongs to the feature `work_management`: while it is off in the hub's environme
 
 - `GET /v1/orgs/{org}/issue-types` (`org:member`), `PUT /v1/orgs/{org}/issue-types/{type}` and `POST …/archive`,
   `POST …/unarchive` (`org:admin`): the built-in and the own types of an organization.
-- `GET /v1/orgs/{org}/topics/{topic}/types` (`org:member`), `PUT …` (`org:admin`): the types a topic offers.
+- `GET /v1/orgs/{org}/topics/{topic}/types` (`org:member`), `PUT …` (`org:admin`): the types a topic offers, with the
+  list's `version`, which a `PUT` may name (`expected_version`, `409 version_conflict` for another one).
 - `POST /v1/orgs/{org}/topics/{topic}/keys/start` (`org:admin`): the start of a topic's keys, with the adoption of an
   existing number list.
 - `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
 - `GET /v1/tasks/{task}/follow` (`task:read`): the state of the sub-tasks that follow the task to another topic after
   the request (`agent_hub.workitems.follow`, inventory V39).
+- `POST /v1/tasks/{task}/follow/retry` (`task:write`): a failed follow of the task taken up again for the job
+  (`agent_hub.workitems.follow.retry`), answered as the read above.
 
 A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.workitems.task_fields`),
 never here. The writes and reads live in `agent_hub.workitems.store`; a write runs in one transaction. Unknown,
@@ -23,8 +26,9 @@ from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
+from agent_hub.auth.fields import not_null
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
@@ -37,6 +41,9 @@ router = HubRouter()
 NUMBER_MAX = store.KEY_NUMBER_MAX
 NUMBER_DIGITS = len(str(NUMBER_MAX))
 """The most digits of a key number of the path; a longer text is refused before it is converted."""
+VERSION_MAX = store.LIST_VERSION_MAX
+"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`): the highest
+version a topic's list holds (`store.LIST_VERSION_MAX`)."""
 
 
 class TypeRequest(BaseModel):
@@ -62,6 +69,14 @@ class TopicTypesRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     types: list[OfferedBody] = Field(min_length=1, max_length=store.TOPIC_TYPES_MAX)
+    # the version of the list the caller read (0: none yet), as the workflows and boards take it; absent: no check; an
+    # explicit null is no version (`agent_hub.auth.fields.not_null`)
+    expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
+
+    @field_validator("expected_version", mode="before")
+    @classmethod
+    def _given(cls, value: Any) -> Any:
+        return not_null(value)
 
 
 class StartItem(BaseModel):
@@ -205,7 +220,14 @@ async def put_topic_types(
         for index, item in enumerate(body.types)
     ]
     return await asyncio.to_thread(
-        _write, context, store.put_topic_types, _user(principal), path_id(org), path_id(topic), items=items
+        _write,
+        context,
+        store.put_topic_types,
+        _user(principal),
+        path_id(org),
+        path_id(topic),
+        items=items,
+        expected_version=body.expected_version,
     )
 
 
@@ -243,3 +265,10 @@ async def resolve_key(
 )
 async def get_follow(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
     return await asyncio.to_thread(_read, context, follow.read, _user(principal), path_id(task))
+
+
+@router.post("/v1/tasks/{task}/follow/retry", auth="browser", right="task:write", feature=WORK_MANAGEMENT)
+async def retry_follow(context: Context, principal: CurrentPrincipal, task: str, body: EmptyRequest) -> dict[str, Any]:
+    # `TREE_LOCK` (`store.LOCK_ORDER`, step 1): a deadlock beside the previous hub code is `409 conflict`
+    with store.concurrent():
+        return await asyncio.to_thread(_write, context, follow.retry, _user(principal), path_id(task))

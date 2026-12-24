@@ -3,8 +3,8 @@
 // falls back to the sentence without a reason when the hub sent none the client knows - the step itself stands on the
 // pull request's row.
 import { describe, expect, it } from 'vitest';
-import de from '../../../src/core/i18n/catalog/notifications.de.json';
-import en from '../../../src/core/i18n/catalog/notifications.en.json';
+import de from '../../../src/core/i18n/lazy/notifications.de.json';
+import en from '../../../src/core/i18n/lazy/notifications.en.json';
 import { CONFLICT_UNFIXABLE_KIND, notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
 import { AUTO_FIX_REASONS } from '../../../src/core/pulls/autoFix';
 import {

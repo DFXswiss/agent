@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["owner", "text"],
+    ["org_id", "uuid"],
+    ["requested_by", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["confirmed_by", "uuid"],
+    ["confirmed_at", "timestamp with time zone"],
+    ["ended_by", "uuid"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the mapping of a GitHub owner's login to a platform organization: asked for by an admin of the organization,",
+      "confirmed by a platform operator, ended once; IDs and times only (ADR-2032 S3b, migration",
+      "20261223224127_github_mirror_owner)"
+    ],
+    "writer": [
+      "a request is confirmed or ended once and kept; an overwritten value is kept by the row's history (E-66, ADR-2032",
+      "S3b, migration 20261223224127_github_mirror_owner)"
+    ]
+  }
+}

@@ -1238,9 +1238,9 @@ def counted_decisions(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     built: list[Any] = []
     decide_facts = automerge_store._facts
 
-    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None) -> None:
+    def counted(decision: Any, link: Any, found: Any, now: Any, unread: Any = None, **options: Any) -> None:
         built.append(found)
-        decide_facts(decision, link, found, now, unread)
+        decide_facts(decision, link, found, now, unread, **options)  # `records` since #2440
 
     monkeypatch.setattr(automerge_store, "_facts", counted)
     return built

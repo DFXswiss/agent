@@ -59,7 +59,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from agent_hub import github_calls
+from agent_hub import github_calls, github_echo
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.github_budgets import hub_meter
@@ -587,7 +587,9 @@ class GitHubApp:
                         extensions=github_calls.identified(identity),
                     ) as response,
                 ):
-                    return response.status_code, response.headers, await _body(response)
+                    answer = await _body(response)
+                    github_echo.ECHO.read(response, answer)  # a write's answer, read, to the echo of ADR-2032 S1b
+                    return response.status_code, response.headers, answer
         except (TimeoutError, httpx.TimeoutException):
             raise GitHubAppError("timeout") from None
         except httpx.TransportError:

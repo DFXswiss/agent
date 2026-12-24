@@ -15,7 +15,7 @@ import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { Bell } from '../../src/ui/shell/header/bell';
+import { Bell } from '../../src/ui/shell/bell/Bell';
 import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';

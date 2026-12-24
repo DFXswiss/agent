@@ -5,6 +5,9 @@ body (only a UUID-shaped ID; ``null`` otherwise or for an unreadable body), ``fa
 ``StopFailure``, the error class Claude Code names in the body's ``error`` (``stop_error``: one of
 ``policy.STOP_ERRORS``, anything else ``unknown``; FIX-02; since 2026-12-11 a body without a known class whose error
 text names an HTTP ``429`` is ``rate_limit``), so the runner can continue a turn a model rate limit ended.
+For ``Stop`` it also passes the turn's final text (``final_text``: the body's ``last_assistant_message``, its last
+``moved_target.TEXT_MAX`` characters), to which the control process applies the hub's moved-target rule (ADR-1316
+D-5); the text stays inside the guest.
 The control process moves a ``working`` session to ``idle`` and, for a subagent session after a successful ``Stop``,
 runs the ``SUBAGENT_STOP`` callbacks (RUN-11). The answer to Claude Code stays as decided: the addon returns no text.
 A failure of the call is counted by ``hooks.py`` as ``guest.error hook_handler_failed``.
@@ -16,6 +19,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from agent_guest import moved_target
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.policy import STOP_ERRORS
 from agent_guest.server import ApiContext
@@ -47,6 +51,15 @@ def stop_error(body: Mapping[str, Any] | None) -> str:
     return UNKNOWN
 
 
+def final_text(body: Mapping[str, Any] | None) -> str | None:
+    """The final text of a ``Stop`` body (``last_assistant_message``), its last ``moved_target.TEXT_MAX`` characters,
+    for the moved-target rule the control process applies (``agent_guest.moved_target``); None without one."""
+    text = None if body is None else body.get("last_assistant_message")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return text[-moved_target.TEXT_MAX :]
+
+
 def handle(context: ApiContext, call: HookCall) -> str | None:
     claude_session_id = call.body.get("session_id") if call.body is not None else None
     if not isinstance(claude_session_id, str) or not _CLAUDE_ID_RE.fullmatch(claude_session_id):
@@ -55,6 +68,10 @@ def handle(context: ApiContext, call: HookCall) -> str | None:
     args: dict[str, object] = {"session_id": call.session_id, "claude_session_id": claude_session_id, "failed": failed}
     if failed:
         args["stop_error"] = stop_error(call.body)
+    else:
+        text = final_text(call.body)
+        if text is not None:
+            args["final_text"] = text
     context.control.call("session.turn_ended", args)
     return None
 

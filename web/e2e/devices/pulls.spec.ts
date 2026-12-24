@@ -116,8 +116,8 @@ test('the view lists the readable workgroups, offers the form only where the use
   const watch = await api.createWorkgroup(user.org, 'Watch', 'read');
   const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
   const home = me.orgs.find((item) => item.org_id === user.org)!.default_wg;
-  // the default workgroup's page, which leads to the one page with that workgroup (ADR-1516 section 9)
-  await visit(page, `/o/${user.org}/w/${home}/pulls`);
+  // the one page with the default workgroup, where its former page `/o/:org/w/:wg/pulls` leads (ADR-1516 section 9)
+  await visit(page, `/o/${user.org}/pulls?wg=${home}`);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   const levels = page.getByTestId('pulls.level');
   await expect(levels).toHaveCount(3);

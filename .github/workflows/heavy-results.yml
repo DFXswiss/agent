@@ -1,0 +1,280 @@
+# Runs every heavy suite on one commit of develop and enters the results in docs/platform/test-results.csv, which the
+# heavy results check (scripts/heavy_results_check.py) reads. By hand only: `gh workflow run heavy-results.yml`, or
+# Actions -> heavy-results -> Run workflow; never on a pull request, a push, a label, a comment or a schedule (ADR-863,
+# ADR-889). It works the same from every branch, because it tests the input `commit` (default: the newest commit of
+# develop when the run starts) and not the branch it was started on; only the workflow files come from that branch.
+#
+# At most 12 hosted jobs of one run go at the same time: the organization has 20 for all its repositories, and the
+# light checks need the others. `strategy.max-parallel` bounds every matrix of the suites, and the suites go in turn:
+# first platform-runner (11), then test (5) with platform-web (3), then platform-web-e2e (11), and platform-hub-volume
+# (1) next to all of them. GitHub allows no shared number for these limits, so
+# tests/platform/test_results_workflow.py computes the most jobs at once from the workflow files and holds it to the 12.
+# A suite a person starts alone takes the number named here (platform-guest-linux alone 2), next to whatever else runs.
+# The run takes longer for it, which is accepted.
+#
+# A suite waits for the end of the one before it, never for its success, so a failed suite stops nothing. The job
+# `enter` then enters what the reports say: a failed test as failed, and a test without a report - its part was cut off
+# by a limit, or never started - without a result, never with an older one. It opens one draft pull request into develop
+# that changes only the result file; a person merges it. A pull request the workflow token opens starts no workflow.
+name: heavy-results
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The full SHA of the commit of develop to test (empty - the newest one)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+# one run at a time, so two runs never enter results next to each other; a run that goes on is never cancelled
+concurrency:
+  group: heavy-results
+  cancel-in-progress: false
+
+jobs:
+  commit:
+    # the one commit every suite tests, fixed before the first one starts
+    name: the tested commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - name: The newest commit of develop, or the given one when it is on develop
+        id: commit
+        env:
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          # the commit graph alone, without trees and files
+          git fetch --quiet --no-tags --filter=tree:0 "https://github.com/${REPO}.git" \
+            +refs/heads/develop:refs/heads/develop
+          tested="${COMMIT:-$(git rev-parse refs/heads/develop)}"
+          if ! [[ "$tested" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the input commit is no full lower-case SHA"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$tested" refs/heads/develop; then
+            echo "::error::$tested is not on develop"
+            exit 1
+          fi
+          echo "commit=$tested" >> "$GITHUB_OUTPUT"
+          echo "Tested commit of develop: \`$tested\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # A job is named like the suite it calls. A called workflow gets no more rights than its caller: `statuses` is for the
+  # suites' commit statuses (ADR-2111), which stand on the tested commit.
+  platform-runner:
+    # with platform-guest-linux, which platform-runner.yml calls: at most 11 jobs at once
+    needs: [commit]
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/platform-runner.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+  test:
+    # at most 5 jobs at once, next to the 3 of platform-web
+    needs: [commit, platform-runner]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/test.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+  platform-web:
+    needs: [commit, platform-runner]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/platform-web.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+  platform-web-e2e:
+    # at most 11 jobs at once
+    needs: [commit, test, platform-web]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/platform-web-e2e.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+  platform-hub-volume:
+    # one job of up to 6 hours, next to all the others
+    needs: [commit]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/platform-hub-volume.yml
+    with:
+      commit: ${{ needs.commit.outputs.commit }}
+
+  enter:
+    # also after failed suites; a run a person cancelled enters nothing
+    name: enter the results
+    needs: [commit, platform-runner, test, platform-web, platform-web-e2e, platform-hub-volume]
+    if: ${{ !cancelled() && needs.commit.result == 'success' }}
+    # the image and the size of the runners the tests ran on, whose cores the rows name
+    runs-on: ubuntu-24.04
+    permissions:
+      # the jobs of this run
+      actions: read
+      # the branch with the result file
+      contents: write
+      pull-requests: write
+    timeout-minutes: 30
+    env:
+      COMMIT: ${{ needs.commit.outputs.commit }}
+      RESULTS: docs/platform/test-results.csv
+      REPORTS: ${{ github.workspace }}/.heavy-results/reports
+      LISTS: ${{ github.workspace }}/.heavy-results/lists
+    steps:
+      # the default directory, as in the suites: the Vitest report names its files with their whole path
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.commit.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: .heavy-results/reports
+      # the Playwright shards upload their report with their coverage, for the job `merge` of platform-web-e2e.yml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-shard-*
+          path: .heavy-results/reports
+      - run: pip install -e ".[platform,platform-test,login,test]"
+      # as platform-runner.yml builds it: the hub tests import the binding when pytest collects them
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .opaque-wheel
+          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
+      - name: OPAQUE binding
+        run: |
+          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
+            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
+          fi
+          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
+      - run: npm ci --prefix web
+      # The names of all cases of every test: a test with cases gets a result only when the reports hold each of them
+      # (scripts/last_test_results.py). No test runs here.
+      - name: The lists of the tests
+        run: |
+          set -euo pipefail
+          mkdir -p "$LISTS" "$REPORTS"
+          platform=(-c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib --collect-only -q)
+          python -m pytest --collect-only -q > "$LISTS/legacy.txt"
+          python -m pytest "${platform[@]}" tests/platform > "$LISTS/platform.txt"
+          python -m pytest "${platform[@]}" -m volume tests/platform/hub/volume > "$LISTS/volume.txt"
+          cd web
+          npx vitest list --json="$LISTS/vitest.json"
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$LISTS/playwright.json" npx playwright test --list --reporter=json > /dev/null
+      - name: The jobs of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            | jq '{jobs: [.[].jobs[]]}' > "$REPORTS/jobs.json"
+      - name: Enter the reports
+        run: |
+          set -euo pipefail
+          # Every suite ran in this run, so every row comes from it or stays empty: a test whose part was cut off keeps
+          # no older pass. Only the rows of the launcher stay, whose light check writes no report, and those of
+          # e2e/platform, which no workflow runs.
+          rows=$(grep -E '^(test,last_run,|launcher/|e2e/platform/)' "$RESULTS")
+          printf '%s\n' "$rows" > "$RESULTS"
+          enter() { python3 scripts/last_test_results.py --cores "$(nproc)" "$@" "$LISTS"/*; }
+          mapfile -t reports < <(find "$REPORTS" -type f \( -name '*.xml' -o -name 'vitest-results.json' \
+            -o -name jobs.json -o -path '*/e2e-shard-*/report.json' \) | sort)
+          if ! enter "${reports[@]}"; then
+            # A report the script refuses (a test file that did not load) must not hold back the others: its tests stay
+            # without a result, so the check below names them.
+            readable=()
+            for report in "${reports[@]}"; do
+              if enter --file "$RUNNER_TEMP/probe.csv" "$report"; then
+                readable+=("$report")
+              else
+                echo "::warning::${report#"$REPORTS/"} cannot be entered; its tests stay without a result"
+              fi
+            done
+            enter "${readable[@]}"
+          fi
+      - name: Drop the rows without a test and judge the file
+        run: |
+          set -euo pipefail
+          # exit code 1 says that a heavy test has no fresh pass, which is a result; 2 that the file cannot be judged
+          judge() { python3 -I scripts/heavy_results_check.py "$@" || [ "$?" -eq 1 ]; }
+          judge --list "$RUNNER_TEMP/source.csv" > /dev/null
+          python3 scripts/last_test_results.py --prune "$RUNNER_TEMP/source.csv"
+          judge > "$RUNNER_TEMP/check.md"
+          cat "$RUNNER_TEMP/check.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Open the pull request with the result file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          branch="heavy-results/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          title="Heavy test results of develop ${COMMIT:0:8} (run $GITHUB_RUN_ID)"
+          # through the API, so GitHub signs the commit
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$COMMIT" > /dev/null
+          base64 -w0 "$RESULTS" > "$RUNNER_TEMP/content"
+          jq -n --arg message "$title" --arg branch "$branch" --arg sha "$(git rev-parse "HEAD:$RESULTS")" \
+            --rawfile content "$RUNNER_TEMP/content" '{$message, $branch, $sha, $content}' > "$RUNNER_TEMP/commit.json"
+          gh api -X PUT "repos/$GH_REPO/contents/$RESULTS" --input "$RUNNER_TEMP/commit.json" > /dev/null
+          printf '%s\n' \
+            "The results of every heavy suite on commit $COMMIT of develop, entered by the workflow heavy-results." \
+            "" \
+            "## Production impact" \
+            "" \
+            "- Running processes: none, only the result file changes" \
+            "- Customers and partners: none, only the result file changes" \
+            "- Data changes: none, only the result file changes" \
+            "- Deploy concerns: none, only the result file changes" \
+            "- Who has to act after the merge: none, only the result file changes" \
+            "" \
+            "## Depends on" \
+            "" \
+            "- Companion PRs: none, the file stands alone" \
+            "- PRs touching the same files or functions: none, an older pull request of this kind is closed" \
+            "- Merge order: none, it can merge at any time" \
+            "" \
+            "<details>" \
+            "<summary>The tested commit, the run and the verdict</summary>" \
+            "" \
+            "- Tested commit: $COMMIT" \
+            "- Run: $RUN_URL (attempt $GITHUB_RUN_ATTEMPT)" \
+            "- Verdict of the heavy results check: $(head -n 1 "$RUNNER_TEMP/check.md")" \
+            "- The summary of the run names each test that did not pass." \
+            "" \
+            "</details>" > "$RUNNER_TEMP/body.md"
+          url=$(gh pr create --draft --base develop --head "$branch" --title "$title" \
+            --body-file "$RUNNER_TEMP/body.md")
+          echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # one open pull request of this kind: its file holds the results of the newest run
+          gh pr list --state open --base develop --limit 1000 --json number,headRefName,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | "\(.number) \(.headRefName)"' > "$RUNNER_TEMP/open"
+          while read -r number head; do
+            if [[ "$head" == heavy-results/* && "$head" != "$branch" ]]; then
+              gh pr close "$number" --comment "Closed: $url holds the results of a newer run."
+            fi
+          done < "$RUNNER_TEMP/open"

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past the hub's review2_task_models, so github.get_pull_request names the preferred Review 2 model for a session whose task cannot start it"}

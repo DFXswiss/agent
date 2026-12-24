@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by the retry of a failed sub-task follow (owner decision: a retry command of its own for a failed follow job; ADR-906 section 2): a failed follow of a task's sub-tasks taken up again for the job workitems.follow; 03-api.md section 4.6. It belongs to the feature work_management.",
+  "rights": [
+    "task:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/follow/retry",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

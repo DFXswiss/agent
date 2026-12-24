@@ -30,7 +30,10 @@ async function shell(path = '/o/o1') {
   act(() => {
     harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
   });
-  return { harness, own: within(page.container) };
+  const own = within(page.container);
+  // the account entry loads with the first signed-in screen (`src/ui/shell/HeaderSignedIn.tsx`)
+  await own.findByTestId('shell.settings');
+  return { harness, own };
 }
 
 describe('the connection in the account menu', () => {

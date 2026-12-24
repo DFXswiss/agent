@@ -16,7 +16,7 @@ from agent_hub.platform.projections import rebuild as rebuild_platform
 from agent_hub.storage.history import KEEP_TABLES
 from tests.platform.hub.backup.support import Estate
 from tests.platform.hub.backup.support import table_rows as table_rows_text
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, HubHarness
 
 DamageFn = Callable[[Estate], str]
 
@@ -134,6 +134,49 @@ def test_the_rebuild_neither_locks_nor_digests_the_waiting_read_rows(estate: Est
     assert "audit_read_wait" not in tables
     assert set(schema_tables_of(estate)) >= rebuild.NOT_PROJECTED
     assert run(estate, check=True).differences == ()
+
+
+LEDGER_GAPS = "SELECT id, delivery_id, reason, closed_at, closed_by FROM hub.gh_delivery_gap ORDER BY id"
+
+
+def test_a_rebuild_runs_with_rows_in_the_delivery_ledger(hub: HubHarness) -> None:
+    """The ledger of ADR-2032 S1a (`20261222182000_github_delivery_ledger`) grants the writer on `hub.gh_delivery_gap`
+    only SELECT, INSERT and an UPDATE of `closed_at` and `closed_by`, which is no right to lock the table: the rebuild
+    leaves the table out (`NOT_PROJECTED`), so it runs with rows in both of the ledger's tables instead of failing with
+    `permission denied for table gh_delivery_gap`, and the column grant still holds. Independent of the filled hub of
+    `Estate`, so no other seed decides it."""
+    now = FIXED_NOW
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, open_failed)"
+            " VALUES ('app:1', 'app', %s, %s, 1)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason, delivered_at,"
+            " listed_at, closed_at, closed_by) VALUES"
+            " ('app:1', 'open-1', 'pull_request', 'opened', 500, 'failed', %(now)s, %(now)s, NULL, NULL),"
+            " ('app:1', 'stored-1', 'push', NULL, 0, 'failed', %(now)s, %(now)s, NULL, NULL),"
+            " ('app:1', 'settled-1', 'push', NULL, 400, 'request', %(now)s, %(now)s, %(now)s, 'settled')",
+            {"now": now},
+        )
+        connection.execute(
+            "UPDATE hub.gh_delivery_gap SET closed_at = %s, closed_by = 'stored' WHERE delivery_id = 'stored-1'", (now,)
+        )
+    with hub.pool.connection() as connection:
+        gaps = connection.execute(LEDGER_GAPS).fetchall()
+    assert len(gaps) == 3
+    for check in (True, False):
+        with hub.pool.connection() as connection:
+            connection.autocommit = True
+            assert rebuild.rebuild(connection, hub.config, check=check).differences == ()
+    with hub.pool.connection() as connection:
+        tables = rebuild.mutable_tables(connection)
+        assert "gh_delivery_gap" not in tables
+        assert "gh_hook_health" in tables
+        assert connection.execute(LEDGER_GAPS).fetchall() == gaps
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            connection.execute("UPDATE hub.gh_delivery_gap SET reason = 'signature' WHERE delivery_id = 'open-1'")
 
 
 def schema_tables_of(estate: Estate) -> list[str]:

@@ -492,14 +492,21 @@ export function PullRow({
     // its details in the one dialog (the prototype's `pullDialog`); its links and its menu stay their own.
     return (
       <div className={`${TABLE_ROW} ${PULL_GRID}`} {...attributes}>
-        <div className={`${CELL_TITLE} flex flex-col gap-1`}>
+        {/* 12 px between the name and the title: the name's GitHub link reaches 12 px beyond its line for its 44 px
+            target (`-my-3`) and would cover the title's target */}
+        <div className={`${CELL_TITLE} flex flex-col gap-3`}>
           <PullName pull={pull} url={urlOf(display)} title={null} />
           {/* the row opens its dialog: the title is its target; without a title the whole row is, with no word of its own */}
           <button
             type="button"
             className={rowTitle !== null ? ROW_DETAILS : ROW_TARGET}
             aria-haspopup="dialog"
-            aria-label={t('pulls.details.of', { name: label })}
+            // a title it shows starts its name (WCAG 2.5.3, axe `label-content-name-mismatch`), then what it opens
+            aria-label={
+              rowTitle !== null
+                ? `${rowTitle} – ${t('pulls.details.of', { name: label })}`
+                : t('pulls.details.of', { name: label })
+            }
             onClick={() => setDetail(true)}
             data-testid="pulls.details.toggle"
           >
@@ -532,7 +539,9 @@ export function PullRow({
           )}
           <PersonLine org={org} link={link} plain />
         </div>
-        <div className={`${CELL} text-sm text-gray-700`}>
+        {/* above the row's hit area, as the notes and the menu: the time is a control of its own (C7) that the area
+            would cover */}
+        <div className={`${CELL} relative z-[1] text-sm text-gray-700`}>
           <AgeLine link={link} />
         </div>
         <div className={CELL_MENU}>
@@ -596,10 +605,11 @@ export function PullRow({
 // the card table of the pull requests (the design's `pullTable`): below `md` two lines – the pull request beside the
 // actions, then the state and the further cells –, from `md` one grid row per pull request under `PullHead`
 const TABLE_ROW = 'relative flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 md:grid md:items-start';
-/** The title of a row as the row's own target: it opens the details, its hit area covers the whole row. */
+/** The title of a row as the row's own target: it opens the details, its hit area covers the whole row; the title itself
+ *  stays at least 24 px high from `md` (WCAG 2.5.8, axe `target-size`). */
 const ROW_DETAILS =
   'min-h-11 min-w-0 self-start text-left text-sm font-semibold text-gray-900 [overflow-wrap:anywhere] hover:underline ' +
-  'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0';
+  'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-6';
 /** The row as the target of a row without a title: the whole row, no line of its own. */
 const ROW_TARGET = 'absolute inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 /** The columns: pull request, state, updated and the row's menu from `md`; from 1181 px also checks, task and author

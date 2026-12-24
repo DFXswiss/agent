@@ -2,16 +2,20 @@
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page in the prototype's layout ("Fleet"): the card of tiles -
-//   devices, online, limited (online while the hub finds the capacity low), offline, each presence filtering the table,
-//   and every VM -, the filter card (search, sort, kind, needs attention; each applies on change to the rows the page
-//   has) and the card table of the devices (name, state as the ring with its word, capacity, CPU, VMs, last seen),
-//   ordered by a click on a head, without sideways scrolling; at most ten rows with "Show all {n}"; a last row "Total"
-//   holds the hub's sums of the logical CPUs and the installed RAM of the listed devices (`hardware_total`); the
-//   hardware of a device stands in the full list and on its page. While the hub has the switch `fleet_device_hardware`
+//   devices, online (with the paused ones), active sessions (with the active VMs), every VM (the inventory, with
+//   reserve, stopped and set aside), the test VMs and the devices with low capacity -, the filter card (search, sort
+//   incl. "most VMs", state, kind, needs attention; each applies on change to the rows the page has) and the card table
+//   of the devices: the live values first (name, state as the ring with its word, capacity, CPU, last seen), then the
+//   active work, every VM with its groups in neutral words and the notice of the host, then the hardware in columns of
+//   their own (type, model, chip and variant of the hardware name, the logical CPUs, the installed RAM and the size of
+//   the VM volume), ordered by a click on a head; the table scrolls sideways inside its card from `md` on, so the name
+//   is never cut; a phone shows the first `PHONE_ROWS` rows as cards with a "Hardware" disclosure, at most ten rows
+//   from `md` on, with "Show all {n}"; a line "Total" below holds the hub's sums of the logical CPUs and the installed
+//   RAM of the listed devices (`hardware_total`). While the hub has the switch `fleet_device_hardware`
 //   on (FLEET-HARDWARE), the column "RAM" shows the physical RAM of the host in use (`mem_share`, `mem_used_bytes` of
 //   `mem_limit_bytes` of its newest sample) in place of "Capacity", the VM budget; the column "Disk" after "CPU" shows
 //   the share of the volume the VMs write to (`disk_share`) and the hub's free space (`disk_free_bytes`), both ordered
-//   by a click; the total row adds the hub's free space of the disks of their size; a device without a value shows a
+//   by a click; the total line adds the hub's free space of the disks of their size; a device without a value shows a
 //   dash;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
 //   line of its row;
@@ -65,6 +69,7 @@ import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
+  type CiPull,
   decertifyCommand,
   DEVICE_RETIREMENT,
   FLEET_DEVICE_HARDWARE,
@@ -100,6 +105,7 @@ import {
   type HardwareTotals,
   hostValues,
   NUMERIC_SORTS,
+  vmCount,
   vmStateKey,
 } from '../../../core/platform/fleet-view';
 import { isRecord } from '../../../core/registry';
@@ -120,7 +126,7 @@ import { type Column, ResponsiveTable, ROW_HIT, type TableFooter, type TableSort
 import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
-import type { Tone } from '../../calm/tone';
+import { type Tone, TONE_TEXT } from '../../calm/tone';
 import { UsageBar } from '../../calm/UsageBar';
 import { useUrlFilters } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
@@ -259,6 +265,9 @@ function Status({ page }: { readonly page: FleetPage }) {
       {page.orgs.map((org) => (
         <NameSource key={org} org={org} />
       ))}
+      <p className="text-xs text-gray-600" data-testid="platform-fleet.live">
+        {t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}
+      </p>
       {code !== null && (
         <div
           role="alert"
@@ -467,7 +476,7 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
 
 /** What is wrong with the host of a device, in words: its hub cannot reach it, its capacity is low. Nothing for a
  *  device without either, so its card on a phone has no line "Notice" with nothing beside it. A VM set aside is no
- *  notice of its device (08-monitoring.md section 1.2): the row names it among its VMs in neutral words (`VmGroups`). */
+ *  notice of its device (08-monitoring.md section 1.2): the row counts it among its VMs in neutral words (`VmTotal`). */
 function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const reachable = device.latest?.reachable ?? null;
@@ -667,18 +676,37 @@ function CpuUse({ item }: { readonly item: DeviceItem }) {
   );
 }
 
-/** The device's VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, "No VMs"
- *  while none does; no total over the groups (rule E-58: the hub sends none per device, the page adds nothing up). */
-function VmGroups({ device }: { readonly device: FleetDevice }) {
+/** The device's VMs as the hub lists them – the whole inventory (`vmCount`, the number of the hub's listed VMs over its
+ *  groups) – with its groups that hold any, in words; without them (`groups` false) on the device page, whose group
+ *  disclosures carry the same counts (06-web.md §12.3b). */
+function VmTotal({
+  device,
+  groups = true,
+  word = false,
+}: {
+  readonly device: FleetDevice;
+  readonly groups?: boolean;
+  /** The word "VMs" after the number below `md`: only where no label names the number (the landing table's row). */
+  readonly word?: boolean;
+}) {
   const { t } = useI18n();
   const units = useUnits();
-  const held = GROUPS.filter((group) => device.group_counts[group] > 0);
+  const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
   return (
-    <span className="min-w-0" data-testid="platform-fleet.device.vms">
-      {held.length === 0 ? (
-        t('platform-fleet.inventory.none')
-      ) : (
-        <span data-testid="platform-fleet.device.vms.groups">
+    <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
+      <span>
+        <span className="font-mono tabular-nums">{units.number(vmCount(device))}</span>
+        {/* a phone's row of the landing table has no head: the word says what the number counts (the full list and
+            the device page name it with their own label) */}
+        {word && (
+          <span className="md:hidden" data-testid="platform-fleet.device.vms.word">
+            {' '}
+            {t(vmCount(device) === 1 ? 'platform-fleet.inventory.word.one' : 'platform-fleet.inventory.word.many')}
+          </span>
+        )}
+      </span>
+      {held.length > 0 && (
+        <span className="text-xs text-gray-600" data-testid="platform-fleet.device.vms.groups">
           {held
             .map((group) => {
               const count = device.group_counts[group];
@@ -725,6 +753,48 @@ function ActiveWork({ device }: { readonly device: FleetDevice }) {
 
 // --- the hardware of a device ---
 
+/** The parts of the hardware name in their columns (`fleet-view.ts`, "the hardware of a device"). */
+const PARTS = ['type', 'model', 'chip', 'variant'] as const;
+type Part = (typeof PARTS)[number];
+
+/** A part of the hardware name, a dash where the name holds none. A name that is not of a Mac's form stands whole in
+ *  the column of the model (`rawHardware`), marked `data-raw`. */
+function HardwarePart({ item, part }: { readonly item: DeviceItem; readonly part: Part }) {
+  const raw = part === 'model' && item.hardware === null ? item.rawHardware : null;
+  const value = raw ?? item.hardware?.[part] ?? null;
+  return (
+    <span
+      className="whitespace-nowrap"
+      data-testid={`platform-fleet.device.${part}`}
+      {...(raw !== null && { 'data-raw': '' })}
+    >
+      {value ?? '–'}
+    </span>
+  );
+}
+
+/** A figure of the hardware in the monospace of numbers, a dash where the device reported none. */
+function HardwareFigure(props: { readonly value: number | null; readonly format: (value: number) => string }) {
+  return <span className="whitespace-nowrap font-mono tabular-nums">{orNone(props.value, props.format)}</span>;
+}
+
+/** The hardware of a device on a phone, where its columns are left out of the row (priority 2): a "Hardware"
+ *  disclosure below the name with the line of the full list (`HardwareLine`); nothing for a device that reported none
+ *  and nothing from `md` on, where the columns stand in the table. */
+function PhoneHardware({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  if (item.hardware === null && item.rawHardware === null && Object.values(item.totals).every((v) => v === null))
+    return null;
+  return (
+    // above the row's link (`ROW_HIT` covers the row), so the disclosure opens instead of leading to the device
+    <span className="relative z-[1] mt-1 flex min-w-0 flex-wrap font-normal md:hidden">
+      <Disclosure summary={t('platform-fleet.hardware')} inline testId="platform-fleet.device.hardware-more">
+        <HardwareLine item={item} />
+      </Disclosure>
+    </span>
+  );
+}
+
 /** The model a row shows (`HardwarePart`): the model of the hardware name, else a whole name that is not of a Mac's
  *  form, else nothing. */
 const shownModel = (item: DeviceItem): string => item.hardware?.model ?? item.rawHardware ?? '';
@@ -750,6 +820,8 @@ const HARDWARE_HEADERS = {
   ram: 'platform-fleet.col.ram',
   disk: 'platform-fleet.col.disk',
 } as const;
+/** The hardware columns in their order, each also a choice of the landing page's sort select. */
+const HARDWARE_SORTS = ['type', 'model', 'chip', 'variant', 'cores', 'ram', 'disk'] as const;
 
 /** The hardware of a device in one line of the full list: each known part and figure with its column's name; nothing
  *  for a device that reported none. */
@@ -828,23 +900,46 @@ const TILE =
 const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm md:min-h-10';
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
-/** A tile of the fleet card: its word, a figure of the hub's `summary` (rule E-58: no count of the listed rows) and,
- *  where given, a quiet line below it with a second figure of the hub. */
-function Tile(props: { readonly id: string; readonly label: string; readonly value: number; readonly hint?: string }) {
+/** The quiet line of a tile from its parts that are known (null: not sent by the hub), joined like the summary's
+ *  other lines; nothing when none is known. */
+const hints = (...parts: readonly (string | null)[]): string | null => {
+  const known = parts.filter((part): part is string => part !== null);
+  return known.length === 0 ? null : known.join(' · ');
+};
+
+/** A tile of the fleet card: its word, a figure of the hub's `summary` (or, for the devices with low capacity, the
+ *  number of listed devices the hub flags) in its tone, and, where given, a quiet line below it with a second figure
+ *  of the hub. */
+function Tile(props: {
+  readonly id: string;
+  readonly label: string;
+  /** null: a figure the hub did not send (an older hub), shown as a dash, never a zero it did not count. */
+  readonly value: number | null;
+  /** null or absent: no line (FLEET-ASSIGNMENT: `hints` gives null when the hub sent none of its parts). */
+  readonly hint?: string | null;
+  readonly tone?: Tone;
+}) {
   const units = useUnits();
+  const tone = props.tone ?? 'neutral';
   return (
     <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
-      <span className="flex min-w-0 flex-col items-end md:items-start md:self-end">
-        <span className="text-xl font-bold tabular-nums tracking-tight md:text-[32px] md:leading-none">
-          {units.number(props.value)}
-        </span>
-        {props.hint !== undefined && (
-          <span className="text-xs text-gray-600 md:mt-1" data-testid={`platform-fleet.tile.${props.id}.hint`}>
-            {props.hint}
-          </span>
-        )}
+      <span
+        className={`justify-self-end text-xl font-bold tabular-nums tracking-tight md:justify-self-start md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
+        data-tone={tone}
+      >
+        {props.value === null ? '–' : units.number(props.value)}
       </span>
+      {/* the quiet second figure on a line of its own across the tile below `md`, so a long hint never squeezes the
+          label's track to nothing; below the figure from `md` on */}
+      {props.hint != null && (
+        <span
+          className="col-span-2 min-w-0 text-right text-xs text-gray-600 md:col-span-1 md:-mt-1 md:text-left"
+          data-testid={`platform-fleet.tile.${props.id}.hint`}
+        >
+          {props.hint}
+        </span>
+      )}
     </div>
   );
 }
@@ -891,6 +986,11 @@ function useTotalFooter(total: HardwareTotal | null, hardware: boolean): TableFo
   };
 }
 
+/** The rows of the landing page a phone shows (06-web.md section 7.6: at most ten devices; "Show all" leads to every
+ *  one). Below `md` each row is a card of its lines (name, state, active work, VMs, notice), and ten of them with the
+ *  figures made the page higher than a phone's landing page (§12.3c C2); from `md` on the table shows all ten rows. */
+export const PHONE_ROWS = 5;
+
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (devices,
  *  online, paused and active sessions while the hub sends them, VMs), the filter card (search, sort, state, kind, needs attention - each
  *  applies on change to the rows the page has, without a count of them), the card table of the devices (name, state,
@@ -930,12 +1030,53 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     return [...kept].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, presence, kind, attention, search, sort, locale]);
   const counts = fleetCounts(fleet);
+  // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
+  // tiles (C14: the summary keeps its six figures); null from an older hub
+  const work = fleet.work_state;
+  // a phone shows the first `PHONE_ROWS` of the rows in their order: each is a card there; "Show all" reaches the rest
+  const onPhone = useMemo(() => new Set(rows.slice(0, PHONE_ROWS).map(deviceKey)), [rows]);
+  const landingAttributes = (item: DeviceItem) => {
+    const phone = onPhone.has(deviceKey(item));
+    return {
+      ...deviceAttributes(item),
+      'data-presence': presenceOf(item.device),
+      'data-phone': String(phone),
+      ...(!phone && { className: 'max-md:hidden' }),
+    };
+  };
+  // the hardware from `md` on, in columns of its own after the live values and the inventory (priority 2: left out of
+  // a phone's row, which has the "Hardware" disclosure below the name instead); the table scrolls sideways inside its
+  // card, so every column keeps its width and the name is never cut
+  const parts = PARTS.map((part): Column<DeviceItem> => ({
+    id: part,
+    header: t(HARDWARE_HEADERS[part]),
+    cell: (item) => <HardwarePart item={item} part={part} />,
+    priority: 2,
+    sortable: true,
+  }));
+  const figuresOf = (
+    id: 'cores' | 'ram' | 'disk',
+    value: (totals: HardwareTotals) => number | null,
+    format: (value: number) => string,
+  ): Column<DeviceItem> => ({
+    id,
+    header: t(HARDWARE_HEADERS[id]),
+    cell: (item) => <HardwareFigure value={value(item.totals)} format={format} />,
+    align: 'end',
+    priority: 2,
+    sortable: true,
+  });
   const columns: Column<DeviceItem>[] = [
     {
       id: 'name',
       header: t('platform-fleet.col.device'),
       kind: 'title',
-      cell: (item) => <DeviceName item={item} />,
+      cell: (item) => (
+        <span className="flex min-w-0 flex-col whitespace-nowrap max-md:whitespace-normal">
+          <DeviceName item={item} />
+          <PhoneHardware item={item} />
+        </span>
+      ),
       sortable: true,
     },
     {
@@ -1023,6 +1164,27 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           <TimeLabel at={Date.parse(item.device.last_seen_at)} testId="platform-fleet.device.seen" />
         ),
     },
+    // the work the device carries now apart from its inventory, then the inventory with its groups, then what is
+    // wrong with its host (empty for a calm host, so a phone's row has nothing there)
+    {
+      id: 'active',
+      header: t('platform-fleet.col.active'),
+      cell: (item) => <ActiveWork device={item.device} />,
+      align: 'end',
+      sortable: true,
+    },
+    {
+      id: 'vms',
+      header: t('platform-fleet.col.vms'),
+      cell: (item) => <VmTotal device={item.device} word />,
+      align: 'end',
+      sortable: true,
+    },
+    { id: 'warning', header: t('platform-fleet.col.warning'), cell: (item) => <DeviceWarnings device={item.device} /> },
+    ...parts,
+    figuresOf('cores', (totals) => totals.cores, units.number),
+    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
+    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
     {
       id: 'menu',
       header: t('platform-fleet.col.actions'),
@@ -1048,28 +1210,69 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   return (
     <>
       <Truncated fleet={fleet} />
+      {/* from `lg` every tile in one row (as many columns as the hub sends figures): six tiles of 180 px did not fit the
+          card and broke into a second row, which made the page higher than ADR-796 C2 allows */}
       <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           <Tile id="devices" label={t('platform-fleet.figure.devices')} value={counts.devices} />
-          <Tile id="online" label={t('platform-fleet.presence.online')} value={counts.online} />
-          {/* a paused device may well be online, it only takes no new sessions; an older hub sends no figure */}
-          {counts.paused !== null && <Tile id="paused" label={t('platform-fleet.paused')} value={counts.paused} />}
-          {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
-              included): the hub's occupying sessions with its active VMs below them; an older hub sends neither */}
-          {counts.activeSessions !== null && (
-            <Tile
-              id="active"
-              label={t('platform-fleet.figure.active')}
-              value={counts.activeSessions}
-              {...(counts.activeVms !== null && {
-                hint:
-                  counts.activeVms === 1
-                    ? t('platform-fleet.active.vms.one')
-                    : t('platform-fleet.active.vms.many', { count: units.number(counts.activeVms) }),
+          {/* the paused devices beside the presence: a paused device may well be online, it only takes no new
+              sessions; an older hub sends no figure of them */}
+          <Tile
+            id="online"
+            label={t('platform-fleet.figure.online')}
+            value={counts.online}
+            {...(counts.paused !== null &&
+              counts.paused > 0 && {
+                hint: t('platform-fleet.figure.paused', { count: units.number(counts.paused) }),
               })}
-            />
-          )}
-          <Tile id="vms" label={t('platform-fleet.col.vms.short')} value={counts.vms} />
+            {...(counts.online < counts.devices && { tone: 'warn' as const })}
+          />
+          {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
+              included): the hub's occupying sessions with its active VMs below them; from an older hub that sends
+              neither a dash, not known, never zero */}
+          <Tile
+            id="active"
+            label={t('platform-fleet.figure.active')}
+            value={counts.activeSessions}
+            hint={hints(
+              counts.activeVms === null
+                ? null
+                : counts.activeVms === 1
+                  ? t('platform-fleet.active.vms.one')
+                  : t('platform-fleet.active.vms.many', { count: units.number(counts.activeVms) }),
+              // FLEET-ASSIGNMENT: the ordinary work executing now, the starts queued at the hub and those waiting on
+              // a device for a VM (the hub's counts over the listed rows); an older hub sends none
+              work === null
+                ? null
+                : t('platform-fleet.summary.work', {
+                    executing: units.number(work.vms.work.executing),
+                    queued: units.number(work.queued),
+                    // the hub's three counts as it sends them: the page adds nothing up (E-58)
+                    work: units.number(work.waiting_for_vm.work),
+                    ci: units.number(work.waiting_for_vm.ci),
+                    session: units.number(work.waiting_for_vm.session),
+                  }),
+              // the listed devices without a fresh queue: their waiting starts are not in the counts above, so the
+              // line names them instead of reading as a complete count (never shown as zero)
+              work === null || work.queues_unknown === 0
+                ? null
+                : work.queues_unknown === 1
+                  ? t('platform-fleet.summary.queues-unknown.one')
+                  : t('platform-fleet.summary.queues-unknown.many', { count: units.number(work.queues_unknown) }),
+            )}
+          />
+          <Tile
+            id="vms"
+            label={t('platform-fleet.figure.vms')}
+            value={counts.vms}
+            hint={hints(
+              t('platform-fleet.figure.vms.hint'),
+              // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
+              fleet.hardware_total?.pool_ready == null
+                ? null
+                : t('platform-fleet.summary.pool-ready', { count: units.number(fleet.hardware_total.pool_ready) }),
+            )}
+          />
           {/* ADR-1836: the test VMs (part of the inventory above, each once) per kind, apart from the ordinary work;
               an older hub sends none */}
           {counts.testVms !== null && (
@@ -1077,18 +1280,38 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               id="tests"
               label={t('platform-fleet.figure.tests')}
               value={counts.testVms.ci + counts.testVms.test_run}
-              hint={t('platform-fleet.summary.tests', {
-                ci: units.number(counts.testVms.ci),
-                test_run: units.number(counts.testVms.test_run),
-                active_ci: units.number(counts.activeTestVms?.ci ?? 0),
-                active_test_run: units.number(counts.activeTestVms?.test_run ?? 0),
-              })}
+              hint={hints(
+                t('platform-fleet.summary.tests', {
+                  ci: units.number(counts.testVms.ci),
+                  test_run: units.number(counts.testVms.test_run),
+                  active_ci: units.number(counts.activeTestVms?.ci ?? 0),
+                  active_test_run: units.number(counts.activeTestVms?.test_run ?? 0),
+                }),
+                // FLEET-ASSIGNMENT: the test VMs executing now, never counted as work
+                work === null
+                  ? null
+                  : t('platform-fleet.summary.tests-executing', {
+                      ci: units.number(work.vms.ci.executing),
+                      test_run: units.number(work.vms.test_run.executing),
+                    }),
+              )}
             />
           )}
+          {/* no figure of VMs with a memory alarm: that is VM monitoring, shown at the VM on the device's page
+              (08-monitoring.md section 1.2) */}
+          <Tile
+            id="low"
+            label={t('platform-fleet.figure.low')}
+            value={counts.low}
+            {...(counts.low > 0 && { tone: 'warn' as const })}
+          />
         </div>
       </Card>
-      <Card testId="platform-fleet.filters">
-        <div className="flex min-w-0 flex-wrap items-end gap-4 p-4">
+      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
+          hub's total is the tile "Devices". The filters stand in the card of the table they filter, below its head (a
+          card of their own above it made the page higher than ADR-796 C2 allows) */}
+      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+        <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
             <input
@@ -1119,6 +1342,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               <option value="cpu">{t('platform-fleet.landing.sort.cpu')}</option>
               {hardware && <option value="disk_use">{t('platform-fleet.landing.sort.disk_use')}</option>}
               <option value="active">{t('platform-fleet.landing.sort.active')}</option>
+              <option value="vms">{t('platform-fleet.landing.sort.vms')}</option>
+              {/* every sortable head of the table has its option, so the select always names the order shown */}
+              {HARDWARE_SORTS.map((column) => (
+                <option key={column} value={column}>
+                  {t(HARDWARE_HEADERS[column])}
+                </option>
+              ))}
             </select>
           </label>
           <label htmlFor={ids.presence} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
@@ -1185,16 +1415,16 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             </button>
           )}
         </div>
-      </Card>
-      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
-          hub's total is the tile "Devices" */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+        <div className="px-4 pb-2">
+          <HostSource />
+        </div>
         <ResponsiveTable
           label={t('platform-fleet.devices')}
           columns={columns}
           rows={rows}
           getKey={deviceKey}
-          rowAttributes={(item) => ({ ...deviceAttributes(item), 'data-presence': presenceOf(item.device) })}
+          rowAttributes={landingAttributes}
+          scroll
           empty={items.length === 0 ? t('platform-fleet.empty') : t('platform-fleet.filter.none')}
           {...(sort !== null && { sort })}
           onSort={(column) =>
@@ -1205,21 +1435,36 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* the hub's sums of the listed devices: no row of the prototype's table, a quiet line below it */}
-        {footer !== undefined && (
+        {/* the hub's sums of the listed devices (no row of the prototype's table, a quiet line below it) and "Show all"
+            share one line where both fit, so the card keeps the page within its height (ADR-796 C2). "Show all" once a
+            phone shows fewer rows than there are (`PHONE_ROWS`), from `md` once the table does (`OVERVIEW_LIMIT`):
+            every device stays reachable. Without the sums the line holds only "Show all", so it is hidden from `md` as
+            long as the table shows every row: no empty strip below the table */}
+        {(footer !== undefined || rows.length > PHONE_ROWS) && (
           <div
-            className="border-t border-gray-200 px-4 py-2 text-sm text-gray-600"
-            aria-label={footer.label}
-            data-testid="platform-fleet.total"
+            className={`flex min-w-0 flex-wrap items-center justify-between gap-x-6 border-t border-gray-200 px-4 py-2${
+              footer === undefined && rows.length <= OVERVIEW_LIMIT ? ' md:hidden' : ''
+            }`}
+            data-testid="platform-fleet.devices.footer"
           >
-            {footer.cells.name}
-          </div>
-        )}
-        {rows.length > OVERVIEW_LIMIT && (
-          <div className="px-4 py-2">
-            <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
-              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
-            </Link>
+            {footer !== undefined && (
+              <div
+                className="min-w-0 text-sm text-gray-600"
+                aria-label={footer.label}
+                data-testid="platform-fleet.total"
+              >
+                {footer.cells.name}
+              </div>
+            )}
+            {rows.length > PHONE_ROWS && (
+              <Link
+                className={`${LINK}${rows.length > OVERVIEW_LIMIT ? '' : ' md:hidden'}`}
+                to={`${FLEET}/all`}
+                data-testid="platform-fleet.show-all"
+              >
+                {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
+              </Link>
+            )}
           </div>
         )}
       </Card>
@@ -1396,7 +1641,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
         {t('platform-fleet.col.active')}: <ActiveWork device={device} />
       </span>
       <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
-        {t('platform-fleet.col.vms')}: <VmGroups device={device} />
+        {t('platform-fleet.col.vms')}: <VmTotal device={device} />
       </span>
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.cpu')}
@@ -1650,6 +1895,7 @@ function VmRow({ item }: RowProps<VmItem>) {
       />
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
+      <Assignment vm={vm} pull={fleet.ci_pulls.get(vm.vm_id) ?? null} />
       {vm.broken && (
         <span className="text-sm text-red-800" data-testid="platform-fleet.vm.broken">
           {t('platform-fleet.broken.note')}
@@ -1705,9 +1951,68 @@ function VmRow({ item }: RowProps<VmItem>) {
             </Metric>
           )}
           <Network item={vm} testId="platform-fleet.vm.network" />
+          {vm.assignment !== null && (
+            <>
+              <Metric label={t('platform-fleet.vm.role')} testId="platform-fleet.vm.role">
+                {vm.assignment.role === null
+                  ? t('platform-fleet.vm.unknown')
+                  : t(`platform-fleet.vm.role.${vm.assignment.role}`)}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.image')} testId="platform-fleet.vm.image">
+                {vm.assignment.image ?? t('platform-fleet.vm.unknown')}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.cpus-max')} testId="platform-fleet.vm.cpus-max">
+                {orNone(vm.assignment.cpus_max, units.number)}
+              </Metric>
+              {/* the time of the report the values above come from (the VM's newest sample when the hub sent none) */}
+              <Metric label={t('platform-fleet.vm.reported')} testId="platform-fleet.vm.reported">
+                {vm.assignment.reported_at === null ? (
+                  t('platform-fleet.vm.unknown')
+                ) : (
+                  <TimeLabel at={Date.parse(vm.assignment.reported_at)} testId="platform-fleet.vm.reported.time" />
+                )}
+              </Metric>
+            </>
+          )}
+          {vm.task_id !== null && (
+            <Metric label={t('platform-fleet.vm.task')} testId="platform-fleet.vm.task">
+              <NameWithId name={t('platform-fleet.vm.task.one')} id={vm.task_id} testId="platform-fleet.vm.task.id" />
+            </Metric>
+          )}
         </dl>
       </Disclosure>
     </div>
+  );
+}
+
+const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle: 'good', starting: 'warn' };
+
+/** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
+ *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
+function Assignment({ vm, pull }: { readonly vm: FleetVm; readonly pull: CiPull | null }) {
+  const { t } = useI18n();
+  const given = vm.assignment;
+  if (given === null) return null;
+  const check = given.ci;
+  // the pull request only where the hub named it for the reader's own organization
+  const repo = pull?.repo ?? null;
+  const number = pull?.number ?? null;
+  return (
+    <>
+      <StateLabel
+        label={t(`platform-fleet.vm.activity.${given.activity}`)}
+        tone={ACTIVITY_TONE[given.activity] ?? 'neutral'}
+        code={given.activity}
+        testId="platform-fleet.vm.activity"
+      />
+      {check !== null && (
+        <span className="text-sm" data-testid="platform-fleet.vm.check">
+          {repo !== null && number !== null
+            ? t('platform-fleet.vm.check.pull', { repo, number, check: check.check })
+            : t('platform-fleet.vm.check.only', { check: check.check })}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -1730,7 +2035,7 @@ function Group(props: {
   const attention = groupNeedsAttention(entry);
   return (
     <div
-      className="rounded-lg border border-gray-200 bg-white px-4"
+      className="min-w-0 rounded-lg border border-gray-200 bg-white px-4 lg:has-[[data-open=true]]:col-span-2"
       data-testid="platform-fleet.group"
       data-group={entry.group}
       data-count={entry.count}
@@ -1832,7 +2137,18 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
   const headingId = useId();
   const figures = memoryFigures(device.capacity);
   const { measuredFree, roomFree } = figures;
-  if (measuredFree === null && roomFree === null && figures.promised === null && figures.queued === null) return null;
+  // FLEET-ASSIGNMENT: the device's fresh VM start queue, per kind and reason, beside its queued VMs (one place)
+  const queue = device.vm_queue;
+  if (
+    measuredFree === null &&
+    roomFree === null &&
+    figures.promised === null &&
+    figures.queued === null &&
+    queue === null
+  ) {
+    return null;
+  }
+  const reasons = queue === null ? [] : Object.entries(queue.reasons);
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -1870,14 +2186,49 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
             </span>
           </Metric>
         )}
-        {figures.queued !== null && (
+        {(figures.queued !== null || queue !== null) && (
           <Metric label={t('platform-fleet.room.queued')} testId="platform-fleet.device.room.queued">
-            <span data-kind="reserved">
-              {t('platform-fleet.room.queued.value', {
-                count: units.number(figures.queued.vms),
-                memory: units.bytes(mibBytes(figures.queued.memory)),
-              })}
-            </span>
+            {figures.queued !== null && (
+              <span data-kind="reserved">
+                {t('platform-fleet.room.queued.value', {
+                  count: units.number(figures.queued.vms),
+                  memory: units.bytes(mibBytes(figures.queued.memory)),
+                })}
+              </span>
+            )}
+            {/* FLEET-ASSIGNMENT: the starts waiting on the device for a VM per kind and why, from its fresh queue;
+                absent while it reported none (never shown as zero) */}
+            {queue !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.kinds">
+                {t('platform-fleet.room.queued.kinds', {
+                  work: units.number(queue.waiting.work),
+                  ci: units.number(queue.waiting.ci),
+                  session: units.number(queue.waiting.session),
+                })}
+                {reasons.length > 0 &&
+                  ` · ${t('platform-fleet.room.queued.reasons', {
+                    reasons: reasons
+                      .map(([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)}: ${units.number(found)}`)
+                      .join(', '),
+                  })}`}
+              </span>
+            )}
+            {/* the queue's two times as the hub sends them: since when its oldest start waits, and its report */}
+            {queue !== null && queue.oldest_since !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.oldest">
+                {t('platform-fleet.room.queued.oldest')}{' '}
+                <TimeLabel at={Date.parse(queue.oldest_since)} testId="platform-fleet.device.room.queued.oldest.time" />
+              </span>
+            )}
+            {queue !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.reported">
+                {t('platform-fleet.room.queued.reported')}{' '}
+                <TimeLabel
+                  at={Date.parse(queue.reported_at)}
+                  testId="platform-fleet.device.room.queued.reported.time"
+                />
+              </span>
+            )}
           </Metric>
         )}
       </dl>
@@ -1988,6 +2339,9 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />
             </Metric>
+            <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
+              <VmTotal device={device} groups={false} />
+            </Metric>
             {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
             {shown.source === 'label' && device.name_hint !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
@@ -2096,7 +2450,10 @@ function DeviceDetail({
         onReset={reset}
         testId="platform-fleet.vms.filter"
       />
-      <div className="flex min-w-0 flex-col gap-2" data-testid="platform-fleet.groups">
+      {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
+          of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
+          groups made the page higher than ADR-796 C2 allows */}
+      <div className="grid min-w-0 gap-2 lg:grid-cols-2 lg:items-start" data-testid="platform-fleet.groups">
         {groups.map((entry) => (
           <Group
             key={entry.group}

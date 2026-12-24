@@ -14,13 +14,16 @@
 //   which takes its parent's topic - the topic field then shows the parent's topic and cannot change (`lockTopic`).
 //   Another type of another level - also one the topic's list put in place of a dropped type, said with it -, or
 //   another workgroup, clears the parent.
-// The hub judges both again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
+// - **Dates** (WM-22). The start and the due date, two native date fields (choosing writes nothing); the form says a
+//   field of no day and a start after the due date, and captures neither (`captureDatesProblem`).
+// The hub judges them again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OrgTypes } from '../../../core/store/slices/work';
 import type { StoreState } from '../../../core/store/store';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { offeredKey, offeredLevel, TASK_TYPE } from '../../../core/work/capture';
+import { DAY_MAX, DAY_MIN, datesProblem } from '../../../core/work/days';
 import { PARENT_LEVEL, ownOf } from '../../../core/work/parents';
 import { defaultOffer, loadOffer, type Offered } from '../../../core/work/offer';
 import { orgSealed } from '../../../core/work/names';
@@ -36,11 +39,15 @@ import { useTitle } from './hooks';
 import { INPUT } from './TicketForm';
 import '../../../core/i18n/lazy/work';
 import '../../../core/i18n/lazy/worknav';
+import '../../../core/i18n/lazy/timeline';
 
 /** What the two fields hold. */
 export interface WorkValues {
   readonly type: Offered;
   readonly parent: TaskRow | null;
+  /** The start and the due date as the date fields hold them (`YYYY-MM-DD`, '' for none; WM-22). */
+  readonly start?: string;
+  readonly due?: string;
   /** The type the chosen topic's list dropped (and whether a parent went with it), said until the next choice. */
   readonly dropped?: { readonly type: Offered; readonly parent: boolean };
 }
@@ -146,7 +153,9 @@ export function CaptureWork({
     if (!Array.isArray(offer) || offered || list.length === 0) return;
     const type = list.find((item) => offeredKey(item) === offeredKey(TASK_TYPE)) ?? list[0]!;
     const fits = PARENT_LEVEL[offeredLevel(type, own)] === above;
+    // the dates stay as they are (WM-22): a type of another level changes nothing of them
     onChange({
+      ...values,
       type,
       parent: fits ? values.parent : null,
       dropped: { type: values.type, parent: !fits && values.parent !== null },
@@ -162,8 +171,9 @@ export function CaptureWork({
   const choose = (key: string) => {
     const type = choices.find((item) => offeredKey(item) === key)!;
     const next = PARENT_LEVEL[offeredLevel(type, own)];
-    // a parent of another level does not fit the new type
-    onChange({ type, parent: next === above ? values.parent : null });
+    // a parent of another level does not fit the new type; the dates stay (WM-22), the dropped type's note goes
+    const { dropped: _dropped, ...kept } = values;
+    onChange({ ...kept, type, parent: next === above ? values.parent : null });
     setPicking(false);
   };
   const close = () => {
@@ -269,6 +279,75 @@ export function CaptureWork({
           </div>
         )}
       </div>
+      <CaptureDates values={values} onChange={onChange} disabled={disabled} />
     </div>
+  );
+}
+
+/** Why the form sends no dates (`datesProblem`): a field of no day or a start after the due date; null when they fit. */
+export const captureDatesProblem = (values: WorkValues): 'invalid' | 'order' | null =>
+  datesProblem(values.start ?? '', values.due ?? '');
+
+/** The start and the due date of the task to capture (WM-22): native date fields - choosing writes nothing until
+ *  "Capture task" -, the order the hub would refuse said before the form sends anything. */
+function CaptureDates({
+  values,
+  onChange,
+  disabled,
+}: {
+  readonly values: WorkValues;
+  readonly onChange: (values: WorkValues) => void;
+  readonly disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const problem = captureDatesProblem(values);
+  return (
+    <>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={`${id}-start`} className="text-sm font-medium">
+          {t('timeline.dates.start')}
+        </label>
+        <input
+          id={`${id}-start`}
+          type="date"
+          className={INPUT}
+          min={DAY_MIN}
+          max={DAY_MAX}
+          value={values.start ?? ''}
+          disabled={disabled}
+          onChange={(event) => onChange({ ...values, start: event.target.value })}
+          aria-describedby={problem === null ? undefined : `${id}-problem`}
+          data-testid="tickets.capture.start"
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={`${id}-due`} className="text-sm font-medium">
+          {t('timeline.dates.due')}
+        </label>
+        <input
+          id={`${id}-due`}
+          type="date"
+          className={INPUT}
+          min={DAY_MIN}
+          max={DAY_MAX}
+          value={values.due ?? ''}
+          disabled={disabled}
+          onChange={(event) => onChange({ ...values, due: event.target.value })}
+          aria-describedby={problem === null ? undefined : `${id}-problem`}
+          data-testid="tickets.capture.due"
+        />
+      </div>
+      {problem !== null && (
+        <p
+          id={`${id}-problem`}
+          className="text-sm text-theme-danger-text sm:col-span-2"
+          role="status"
+          data-testid="tickets.capture.dates.problem"
+        >
+          {t(`timeline.dates.problem.${problem}`)}
+        </p>
+      )}
+    </>
   );
 }

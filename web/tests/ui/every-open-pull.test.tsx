@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EVERY_KEYS, MAX_PAGES, queryOf, STATE_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
+import { ONE_PAGE_MAX_ROWS } from '../../src/ui/screens/open-pulls/onePage';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { STATES } from '../../src/core/repos/openAll';
@@ -245,6 +246,44 @@ describe('every open pull request on the one page', () => {
     expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
     expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
   });
+
+  it('renders at most ONE_PAGE_MAX_ROWS rows of a list, below the window of a table (KOR-35)', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const loaded = 3 * ONE_PAGE_MAX_ROWS;
+    serve(t, (query) =>
+      query.get('kind') === 'release'
+        ? { total: 0, uncounted: 0, pulls: [], more: false, next: null }
+        : {
+            total: loaded,
+            uncounted: 0,
+            pulls: Array.from({ length: loaded }, (_, index) => row(index + 1)),
+            more: false,
+            next: null,
+          },
+    );
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    const shown = () => within(feature).getAllByTestId('pulls.every.row');
+    await waitFor(() => expect(shown().length).toBeGreaterThan(0));
+    // a row of the list is heavy and the one page stacks it with the linked list: two pages of 25, not the 200 of a
+    // table, however many rows the list loaded
+    expect(ONE_PAGE_MAX_ROWS).toBe(50);
+    let moves = 0;
+    while (within(feature).queryByTestId('pulls.every.feature.rows.older') !== null && moves < 10) {
+      fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.older'));
+      moves += 1;
+      expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
+    }
+    expect(moves).toBeGreaterThan(0);
+    expect(shown()).toHaveLength(ONE_PAGE_MAX_ROWS);
+    expect(within(feature).getByTestId('pulls.every.feature.rows')).toHaveAttribute(
+      'data-shown',
+      String(ONE_PAGE_MAX_ROWS),
+    );
+    // the window moved to the oldest rows: the reader still reaches every loaded row
+    expect(shown().at(-1)).toHaveTextContent(`#${loaded}`);
+  }, 30_000);
 
   it('shows a failed read with its reason and reads again', async () => {
     const t = await taskWorld();

@@ -1,7 +1,7 @@
 # ADR-636: A session's agent acts as the agent of its task; the person of a turn is named only in the audit
 
 Status: Accepted (2026-12-05)
-Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper and its App merge commit are gone; the background reads of a task are the conflict watch, the moved-target check and the outcome reads, and the statements below about the keeper are history.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper and its App merge commit are gone; the background reads of a task are the conflict watch and the outcome reads (and the moved-target check until ADR-1316 P9b), and the statements below about the keeper are history.
 
 - [KONZEPT](../KONZEPT.md): [E-72](../KONZEPT.md#e-72), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -84,8 +84,10 @@ Decision for [E-72](../KONZEPT.md#e-72).
    and their stand-in `Reader` are removed; the path of a person's own read without a release (`own_read`) was
    removed with its last producer.
    The background reads of a task (branch
-   keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
+   keeper, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one.
+   The moved-target check reads no GitHub on the runner since ADR-1316 P9b (the hub runs it,
+   `agent_hub.movedtarget`).
    The hub's H2a
    checks the chosen `github_identity` against the task owner (`agent_hub.operations.register`); a `triggered_by` that
    names no active member is no refusal any more, the audit then names nobody.

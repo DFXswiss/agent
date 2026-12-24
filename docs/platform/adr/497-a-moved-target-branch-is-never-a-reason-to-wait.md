@@ -12,8 +12,8 @@ Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work pa
 the conflict watch of ADR-608 tells every session of a conflict (`watch.NOTICE`), the migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused (`header_invalid`); the moved-target check stays as decided here (P9b, D-5).
 Amended 2026-12-19 by the owner's correction (pull request #1785, [amendment below](#amendment-2026-12-19-the-merge-restriction-is-deleted)): the restriction that a session merges its base into its own branch only on a conflict, a migration number or the owner's order is deleted; the rest of this decision stands.
 Amended 2026-12-21 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "fewer GitHub reads and no turn that only holds a job back"): tests or reviews named as undone count only next to a moved target branch, as decided here (the check had taken "the checks have not run yet" alone for the excuse).
-The same addendum leaves the answer to the hub's next job where the turn rules the hub sends with a mode say so (`answer_turn_end` false, the working mode `coordinator`); such a case is still counted and reported.
-Amended by the ADR-1417 addendum "The hand-back": a task in that mode that keeps a hand-back while the hub drives no open pull request of it gets no turn rules, so its case is answered again.
+The same addendum leaves the answer to the hub's next job where the turn rules the hub sends with a mode say so (`answer_turn_end` false, the working mode `coordinator`); such a case is still counted and reported - since ADR-1316 P9b the hub decides it `final` `unanswered` ([amendment below](#amendment-2026-12-21-the-check-runs-on-the-hub-its-text-rule-in-the-guest-adr-1316-p9b)).
+Amended by the ADR-1417 addendum "The hand-back": a task in that mode that keeps a hand-back while the hub drives no open pull request of it gets no turn rules, so its case is answered again (the hub's decision reads `coordinator.store.normal_turns`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -120,6 +120,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   full suite runs on the finished change, never "once the base stands still".
 
 ### 3. Enforcement: the platform answers a session that stops for it (`github.moved_target`)
+
+Where this check runs changed with the amendment of 2026-12-21 below: since ADR-1316 P9b the hub runs it (`agent_hub.movedtarget`, notice kind `moved_target`), and the runner neither checks a turn end nor reads or writes `runner.moved_target`; this section keeps the decision as it was taken.
 
 In the branch keeper's tick, after its round, the runner checks every main session of a task with a pull request it
 opened on this device (the keeper's candidates and also pull requests from a fork) once per turn end; an outcome that
@@ -249,3 +251,24 @@ Unchanged by this amendment:
 
 The consequence "Pull requests are no longer kept current with their base by the platform" stays true of the platform;
 the task's own session may now keep its branch current as well.
+
+## Amendment (2026-12-21): the check runs on the hub, its text rule in the guest (ADR-1316 P9b)
+
+The check of section 3 left the runner with ADR-1316 work package P9, decision D-5 (contracts/changes/ADR-1316-P9b.md).
+The hub writes the text rule of item 2 (`agent_hub.movedtarget.rule`, the same patterns), and the guest of a main session applies it to the final text of each turn (`agent_guest.moved_target`).
+The guest names only the rule's version, never the text; the runner carries it as the outbox audit `session.target_moved`.
+The hub's rule holds only the patterns, and a change of them raises its version.
+How the patterns combine (`agent_guest.moved_target.reason`) is guest code under the guest change `MOVED-TARGET-RULE`, shipped with the golden: a change of that algorithm is a new guest change, never a new version of the rule.
+The hub decides items 1, 3 and 4 from its own state (`agent_hub.movedtarget.store`): the session, the task's operations and subagents, and the task's own pull requests in its pull request state (ADR-1137) instead of a GitHub read.
+Every passing `review.verdict` of item 3 is now every succeeded one, since the hub keeps no verdict's outcome in the clear; a pull request outside the core repositories is not checked.
+The answer goes to the session through the hub's notices (kind `moved_target`) with the same sender line, without the quote of the session's sentence; at most two answers in a row stay the bound.
+That sender line is now the hub's own sentence (`agent_hub.movedtarget.texts.LINE`); the runner's `speaker.PLATFORM_RULE` is gone, and the runner's table `runner.moved_target` is no longer read or written.
+The answer's prompt carries no acting person: the device stores it for nobody, as every notice of the hub (`agent_runner.modes.drivers.deliver` without an actor), where the runner's former answer continued the person of the session's last turn (`acting.continue_turn`); it is the platform's own answer, not an instruction of that person, so the audit names no person for it.
+The device hands the answer only while the session still rests at its turn's end - its record `idle` or `suspended` and no instruction of a person waiting - and reports it `held` otherwise (`agent_runner.notices.delivery.TURN_BOUND`), so it never follows a person's prompt.
+The case is bound to the turn's end the hub holds - the session's `idle` or `suspended` transition, by its `seq` - and every comparison of turns is in that order, never by a guest's or device's clock; the operations that make a turn end legitimate are bounded by the hub's time it received the transitions.
+An answer counts toward the row only when it was delivered and the next case's turn is the first turn after it, started by the platform's prompt; any other turn between the two cases - a person's prompt, typed text or a turn that ended without a case - starts the row anew, as before.
+A case past the bound carries the count on, without a delivery: the next case of a platform prompt's turn right after it stays past the bound with the next count, until another turn comes between.
+Each case and its outcome are in the session's audit (`session.target_moved`, `session.moved_target`) instead of `runner.alert` `target_moved_idle` and the metric `agent_runner_device_target_moved_idle_total`, which are gone.
+Where a mode on for the task says through the hub's turn rules that no turn end is answered (`answer_turn_end` false, the coordinator mode, ADR-1417 addendum of 2026-12-21), the hub decides a case to answer `final` `unanswered`: it is counted and audited, and the mode's next job continues the session.
+Rule version 2 carries the runner's fix of 2026-12-21 (#1948): the deferred-work part of a cause is one group, so a sentence that only says checks have not run yet is no case.
+A runner before version 20 (`agent_hub.notices.moved_target.MOVED_TARGET_RUNNER`, the raise file `PR-1970.json`) keeps its own check and is listed no such answer, so no session is answered twice.

@@ -464,6 +464,51 @@ describe('the status groups of the task list', () => {
     }
   });
 
+  it('keep a kept refusal in view while the page grows above it, until the person scrolls', async () => {
+    const scrolled: Element[] = [];
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    // jsdom has no layout: the observer of the page's size is driven by hand
+    const observers: { callback: ResizeObserverCallback; target: Element | null; on: boolean }[] = [];
+    const before = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      private readonly entry: { callback: ResizeObserverCallback; target: Element | null; on: boolean };
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, target: null, on: true };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.target = target;
+      }
+      unobserve() {}
+      disconnect() {
+        this.entry.on = false;
+      }
+    } as unknown as typeof ResizeObserver;
+    try {
+      const t = await workWorld();
+      await keptRefusal(t);
+      await mount(t);
+      const refused = await screen.findByTestId('tasks.move.refused');
+      await waitFor(() => expect(scrolled).toContain(refused));
+      const watching = observers.find((item) => item.target === document.body && item.on)!;
+      expect(watching).toBeDefined();
+      // the status groups render their rows above it: the refusal is brought into view again
+      const count = scrolled.filter((element) => element === refused).length;
+      act(() => watching.callback([], {} as ResizeObserver));
+      expect(scrolled.filter((element) => element === refused)).toHaveLength(count + 1);
+      // the person scrolls: from then on a change of the page's size no longer moves their view
+      window.dispatchEvent(new Event('wheel'));
+      expect(watching.on).toBe(false);
+    } finally {
+      globalThis.ResizeObserver = before;
+      if (original === undefined) delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+      else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+
   it("show the title alone as the preview's heading and the key beside the agent, as the prototype", async () => {
     vi.stubGlobal(
       'matchMedia',

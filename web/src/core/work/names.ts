@@ -21,6 +21,9 @@ import { pullEvents, pullOnce, type TasksContext } from '../tasks/pull';
 export const TOPIC_KEY_KIND = 'topic.key';
 export const TYPE_KIND = 'type.profile';
 export const WORKFLOW_KIND = 'workflow.profile';
+/** The names and quick filters of a board (`board.profile`, ref = the board's ID), read and written by
+ *  `core/work/boards.ts`. */
+export const BOARD_KIND = 'board.profile';
 
 /** Pages of each kind pulled at most, newest first (as the topics, `TOPIC_PAGES` of `core/tasks/tickets.ts`). */
 export const NAME_PAGES = 5;
@@ -47,12 +50,12 @@ export interface WorkNames {
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 60 && !/[\r\n]/.test(value);
 
+/** A body of `topic.key` as the sidebar names it: the one check `topicKeyBody` (end of this module), which the agent
+ *  tool's `taskkeys.fits` mirrors and the settings of a topic share, so every reader takes the same newest body in
+ *  form. */
 function topicKey(body: unknown): TopicKey | null {
-  if (!isRecord(body) || typeof body.key !== 'string' || !PREFIX_RE.test(body.key)) return null;
-  const former = Array.isArray(body.former_keys) ? body.former_keys : null;
-  if (former === null || former.length > 10) return null;
-  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
-  return { key: body.key, former: former as string[] };
+  const found = topicKeyBody(body);
+  return found === null ? null : { key: found.key, former: found.former };
 }
 
 function statusNames(body: unknown): [string, string][] | null {
@@ -126,6 +129,13 @@ export function loadWorkNames(context: TasksContext, org: string): Promise<numbe
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
 }
 
+/** Reads the key prefixes, the names of the own types and the names of the workflows' statuses of `org` again (newest
+ *  pages first): at every visit of a page whose content they are - the page of an automation rule (WM-15a; 06-web.md
+ *  section 12.2a). Only while the hub has work management on and only for a reader of the organization's scope. */
+export function readWorkNames(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
+}
+
 /** Reads the key prefixes of the topics of `org` again (newest pages first): at every visit of a page that shows them -
  *  the list of topics and the shell of a topic (WM-18; 06-web.md section 12.2a). Only while the hub has work management
  *  on and only for a reader of the organization's scope. */
@@ -187,6 +197,13 @@ export function loadResolutionNames(context: TasksContext, org: string): Promise
   return pullOnce(context, org, org, { kinds: [RESOLUTION_KIND], pages: NAME_PAGES });
 }
 
+/** Reads the names of the resolutions of `org` again (newest pages first): at every visit of a page whose content they
+ *  are - the page of an automation rule (WM-15a; 06-web.md section 12.2a). Only while the hub has work management on and
+ *  only for a reader of the organization's scope. */
+export function readResolutionNames(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [RESOLUTION_KIND], pages: NAME_PAGES });
+}
+
 /**
  * The topics whose key prefix - current or former - is `prefix`: the current holders first, then the former ones
  * (ADR-906 section 2: a key resolves through the topic that holds its prefix now before one that held it before).
@@ -199,4 +216,20 @@ export function topicsOfPrefix(names: WorkNames, prefix: string): { current: str
     else if (key.former.includes(prefix)) former.push(topic);
   }
   return { current: current.sort(), former: former.sort() };
+}
+
+/** The former prefixes a topic's key keeps at most (`body_topic_key`, `agent_platform.taskkeys.FORMER_MAX`). */
+export const FORMER_MAX = 10;
+
+/** The body of a `topic.key` event in its contract, as the agent tool checks it (`agent_platform.taskkeys.fits`): the
+ *  two fields `key` and `former_keys`, the former prefixes each once, at most `FORMER_MAX`, none of them the key; else
+ *  null - a member wrote it, the hub cannot check a sealed body, so one that does not fit is no prefix. */
+export function topicKeyBody(body: unknown): { key: string; former: string[] } | null {
+  if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.key !== 'string') return null;
+  if (!PREFIX_RE.test(body.key) || !Array.isArray(body.former_keys) || body.former_keys.length > FORMER_MAX)
+    return null;
+  const former = body.former_keys;
+  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
+  if (new Set(former).size !== former.length) return null;
+  return { key: body.key, former: former as string[] };
 }

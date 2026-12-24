@@ -99,7 +99,10 @@ test('the task list names each task by its key and shows the ticket parts of the
   await expect(plain.getByTestId('tasks.row.key')).toHaveAttribute('data-kind', 'handle');
   await expect(plain.getByTestId('tasks.row.agent.handle')).toHaveCount(0);
 
-  // the ticket parts: type, priority, the own status by its name, the person, the epic, the children's progress
+  // the ticket parts: type, priority, the own status by its name, the person, the epic, the children's progress - in the
+  // rows of the list grouped by status; the plain list is the card table of the DFX Work design (#1608), whose rows
+  // show only the title, the workgroup, the state and the activity (`TaskCardTable`)
+  await groupByStatus(page);
   const story = row(page, seed.story);
   await expect(story.getByRole('img', { name: 'Type: Story' })).toBeVisible();
   await expect(story.getByRole('img', { name: 'Priority: High' })).toBeVisible();
@@ -390,7 +393,9 @@ test('a refusal kept while the person was away is in view on return, and its dis
         group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first().getByTestId('tasks.move.handle'),
       ).toBeFocused();
     } else {
-      await expect(row(page, seed.bug).locator('a[href]').first()).toBeFocused();
+      // the row's control: its link, or on the Tasks page the title's button that shows the task in the preview (the
+      // card table of the DFX Work design, #1608; `rowControl` of TaskTable.tsx)
+      await expect(row(page, seed.bug).locator('a[href], [data-testid="tasks.row.select"]').first()).toBeFocused();
     }
   }
   expect(await axeViolations(page)).toEqual([]);

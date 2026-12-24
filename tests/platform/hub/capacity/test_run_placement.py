@@ -1125,29 +1125,56 @@ def test_a_run_no_device_can_ever_hold_is_impossible(scene: Moves) -> None:
     assert (answer["state"], answer["reason"]) == ("impossible", "disk"), answer
 
 
-def test_a_reservation_taken_after_the_placement_lock_places_nothing_there(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`starts._admit_run` reads the reservations again after the placement lock (`load.refreshed`): a disk another
-    transaction promised meanwhile leaves the device out, and the run waits `busy` rather than overbooking it."""
-    from dataclasses import replace  # noqa: PLC0415
+ONE_RUN = {**ROOM, disk.ROOM: 20 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
+"""Disk to promise for one test VM of one core (15 GiB on M6), not for two."""
 
-    from agent_hub.scheduler import diskroom, load  # noqa: PLC0415
 
-    refreshed = load.refreshed
+def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two runs of the same device are judged at the same moment while only `B` holds the disk, and only for one test
+    VM: the placement lock serializes the judgements (`starts.dispatch`), and the second reads the reservations after
+    the first committed its attempt on `B` (`diskroom.RESERVED_SQL` counts a live attempt on its target), so it is not
+    placed there and waits with the reason `disk` - never two attempts on one disk. Each judgement makes one statement
+    of the reservations (`disk.Reads`, V23 of the hub call inventory), read after the placement lock."""
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+    from threading import Barrier  # noqa: PLC0415
 
-    def taken(connection: Any, found: Any, **kwargs: Any) -> Any:
-        return [
-            replace(item, reserved=diskroom.Reserved(work_mib=10**9)) for item in refreshed(connection, found, **kwargs)
-        ]
+    from agent_hub.scheduler import diskroom  # noqa: PLC0415
 
-    _, session = scene.task(state="working")
-    # measured disk figures the reservation counts against (`disk.judge_measured`)
-    figures = {**ROOM, disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0}
-    scene.desk.online(scene.short, figures)
-    scene.desk.online(scene.room, figures)
-    monkeypatch.setattr(load, "refreshed", taken)
-    assert poll(scene, session, operation(scene, session)).json() == {"state": "unplaced", "reason": "busy"}
+    sessions = [scene.task(state="working")[1] for _ in range(2)]
+    ops = [operation(scene, session) for session in sessions]
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, ONE_RUN)
+    # both devices measured before the attempts: an attempt placed now counts as reserved on its target
+    scene.desk.execute("UPDATE hub.device SET updated_at = %s", scene.now() - timedelta(seconds=30))
+    reads: list[list[str]] = []
+    original = diskroom.reservations
+
+    def counted(connection: Any, devices: Any, now: Any, **options: Any) -> dict[str, diskroom.Reserved]:
+        reads.append(sorted(set(devices)))
+        return original(connection, devices, now, **options)
+
+    monkeypatch.setattr(diskroom, "reservations", counted)
+    barrier = Barrier(2)
+
+    def start(index: int) -> dict[str, Any]:
+        barrier.wait(timeout=5)
+        return dict(poll(scene, sessions[index], ops[index], index + 1).json())
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        answers = list(workers.map(start, range(2)))
+    states = sorted(answer["state"] for answer in answers)
+    assert states == ["placed", "unplaced"], answers
+    winner = next(answer for answer in answers if answer["state"] == "placed")
+    loser = next(answer for answer in answers if answer["state"] == "unplaced")
+    assert winner["device_id"] == scene.room.id
+    assert loser == {"state": "unplaced", "reason": "disk"}, loser
+    live = scene.desk.rows(
+        "SELECT target::text FROM hub.run_placement WHERE state IN ('placed', 'accepted', 'running') AND"
+        " session_id = ANY(%s::uuid[])",
+        sessions,
+    )
+    assert live == [(scene.room.id,)]
+    assert len(reads) == 2, reads
 
 
 def test_a_poll_of_a_run_whose_session_ended_closes_it_without_the_placement_lock(scene: Moves) -> None:
@@ -1204,12 +1231,9 @@ def test_a_target_whose_disk_a_pending_session_vm_of_the_run_workgroup_holds_tak
 
 
 @pytest.mark.parametrize("stage", ["placed", "accepted", "running", "ended"])
-def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves, stage: str) -> None:
-    """Review 2 of #1776 on e2e0771: `work_vm_one_core_all` comes on while a run of two cores is in flight (the poll
-    judged with the hub's switches all on). A run none of whose attempts started is refused with the rule and its live
-    attempt ends; one that started runs on, and an ended one answers its outcome (`starts._run_started`), as the rule
-    holds before the test VM starts on the session's own device as well."""
-    from agent_hub.sessions import work_cap  # noqa: PLC0415
+def test_the_one_core_rule_leaves_a_larger_run_alone(scene: Moves, stage: str) -> None:
+    """#2481: the test VM of `test.run` is no work VM, so `work_vm_one_core_all` (the poll judged with the hub's
+    switches all on) ends a run of two cores at no stage: its attempt goes on, and an ended one answers its outcome."""
     from agent_hub.sessions.effects import Effects  # noqa: PLC0415
     from tests.platform import feature_switches  # noqa: PLC0415
 
@@ -1238,58 +1262,10 @@ def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves,
             switches=feature_switches.without(),
         )
     ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
-    if stage in ("placed", "accepted"):
-        assert found == work_cap.start_refused(2, 1)
-        assert state == "cancelled"
-    else:
-        assert found["state"] != "impossible", found
-        assert found.get("reason") != work_cap.CAP, found
-        assert found["placement_state"] == stage, found
-        assert state == stage
-        if stage == "ended":
-            assert found["outcome"] == "passed"
-
-
-def test_a_start_that_lands_while_the_one_core_rule_judges_the_run_keeps_it_running(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 1 of #1776 on e437a47: the target's `started` report commits after the poll's request came in but before
-    its close (made certain: the report is sent from within `starts._close`, before it writes). The close ends only an
-    attempt that has not started, and the started run is read after it, so the run keeps running and the poll does not
-    answer the rule."""
-    from agent_hub.sessions import work_cap  # noqa: PLC0415
-    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
-    from tests.platform import feature_switches  # noqa: PLC0415
-
-    _, session = scene.task(state="working")
-    op = operation(scene, session)
-    answer = poll(scene, session, op, cpus=2).json()
-    target = scene.fleet.client(_target_of(scene, answer))
-    pid = answer["placement_id"]
-    assert target.post(REPORT, json={"placement_id": pid, "event": "accepted"}).status_code == 200
-    close = starts._close
-
-    def started_meanwhile(*args: Any, **kwargs: Any) -> Any:
-        if kwargs.get("unstarted"):
-            started = {"placement_id": pid, "event": "started", "token": "b" * 32}
-            assert target.post(REPORT, json=started).json() == {"state": "running", "go": True}
-        return close(*args, **kwargs)
-
-    monkeypatch.setattr(starts, "_close", started_meanwhile)
-    with scene.desk.hub.pool.connection() as connection, connection.transaction():
-        found = starts.dispatch(
-            connection,
-            UUID(scene.short.id),
-            starts.Request(**run(session, op, cpus=2)),
-            scene.now(),
-            90,
-            effects=Effects(),
-            switches=feature_switches.without(),
-        )
-    assert found != work_cap.start_refused(2, 1), found
-    assert found["placement_state"] == "running", found
-    ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
-    assert state == "running"
+    assert found["state"] != "impossible", found
+    assert found["placement_state"] == state == stage, found
+    if stage == "ended":
+        assert found["outcome"] == "passed"
 
 
 def test_a_placement_hints_its_target_at_once(scene: Moves, published: Any) -> None:

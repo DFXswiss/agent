@@ -7,7 +7,7 @@ reasons are `no_owner` and `not_owner`) -, and the owner's own records act only 
 workgroup and while the owner still writes in it (checked at every operation, not only when the session starts, so the
 last sentence of the Consequences no longer holds); the rounds of decision 4 need the owner alone
 (`credentials.acting.writing_owner`, skip `owner_gone`)
-Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper of decision 4 and its reads (`github.keeper`) are gone; the conflict watch, the moved-target check and the outcome reads keep the rule, and the moved-target check reads with the identity the keeper used.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper of decision 4 and its reads (`github.keeper`) are gone; the conflict watch and the outcome reads keep the rule, and so did the moved-target check, with the identity the keeper used, until ADR-1316 P9b moved it to the hub.
 
 - [KONZEPT](../KONZEPT.md): [E-64](../KONZEPT.md#e-64), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37)
 - Deviates from DESIGN.md: no
@@ -57,8 +57,9 @@ last instruction, not on whose task it is.
    person's own read (`own_read`, refused without the alarm) was removed with its last producer, so every refusal
    raises the alarm.
    These
-   rounds and the conflict check of the moved-target rule (`moved_target._github`, which reads with the keeper's
-   identity) are never registered at the hub, so H2 does not back them: besides the person of the turn
+   rounds are never registered at the hub, so H2 does not back them (the conflict check of the moved-target rule,
+   `moved_target._github`, read with the keeper's identity until ADR-1316 P9b; the hub runs that check now from its
+   own pull request state, `agent_hub.movedtarget`): besides the person of the turn
    (`actor_gone`, ADR-089), the task owner must still write in the session's workgroup
    (`credentials.acting.still_acting`); otherwise the round uses nobody's connection (`owner_gone`).
 5. **Hub** (backstop): H2a of the operation registration checks `github_identity` against the task owner, not

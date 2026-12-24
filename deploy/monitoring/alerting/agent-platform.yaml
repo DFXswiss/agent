@@ -169,6 +169,31 @@
 # counted in the hub process; ADR-2032 S0, W4 of ADR-1937 section 4.8): the hub
 # deletes no delivery, so the operator sizes the disk before it fills.
 #
+# agent-hub-github-hook-unhealthy (warning, 5m). A GitHub webhook whose list
+# of deliveries the hub compares is not healthy for the reason in the labels
+# (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
+# within 90 seconds, a failed list request, open gaps of deliveries GitHub could
+# not deliver, deliveries refused for their signature (a wrong secret), deliveries
+# GitHub lists as answered that the hub does not hold, an import a walk asked
+# for within the last 10 minutes (it clears by itself), or no reading of the
+# App's budget in the last pass (budget_unknown: one page a pass).
+#
+# agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
+# expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
+# a delivery that did not arrive within GitHub's three days, or an import the
+# owner's state needs.
+#
+# agent-hub-github-redelivery-refused (warning, 0m). GitHub refused a
+# redelivery the ledger asked for within the last hour
+# (agent_hub_github_redeliveries_total, outcome refused, unauthorized,
+# forbidden, rate_limited or server_error, ADR-2032 S1c); the gap is asked
+# again only after its wait, the webhook only after its hold.
+#
+# agent-hub-github-redelivery-failing (warning, 0m). A redelivery the ledger
+# asked for within the last hour got no answer of GitHub
+# (agent_hub_github_redeliveries_total, outcome no_answer, unrecorded,
+# not_sent or error, ADR-2032 S1c): a failure on the hub's side.
+#
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
@@ -205,7 +230,11 @@
 # cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
 # runner.alert metrics_stuck / metrics_restart name where the round waited).
 # A restart for a new class of the device (reason vm_class, the hub named another
-# class: runner.vm_class changed) is planned and raises no alert.
+# class: runner.vm_class changed) or for new decisions of the hub (reason
+# decisions, runner.decisions changed) is planned and raises no alert, until
+# three planned restarts came within an hour (the bound of the self-restarts,
+# selfcheck RESTARTS_PER_HOUR): then a flapping decision restarts the runner in
+# a loop and the alert fires.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -1154,6 +1183,253 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-hub-github-hook-unhealthy
+        title: Agent hub GitHub webhook not healthy
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A GitHub webhook's list of deliveries shows a gap or is not compared ({{ $labels.reason }})
+          description: >-
+            The ledger of GitHub's deliveries (ADR-2032 S1) finds the webhook
+            not healthy for the reason in the labels: not_compared (its list was
+            not compared within 90 seconds), list_failed (GitHub refused the
+            list), missing (deliveries GitHub could not deliver are open),
+            signature (the route refused deliveries for their signature: the
+            hook's secret is wrong), unstored (GitHub lists an answer 2XX for a
+            delivery the hub does not hold), import (a walk asked for an import within
+            the last 10 minutes; it clears by itself) or budget_unknown (GitHub's
+            answers named no remaining budget of the App; the ledger reads one
+            page a pass). GET /v1/platform/github-mirror names the
+            hook and its gaps (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: max by (server, hook, reason) (agent_hub_github_hook_unhealthy)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-deliveries-lost
+        title: Agent hub lost GitHub deliveries
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: GitHub deliveries could not be had again ({{ $labels.closed_by }})
+          description: >-
+            Within the last hour the ledger of GitHub's deliveries (ADR-2032 S1)
+            closed a gap as expired (the delivery did not arrive within GitHub's
+            three days) or import (more than 2 000 deliveries were missing in
+            one walk, or the hub compared nothing for longer than GitHub's three
+            days): the owner's state is to be read again
+            (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, hook, closed_by)
+                (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-redelivery-refused
+        title: Agent hub GitHub redelivery refused
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: GitHub refused a redelivery of the hub ({{ $labels.outcome }})
+          description: >-
+            Within the last hour GitHub refused a redelivery the ledger of
+            GitHub's deliveries asked for (ADR-2032 S1c): refused (another
+            4XX than 401, 403, 404, 422 or 429; the gap's ask, asked again
+            after its wait), unauthorized (401: the App's key or token),
+            forbidden (a 403 that is no rate limit: the App may not ask),
+            rate_limited (a rate limit of the App) or server_error (GitHub's
+            own 5XX). The last four hold
+            the webhook's asks (until GitHub's named time, else 5 minutes
+            doubling up to an hour) and spend no ask of the gap; a gap is
+            asked at most 5 times, and an App at most 240 times in the
+            estimated rolling hour (up to 360 in a real 60 minutes at a run
+            every 30 seconds, always fewer than 480). hub.gh_redelivery names
+            GitHub's answers, the route GET /v1/platform/github-mirror the
+            hold (runbook hub-operation.md section 2.5).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, hook, outcome)
+                (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-redelivery-failing
+        title: Agent hub GitHub redelivery failing in the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A redelivery of the hub got no answer of GitHub ({{ $labels.outcome }})
+          description: >-
+            Within the last hour a redelivery the ledger of GitHub's
+            deliveries asked for got no answer of GitHub (ADR-2032 S1c):
+            no_answer (the request may have reached GitHub: a timeout, no
+            connection, an unreadable answer; it counts as an ask of the
+            gap), unrecorded (a pass ended between the ask and its record:
+            GitHub may have taken it), not_sent (nothing left: the source's
+            own hold, a provider that is refused or unverified, a provider
+            whose lock another thread holds - a verification or a token mint
+            during its GitHub requests, or briefly any other use of the
+            provider, such as a kept token's lookup - the pass's
+            deadline or a reading of the webhook's address that ended during
+            the ask; the gap's ask taken back) or error (the step failed in
+            the hub; the comparison went on). The hub's log
+            (deliveryledger.compare hook=...) names the code of each no_answer
+            and not_sent and the exception of each error; an unrecorded ask
+            has no recorded cause beyond the pass that ended. hub.gh_redelivery
+            holds every no_answer and unrecorded ask (runbook hub-operation.md
+            section 2.5).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, hook, outcome)
+                (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-vm-broken
         title: Agent runner VM set aside after a failed restart
         condition: C
@@ -1408,18 +1684,23 @@ groups:
             runner log lines runner.alert metrics_stalled, metrics_stuck and
             metrics_restart name where the round waited. A restart for a new
             class of the device (reason vm_class: a platform operator set
-            another class, runner.vm_class changed) is planned and is left
-            out.
+            another class, runner.vm_class changed) or for new decisions of
+            the hub (reason decisions: runner.decisions changed) is planned
+            and is left out, until three of them came within an hour: the
+            bound of the self-restarts is reached and a flapping decision
+            restarts the runner in a loop.
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 3600, to: 0 }
             datasourceUid: prometheus
             model:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
-                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m]))
+                + (clamp_min(sum by (server) (increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)
+                or 0 * sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])))
               instant: true
               range: false
               intervalMs: 1000

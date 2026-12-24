@@ -64,9 +64,11 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   (`prompts.speaker`). `continued(...)` is its audit row `session.continued`, naming the person taken over
   (`triggered_by`). The continuation after a model rate limit (`model.retry`, FIX-02, cause `retry`), the renewal
   sentence after a refused model access (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) and the notices of
-  the moved-target check and the instruction of a merge obligation have no pause row: they take the session's
-  `turn_actor` and its typed flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit
-  names the person of the continued turn.
+  the instruction of a merge obligation have no pause row: they take the session's `turn_actor` and its typed flag
+  when they are handed over (`continue_turn`; both stay after `idle`), so the audit names the person of the continued
+  turn. The moved-target check is no longer the runner's: the hub runs it since ADR-1316 P9b
+  (`agent_hub.movedtarget`), and its answer is a hub notice of the kind `moved_target`
+  (`agent_runner.notices.delivery`).
   Every prompt the runner writes itself goes through `continuation` (a structural test keeps it so).
 - **Still acting** (ADR-070, ADR-089, for the audit since ADR-636): the person a continuation of the platform names
   (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
@@ -76,8 +78,9 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   repeated hand-over of a continuation the guest has not accepted yet stores the person of its own check
   (`continuation`). Every caller of `continuation` passes its person through `still_acting` first (a structural test
   keeps it so), in the transaction that stores it, and names the checked person in `session.continued`. The conflict
-  watch, the moved-target check and the pull-request outcomes act with the task owner's records and ask no person of
-  a turn - only while the owner still writes in the workgroup (`writing_owner`, the same check).
+  watch and the pull-request outcomes act with the task owner's records and ask no person of a turn - only while the
+  owner still writes in the workgroup (`writing_owner`, the same check); the moved-target check reads no GitHub on the
+  runner since ADR-1316 P9b (the hub runs it, `agent_hub.movedtarget`).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089), for the audit: the turn's acting user of a main session; of a child session (`depth` > 0) the acting
   user of its turn once it accepted an instruction, before that (and for a child older than the instructions) the
@@ -269,6 +272,26 @@ async def prompt_accepted(
     )
 
 
+async def prompt_refused(
+    conn: AsyncConnection[Any], session_id: str, prompt_id: str, attempt: str | None = None
+) -> None:
+    """The guest refused a prompt of the session (`session.state prompt_refused`, any reason): a prompt the runner wrote
+    for it and not accepted is marked refused (`runner.platform_prompt.refused_at`, migration
+    `20261223213040_platform_prompt_refused`), so the hand-over of an early stop's continuation is settled `held`
+    (`agent_runner.notices.delivery.settled`, #2335). `attempt`: the identity of the registration the guest refused
+    (guest change `WORK-THROUGH-HANDOVER`); while the continuation is bound with another one
+    (`platform_prompt.notice_attempt`), the refusal is of an earlier attempt and marks nothing, so it never settles a
+    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none,
+    and one of a prompt bound with none, marks it as before. An ID that is no UUID names no such prompt or attempt."""
+    if not _UUID_RE.fullmatch(prompt_id) or (attempt is not None and not _UUID_RE.fullmatch(attempt)):
+        return
+    await conn.execute(
+        "UPDATE runner.platform_prompt SET refused_at = now() WHERE prompt_id = %s AND session_id = %s"
+        " AND accepted_at IS NULL AND (%s::uuid IS NULL OR notice_attempt IS NULL OR notice_attempt = %s::uuid)",
+        (prompt_id, session_id, attempt, attempt),
+    )
+
+
 async def continuation(
     conn: AsyncConnection[Any],
     *,
@@ -281,16 +304,20 @@ async def continuation(
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
     guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
-    dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
-    not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
-    pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
-    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5)."""
+    dropped meanwhile, the person again once they write again. A new hand-over loses a refusal of an earlier one
+    (`prompt_refused`); a registration again of a continuation still bound to its notice (`notices.delivery.again`) is
+    no new hand-over and keeps it, decided in this statement (Review 2 of #2335 at 80407f6, finding 6). The row so never
+    names a person the latest check did not keep, and it names the person `session.continued` names. `actor_typed`: the
+    continued turn was typed into the pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and
+    the continuation is a typed turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636
+    point 5)."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
-        " actor_typed = EXCLUDED.actor_typed"
+        " actor_typed = EXCLUDED.actor_typed, refused_at = CASE WHEN runner.platform_prompt.notice_id IS NULL"
+        " THEN NULL ELSE runner.platform_prompt.refused_at END"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )
@@ -390,8 +417,9 @@ async def _owner_writes_in(context: Any, org_id: str, wg_id: str, owner: str) ->
 
 async def writing_owner(context: Any, conn: AsyncConnection[Any], session: OwnedSession) -> str | None:
     """The task owner while the owner still writes in the session's workgroup (`still_acting`), else None: the person
-    whose records the background GitHub work of a task (conflict watch, moved-target check, pull-request outcomes) may
-    open - a removed owner's token never acts for the task any more (ADR-636)."""
+    whose records the background GitHub work of a task (conflict watch, pull-request outcomes) may open - a removed
+    owner's token never acts for the task any more (ADR-636). The moved-target check is the hub's since ADR-1316 P9b
+    (`agent_hub.movedtarget`)."""
     return await still_acting(context, conn, session.id, task_owner(session))
 
 

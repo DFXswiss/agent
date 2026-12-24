@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.todo_done.json",
+  "title": "audit detail task.todo_done",
+  "description": "detail of audit rows with action task.todo_done: an open to-do of the task was marked done by a pull request at its head (number, head_sha), by a person or a session: todo_id, its position and its state after the change; the text stays sealed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "todo_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "done",
+        "dropped"
+      ]
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "head_sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    }
+  },
+  "required": [
+    "todo_id",
+    "position",
+    "state",
+    "number",
+    "head_sha"
+  ],
+  "additionalProperties": false
+}

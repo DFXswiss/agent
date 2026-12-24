@@ -14,9 +14,11 @@ import type { ReactNode } from 'react';
 
 /** The track of the segmented control: as wide as its labels, never stretched. */
 const TRACK = 'inline-flex w-max max-w-full shrink-0 grow-0 self-start rounded bg-gray-100 p-0.5';
-/** A button of the segmented control; the chosen one stands raised on the surface. */
+/** A button of the segmented control; the chosen one stands raised on the surface. Below `sm` a button is as narrow as
+ *  its 44 px touch target allows, so four short choices fit a 360 px screen without scrolling sideways (the age filter
+ *  of the one Pull Requests page); from `sm` each is at least 88 px wide. */
 const SEGMENT =
-  'inline-flex min-h-11 min-w-[88px] items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm ' +
+  'inline-flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-sm sm:min-w-[88px] sm:px-4 ' +
   'font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9';
 
 export function ToggleGroup<T extends string>({

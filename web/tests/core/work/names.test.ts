@@ -53,6 +53,9 @@ describe('the sealed names of an organization', () => {
       sealed(ORG, 3, 'topic.key', TOPIC, { key: 'ABC', former_keys: 'OPS' }),
       sealed(ORG, 4, 'topic.key', TOPIC, { key: 'ABC', former_keys: ['ABC'] }),
       sealed(ORG, 5, 'topic.key', TOPIC, { key: 'ABC', former_keys: Array.from({ length: 11 }, (_, i) => `K${i}`) }),
+      // former prefixes that repeat, and a field the contract does not name (`taskkeys.fits`)
+      sealed(ORG, 16, 'topic.key', TOPIC, { key: 'ABC', former_keys: ['OPS', 'OPS'] }),
+      sealed(ORG, 17, 'topic.key', TOPIC, { key: 'ABC', former_keys: [], extra: 1 }),
       sealed(ORG, 6, 'topic.key', TOPIC, null),
       sealed(ORG, 7, 'topic.key', TOPIC, { key: 'NEW', former_keys: [] }, 'locked'),
       sealed(ORG, 8, 'type.profile', OWN_TYPE, { name: '' }),

@@ -119,8 +119,10 @@ export function useTicketChips(
     }));
 }
 
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
-const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
+/** A select as wide as its longest choice up to 280 px from `sm` (as the selects of the filter card): a long name of a
+ *  person or a topic never makes the page scroll sideways. */
+const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:max-w-[280px] sm:flex-none';
+const FIELD = 'flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto';
 
 /** The ticket filters another control of the screen shows already (the header of a shown table column). */
 export type HiddenFilter = 'status' | 'urgency' | 'assignee' | 'topic' | 'githubOrg' | 'githubRepo';

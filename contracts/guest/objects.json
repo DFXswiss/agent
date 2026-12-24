@@ -4,6 +4,191 @@
   "title": "guest objects",
   "description": "Shared definitions of the guest control protocol and journal (03-api.md section 7).",
   "$defs": {
+    "question_reason": {
+      "type": "string",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the name of one thing only a person can do, the reason of a human.question, human.approval or person.request; which names count is the hub's question rule (question_rule), today sign_in, missing_access, reserved_approval and order_conflict",
+      "pattern": "^[a-z][a-z_]{0,31}$"
+    },
+    "question_rule": {
+      "type": "object",
+      "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): the hub's question rule (agent_hub.sessions.question_rule): reasons, the closed list of what only a person can do; a human.question, human.approval or person.request of a main session whose reason is none of them is refused with question_needs_reason, and AskUserQuestion of a main session, which carries no reason, is refused with the same text",
+      "properties": {
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/question_reason"
+          }
+        }
+      },
+      "required": [
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "moved_target_pattern": {
+      "type": "string",
+      "description": "ADR-1316 D-5: the source of one Python regular expression of the moved-target rule, matched against casefolded text",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "moved_target_rule": {
+      "type": "object",
+      "description": "ADR-1316 D-5 (contracts/changes/ADR-1316-P9b.md): the hub's moved-target text rule (agent_hub.movedtarget.rule.RULE): its version and the patterns the guest's algorithm applies (agent_guest.moved_target)",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "patterns": {
+          "type": "object",
+          "properties": {
+            "sentences": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "clauses": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "parts": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "negated": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "still": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "final": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "moved": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "hold": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "outsider": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "done": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "stop_only": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "stop_end": {
+              "$ref": "#/$defs/moved_target_pattern"
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/moved_target_pattern"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          },
+          "required": [
+            "sentences",
+            "clauses",
+            "parts",
+            "negated",
+            "still",
+            "final",
+            "moved",
+            "hold",
+            "outsider",
+            "done",
+            "stop_only",
+            "stop_end",
+            "causes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "patterns"
+      ],
+      "additionalProperties": false
+    },
+    "early_stop_pattern": {
+      "type": "string",
+      "description": "pull request #2194: the source of one Python regular expression of the early-stop rule",
+      "minLength": 1,
+      "maxLength": 32768
+    },
+    "early_stop_rule": {
+      "type": "object",
+      "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE): its version, how many closing sentences of a final text are read and in how many of them a question counts (closing_sentences, question_sentences; the guest takes a rule whose question_sentences exceeds closing_sentences as none), and the patterns the guest's algorithm applies (agent_guest.early_stop); every policy value is the hub's, the guest holds only physical bounds",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "closing_sentences": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "question_sentences": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "patterns": {
+          "type": "object",
+          "properties": {
+            "sentences": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "handed": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "negated": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "question": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "announced": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "open": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "platform": {
+              "$ref": "#/$defs/early_stop_pattern"
+            },
+            "only": {
+              "$ref": "#/$defs/early_stop_pattern"
+            }
+          },
+          "required": [
+            "sentences",
+            "handed",
+            "negated",
+            "question",
+            "announced",
+            "open",
+            "platform",
+            "only"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "closing_sentences",
+        "question_sentences",
+        "patterns"
+      ],
+      "additionalProperties": false
+    },
     "claude_session_id": {
       "type": "string",
       "description": "Claude Code session ID, or the thread ID of the second agent program codex-app-server (ADR-1027) (UUID of any version)",

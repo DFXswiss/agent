@@ -11,7 +11,9 @@
         "monitor",
         "coordinator",
         "pull",
-        "supervision"
+        "supervision",
+        "moved_target",
+        "early_stop"
       ]
     },
     "outcome": {

@@ -1258,9 +1258,15 @@ def test_the_program_login_pin_is_the_packages_and_the_goldens() -> None:
     lock = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
     versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
     assert lock["version"] == versions[ru.PROGRAM]
-    for build in ("darwin-arm64", "darwin-x86-64"):
+    for build in ("darwin-arm64", "darwin-x86-64", "linux-arm64"):
         assert ru.program_member(lock[build]["url"]) is not None
         assert ru.DIGEST.fullmatch(lock[build]["sha256"])
+    # the central executor's build is the golden's: the same tarball, digest and member, so raising one pin without the
+    # other fails here; the installer takes the same member and build name for a Linux aarch64 host
+    assert lock["linux-arm64"] == {"url": versions["codex_tarball_url"], "sha256": versions["codex_tarball_sha256"]}
+    assert ru.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.device_build("Linux", "aarch64") == "linux-arm64"
     assert Layout().host_tools == ru.HOST_TOOLS
     assert Layout().program_login() == ru.HOST_TOOLS / "bin" / ru.PROGRAM
     assert config.PROGRAM_LOGIN_ARGV[0] == str(ru.HOST_TOOLS / "bin" / ru.PROGRAM)
@@ -2192,13 +2198,16 @@ def test_preflight_lets_a_busy_work_vm_queue_pass(device: FakeDevice, value: str
 
 def test_the_queue_bounds_are_the_runners_default_queue_time_out() -> None:
     """Review 2 of 1032fa5c: the preflight's `QUEUE_MOVES_S` and the hub's `stuck.QUEUE_TIMEOUT_SECONDS` (from which
-    the stuck bound of 600 s is derived) are the runner's default request time-out (`WORKVM_QUEUE_SECONDS`): a change
-    of the runner's default fails here until both follow it."""
+    the stuck bound of 600 s is derived) are the runner's default request time-out: since the setting moved to the hub
+    (`WORKVM_QUEUE_SECONDS` is in `config.MOVED_TO_HUB`) that is the hub's default decision `queue.workvm_s`, which the
+    runner reads (`Config.workvm_queue_seconds`); a change of that default fails here until both follow it."""
     from agent_hub.capacity import stuck  # noqa: PLC0415 - the hub's rule, for the check
-    from agent_runner import config  # noqa: PLC0415 - the runner's default, for the check
+    from agent_hub.device import decisions  # noqa: PLC0415 - the hub's default decision, for the check
+    from agent_runner import config  # noqa: PLC0415 - the runner's moved setting, for the check
 
-    default = next(field.default for field in dataclasses.fields(config.Config) if field.name == "workvm_queue_seconds")
-    assert default == config._INTEGERS["WORKVM_QUEUE_SECONDS"][0] == 900
+    assert "WORKVM_QUEUE_SECONDS" in config.MOVED_TO_HUB
+    default = decisions.FORMER_DEFAULTS[(None, "queue.workvm_s")]
+    assert default == 900
     assert ru.QUEUE_MOVES_S == stuck.QUEUE_TIMEOUT_SECONDS == default
 
 
@@ -2607,6 +2616,12 @@ NEW_PLAYWRIGHT = "1.56.0"
 NEW_IMAGE = "sha256:" + "ef" * 32
 """The login image a release of a newer Playwright is built with (central-executor.md §12 step 1)."""
 PG_CTL = Path(ru.PG_LINUX_DIRS[0]) / "pg_ctl"
+CLAUDE_URL = "https://releases.example/claude-code-linux-arm64.tgz"
+
+
+def claude_tarball(version: str) -> bytes:
+    """The native package of Claude Code: its fake program is what its `--version` prints."""
+    return tarball([(ru.CLAUDE_MEMBER, f"{version} (Claude Code)\n".encode()), ("package/package.json", b"{}")])
 
 
 def unit_text(base: Path, home: Path, program: Sequence[str] | None = None) -> str:
@@ -2654,6 +2669,8 @@ class FakeHubHost(FakeDevice):
         self.machine = "aarch64"
         self.labels = {IMAGE: PLAYWRIGHT, NEW_IMAGE: NEW_PLAYWRIGHT}
         """The label `agent.login.playwright` of each image in the service account's rootless engine."""
+        self.screens = {IMAGE: "window", NEW_IMAGE: "window"}
+        """The label `agent.login.screen` of each image (`window`: its browser runs with a window)."""
         self.playwright = PLAYWRIGHT
         self.docker_rc = 0
         self.executables = {PG_CTL}
@@ -2662,12 +2679,43 @@ class FakeHubHost(FakeDevice):
         self.reloads = 0
         self.inspected: list[str] = []
         """Every image whose label was read."""
-        self.root_npm: list[list[str]] = []
+        self.claude_bin = base.parent / "local-bin" / "claude"
+        """`HUB_CLAUDE` of the host (`System.hub_claude`): the program the daemon's `PATH` finds first."""
+        self.claude_bin.parent.mkdir()
+        self.claude_hidden = False
+        """The daemon's `PATH` finds another `claude` (`claude`) before `claude_bin`."""
+        self.tarballs[CLAUDE_URL] = claude_tarball(self.pin)
         self.accounts_used: set[str] = set()
         """The accounts the runner steps ran as (`sudo -u`)."""
 
+    def pins(self, **changed: object) -> None:
+        """`images/versions.json` of every commit with the pinned native package of Claude Code; `changed` replaces
+        entries."""
+        digest = hashlib.sha256(claude_tarball(self.pin)).hexdigest()
+        self.pin_text = json.dumps(
+            {
+                "claude_code": self.pin,
+                "claude_code_native_tarball_url": CLAUDE_URL,
+                "claude_code_native_tarball_sha256": digest,
+                **changed,
+            }
+        )
+
+    def host_claude(self, argv: list[str]) -> Any:
+        program = self.claude_bin
+        if argv[-2:] == [str(program.with_name(".claude.new")), "--version"]:  # the new program, not yet in place
+            program = Path(argv[-2])
+            assert stat.S_IMODE(program.stat().st_mode) == 0o755
+        elif self.claude_hidden or not program.exists():
+            return super().host_claude(argv)
+        elif argv[-1] == "command -v claude":
+            return ru.Done(0, f"{program}\n")
+        text = program.read_text(encoding="utf-8")
+        return ru.Done(126, "", text) if text.startswith("Exec format error") else ru.Done(0, text)
+
     def system(self) -> Any:
         found = super().system()
+        found.hub_claude = self.claude_bin
         found.system_name = lambda: "Linux"
         found.executable = lambda path: path in self.executables
         return found
@@ -2680,12 +2728,6 @@ class FakeHubHost(FakeDevice):
         if argv[0] == "systemctl":
             self.calls.append(argv)
             return self.systemctl(argv[1:])
-        if argv[:2] == ["/usr/bin/env", "PATH=/usr/bin"] and "npm" in argv:  # Claude Code as root
-            self.calls.append(argv)
-            self.root_npm.append(argv)
-            if self.npm_rc == 0 and self.npm_installs:
-                self.claude = argv[-1].rpartition("@")[2]
-            return ru.Done(self.npm_rc)
         return super().run(argv)
 
     def systemctl(self, args: list[str]) -> Any:  # noqa: PLR0911 - one answer per systemctl command
@@ -2714,14 +2756,19 @@ class FakeHubHost(FakeDevice):
         return super().as_user(argv)
 
     def runner(self, argv: list[str]) -> Any:
+        if argv[-2:] == [str(self.claude_bin.with_name(".claude.new")), "--version"]:
+            return self.host_claude(argv)
         if "docker" in argv:  # the login image in the service account's rootless engine
             assert "DOCKER_HOST=unix:///run/user/1500/docker.sock" in argv
             image = argv[-1]
             assert argv[argv.index("docker") :] == [
-                "docker", "image", "inspect", "--format", '{{index .Config.Labels "agent.login.playwright"}}', image,
+                "docker", "image", "inspect", "--format",
+                '{{index .Config.Labels "agent.login.playwright"}}|{{index .Config.Labels "agent.login.screen"}}',
+                image,
             ]  # fmt: skip
             self.inspected.append(image)
-            return ru.Done(self.docker_rc, f"{self.labels.get(image, '')}\n" if self.docker_rc == 0 else "", "")
+            shown = f"{self.labels.get(image, '')}|{self.screens.get(image, '')}\n"
+            return ru.Done(self.docker_rc, shown if self.docker_rc == 0 else "", "")
         if ru.PLAYWRIGHT_VERSION in argv:  # the `login` extra's Playwright of the release
             return ru.Done(0, self.playwright)
         return super().runner(argv)
@@ -2760,8 +2807,8 @@ def on_hub_host(device: FakeHubHost, *args: str) -> int:
 def test_the_release_updates_the_central_executor_on_the_hub_host(hub_host: FakeHubHost) -> None:
     """The release command updates the hub host with the runners (central-executor.md §2): its systemd unit is
     stopped, the store copied, `current` switched and the unit started; it builds no image, installs no work VM and no
-    Chromium, keeps the `login` extra, and the second program's login is `not_pinned` while the release pins no Linux
-    build of it."""
+    Chromium, keeps the `login` extra, and the second program's login is `not_pinned` while the release (this fake
+    one) pins no Linux build of it."""
     (hub_host.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert (current(hub_host), hub_host.started) == (NEW, NEW)
@@ -2840,6 +2887,24 @@ def test_a_login_image_of_another_playwright_stops_the_switch_before_anything_ch
     assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
     hub_host.labels[IMAGE], hub_host.docker_rc, hub_host.playwright = PLAYWRIGHT, 0, PLAYWRIGHT
     hub_host.plist.write_text(text, encoding="utf-8")
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert current(hub_host) == NEW
+
+
+@pytest.mark.parametrize("screen", ["", "none"])
+def test_a_login_image_with_a_headless_browser_stops_the_switch_before_anything_changes(
+    hub_host: FakeHubHost, screen: str
+) -> None:
+    """2026-12-24: an image built before its browser got a window runs a headless browser, whose check for humans the
+    provider repeats after every answer; the runner refuses it (`image_screen`), so the switch is red before the drain
+    and nothing changed (exit 1). With an image of the release it goes."""
+    hub_host.screens[IMAGE] = screen
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 1
+    assert hub_host.lines[-1] == "release.red phase=all reason=login_image_stale exit=1"
+    assert f"release.switch login_image_screen={screen or 'none'} wanted=window" in hub_host.lines
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
+    hub_host.screens[IMAGE] = "window"
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert current(hub_host) == NEW
 
@@ -3050,20 +3115,103 @@ def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: F
 
 def test_the_hub_host_gets_claude_code_at_the_pin_as_root(hub_host: FakeHubHost) -> None:
     """The login programs belong to the central executor (ADR-538 section 2): a missing or other Claude Code is
-    installed at the release's pin, as root (the host's global npm prefix is root's; the service account has no
-    sudo)."""
+    installed at the release's pin from its pinned native package, as root and without npm, which the host does not
+    have (2026-12-24)."""
+    hub_host.pins()
     hub_host.claude = None
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=installed_2.1.0 program=not_pinned" in stripped(hub_host)
-    assert hub_host.root_npm == [
-        ["/usr/bin/env", "PATH=/usr/bin", "npm", "install", "-g", f"{ru.CLAUDE_PACKAGE}@2.1.0"]
-    ]
+    assert hub_host.fetched == [CLAUDE_URL]
+    assert hub_host.claude_bin.read_text(encoding="utf-8") == "2.1.0 (Claude Code)\n"
+    assert os.listdir(hub_host.claude_bin.parent) == ["claude"]  # nothing left beside it
+    assert not any("npm" in call for call in hub_host.calls)
     assert not any(call[:2] == ["sudo", "-u"] and call[2] != "runner" for call in hub_host.calls)  # no administrator
-    # a failed install is a red host part (exit 4): the new runner runs
-    hub_host.claude, hub_host.npm_rc = None, 1
-    assert on_hub_host(hub_host, "all", "--commit", OTHER) == 4
+    # the next release finds the pin and downloads nothing
+    assert on_hub_host(hub_host, "all", "--commit", OTHER) == 0
+    assert "release.host workvm=not_installed claude=current program=not_pinned" in stripped(hub_host)
+    assert hub_host.fetched == [CLAUDE_URL]
+
+
+def test_the_hub_host_replaces_a_link_npm_left_and_not_its_target(hub_host: FakeHubHost, tmp_path: Path) -> None:
+    hub_host.pins()
+    former = tmp_path / "cli"
+    former.write_text("2.0.9 (Claude Code)\n", encoding="utf-8")
+    hub_host.claude_bin.symlink_to(former)
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
+    assert not hub_host.claude_bin.is_symlink()
+    assert hub_host.claude_bin.read_text(encoding="utf-8") == "2.1.0 (Claude Code)\n"
+    assert former.read_text(encoding="utf-8") == "2.0.9 (Claude Code)\n"
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [
+        ("url_missing", "claude_pin_unreadable"),
+        ("url_http", "claude_pin_unreadable"),
+        ("digest_bad", "claude_pin_unreadable"),
+        ("download", "claude_download"),
+        ("digest_other", "claude_digest"),
+        ("member_missing", "claude_archive"),
+        ("version_other", "claude_install"),
+        ("does_not_run", "claude_install"),
+        ("directory", "claude_install"),
+    ],
+)
+def test_a_red_install_on_the_hub_host_keeps_the_former_program(
+    hub_host: FakeHubHost, trouble: str, reason: str
+) -> None:
+    """Exit 4: the new runner runs, and the program that was there is unchanged."""
+    hub_host.claude_bin.write_text("2.0.9 (Claude Code)\n", encoding="utf-8")
+    delivered = {
+        "digest_other": claude_tarball("6.6.6"),
+        "member_missing": tarball([("package/other", b"")]),
+        "version_other": claude_tarball("2.0.8"),
+        "does_not_run": claude_tarball("Exec format error"),  # for example a build for another architecture
+    }.get(trouble, claude_tarball(hub_host.pin))
+    hub_host.tarballs[CLAUDE_URL] = delivered
+    if trouble == "url_missing":
+        hub_host.pins(claude_code_native_tarball_url=None)
+    elif trouble == "url_http":
+        hub_host.pins(claude_code_native_tarball_url="http://releases.example/claude-code-linux-arm64.tgz")
+    elif trouble == "digest_bad":
+        hub_host.pins(claude_code_native_tarball_sha256="abc")
+    elif trouble in ("member_missing", "version_other", "does_not_run"):  # a wrong pin of the delivered package
+        hub_host.pins(claude_code_native_tarball_sha256=hashlib.sha256(delivered).hexdigest())
+    else:
+        hub_host.pins()
+    system = hub_host.system()
+    if trouble == "download":
+
+        def refused(url: str, limit: int) -> bytes:
+            raise ru.Red("program_download", ru.EXIT_IMAGES)
+
+        system.fetch = refused
+    elif trouble == "directory":  # nothing can be written beside the program
+        (hub_host.claude_bin.parent / ".claude.new").mkdir()
+    given = [part for setting in settings(hub_host) for part in ("--set", setting)]
+    assert ru.main(["all", "--commit", NEW, *given, "--unit", str(hub_host.plist)], system) == 4
+    assert hub_host.lines[-1] == f"release.red phase=all reason={reason} exit=4"
+    if reason == "claude_install":
+        assert hub_host.lines[-2].startswith("release.host claude_install_output ")
+    assert hub_host.claude_bin.read_text(encoding="utf-8") == "2.0.9 (Claude Code)\n"
+    assert trouble == "directory" or os.listdir(hub_host.claude_bin.parent) == ["claude"]
+    assert current(hub_host) == NEW
+
+
+def test_the_repository_pins_the_native_package_the_hub_host_installs() -> None:
+    versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
+    assert versions["claude_code_native_tarball_url"].endswith(f"-linux-arm64-{versions['claude_code']}.tgz")
+    assert ru.DIGEST.fullmatch(versions["claude_code_native_tarball_sha256"])
+
+
+def test_an_install_the_path_does_not_find_names_the_program_it_finds(hub_host: FakeHubHost) -> None:
+    """2026-12-24: two releases ended red `claude_install` while the doctor of the hub host still found 2.1.330. When
+    the daemon's `PATH` finds another `claude` first, the red names which program and version."""
+    hub_host.pins()
+    hub_host.claude, hub_host.claude_hidden = "2.0.9", True
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 4
+    assert hub_host.lines[-2] == "release.host claude_found=/opt/bin/claude version=2.0.9 wanted=2.1.0"
     assert hub_host.lines[-1] == "release.red phase=all reason=claude_install exit=4"
-    assert current(hub_host) == OTHER
 
 
 def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:
@@ -3076,6 +3224,35 @@ def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_hos
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=current program=installed_0.166.0" in stripped(hub_host)
     assert hub_host.fetched == [url]
+
+
+def test_the_hub_host_takes_the_repositorys_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:
+    """The repository's lock pins the central executor's build (#787): on the hub host (Linux aarch64) `program_pin`
+    reads the golden's musl tarball from it, `hub_host_pin` is no longer None and the host part wants the program.
+    The download is checked against that digest before anything is installed; its member is extracted and installed
+    at the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`), which the runner then announces as
+    `login.program` (`sync.ws.program_login_ready`)."""
+    real = json.loads((ROOT / ru.PROGRAM_LOCK).read_text(encoding="utf-8"))[ru.PROGRAM]
+    versions = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8"))
+    hub_host.program_lock["codex"] = real
+    target = ru.load_device(hub_host.system(), ru.load_conf(settings(hub_host)), hub_host.plist, systemd=True)
+    assert ru.program_build(target) == "linux-arm64"
+    pin = ru.program_pin(target, NEW)
+    assert pin == ru.ProgramPin(
+        versions["codex"],
+        versions["codex_tarball_url"],
+        versions["codex_tarball_sha256"],
+        "codex-aarch64-unknown-linux-musl",
+    )
+    assert ru.hub_host_pin(target, NEW) == pin
+    assert ru.program_wanted(target, NEW) is True
+    # a download that is not the pinned tarball is refused before anything is installed
+    hub_host.tarballs[pin.url] = tarball([(pin.member, program_content("linux-arm64"))])
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 4
+    assert hub_host.lines[-1] == "release.red phase=all reason=program_digest exit=4"
+    assert hub_host.fetched == [pin.url]
+    assert current(hub_host) == NEW  # a red host part is exit 4: the new runner runs
+    assert not hub_host.tools.exists()  # nothing installed
 
 
 @pytest.mark.parametrize(

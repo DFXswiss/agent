@@ -2,7 +2,7 @@
 // replays events after a reconnect, but no `task`/`session` frames; the task page loads the task again after `hello`.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 const STREAM = '**/v1/stream**';
 
@@ -27,5 +27,7 @@ test('a session state sent while the channel was down shows after the reconnect'
   await page.unroute(STREAM);
   await expect(connection).toHaveText('Connection is live', { timeout: 40_000 });
   await expect(state).toHaveAttribute('data-state', 'working');
+  // the countdown of the start is an item of the chat, back on its tab
+  await openChat(page);
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
 });

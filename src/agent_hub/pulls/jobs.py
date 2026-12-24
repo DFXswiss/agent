@@ -13,12 +13,16 @@ state (ADR-1153, `agent_hub.tasks.obligations.sweep_job`).
 `pulls.open_history` takes the snapshot of the open pull requests of every organization's overview setting once per
 slot of 30 minutes, the history of the chart of the Pull Requests page (`agent_hub.pulls.history`); it looks every
 minute for a slot without its row.
+
+`pulls.page_link` puts the address of a pull request's page first in the text of a pull request opened or edited on
+GitHub itself, from the noted `pull_request` deliveries, every `page_link.INTERVAL_SECONDS` while the switch
+`pull_page_link` is on (PR-2319, `agent_hub.pulls.page_link`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import history
+from agent_hub.pulls import history, page_link
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
@@ -45,4 +49,5 @@ JOBS = (
         initial_delay_seconds=OVERVIEW_INTERVAL_SECONDS,
     ),
     Job("pulls.open_history", history.PASS_SECONDS, history.run_job),
+    Job("pulls.page_link", page_link.INTERVAL_SECONDS, page_link.run_job),
 )

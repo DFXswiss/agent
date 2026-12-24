@@ -119,9 +119,10 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await expect(page.getByTestId('costs.course.chart')).toHaveCount(1);
   await expect(page.getByTestId('costs.course-card').getByTestId('costs.bucket')).toBeVisible();
   await shoot(page, 'costs-overview-7d-desktop-opened');
-  // the models of the period: one model, so no "Show all"; its full list keeps the period
-  await page.getByTestId('costs.models.toggle').click();
+  // the models of the period, the open card "By model" of the DFX Work design (#1608): one model, so no "Show all";
+  // its full list keeps the period
   await expect(page.getByTestId('costs.models.table').getByTestId('costs.models.table.row')).toHaveCount(1);
+  await expect(page.getByTestId('costs.models.overview.show-all')).toHaveCount(0);
   await navigateInApp(page, `/o/${user.org}/costs/models?period=7d`);
   await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
   await page.goBack();
@@ -140,14 +141,16 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   expect(listed).toBe(3);
   const order = page.getByTestId('costs.person.page.rows').locator('[data-task]');
   expect(await order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task))).toEqual(started);
-  // the hub's order "task number, highest first": the hub answers the last task first
+  // the hub's order "task number, highest first": the hub answers the last task first; the order is chosen with the
+  // sortable head of the list (the DFX Work design, #1608: the first click orders descending, a second ascending)
+  const head = (column: string) => page.locator(`[data-testid="costs.list.sort"][data-column="${column}"]`);
   const sorted = answer(page, 'sort=number_desc');
-  await page.getByTestId('costs.person.page.sort').selectOption('number_desc');
+  await head('number').click();
   await sorted;
   await expect
     .poll(() => order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task)))
     .toEqual([...started].reverse());
-  await page.getByTestId('costs.person.page.sort').selectOption('computed_desc');
+  await head('computed').click();
   await expect
     .poll(() => order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task)))
     .toEqual(started);
@@ -176,7 +179,8 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await navigateInApp(page, `${personPath}/models?period=7d`);
   await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
   const byTokens = answer(page, 'models_sort=tokens_asc');
-  await page.getByTestId('costs.person.models.page.sort').selectOption('tokens_asc');
+  await head('tokens').click();
+  await head('tokens').click();
   expect((await byTokens).models_count).toBe(1);
   await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
   await shoot(page, 'costs-person-models-desktop');

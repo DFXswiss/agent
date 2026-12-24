@@ -2,13 +2,13 @@
 volume like production's.
 
 The changed calls: the registration of a `subagent.request` (H4b with `review_child.decide`, the child's placement on a
-device that runs the program, its own combination and its access decision), the registration of every operation (the
-scope check of a review child: one lookup of the session's key, none for a type of the scope), the device state
+device that runs the program, its own combination and its access decision), the registration of an operation of a
+review child (bounded by its `review` profile alone, like any review subagent), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
-(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners, most of
-them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children of
-their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
+(`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners,
+most of them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children
+of their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
 production row was read.
 
 The \"before\" figures of ADR-1191 section 6 are taken by this same file on the base branch's source with
@@ -27,6 +27,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.agents.combinations import LOG_PROVIDERS
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.loki import service as loki_service
@@ -37,10 +38,11 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import SEEDED, _estate
+from tests.platform.hub.models.test_program_limits_timing import SEEDED, _estate, _plan
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
@@ -151,9 +153,33 @@ def _load(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) 
     quiet(migrated_db, *SEEDED, "hub.log_query")
 
 
+def _keyed_lookups(connection: Any, task: str) -> None:
+    """The plan of `loki.service.OUTSIDE` reads the task's sessions by its index and the two combinations by their
+    primary keys: no sequential scan of `hub.session`, `hub.task_combination` or `hub.session_combination` (ADR-1191
+    section 6, #2271)."""
+    params = {
+        "task": UUID(task),
+        "ended": list(loki_service.ENDED),
+        "resuming": loki_service.RESUMING,
+        "kinds": list(loki_service.PERMITTED_ACCESS),
+        "families": sorted(LOG_PROVIDERS),
+    }
+    scanned = [
+        node.get("Relation Name")
+        for node in _plan(connection, loki_service.OUTSIDE, params)
+        if node.get("Node Type") == "Seq Scan"
+        and node.get("Relation Name") in ("session", "task_combination", "session_combination")
+    ]
+    assert scanned == [], scanned
+
+
 @pytest.mark.usefixtures("estate")
 def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    keys: Keys,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    migrated_db: HubDatabase,
+    central_images: Switched,
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
@@ -163,6 +189,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     ops = keys.bill.meter.ops
     figures: dict[str, list[float]] = {}
 
@@ -184,8 +211,17 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             lambda: access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
         )
         figures["loki OUTSIDE (task of the main session)"] = _slowest(
-            lambda: loki_service.outside_anthropic(connection, UUID(task))
+            lambda: loki_service.outside_permitted(connection, UUID(task))
         )
+        # ADR-775 section 3 as amended on 2026-12-23 (#2271): the families of the task's pin and of a session's own
+        # combination are compared with the closed list (`OTHER_PROVIDER`), each by its primary key
+        [(pinned_task,)] = keys.rows(
+            "SELECT task_id::text FROM hub.task_combination WHERE provider_family = 'openai' LIMIT 1"
+        )
+        figures["loki OUTSIDE (task pinned to the second program)"] = _slowest(
+            lambda: loki_service.outside_permitted(connection, UUID(pinned_task))
+        )
+        _keyed_lookups(connection, pinned_task)
     if not BEFORE:  # the calls of this change (module docstring)
         from agent_hub.agents import acceptance  # noqa: PLC0415 - a module of this change (module docstring)
         from agent_hub.automerge.rules import policy  # noqa: PLC0415 - as above
@@ -203,7 +239,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
         keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
         _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working", device=keys.issuer)
-        figures["POST /v1/device/operations dfx.debug (review child, refused)"] = _slowest(
+        figures["POST /v1/device/operations dfx.debug (review child, by its profile)"] = _slowest(
             lambda: register(child, "dfx.debug", keys.issuer)
         )
         figures["GET /v1/device/state (with review children)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
@@ -212,7 +248,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
                 lambda: access.facts_of(connection, child, now, keys.hub.config.platform_root_key)
             )
             figures["loki OUTSIDE (task with a review child)"] = _slowest(
-                lambda: loki_service.outside_anthropic(connection, UUID(task))
+                lambda: loki_service.outside_permitted(connection, UUID(task))
             )
     print(
         "".join(
@@ -235,6 +271,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     for item in sorted(owned, key=lambda found: -found.largest)[:6]:
         print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 @pytest.mark.usefixtures("estate")

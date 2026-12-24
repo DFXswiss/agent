@@ -23,7 +23,11 @@ from agent_runner.login.full_login import (
     write_security,
 )
 from agent_runner.login.relay import login_env
+from agent_runner.login.screen import Screen
 
+WRONG_CODE = json.loads((Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json").read_text())
+"""Raw PTY output of `claude auth login --claudeai --email …` 2.1.355 (no account, a deliberately wrong code; the
+short authorize URL redacted): the program ends at once with `full_login.REFUSED_LABEL` and exit 1."""
 URL = "https://claude.example/oauth/authorize?code=true&state=s"
 LOOPBACK = "http://127.0.0.1:8080/oauth/authorize?x=1"
 ACCESS = "access-token-of-a-test"
@@ -99,6 +103,26 @@ def test_the_private_security_comes_first_and_reports_not_found_or_refuses(tmp_p
 )
 def test_the_link_is_read_from_the_rows_after_the_label(label: str, rows: list[str], found: str | None) -> None:
     assert screen_url(rows, label) == found
+
+
+def test_the_real_program_ends_a_refused_code_with_its_own_text() -> None:
+    """The full login of the pinned program (CLI-355 decision 7): the link and the input field before the code; after a
+    wrong code the refusal row `REFUSED_LABEL`, not `setup_token.ERROR_LABEL`, and the program ended with exit 1."""
+    assert WRONG_CODE["claude_code"] == setup_token.CHECKED_VERSION
+    assert (WRONG_CODE["running_after_error"], WRONG_CODE["exit_status"]) == (False, 1)
+    stream, offset = WRONG_CODE["stream"], WRONG_CODE["offset_code_typed"]
+    before = Screen(50, 1000)
+    before.feed(stream[:offset])
+    lines = before.lines()
+    assert screen_url(lines) == "https://claude.ai/oauth/authorize?REDACTEDSHORTCODE"
+    assert setup_token.shown(lines, setup_token.PROMPT_LABEL)
+    assert not setup_token.shown(lines, full_login.REFUSED_LABEL)
+    after = Screen(50, 1000)
+    after.feed(stream)
+    lines = after.lines()
+    assert setup_token.shown(lines, full_login.REFUSED_LABEL)
+    assert not setup_token.shown(lines, setup_token.ERROR_LABEL)
+    assert not any("Couldn't save your login" in line for line in lines)
 
 
 @pytest.mark.parametrize(

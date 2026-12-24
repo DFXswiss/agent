@@ -35,7 +35,7 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_hub.agents import programs
@@ -57,6 +57,19 @@ RELAYED_FAMILIES = frozenset({GOOGLE})
 """The families served only through the central model relay (module docstring): never a credential on a runner. The
 family `openai` left it with the owner decision of 2026-12-14: its credentials are handled like the first program's."""
 
+LOG_PROVIDERS = frozenset({CLAUDE, OPENAI})
+"""The one closed list of the provider families whose sessions may run once their task has read production logs, and
+whose sessions may read them (ADR-775 section 3 as amended on 2026-12-23; the first and the second agent
+program's provider families are treated alike): the
+first program's family `claude` and the second program's family `openai`, with their own access kinds
+`subscription` and `api_key` (`logs_permitted`). Every other family - DFX access over OpenRouter (`openrouter`,
+`platform`), the relayed family `google` and any unknown one - stays outside, fail closed. The hub's every check reads
+it (`agent_hub.models.access`, `agent_hub.loki.service`); the runner keeps its twin
+(`agent_runner.model.provision.LOG_PROVIDERS`: the import boundaries let hub and runner share no module), and a test
+keeps both equal."""
+LOG_KINDS = frozenset({SUBSCRIPTION, API_KEY})
+"""The access kinds of a family of `LOG_PROVIDERS` that run on that family's own provider: an owner's own record or an
+organization's subscription of it - never DFX access (`platform`), whose family is `openrouter`."""
 UNAVAILABLE = "combination_unavailable"
 """The session failure reason and the scheduling reason of a combination that cannot run (module docstring)."""
 DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF = "device_runtime", "credential", "relay", "feature_off"
@@ -98,6 +111,10 @@ class Combination:
     program: str
     family: str
     kind: str
+    needs: str | None = field(default=None, compare=False)
+    """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
+    whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
+    No part of the row: two combinations are equal whatever they need."""
 
     def as_json(self, model_id: str | None) -> dict[str, Any]:
         """`combination` of a task answer and `agent_default` of a workgroup answer, with the model (null: the
@@ -155,6 +172,13 @@ REASON = "reason"
 `{"reason": "feature_off" | "owner_decision_open"}`; a session names its detail in `combination_detail`."""
 FIELDS = ("agent_program", "provider_family", "access_kind")
 """The request fields of a combination, in the order of `Combination`."""
+
+
+def logs_permitted(family: object, kind: object = SUBSCRIPTION) -> bool:
+    """A session of the provider family `family` on the access kind `kind` may run once its task has read production
+    logs, and may read them (`LOG_PROVIDERS`): a family of the list on one of its own kinds (`LOG_KINDS`). Any other
+    family, an unknown one, None and DFX access are not - fail closed."""
+    return family in LOG_PROVIDERS and kind in LOG_KINDS
 
 
 def find(program: object, family: object, kind: object) -> Combination | None:

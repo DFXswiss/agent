@@ -12,15 +12,13 @@ from typing import Any
 
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import moved_target, signing, watch
+from agent_runner.github import signing, watch
 from agent_runner.prompts.resume import RESUMED
 
 from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, FilesGuest
-from .test_fork import FORK
-from .test_fork import SUMMARY as FORK_SUMMARY
-from .test_merge_base import APP, world
+from .test_merge_base import world
 
 
 @dataclass
@@ -127,34 +125,3 @@ IDS = {
 }
 """The base switched `db` to IDs (ADR-504 section 6) and took the ID `20261203101530` the branch's `OWN_ID` has too."""
 OWN_ID = "db/20261203101530_own.sql"
-
-
-async def fork_pull(r: R10) -> tuple[str, Deliverer, moved_target.Candidate]:
-    """An idle main session whose pull request comes from the identity's fork (HOT-33), opened through the real
-    operations: branch, commit and push in the fork, the pull request in the repository - as a draft, the only way a
-    new pull request is opened (`ready_rule` `new_pull_not_draft`, `agent_runner.github.text_gate`)."""
-    sid = await r.session()
-    assert (await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})).state == (
-        "succeeded"
-    )
-    assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "main"})).state == "succeeded"
-    (r.guest.work(sid) / "repos" / "octo-org" / "hello" / APP).write_text("x = 2\n")
-    committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
-    assert committed.state == "succeeded", committed.answer
-    assert committed.result is not None
-    sha = str(committed.result["commit_sha"])
-    assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
-    params: dict[str, Any] = {
-        "repo": REPO,
-        "head": "work",
-        "base": "main",
-        "title": "Change from the fork",
-        "body": FORK_SUMMARY,
-        "draft": True,
-    }
-    made = await r.run(sid, "github.create_pull_request", params)
-    assert made.state == "succeeded", made.answer
-    assert made.result is not None
-    assert made.result["fork"] == FORK
-    await state(r, sid, "idle")
-    return sid, Deliverer(r.ok.kit.session_env), moved_target.Candidate(sid, REPO, int(made.result["number"]))

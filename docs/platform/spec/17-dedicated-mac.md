@@ -7,6 +7,8 @@ This chapter is binding for the runner (area
 It builds on
 13-work-vm.md: wherever this chapter says nothing, the rule of the work VM holds.
 
+A macOS VM on any runner device for unattended iOS release builds, which complements the dedicated Mac and replaces nothing of it, is proposed in [ADR-2240](../adr/2240-a-macos-vm-as-a-further-vm-kind.md) (2026-12-23).
+
 ## 1. Terms
 - **Box**: one physical Mac (target model Mac mini M6) in the **stock** of one execution device, its **controller**.
   ID `mb-<8 hex>`, a name of the operator (`^[a-z][a-z0-9-]{0,31}$`), its address on the controller's private link,

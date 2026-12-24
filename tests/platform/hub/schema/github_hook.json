@@ -5,7 +5,9 @@
     ["secret", "bytea"],
     ["created_at", "timestamp with time zone"],
     ["created_by", "uuid"],
-    ["retired_at", "timestamp with time zone"]
+    ["retired_at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["app_id", "bigint"]
   ],
   "plaintext_allowed": [
     "secret"

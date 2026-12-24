@@ -9,6 +9,8 @@ test('route:/security', async ({ volume }, info) => {
     id: 'route:/security',
     path: '/security',
     anonymous: true,
-    primary: (page) => page.getByTestId('security.compare'),
+    // "Copy" of the build hash: shown once the page read the build it serves (`SecurityScreen`); the former compare
+    // control is gone
+    primary: (page) => page.getByTestId('security.build-hash.copy'),
   });
 });

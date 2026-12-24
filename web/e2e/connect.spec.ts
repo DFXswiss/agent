@@ -4,9 +4,9 @@
 // (r never in a URL), the agent's claim, "Connected agents" in the settings; an agent cannot pair another one; a second
 // pairing confirmed with the passkey is added next to the first, which stays connected (ADR-432); the agent never
 // receives the user's identity, only the user's public keys and its certificate, and is an agent of the user in the
-// org's log (ADR-082); both stay agents of the user in the log, nothing is rotated, and the second's own disconnect is
-// cleaned up by the user's browser; the audit marker of an
-// agent's action, the disconnect dialogs and the account-level notification; a forged fingerprint, an unknown
+// org's log (ADR-082); both stay agents of the user in the log, nothing is rotated, and the second's own disconnect,
+// taken after the person's step confirmation (ADR-1750 gap G1), is cleaned up by the user's browser; the audit marker
+// of an agent's action, the disconnect dialogs and the account-level notification; a forged fingerprint, an unknown
 // pairing, a malformed link and the repeated gesture after `pairing_gesture_required`; the unlock without PRF; the
 // agent's personal message (rule E-28) quoted as plain text, and nothing of it without one; a member without admin
 // right adds a second orchestrator next to the first one (ADR-432).
@@ -160,7 +160,8 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   await page.goto(`/o/${ada.org}/audit`);
   await page.getByTestId('login.submit').click();
   const marked = page.locator('[data-testid="audit.row"][data-action="read.org"] [data-testid="audit.row.agent"]');
-  await expect(marked.first()).toHaveText('by agent Claude Code');
+  // the marker follows the actor after a separator (the DFX Work design, #1608)
+  await expect(marked.first()).toHaveText('· by agent Claude Code');
 
   // the dialogs say what happens
   await page.getByTestId('shell.settings').click();
@@ -181,8 +182,23 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   );
   await page.getByTestId('agents.dialog.cancel').click();
 
-  // one orchestrator disconnects itself: the user is notified (account-level notification); the other one stays
-  expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(200);
+  // one orchestrator disconnects itself: revoking an agent is a step of the person, so while the switch
+  // `step_confirmation` is on (ADR-1750 gap G1, #1840) the hub refuses the agent's request until the person confirmed
+  // exactly that request with the passkey in the settings ("Confirmations"); the agent repeats it, the user is notified
+  // (account-level notification), the other one stays
+  const own = `/v1/me/agents/${second.id}`;
+  const refused = await second.request('DELETE', own);
+  expect(refused.status).toBe(403);
+  const asked = refused.body as { error: string; detail: { confirmation_id: string } };
+  expect(asked.error).toBe('confirmation_required');
+  expect((await second.request('GET', '/v1/agent/me')).status).toBe(200);
+  const confirmation = page.locator(
+    `[data-testid="confirmations.item"][data-confirmation="${asked.detail.confirmation_id}"]`,
+  );
+  await expect(confirmation).toContainText('Disconnect an agent');
+  await confirmation.getByTestId('confirmations.confirm').click();
+  await expect(confirmation).toHaveCount(0);
+  expect((await second.request('DELETE', own)).status).toBe(200);
   expect((await second.request('GET', '/v1/agent/me')).status).toBe(401);
   expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
   await page.goto('/notifications');

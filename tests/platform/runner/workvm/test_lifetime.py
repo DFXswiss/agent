@@ -26,7 +26,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_LIFETIME
-from agent_runner.workvm import lifetime
+from agent_runner.workvm import lifetime, work_cap
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.lifetime import Lifetime, Policy, PolicyMissing, bounded, lifetime_for
 from agent_runner.workvm.manager import WorkVms
@@ -462,6 +462,34 @@ def test_a_shorter_or_missing_time_limit_stays_within_the_life(
     assert result["lifetime"]["reached"] is False
     assert result["lifetime"]["cleanup"] == "deleted"
     assert host.now < HUB.limit
+
+
+@pytest.mark.parametrize(
+    ("command", "state", "reason", "reached"),
+    [("pytest -q", "passed", None, False), ("forever", "timed_out", "lifetime", True)],
+)
+def test_a_run_of_several_cores_lives_within_the_same_bound(
+    world: World, command: str, state: str, reason: str | None, reached: bool
+) -> None:
+    """#2481: a test VM of 8 cores, while the hub caps the work VMs at 1 core and names the lifetime: it gets its cores,
+    and the 90 minutes bound it like a VM of 1 core."""
+    world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
+    world.scripts["forever"] = (b"still running\n", "running", None)
+    host = Host(world)
+    deleted = deletions(world, host)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.work_max_cpus = lambda: work_cap.Cap(1, frozenset({"task", "session", "browser"}))
+        params = {"kind": "unit", "command": command, "cpus": 8, "timeout_seconds": 86400}
+        return await bound(vms, host, HUB).execute(ctx(params))
+
+    result = world.run(body)
+    assert (result["state"], result.get("reason")) == (state, reason)
+    assert result["resources"]["cpus"] == 8
+    assert (result["lifetime"]["reached"], result["lifetime"]["cleanup"]) == (reached, "deleted")
+    assert len(deleted) == 1
+    assert deleted[0] < HUB.limit
+    assert world.instances == {}
 
 
 def test_a_run_without_a_bound_works_as_before(world: World) -> None:

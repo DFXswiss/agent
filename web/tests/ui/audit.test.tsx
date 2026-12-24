@@ -302,29 +302,30 @@ describe('audit view', () => {
         : { rows: page(300, 150), next_before: 'c1' },
     );
     mountScreen(w);
-    // the first hub page whole: at most `MAX_ROWS` rows stand in the card table at a time
-    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(150));
+    // an audit row is heavy: at most `MAX_ROWS` (100) rows of the first hub page stand in the card table at a time
+    expect(MAX_ROWS).toBe(100);
+    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
     const list = screen.getByTestId('audit.rows');
     expect(list).toHaveAttribute('data-layout', 'card');
     // the shared list `audit` (core/lists/ids.ts) with the rows it shows and was given, as the volume checks read it
     expect(list).toHaveAttribute('data-list', 'audit');
-    expect(list.querySelector('tbody')).toHaveAttribute('data-shown', '150');
+    expect(list.querySelector('tbody')).toHaveAttribute('data-shown', String(MAX_ROWS));
     expect(row(300)).toBeInTheDocument();
     expect(within(row(300)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
+    expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('50 more entries – show');
     fireEvent.click(screen.getByTestId('audit.more'));
-    await waitFor(() => expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('100 more entries – show'));
+    await waitFor(() => expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('200 more entries – show'));
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('before=c1');
     expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
-    fireEvent.click(screen.getByTestId('audit.rows.below'));
-    fireEvent.click(screen.getByTestId('audit.rows.below'));
+    for (let move = 0; move < 4; move += 1) fireEvent.click(screen.getByTestId('audit.rows.below'));
     expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
     expect(row(1)).toBeInTheDocument();
-    expect(screen.getByTestId('audit.rows.above')).toHaveTextContent('100 newer entries – show');
+    expect(screen.getByTestId('audit.rows.above')).toHaveTextContent('200 newer entries – show');
     // the time column orders the rows; a second click turns the order round
     const time = screen.getAllByTestId('audit.rows.sort').find((button) => button.dataset.column === 'time')!;
     fireEvent.click(time);
     fireEvent.click(time);
-    expect(screen.getAllByTestId('audit.row')[0]).toHaveAttribute('data-seq', '101');
+    expect(screen.getAllByTestId('audit.row')[0]).toHaveAttribute('data-seq', '201');
     // the titles are read per list and workgroup (`task.meta` pages, core/tasks/list.ts `titles`), never per row
     const pulls = w.client
       .of(`GET /v1/scopes/${wg}/events`)
@@ -340,21 +341,22 @@ describe('audit view', () => {
   it('names the date of a kept row once the local day changed, as of a new row (rows are memoized)', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
-    const rows = Array.from({ length: 250 }, (_, i) =>
-      auditRow(250 - i, T0 + 250 - i, { action: 'event.append', wg_id: wg, task_id: TASK }),
+    // one move (50 rows) past the window: the rows 150 to 51 first, then 100 to 1
+    const rows = Array.from({ length: MAX_ROWS + 50 }, (_, i) =>
+      auditRow(MAX_ROWS + 50 - i, T0 + MAX_ROWS + 50 - i, { action: 'event.append', wg_id: wg, task_id: TASK }),
     );
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows, next_before: null }));
     mountScreen(w);
     await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
     const time = (seq: number) => within(row(seq)).getByTestId('audit.row.time').textContent;
     // today: the time alone
-    expect(time(200)).not.toContain('/');
+    expect(time(60)).not.toContain('/');
     // two days later the window moves: the row it keeps and the row that came in both name their date
     w.hub.now = T0 + 2 * 86_400_000;
     fireEvent.click(screen.getByTestId('audit.rows.below'));
     await waitFor(() => expect(row(1)).toBeInTheDocument());
     expect(time(1)).toContain('/');
-    expect(time(200)).toContain('/');
+    expect(time(60)).toContain('/');
   });
 
   it('marks rows written by an agent: the name of an own agent, else "by agent" (11-agent-access.md section 7)', async () => {
@@ -743,6 +745,21 @@ describe('agent actors (ADR-095 section 4)', () => {
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('');
     expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
+  });
+
+  it('keeps the further filters open while the person clears the last of them', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const { router } = mountScreen(w, `?from=${encodeURIComponent(iso(T0 + 6500))}`);
+    await screen.findAllByTestId('audit.row');
+    const more = screen.getByTestId('audit.filter.more');
+    expect(more).toHaveAttribute('open');
+    // the part is open in the browser (its `toggle` event), the person clears the start to fill in the end next
+    fireEvent(more, new Event('toggle'));
+    fireEvent.change(screen.getByTestId('audit.filter.from'), { target: { value: '' } });
+    expect(router.state.location.search).toBe('');
+    expect(more).toHaveAttribute('open');
+    expect(screen.getByTestId('audit.filter.to')).toBeVisible();
   });
 
   it('filters by the person an agent acted for', async () => {

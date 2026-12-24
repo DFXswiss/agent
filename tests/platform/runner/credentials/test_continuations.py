@@ -42,7 +42,6 @@ def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
     assert sorted(writers) == [
         "billing/pause.py",
         "contexts/obligations.py",
-        "github/moved_target.py",
         "github/watch.py",
         "model/fallback.py",
         "model/retry.py",
@@ -66,7 +65,6 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
     helpers = sorted(name for name, text in _modules().items() if "acting.continue_turn(" in text)
     assert helpers == [
         "contexts/obligations.py",
-        "github/moved_target.py",
         "model/fallback.py",
         "model/retry.py",
         "pings/wake.py",

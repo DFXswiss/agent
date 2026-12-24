@@ -4,6 +4,7 @@
 // start page has no composer, it leads with "Create a task in <workgroup>" to "New task" of the workgroup the start
 // page's composer preselected (`newTaskTarget`), and offers nothing to create for a user who may write no workgroup.
 // A workgroup is named as the start page's composer named it (`workgroupLabel`).
+import '../../../core/i18n/lazy/home';
 import { Link } from 'react-router-dom';
 import type { I18n } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';

@@ -1,13 +1,14 @@
-"""U-RUN-model (ADR-775 section 3, KONZEPT E-73, ADR-818): production logs stay with Anthropic.
+"""U-RUN-model (ADR-775 section 3 as amended on 2026-12-23, KONZEPT E-73, ADR-818): production logs stay with the
+permitted provider families (`provision.LOG_PROVIDERS`: the first and the second program's families).
 
-The hub decides the model access of every session and orders no access outside Anthropic for a task that has read
+The hub decides the model access of every session and orders no access outside them for a task that has read
 production logs (`agent_hub.models.access`, `walk` with `logs`). The runner chooses nothing, but its own check of an
 order (`model.ordered.outside`) refuses a start or resume on DFX access (`platform`) for such a task as well:
 
 - **the task read the logs**: the hub's mark `logs_read` of the desired state (it outlives the task's close, the wipe of
   a closed task and a move to another device), or a `loki.query` of the task executing or succeeded on this device
   (`loki.reads.task_read`, before the hub's next desired state) - the order is refused with `logs_read`, reported as
-  `access_refused`, and nothing is provisioned; an Anthropic access is never affected;
+  `access_refused`, and nothing is provisioned; an access of a permitted family is never affected;
 - **unaffected**: a query of another task, one that ended `failed`, or an operation of another type;
 - a renewal of a running session (`start` false) is no start outside: it is not checked again.
 
@@ -110,7 +111,7 @@ def test_a_dfx_order_of_a_task_whose_query_ran_here_is_refused(store_dsn: str, t
         op_id = await queried(found.env.pool, op_state=op_state)
         await refused_with_logs(found, given(found, 2, on_platform()))
         assert f"order_refused session_id={session_id(2)} seq=1 reason=logs_read" in found.log()
-        # an Anthropic order of the same task is never affected
+        # an order of a permitted family of the same task is never affected
         own = await ordered.resolve(found.kit.session_env, given(found, 3, order()))
         assert own.label == "subscription"
         async with found.env.pool.connection() as conn:
@@ -123,7 +124,7 @@ def test_a_dfx_order_of_a_task_whose_query_ran_here_is_refused(store_dsn: str, t
 def test_the_hubs_mark_keeps_a_wiped_or_moved_task_off_the_platform(store_dsn: str, tmp_path: Path) -> None:
     """Read logs -> the task is closed and the wipe deletes every row of it (`taskwipe.wipe`, ADR-776: the `loki.query`
     row among them) -> it is prompted again here or continues on another device: only the hub's `logs_read` is left,
-    and the check refuses every start outside Anthropic with it, of a main session and of a subagent."""
+    and the check refuses every start outside the permitted families with it, of a main session and of a subagent."""
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
@@ -144,7 +145,8 @@ def test_the_hubs_mark_keeps_a_wiped_or_moved_task_off_the_platform(store_dsn: s
 
 
 def test_a_renewal_of_a_running_session_is_not_checked_again(store_dsn: str, tmp_path: Path) -> None:
-    """The check holds for a start or resume outside Anthropic (`ordered.provide` with `start`); the renewal of the
+    """The check holds for a start or resume outside the permitted families (`ordered.provide` with `start`); the
+    renewal of the
     credential of a session that already runs there (`start` false) changes nothing of where it runs."""
 
     async def body(found: FKit) -> None:
@@ -176,11 +178,15 @@ def test_the_hubs_mark_of_a_task(sessions: Any, *, read: bool) -> None:
     assert policy.logs_read(None, TASK) is False
 
 
-def test_which_kinds_run_anthropic_models() -> None:
+def test_which_kinds_may_run_after_a_production_log_read() -> None:
+    """The first and the second program's families are treated alike, each on its own kinds;
+    DFX access and every other or unknown family stay outside (fail closed)."""
     kinds = ("subscription", "api_key", access.OPERATOR, "platform")
-    assert [kind for kind in kinds if access.anthropic(kind, "claude")] == ["subscription", "api_key", access.OPERATOR]
-    # the second program's kinds have the same names: only the family tells them apart (owner decision 2026-12-14)
-    assert [kind for kind in kinds if access.anthropic(kind, "openai")] == []
+    permitted = ["subscription", "api_key", access.OPERATOR]
+    assert [kind for kind in kinds if access.logs_permitted(kind, "claude")] == permitted
+    assert [kind for kind in kinds if access.logs_permitted(kind, "openai")] == permitted
+    for family in ("openrouter", "google", "unknown", None):
+        assert [kind for kind in kinds if access.logs_permitted(kind, family)] == [], family
 
 
 def test_without_a_daemon_context_only_the_hubs_mark_counts() -> None:

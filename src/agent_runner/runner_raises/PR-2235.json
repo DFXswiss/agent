@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner asks the hub for no guest link and reads no link state, so its work VMs never report their health to the hub and it asks each of them through limactl shell every 30 seconds"}

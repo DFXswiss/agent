@@ -11,6 +11,8 @@
 //   `agent_hub.workitems.task_fields`). A Task without a parent writes nothing more. The parent is a task of the chosen
 //   workgroup one level above the chosen type (a tree lives in one workgroup, invariant 3); a sub-task always has one
 //   and takes its parent's topic; an epic has none.
+// - **Dates** (WM-22). The start and the due date follow in the same write; the form sends none while the start would
+//   be after the due date (the hub refuses that, `task_dates_order`), and says so.
 import { isUuid7 } from '../encoding/ids';
 import type { OwnType } from '../store/slices/work';
 import type { StoreState } from '../store/store';
@@ -67,16 +69,26 @@ export function offeredLevel(item: Offered, own: Readonly<Record<string, OwnType
   return type !== undefined && isLevel(type.level) ? type.level : 'standard';
 }
 
-/** The hub fields that follow the capture: the type unless it is a Task, the parent when one is chosen; empty for a
- *  Task without a parent (nothing more is written). */
-export function captureFields(type: Offered, parent: string | null): WorkFields {
+/** The hub fields that follow the capture: the type unless it is a Task, the parent when one is chosen, and the start
+ *  and the due date where the form names them (WM-22; days `YYYY-MM-DD`); empty for a Task without a parent and without
+ *  dates (nothing more is written). */
+export function captureFields(
+  type: Offered,
+  parent: string | null,
+  dates: { readonly start: string | null; readonly due: string | null } = { start: null, due: null },
+): WorkFields {
   const typed: WorkFields =
     type.issue_type === 'task' && type.type_id === null
       ? {}
       : type.type_id === null
         ? { issue_type: type.issue_type }
         : { issue_type: 'custom', type_id: type.type_id };
-  return parent === null ? typed : { ...typed, parent_id: parent };
+  return {
+    ...typed,
+    ...(parent !== null && { parent_id: parent }),
+    ...(dates.start !== null && { start_date: dates.start }),
+    ...(dates.due !== null && { due_date: dates.due }),
+  };
 }
 
 /** The key of an offered type in a choice. */

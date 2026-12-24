@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version checks the moved target branch itself and drops the notices of the kind moved_target"}

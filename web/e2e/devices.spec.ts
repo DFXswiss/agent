@@ -14,7 +14,7 @@ import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
 import { openSection } from './helpers/collapse.ts';
-import { device, deviceRow, openDevice } from './helpers/device-detail.ts';
+import { deviceRow, openDevice } from './helpers/device-detail.ts';
 
 /** Creates a device invitation through the screen; returns the code shown once. */
 async function addDevice(page: Page): Promise<string> {
@@ -127,7 +127,11 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
   expect(await enrollRefusal(baseURL!, revoked)).toBe('invite_unknown');
   const code = await addDevice(page);
   const enrolled = await enrollOrgDevice(baseURL!, code);
+  await expect(page.getByTestId('devices.add.status')).toHaveAttribute('data-enrolled', 'true');
   await expect(deviceRow(page, enrolled.deviceId)).toBeVisible();
+  // the dialog of the invitation is modal (the one dialog of the DFX Work design, #1608) and stays open with the
+  // enrolled device until "Done"
+  await page.getByTestId('devices.add.done').click();
 
   // Bob joins as a member and opens the device screen
   await openPage(page, 'members');
@@ -143,7 +147,10 @@ test('a revoked device invitation enrolls nothing; a member sees the devices wit
   await bobPage.goto(`/o/${ada.org}/devices`);
   await bobPage.getByTestId('login.submit').click();
   await expect(bobPage.getByTestId('devices.screen')).toBeVisible();
-  await expect(device(bobPage, enrolled.deviceId)).toBeVisible();
+  // the device is a row of the table, its card the detail its name opens (the DFX Work design, #1608): the controls
+  // below are absent from both
+  await expect(deviceRow(bobPage, enrolled.deviceId)).toBeVisible();
+  await expect(await openDevice(bobPage, enrolled.deviceId)).toBeVisible();
   await expect(bobPage.getByTestId('devices.add.open')).toHaveCount(0);
   await expect(bobPage.getByTestId('devices.assign.open')).toHaveCount(0);
   await expect(bobPage.getByTestId('devices.platform.denied')).toHaveCount(0);

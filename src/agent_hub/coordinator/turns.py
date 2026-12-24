@@ -7,9 +7,10 @@ ADR-497 answered a turn end at 07:36Z and the end of `subagent.stop` woke the se
 job back. The hub therefore sends, with the mode's entry of the section `task_modes` (`modes.device_state`), the rules
 of the device for such a task (`of`):
 
-- `answer_turn_end` false: the turn-end guard (`agent_runner.github.moved_target`) answers no turn end of the task; a
-  session that stops early is continued by the hub's next job (a review of its head finds the unfinished work, the job
-  `fix_review` follows);
+- `answer_turn_end` false: the turn-end guard answers no turn end of the task - since ADR-1316 P9b the hub's own
+  decision (`agent_hub.movedtarget.store.UNANSWERED_MODES`, final `unanswered`), before it the runner's
+  `agent_runner.github.moved_target`; a session that stops early is continued by the hub's next job (a review of its
+  head finds the unfinished work, the job `fix_review` follows);
 - `quiet_operations`: the end of these operations wakes no session of the task (`agent_runner.pings.wake`), and their
   pending answer names no wake (`agent_runner.pings.note`): they give the session nothing to do;
 - `wake_on_stopped_child` false: the end of a child the session stopped itself wakes no session of the task.

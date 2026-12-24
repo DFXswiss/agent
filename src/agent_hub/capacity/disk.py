@@ -31,16 +31,24 @@ from typing import Literal
 
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.diskroom import (
+    BASE,
     CONTAINER_FREE,
     CONTAINER_GROWTH,
     HEADROOM_MIB,
+    KEYS,
+    MAX,
     MEASURED,
     NONE,
+    POOL,
+    RECLAIM,
+    ROOM,
     VOLUMES,
     WORK_FREE,
     WORK_GROWTH,
+    Reads,
     Reserved,
     binding_room_mib,
+    complete,
     incomplete,
     reservations,
     volume_rooms,
@@ -67,6 +75,7 @@ __all__ = [
     "WORK_GROWTH",
     "YIELD",
     "Fit",
+    "Reads",
     "Reserved",
     "binding_room_mib",
     "clone_mib",
@@ -78,13 +87,6 @@ __all__ = [
     "volume_rooms",
 ]
 
-ROOM = "workvm_disk_room_mib"
-RECLAIM = "workvm_disk_reclaim_mib"
-POOL = "workvm_disk_pool_mib"
-MAX = "workvm_disk_max_mib"
-BASE = "workvm_disk_base_mib"
-KEYS = (ROOM, RECLAIM, POOL, MAX, BASE)
-"""The disk figures of a heartbeat's capacity (contracts/common.json `capacity`)."""
 Fit = Literal["fits", "yield", "later", "never"]
 FITS: Fit = "fits"
 YIELD: Fit = "yield"
@@ -111,7 +113,7 @@ def judge_measured(
     `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
     device that reports none of the measured figures (`judge` then decides as before). Never `NEVER` from these figures
     alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
-    if any(key in figures for key in MEASURED) and (CONTAINER_FREE not in figures or incomplete(figures)):
+    if any(key in figures for key in MEASURED) and not complete(figures):
         return LATER
     rooms = volume_rooms(
         figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
@@ -149,8 +151,14 @@ def clone_mib(capacity: Capacity, need: int) -> int:
 def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
-    granted on it since they were measured (`reservations`; a session VM's disk in the container alone)."""
+    granted on it since they were measured (`reservations`; a session VM's disk in the container alone). `LATER` while
+    `reserved` was judged against other figures than `capacity` (`Reserved.measured`: a heartbeat between the reads of
+    the figures and of the reservations, with the switch `central_images`), and while `reserved` holds an image build's
+    promise (`Reserved.image_mib`) beside a capacity without measured disk figures, so neither the legacy room nor its
+    absence admits without that promise: the next judgement reads both again."""
     figures = capacity.optional
+    if not reserved.measured(figures):
+        return LATER
     need = clone_mib(capacity, need)
     if MAX in figures and need > figures[MAX]:
         return NEVER

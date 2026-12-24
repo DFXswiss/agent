@@ -30,7 +30,8 @@ step of, never against a new one a move of the parent started meanwhile. A topic
 once,
 `failed` with `keys_exhausted` (the request refuses a move whose sub-tasks do not fit, `room`, so only numbers another
 task took meanwhile run out). A failed follow leaves the remaining sub-tasks in their topic; a new move of the parent
-starts a new follow.
+starts a new follow, and a retry (`retry`, `POST /v1/tasks/{task}/follow/retry`) takes the failed one up again for the
+job, under a new `generation` and the person who retries.
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
 sub-tasks, so it holds the workgroup's lock of its trees for the time of `BATCH` rows; the frames go out in chunks of
@@ -56,9 +57,10 @@ from agent_hub.audit.chain import append_audits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, audit_row, lock_tasks
+from agent_hub.sessions.taskstate import HUB, RULE_RUN, Actor, TaskRow, audit, audit_row, lock_tasks
 from agent_hub.tasks.links import readable_task
 from agent_hub.workitems import store
 
@@ -124,13 +126,16 @@ def defer(connection: Connection, task: UUID) -> None:
     connection.execute("SELECT set_config(%s, %s, true)", (SETTING, str(task)))
 
 
-def room(connection: Connection, topic: UUID | None, count: int) -> None:
+def room(connection: Connection, org: UUID, topic: UUID | None, count: int) -> None:
     """A move that leaves `count` sub-tasks to the job is refused like the move of the triggers before it (`409
-    conflict`, `keys_exhausted`) when `topic` has keys and fewer than `count` numbers left after the request's own
-    task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing numbers meanwhile."""
+    conflict`, `keys_exhausted`) when `topic` of the organization `org` has keys and fewer than `count` numbers left
+    after the request's own task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing
+    numbers meanwhile."""
     if topic is None or count == 0:
         return
-    found = connection.execute("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)).fetchone()
+    found = connection.execute(
+        "SELECT last FROM hub.topic_key_counter WHERE org_id = %s AND topic_id = %s", (org, topic)
+    ).fetchone()
     if found is not None and int(found[0]) + count > store.KEY_NUMBER_MAX:
         raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
 
@@ -266,7 +271,14 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
         connection.execute("UPDATE hub.task_follow SET attempts = 0 WHERE task_id = %s", (follow.task_id,))
     lock_tasks(connection, batch)
     before = _values(connection, batch)
-    connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = ANY(%s::uuid[])", (topic, batch))
+    settled = _settled(connection, batch)
+    connection.execute(
+        "UPDATE hub.task t SET topic_id = %s,"
+        " status_id = CASE WHEN s.id IS NULL THEN t.status_id ELSE s.target END"
+        " FROM unnest(%s::uuid[]) AS b(id) LEFT JOIN unnest(%s::uuid[], %s::uuid[]) AS s(id, target) ON s.id = b.id"
+        " WHERE t.id = b.id",
+        (topic, batch, list(settled), list(settled.values())),
+    )
     moved = connection.execute(
         f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, {VALUES} FROM hub.task t"
         " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.created_at, t.id",
@@ -350,6 +362,55 @@ def ended(connection: Connection, follow: Follow, now: datetime) -> None:
         "UPDATE hub.task_follow SET state = 'done', frames = false, attempts = 0, finished_at = %s WHERE task_id = %s",
         (now, follow.task_id),
     )
+
+
+SETTLE_ROUNDS = 3
+"""The reads of the sub-tasks' workflows `_settled` makes at most: a change that gave a topic another workflow between
+the read and the lock is seen by the next read."""
+
+
+def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | None]:
+    """The final status of each sub-task of `batch` whose status a change of configuration left to the job
+    `workflows.moves` (an archived status, a status of its topic's earlier workflow), as that job would give it
+    (`agent_hub.workflows.store.final_status`): only the sub-tasks whose final status is not their own. The step gives
+    them that status in the update that changes their topic, so the trigger `task_workflow_status` judges the final
+    status in the new topic - an own, non-default status of the new topic's workflow stays, anything else is the
+    default status - and a sub-task ends where a move of both changes in one go takes it, whichever job comes first
+    (before, a follow that came first left a sub-task whose status was archived in the default status, the move first
+    in the successor).
+
+    The configuration is read under the rows of the workflows the sub-tasks' topics use, `FOR SHARE` as a status
+    change and a step of the moves hold them (`agent_hub.workflows.moves`), so no archive of a status of them commits
+    meanwhile; the sub-tasks' rows are held already (`lock_tasks`), and no change of configuration waits for a task's
+    row, so the order task rows, then workflow rows makes no cycle. A topic given another workflow between the read and
+    the lock is read again (`SETTLE_ROUNDS`)."""
+    from agent_hub.workflows.store import final_status  # noqa: PLC0415 - the workflows area imports the tasks area
+
+    held: set[UUID] = set()
+    found: list[tuple[Any, ...]] = []
+    for _ in range(SETTLE_ROUNDS):
+        found = connection.execute(
+            "SELECT t.id, t.org_id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
+            " LEFT JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
+            " WHERE t.id = ANY(%s::uuid[]) AND t.topic_id IS NOT NULL AND t.status_id IS NOT NULL",
+            (batch,),
+        ).fetchall()
+        needed = sorted({cast(UUID, row[4]) for row in found if row[4] is not None} - held)
+        if not needed:
+            break
+        connection.execute(
+            "SELECT 1 FROM hub.workflow WHERE id = ANY(%s::uuid[]) ORDER BY id FOR SHARE", (needed,)
+        ).fetchall()
+        held.update(needed)
+    finals: dict[tuple[UUID, UUID, UUID], UUID | None] = {}
+    settled: dict[UUID, UUID | None] = {}
+    for task, org, topic, status, _workflow in found:
+        key = (cast(UUID, org), cast(UUID, topic), cast(UUID, status))
+        if key not in finals:
+            finals[key] = final_status(connection, *key)
+        if finals[key] != status:
+            settled[cast(UUID, task)] = finals[key]
+    return settled
 
 
 def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, ...]]:
@@ -470,4 +531,77 @@ def read(connection: Connection, user: UUID, task: UUID) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/follow` for a reader of the task (`404 not_found` for anyone else, also for an unknown
     task)."""
     row = readable_task(connection, user, task)
+    return {"task_id": str(row.id), "follow": answer(connection, row.id)}
+
+
+# --- the retry ---
+
+
+FOLLOW_NOT_FAILED = "follow_not_failed"
+"""`detail.reason` of `409 conflict` for a retry of a follow that did not end `failed`: a running one is being worked
+by the job, a done one needs nothing."""
+RETRY_ACTION = "task.follow_retry"
+"""The audit action of a retry: who took which task's failed follow up again (its detail: `retried`)."""
+_RETRY = (
+    "UPDATE hub.task_follow f SET state = CASE WHEN w.owed THEN 'running' ELSE 'done' END, attempts = 0,"
+    " reason = NULL, finished_at = CASE WHEN w.owed THEN NULL ELSE %s END, next_at = %s, requested_at = %s,"
+    " requested_kind = 'user', requested_by = %s, rule_id = NULL, run_id = NULL, generation = f.generation + 1"
+    " FROM (SELECT o.task_id, o.reason, o.requested_kind, o.rule_id, o.run_id, o.frames OR EXISTS (SELECT 1"
+    " FROM hub.task t JOIN hub.task p ON p.id = o.task_id WHERE t.parent_id = o.task_id"
+    " AND hub.task_level(t.issue_type, t.type_id) = 'subtask' AND t.topic_id IS DISTINCT FROM p.topic_id) AS owed"
+    " FROM hub.task_follow o WHERE o.task_id = %s AND o.state = 'failed' FOR UPDATE OF o) w"
+    " WHERE f.task_id = w.task_id RETURNING f.state, w.reason, w.requested_kind, w.rule_id, w.run_id"
+)
+"""The retry's one write of the follow's row: the failed follow, locked, becomes a new follow of the same move - the
+failed steps in a row 0, no reason and no end, due now, a new `generation`, requested by the person who retries
+(`user`, no rule, no run; the trigger `task_follow_requester_kind` makes the same of any row that names a person) - or
+ends `done` at once when nothing is left to move and no frames are owed (as `settled` ends a follow the request just
+recorded). `RETURNING` names the state it left, the reason the follow had failed with and its requester before
+(`requested_kind`, and the rule and the run of a rule's follow), which the audit row keeps (`retried`)."""
+
+
+def retried(state: str, reason: str, kind: str, rule: UUID | None, run: UUID | None) -> dict[str, Any]:
+    """The detail of the audit row `task.follow_retry`: the state the retry left, the reason the follow had failed with,
+    and who it had been requested by before the person took it over (`from_kind` `user` or `hub`, and for a rule's
+    follow the rule and the run, owner's rule: a rule stays traceable when the hub acted for it), IDs and codes only."""
+    detail: dict[str, Any] = {"reason": reason, "state": state, "from_kind": kind}
+    if rule is not None:
+        detail |= {"rule_id": str(rule), "run_id": str(run)}
+    return detail
+
+
+def retry(connection: Connection, user: UUID, task: UUID, *, now: datetime) -> dict[str, Any]:
+    """`POST /v1/tasks/{task}/follow/retry` (owner decision: "A retry command of its own for a failed follow job"):
+    the failed follow of `task` taken up again, answered as `GET /v1/tasks/{task}/follow` answers it.
+
+    The right is that of a move of the task (`task:write` in its workgroup, which an archived workgroup does not
+    give): a caller who does not read the task gets `404 not_found` as for an unknown task (invariant 2), a reader
+    without the right `403 forbidden`; both are judged before any lock, so no such caller takes a lock of the
+    workgroup. A task whose sub-tasks never followed it answers `404 not_found` alike; a follow that did not end
+    `failed` is `409 conflict` with `FOLLOW_NOT_FAILED` (a running one is being worked, a done one needs nothing).
+
+    The order of `agent_hub.workitems.store.LOCK_ORDER`: `TREE_LOCK` of the task's workgroup, then the follow's row in
+    the one statement `_RETRY`, then the audit lock with the retry's audit row (`RETRY_ACTION`). `TREE_LOCK` is held
+    by every move of the parent until its commit (it records the follow under it) and by every step of the job, and the
+    retry reads under it whether any sub-task is still off the parent's topic: the statement's snapshot is taken after
+    the lock, so it sees every move that committed, and no move or step commits meanwhile. A move that holds the lock
+    first wins - the retry then finds its new `running` follow and is refused -, a retry that holds it first is
+    replaced by the move's new follow, and two retries at once take the follow up once. No sub-task is written here:
+    the request moves nothing and does not grow with the sub-tasks (ADR-1191 section 3: the job holds `TREE_LOCK` for
+    at most `BATCH` sub-tasks, the wait a write of the workgroup's hierarchy has as well).
+
+    A follow failed `keys_exhausted` may be retried as well: unless the topic got numbers back meanwhile, its next step
+    fails the same way and it ends `failed` again. Nothing is deleted: the failed follow stays in `hub.row_history`
+    (`task_follow_history`, rule E-66), and the audit row names who retried it and who had requested the follow
+    before (`retried`: a rule's follow names its rule and run)."""
+    row = readable_task(connection, user, task)
+    rights.require(connection, user, rights.TASK_WRITE, wg_id=row.wg_id, write=True)
+    store.lock_tree(connection, row.wg_id)
+    done = connection.execute(_RETRY, (now, now, now, user, row.id)).fetchone()
+    if done is None:
+        found = connection.execute("SELECT 1 FROM hub.task_follow WHERE task_id = %s", (row.id,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        raise HubError("conflict", detail={"reason": FOLLOW_NOT_FAILED})
+    audit(connection, Actor("user", user), RETRY_ACTION, row, now, detail=retried(*done))
     return {"task_id": str(row.id), "follow": answer(connection, row.id)}

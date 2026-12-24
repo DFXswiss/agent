@@ -171,7 +171,9 @@ def test_rebuild_projections_prints_one_line(
         "rebuilt": {},
         "differences": ["platform_role"],
     }
-    monkeypatch.setattr("agent_hub.backup.rebuild.LOCK_TIMEOUT_MS", 200)
+    # the held lock ends the rebuild's LOCK TABLE after 50 ms, within the statement budget of 100 ms, as in
+    # `test_rebuild.test_a_held_lock_makes_the_rebuild_give_up`
+    monkeypatch.setattr("agent_hub.backup.rebuild.LOCK_TIMEOUT_MS", 50)
     with migrated_db.connect(migrated_db.writer_role) as holder:
         holder.execute("LOCK TABLE hub.task IN ROW EXCLUSIVE MODE")
         assert main_cli.main(["rebuild-projections"]) == 1

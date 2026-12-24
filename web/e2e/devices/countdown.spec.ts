@@ -23,7 +23,9 @@ test('on time: digits count down, the steps fill with device time and elapsed ti
   await walk(session.session_id, ['vm_assigning', 'vm_ready']);
   const vmReady = page.getByTestId('countdown.step.vm-ready');
   await expect(vmReady).toHaveAttribute('data-status', 'done');
-  await expect(vmReady.locator('time')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  // the device's time as the design writes a log time: HH:MM:SS, never milliseconds (06-web.md sections 12.3c C7 and
+  // 12.4, the DFX Work design of #1608)
+  await expect(vmReady.locator('time')).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
   await expect(vmReady).toContainText(/\+\d+\.\d s/);
   await expect(page.getByTestId('countdown.step.sandbox-ready')).toHaveAttribute('data-status', 'current');
   await expect(page.getByTestId('countdown.announce')).toContainText('seconds left: Sandbox ready');

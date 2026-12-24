@@ -25,6 +25,7 @@ from agent_hub.scheduler import load, reschedule
 from agent_hub.scheduler.core import CATEGORIES, DEVICE_OUTDATED, Candidate, NoPlacement, Placement, choose, judge
 from agent_hub.stream import presence
 from agent_runner.sync import ws as runner_ws
+from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
@@ -63,6 +64,16 @@ def test_the_hub_never_expects_more_than_the_runner_of_its_own_release() -> None
 def test_the_header_names_a_whole_number_or_nothing(value: str | None, expected: int | None) -> None:
     """A value out of form counts as no version: a runner from before the rule."""
     assert runner_version.parse(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("0a" * 20, "0a" * 20), ("0A" * 20, None), ("0a" * 19, None), ("0a" * 21, None), ("", None), (None, None)],
+)
+def test_the_commit_header_names_a_full_commit_or_nothing(value: str | None, expected: str | None) -> None:
+    """ADR-075 addendum 12: the runner's header is the one the hub reads; a value out of form counts as none."""
+    assert runner_ws.COMMIT_HEADER.lower() == runner_version.COMMIT_HEADER
+    assert runner_version.parse_commit(value) == expected
 
 
 def test_below_at_and_above_the_minimum(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,6 +171,24 @@ def test_every_connection_records_the_version_its_runner_named(world: World) -> 
     with desk.hub.pool.connection() as connection, connection.transaction():
         presence.connect(connection, device, "a", desk.hub.clock(), window)
     assert desk.rows(reported, str(device)) == [(False,)]
+
+
+def test_every_connection_records_the_release_commit_its_runner_named(world: World) -> None:
+    """ADR-075 addendum 12: the column holds the release of the runner connected now, so a runner that names none
+    clears it; a caller that is no connection of a runner leaves it."""
+    desk = Desk(org_device_scene(world))
+    device = UUID(desk.scene.device.id)
+    window = desk.hub.config.device_online_seconds
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    steps: tuple[tuple[dict[str, Any], str | None], ...] = (
+        ({"runner": runner_version.Reported(7, commit)}, commit),
+        ({}, commit),
+        ({"runner": runner_version.Reported(7)}, None),
+    )
+    for options, expected in steps:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            presence.connect(connection, device, "a", desk.hub.clock(), window, **options)
+        assert desk.rows("SELECT runner_commit FROM hub.device WHERE id = %s", str(device)) == [(expected,)]
 
 
 def test_the_placement_skips_an_old_device_and_waiting_work_moves_to_a_compliant_one(world: World) -> None:
@@ -276,7 +305,8 @@ def test_the_platform_overview_shows_the_runner_version(world: World, fleet: Fle
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
     current = runner_version.MINIMUM
-    assert shown[desk.scene.device.id] == {"state": "ok", "running": current, "expected": current}
+    # the scene's device runs the runner of this release (`CURRENT_RUNNER_VERSION`, at least the gate work's minimum)
+    assert shown[desk.scene.device.id] == {"state": "ok", "running": CURRENT_RUNNER_VERSION, "expected": current}
     assert shown[desk.scene.other_device.id] == {
         "state": "below_minimum_version",
         "running": None,
@@ -292,7 +322,8 @@ def test_the_device_list_shows_below_minimum_version_with_both_versions(world: W
     assert answer.status_code == 200, answer.text
     shown = {row["device_id"]: row["runner_version"] for row in answer.json()["devices"]}
     current = runner_version.MINIMUM
-    assert shown[desk.scene.device.id] == {"state": "ok", "running": current, "expected": current}
+    # the scene's device runs the runner of this release (`CURRENT_RUNNER_VERSION`, at least the gate work's minimum)
+    assert shown[desk.scene.device.id] == {"state": "ok", "running": CURRENT_RUNNER_VERSION, "expected": current}
     assert shown[desk.scene.other_device.id] == {
         "state": "below_minimum_version",
         "running": None,

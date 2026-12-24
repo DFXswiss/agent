@@ -41,7 +41,8 @@ test('a platform device is assigned from the verified candidates; access follows
   await assign(page, defaultWg, ada.device);
   const item = await openDevice(page, ada.device);
   await expect(item.getByTestId('devices.item.kind')).toHaveText('Platform device');
-  await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
+  // online with its capacity low: the design's presence "Limited" (#1608, `presence` of DeviceCard.tsx)
+  await expect(item.getByTestId('devices.item.online')).toHaveText('Limited');
   await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
   // the capacity-low badge opens the measured values by themselves
   await expect(item.getByTestId('devices.item.values')).toHaveAttribute('data-open', 'true');
@@ -59,7 +60,8 @@ test('a platform device is assigned from the verified candidates; access follows
   await item.getByTestId('devices.item.menu.more').click();
   await item.getByTestId('devices.item.unassign').click();
   await page.getByTestId('devices.unassign.confirm').click();
-  await expect(item.getByTestId('devices.item.wgs')).toHaveText('Not assigned to a workgroup');
+  // the fact with its label, as the card of the DFX Work design names each fact (#1608)
+  await expect(item.getByTestId('devices.item.wgs')).toHaveText('Workgroups: Not assigned to a workgroup');
   log = await user.log(ada.org);
   expect(log.state.epoch(WG, defaultWg)).toBe(wgEpoch + 1);
   expect(log.state.epoch(ORG, ada.org)).toBe(orgEpoch + 1);
@@ -98,5 +100,6 @@ test('a platform device is assigned from the verified candidates; access follows
   await appendPlatform(baseURL!, [{ type: 'device_decertify', device: second }]);
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(device(page, second).getByTestId('devices.item.decertified')).toBeVisible();
+  // the card is the device's detail (the DFX Work design, #1608), closed after the reload
+  await expect((await openDevice(page, second)).getByTestId('devices.item.decertified')).toBeVisible();
 });

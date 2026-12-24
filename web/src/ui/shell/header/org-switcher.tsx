@@ -4,7 +4,7 @@
 // non-private genesis with a new default workgroup (`prepareOrg`, `POST /v1/orgs`); such an org cannot use platform
 // devices until the operator grants platform access (ADR-026), which the dialog says. Private organizations are only
 // created from a platform invitation.
-import { lazy, type ComponentType, type ReactNode, Suspense, useState } from 'react';
+import { type ComponentType, type ReactNode, Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { orgEntry } from '../../../core/store/slices/orgs';
@@ -14,12 +14,13 @@ import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { Sheet } from '../../responsive/Sheet';
 import { useDirectory } from '../../screens/tasks/hooks';
 import { useAppEnv } from '../context';
+// the header items load with the first signed-in screen, in the chunk of the screens (`../HeaderSignedIn.tsx`), which
+// holds the dialog as well: a static import (a dialog passed in, as in tests, may still be loaded lazily)
+import CreateOrgDialog from '../CreateOrgDialog';
 
 export interface CreateOrgDialogProps {
   readonly onClose: () => void;
 }
-
-const CreateOrgDialog = lazy(() => import('../CreateOrgDialog'));
 
 function CreateDialogState({ children, onClose }: { readonly children: ReactNode; readonly onClose: () => void }) {
   const { t } = useI18n();

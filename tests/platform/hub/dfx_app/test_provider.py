@@ -12,11 +12,15 @@ repository of the double's selection.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_echo
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import (
@@ -688,6 +692,38 @@ def test_one_rate_limit_holds_every_operation_of_the_installation(made: DfxAppPr
     made.role("writer").client("merge", "DFXswiss/app", tenant=TENANT, authorization=_merge("DFXswiss/app"))
 
 
+# --- the echo of the hub's own writes (ADR-2032 S1b) --------------------------------------------------------------
+
+
+def test_the_echo_takes_a_write_once_the_provider_read_its_streamed_answer(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """The provider reads every answer as a stream (`_exchange`) and hands the body it read to the echo: a mutation is a
+    write once its answer is read, one GitHub refused with `errors` is none, and the verification's `GET /app` names
+    the App's bot as the actor of the exit `dfx_app`, so another account's Ready settles nothing. The double's answers
+    are wrapped in a stream nothing has read, as GitHub's arrive."""
+
+    def streamed(request: httpx.Request) -> httpx.Response:
+        answer = github.handler(request)
+        return httpx.Response(answer.status_code, headers=answer.headers, stream=httpx.ByteStream(answer.content))
+
+    made = provider(github, key, transport=httpx.MockTransport(streamed))
+    github_echo.ECHO.switch(True)
+    client = made.role("coordinator").client("pull.lifecycle", "DFXswiss/agent", tenant=TENANT)
+    client.graphql(READY, {"id": "PR_1"})
+    assert github_echo.ECHO.open_count() == 1
+    github.answers[("POST", "/graphql")] = (200, {"errors": [{"message": "not a draft"}]}, {})
+    with contextlib.suppress(DfxAppError):
+        client.graphql(DRAFT, {"id": "PR_1"})
+    assert github_echo.ECHO.open_count() == 1
+    later = datetime.now(UTC) + timedelta(seconds=1)
+    ready = (("ready", "", "node:PR_1"),)
+    github_echo.ECHO.arrived(1, later, github_echo.Arrival(None, later, ready, None, "a-person"))
+    assert github_echo.ECHO.open_count() == 1
+    github_echo.ECHO.arrived(2, later, github_echo.Arrival(None, later, ready, None, "dfx-agent[bot]"))
+    assert github_echo.ECHO.writes() == {("dfx_app", "ready", "echoed"): 1}
+
+
 # --- no secret anywhere -------------------------------------------------------------------------------------------
 
 
@@ -713,21 +749,36 @@ def test_no_token_or_key_appears_in_a_repr_an_error_a_status_or_a_log_line(
 
 
 @pytest.mark.parametrize("repo", REPOS)
-def test_every_operation_works_on_every_selected_repository_with_its_own_narrow_token(
+def test_every_operation_works_on_every_selected_repository_with_the_narrow_token_of_its_permissions(
     made: DfxAppProvider, github: GitHub, repo: str
 ) -> None:
+    """Every operation gets a token of exactly its permissions on exactly this repository (ADR-1759). Operations of one
+    role with the same permissions share that kept token, one key of `provider.TokenKey` per role, repository and set
+    of permissions, as `pull.comment` and `pull.text` (#2319) do; operations of different permissions never share one,
+    and the token an operation carries is the one minted with the permissions of its key."""
     operations = identity_file.load().operations
+    used: dict[tuple[str, tuple[tuple[str, str], ...]], set[str]] = {}
     for name, operation in operations.items():
         authorization = _merge(repo) if operation.protected else None
         client = made.role(operation.role).client(name, repo, tenant=TENANT, authorization=authorization)
         client.request("GET", f"/repos/{repo}/pulls/7")
+        key = (operation.role, tuple(sorted(operation.permissions.items())))
+        used.setdefault(key, set()).add(github.requests()[-1].authorization)
         other = next(other for other in REPOS if other != repo)
         with pytest.raises(DfxAppError):
             client.request("GET", f"/repos/{other}/pulls/7")
     mints = github.mints()
-    assert len(mints) == len(operations)
+    assert len(mints) == len(used)
     assert all(mint.body["repositories"] == [repo.split("/")[1]] for mint in mints)
     assert sorted(tuple(sorted(mint.body["permissions"].items())) for mint in mints) == sorted(
-        tuple(sorted(operation.permissions.items())) for operation in operations.values()
+        permissions for _role, permissions in used
     )
-    assert len({call.authorization for call in github.requests()}) == len(operations)
+    tokens = {token for kept in used.values() for token in kept}
+    assert all(len(kept) == 1 for kept in used.values())
+    assert len(tokens) == len(used)
+    assert {call.authorization for call in github.requests()} == tokens
+    minted_with = {
+        f"Bearer {token}": tuple(sorted(mint.body["permissions"].items()))
+        for token, mint in zip(github.issued, mints, strict=True)
+    }
+    assert all(minted_with[token] == permissions for (_role, permissions), kept in used.items() for token in kept)

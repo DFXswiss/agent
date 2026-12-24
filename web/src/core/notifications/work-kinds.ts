@@ -28,6 +28,7 @@
 //
 // `by` null is no person (the hub, an agent's session, a rule): the sentence names nobody. The due day is the hub's UTC
 // day (invariant 15), said as the hub sent it.
+import '../i18n/lazy/notifications';
 import type { NotificationRow } from '../store/slices/notifications';
 import { detailText } from '../store/slices/notifications';
 import { AUTO_FIX_REASONS } from '../store/slices/pulls';

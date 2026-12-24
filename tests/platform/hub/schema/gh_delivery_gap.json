@@ -1,0 +1,53 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["hook", "text"],
+    ["delivery_id", "text"],
+    ["event", "text"],
+    ["action", "text"],
+    ["http_status", "integer"],
+    ["reason", "text"],
+    ["delivered_at", "timestamp with time zone"],
+    ["listed_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["closed_by", "text"],
+    ["attempt_id", "bigint"],
+    ["asks", "integer"],
+    ["asked_at", "timestamp with time zone"],
+    ["ask_at", "timestamp with time zone"],
+    ["ask_pending", "boolean"]
+  ],
+  "unique": [
+    "hook, delivery_id"
+  ],
+  "indexes": [
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'unstored'::text))",
+    "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['failed'::text, 'unstored'::text])))",
+    "(hook, ask_at, id) WHERE ((closed_at IS NULL) AND (ask_at IS NOT NULL))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text) AND (ask_at IS NULL) AND (attempt_id IS NOT NULL) AND (asks < 5))",
+    "(hook) WHERE ask_pending"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "every listed GitHub delivery the hub did not hold, per webhook (ADR-2032 S1a, migration",
+      "20261222182000_github_delivery_ledger): keys, GitHub's delivery ID, times and codes; since S1c (migration",
+      "20261223202833_github_delivery_redelivery) the attempt a redelivery names and the redelivery's cursor"
+    ],
+    "unique": [
+      "one gap per webhook and delivery (ADR-2032 S1a, migration 20261222182000_github_delivery_ledger)"
+    ],
+    "indexes": [
+      "the open gaps of one hook by reason, the failed ones by their listing, the due ones by when they are due, the",
+      "signature ones still to be made due and the asks whose answer is not recorded: every read of the ledger's job and",
+      "route goes by hook (ADR-2032 S1a, S1c)"
+    ],
+    "writer": [
+      "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",
+      "closed_at and closed_by and, since S1c, the redelivery's cursor asks, asked_at, ask_at and ask_pending, whose every",
+      "answer gh_redelivery keeps, by column grants, which has_table_privilege does not count as UPDATE"
+    ]
+  }
+}

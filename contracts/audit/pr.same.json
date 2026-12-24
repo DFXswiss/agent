@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.same.json",
+  "title": "audit detail pr.same",
+  "description": "detail of audit rows with action pr.same (contracts/changes/PR-LINK-SAME.md): a device or a member named the tags of one pull request under several epochs of the workgroup, and the hub marked the link with the oldest link of that pull request; the workgroup epoch of the link's tag and the epoch and tag of the oldest link (both null: the link is the oldest now and was marked with another one before); the opaque tag of the link is the row's target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "same_epoch": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "same_tag": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "same_epoch",
+    "same_tag"
+  ],
+  "additionalProperties": false
+}

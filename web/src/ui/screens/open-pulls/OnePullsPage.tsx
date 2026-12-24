@@ -31,7 +31,8 @@
 // (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
-// windowed with "Load more". An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
+// windowed with "Load more", each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the
+// page's element budget together (KOR-35). An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
 // `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
 // every new address the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -66,7 +67,6 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/parts';
-import { PULLS_MAX_ROWS } from '../pulls/PullsAllScreen';
 import { FIGURE_RING, LinkControl } from '../pulls/PullsScreen';
 import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import {
@@ -80,14 +80,15 @@ import {
   useOpenCounts,
   usePersonChoice,
 } from './OpenPullsScreen';
-import { onePageAddress, sectionOf, WG_KEY } from './onePage';
+import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf, WG_KEY } from './onePage';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import { AgeFilter, useAgeChoice } from './age';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const CHIP =
-  'inline-flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
+  // a 44 px target also for a short word ("All") below `md`
+  'inline-flex min-h-11 min-w-11 flex-wrap items-center justify-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
   'text-sm text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
   'focus-visible:outline-blue-700 aria-[current=true]:border-blue-700 aria-[current=true]:bg-blue-50 md:min-h-8';
 const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
@@ -597,7 +598,8 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
       matches={matches}
       ready={list.status === 'ready' || items.length > 0}
       empty={<LinkState links={links} empty={t('pulls.empty')} />}
-      maxRows={PULLS_MAX_ROWS}
+      // the window of a heavy list on the one page, below the `PULLS_MAX_ROWS` of the list on a page of its own
+      maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
       onLoadMore={more}
@@ -641,6 +643,8 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
       text={searchText}
       ready={list.status === 'ready' || items.length > 0}
       empty={<LinkState links={links} empty={t('pulls.obligations.empty')} />}
+      // the window of a heavy list on the one page, below the 200 of a table
+      maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
       onLoadMore={links.more}

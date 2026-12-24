@@ -3,7 +3,8 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { type Action, ActionGroup } from '../../../src/ui/calm/ActionGroup';
+import { type Action, ActionGroup, opensStart, opensUp } from '../../../src/ui/calm/ActionGroup';
+import { RowMenu } from '../../../src/ui/calm/RowMenu';
 import { mount } from './harness';
 
 function actions() {
@@ -206,5 +207,146 @@ describe('ActionGroup', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
     expect(more).toHaveFocus();
     expect(calls).toEqual([]);
+  });
+
+  it('opens above its button where below it the menu would end under the bottom navigation or the viewport', () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect;
+    const bar = document.createElement('nav');
+    // no bottom navigation shown: the floor is the viewport's lower edge
+    expect(opensUp(rect(600, 200), rect(560, 44), null, 844)).toBe(false);
+    expect(opensUp(rect(700, 200), rect(660, 44), null, 844)).toBe(true);
+    // not enough room above either: it stays below
+    expect(opensUp(rect(120, 200), rect(100, 44), null, 260)).toBe(false);
+    // a bottom navigation that is shown is the floor
+    document.body.append(bar);
+    bar.getClientRects = () => [rect(780, 64)] as unknown as DOMRectList;
+    bar.getBoundingClientRect = () => rect(780, 64);
+    expect(opensUp(rect(600, 200), rect(560, 44), bar, 844)).toBe(true);
+    // a hidden one (above `md`) is none
+    bar.getClientRects = () => [] as unknown as DOMRectList;
+    expect(opensUp(rect(600, 200), rect(560, 44), bar, 844)).toBe(false);
+    bar.remove();
+  });
+
+  it('keeps the 8 px gap between the button and a menu above it, and stays inside a clipping frame', () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect;
+    // the menu above ends 8 px over its button (`mb-2`): it needs its height and the gap above the button
+    expect(opensUp(rect(800, 100), rect(108, 44), null, 844)).toBe(true);
+    expect(opensUp(rect(800, 100), rect(107, 44), null, 844)).toBe(false);
+    // a scroll frame that clips (the capped table, frame top 420 in a 1280 x 720 window): the menu above would end
+    // over the frame's top edge and lose its first entry, so it stays below
+    const frame = rect(420, 300);
+    expect(opensUp(rect(522, 230), rect(470, 44), null, 720, frame)).toBe(false);
+    // the frame's lower edge is the floor too: a menu that ends under it opens above where the frame has room
+    expect(opensUp(rect(652, 100), rect(600, 44), null, 900, frame)).toBe(true);
+    expect(opensUp(rect(552, 100), rect(500, 44), null, 900, frame)).toBe(false);
+    expect(opensUp(rect(552, 200), rect(500, 44), null, 900, frame)).toBe(false);
+  });
+
+  it('marks the opened menu above its button by what the page shows around it, only where it is asked to', () => {
+    const { action } = actions();
+    const tall = 2000;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const menu = this.getAttribute('role') === 'menu';
+      return { top: menu ? tall : 900, bottom: menu ? tall + 100 : 944, height: menu ? 100 : 44 } as DOMRect;
+    };
+    try {
+      const view = mount(<ActionGroup flipUp more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).toHaveAttribute('data-flips-up', 'true');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      expect(screen.queryByRole('menu')).toBeNull();
+      // without the opt-in the menu opens below as it always did, whatever is around it
+      view.update(<ActionGroup more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).not.toHaveAttribute('data-flips-up');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).not.toHaveAttribute('data-up');
+      expect(screen.getByRole('menu').className).not.toContain('data-[up=true]');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    expect(screen.getByRole('menu')).not.toHaveAttribute('data-up');
+  });
+
+  it('opens from the start of its group where from its end the menu would leave the viewport on the left', () => {
+    const box = (left: number, width: number) => ({ left, right: left + width, width }) as DOMRect;
+    // a phone (412 px): the group at the page's left edge is narrower than the menu, which would start at -30
+    expect(opensStart(box(-30, 220), box(20, 170), 412)).toBe(true);
+    // from the group's start it would leave the viewport on the right: it stays at the end
+    expect(opensStart(box(-30, 220), box(200, 170), 412)).toBe(false);
+    // a menu inside the viewport keeps its place at the end of the group
+    expect(opensStart(box(0, 220), box(20, 240), 412)).toBe(false);
+    expect(opensStart(box(1000, 220), box(1050, 170), 1280)).toBe(false);
+  });
+
+  it('marks the opened menu at the start of its group by the viewport, only where it is asked to', () => {
+    const { action } = actions();
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const menu = this.getAttribute('role') === 'menu';
+      return (menu ? { left: -30, right: 190, width: 220 } : { left: 20, right: 190, width: 170 }) as DOMRect;
+    };
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 412 });
+    try {
+      const view = mount(<ActionGroup flipStart more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).toHaveAttribute('data-flips-start', 'true');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-start', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      // without the opt-in the menu stays at the end of its group as it always did
+      view.update(<ActionGroup more={[action('edit', 'Edit')]} />);
+      expect(screen.getByTestId('calm.actions')).not.toHaveAttribute('data-flips-start');
+      fireEvent.click(screen.getByTestId('calm.actions.more'));
+      expect(screen.getByRole('menu')).not.toHaveAttribute('data-start');
+      expect(screen.getByRole('menu').className).not.toContain('data-[start=true]');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
+  });
+
+  it('keeps an existing row menu in a capped scroll frame opening downward; an opted-in one flips only with room', () => {
+    const { action } = actions();
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    // the capped table of the desktop (`md:max-h-[480px] md:overflow-y-auto`): frame 420-720, the row's button at the
+    // frame's lower edge, so a menu below ends under the frame
+    let button = { top: 660, height: 44 };
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'menu') return { top: 712, bottom: 942, height: 230 } as DOMRect;
+      if (this.dataset.frame === 'true') return { top: 420, bottom: 720, height: 300 } as DOMRect;
+      return { top: button.top, bottom: button.top + button.height, height: button.height } as DOMRect;
+    };
+    const framed = (flip: boolean) => (
+      <div data-frame="true" style={{ overflowY: 'auto', maxHeight: 300 }}>
+        <RowMenu
+          name="Office"
+          items={[action('edit', 'Edit'), action('stop', 'Stop')]}
+          {...(flip && { flipUp: true })}
+        />
+      </div>
+    );
+    try {
+      // an existing user (SessionsTab, OperationsTab, ConsumptionTab): no opt-in, develop's menu below
+      const view = mount(framed(false));
+      fireEvent.click(screen.getByTestId('calm.row-menu.more'));
+      expect(screen.getByRole('menu')).not.toHaveAttribute('data-up');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      // opted in (the WM-19a rows): room above inside the frame (660 - 8 - 230 >= 420), so it flips
+      view.update(framed(true));
+      fireEvent.click(screen.getByTestId('calm.row-menu.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      // no room above inside the frame (480 - 8 - 230 < 420): it stays below, never clipped at the frame's top
+      button = { top: 480, height: 44 };
+      fireEvent.click(screen.getByTestId('calm.row-menu.more'));
+      expect(screen.getByRole('menu')).toHaveAttribute('data-up', 'false');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
   });
 });

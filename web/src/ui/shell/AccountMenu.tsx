@@ -14,12 +14,10 @@ import { signOutHere } from '../push/start';
 import { ConnectionBanner, useConnectionNote } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { HEADER_ICON_BUTTON, ShellIcon } from './icons';
+import { isAccountPage } from './accountPage';
 import { Avatar, usePerson } from './person';
 
-/** Whether `pathname` is a page of the category "Account" (`/settings` and the pages below it). */
-export function isAccountPage(pathname: string): boolean {
-  return pathname === '/settings' || pathname.startsWith('/settings/');
-}
+export { isAccountPage } from './accountPage';
 
 /** An entry of the account menu: 40 px high (44 px below `md`), radius 8, its 16 px icon before the label. */
 const ITEM =

@@ -16,7 +16,8 @@ other actions are this module's ``CONTROL_ACTIONS``:
 * ``end_turn`` - a ``working`` session whose Stop hook never came: ``idle`` without a key, only when it waits for input
   (``end_turn``); otherwise ``409 state_conflict``.
 
-api.sock op ``session.turn_ended {session_id, claude_session_id: string | null, failed: bool, stop_error?} -> {state}``
+api.sock op ``session.turn_ended {session_id, claude_session_id: string | null, failed: bool, stop_error?, final_text?}
+-> {state}``
 (called by the ``hook_addons/idle.py`` addon for ``Stop`` and, with ``failed`` true and the error class
 ``stop_error``, ``StopFailure``): a ``working`` session becomes ``idle`` (``session.state idle`` with the Claude
 session ID of the hook, kept in the session cache for a later resume, and for a failed turn ``stop_error``, FIX-02:
@@ -27,6 +28,12 @@ calls every ``SUBAGENT_STOP`` callback of the ``control_routes`` modules (``call
 order, checked when called; a failing callback is logged and changes nothing): the completion hook of RUN-11 (05 §13:
 the first Stop ends a subagent). The end of a turn also closes the session's compaction window (``turns.close``); a
 compaction the client starts after it sends its own ``PreCompact``. The op answers the session state after the call.
+``final_text`` (only with ``failed`` false) is the turn's final text of a ``Stop``: for a main session started with the
+hub's moved-target rule the ``idle`` record names the rule's version as ``moved_target`` when the text matches it
+(``agent_guest.moved_target``, ADR-1316 D-5); the text itself is neither journaled nor kept. For a main session
+started with the hub's early-stop rule whose text the moved-target rule did not match, the ``idle`` record names
+``early_stop {rule, cause}`` when the text ends the turn early while the last instruction of a person asked for work
+(``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text.
 """
 
 from __future__ import annotations
@@ -40,7 +47,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from agent_guest import contexts, delivery, registry, sessions, tmux
+from agent_guest import contexts, delivery, registry, sessions, tmux, turn_rules
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -146,10 +153,17 @@ CONTROL_ACTIONS = {"interrupt": interrupt, "suspend": suspend, "end_turn": end_t
 
 
 def mark_idle(
-    context: ControlContext, session_id: str, claude_session_id: str | None, stop_error: str | None = None
+    context: ControlContext,
+    session_id: str,
+    claude_session_id: str | None,
+    stop_error: str | None = None,
+    moved_target: int | None = None,
+    *,
+    early: dict[str, Any] | None = None,
 ) -> bool:
-    """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn);
-    ``False`` when the session was not working."""
+    """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn, the
+    version of the moved-target rule its final text matched, ``moved_target``, and the early stop it ended with,
+    ``early_stop``); ``False`` when the session was not working."""
     at = iso_ms(context.journal.clock.now())
     with context.journal.transaction() as db:
         session = context.state.session(session_id)
@@ -160,11 +174,15 @@ def mark_idle(
         if claude_session_id is not None:
             session = replace(session, claude_session_id=claude_session_id)
         context.state.save_session(replace(session, state="idle"), db)
-        body: dict[str, str] = {"state": "idle", "at": at}
+        body: dict[str, Any] = {"state": "idle", "at": at}
         if session.claude_session_id is not None:
             body["claude_session_id"] = session.claude_session_id
         if stop_error is not None:
             body["stop_error"] = stop_error
+        if moved_target is not None:
+            body["moved_target"] = moved_target
+        if early is not None:
+            body["early_stop"] = early
         context.journal.insert(db, "session.state", body, session_id)
     return True
 
@@ -181,26 +199,31 @@ def subagent_stop_handlers() -> list[SubagentStop]:
 
 
 def _subagent(context: ControlContext, session_id: str) -> bool:
-    identity = sessions.manager(context)._meta(session_id).get("identity")
-    depth = identity.get("depth") if isinstance(identity, dict) else None
-    return type(depth) is int and depth > 0
+    return turn_rules.subagent(sessions.manager(context)._meta(session_id))
 
 
 def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     session_id, claude_session_id = args.get("session_id"), args.get("claude_session_id")
     failed, stop_error = args.get("failed"), args.get("stop_error")
-    if set(args) - {"stop_error"} != {"session_id", "claude_session_id", "failed"} or not isinstance(session_id, str):
+    final_text = args.get("final_text")
+    if set(args) - {"stop_error", "final_text"} != {"session_id", "claude_session_id", "failed"}:
         raise StateError("request_invalid")
-    if not isinstance(failed, bool):
+    if not isinstance(session_id, str) or not isinstance(failed, bool):
         raise StateError("request_invalid")
     if stop_error is not None and (not failed or stop_error not in STOP_ERRORS):
+        raise StateError("request_invalid")
+    if final_text is not None and (failed or not isinstance(final_text, str)):
         raise StateError("request_invalid")
     if claude_session_id is not None and not (
         isinstance(claude_session_id, str) and _CLAUDE_ID_RE.fullmatch(claude_session_id)
     ):
         raise StateError("request_invalid")
     turns.close(context, session_id)
-    ended = mark_idle(context, session_id, claude_session_id, stop_error)
+    # the same reading as the piped programs' worker (`agent_guest.turn_rules`): a turn end the moved-target rule
+    # matched gets that answer alone (ADR-497); only another one can be an early stop
+    meta = sessions.manager(context)._meta(session_id)
+    matched, early = turn_rules.turn_ended(context, meta, session_id, final_text)
+    ended = mark_idle(context, session_id, claude_session_id, stop_error, matched, early=early)
     if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())
     return {"state": _live(context, session_id)}

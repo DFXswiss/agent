@@ -31,7 +31,8 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   const actions = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-action')));
   await expect.poll(async () => (await actions()).every((action) => action!.startsWith('log.'))).toBe(true);
   await expect(genesis.getByTestId('audit.row.actor')).toHaveText('Ada Lovelace');
-  await expect(genesis.getByTestId('audit.row.result')).toHaveText('OK');
+  // the result as the ring with its word of the DFX Work design (#1608: `result.ok` reads "Passed")
+  await expect(genesis.getByTestId('audit.row.result')).toHaveText('Passed');
   await expect(page.getByTestId('audit.more')).toHaveCount(0);
 
   // a malformed ID of the further filters blocks the filter

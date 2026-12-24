@@ -1,0 +1,59 @@
+{
+  "as_of": "2026-12-22T18:00:30.000Z",
+  "newest_delivery_at": "2026-12-22T18:00:12.000Z",
+  "hooks": [
+    {
+      "hook": "app:6080269",
+      "kind": "app",
+      "healthy": false,
+      "reasons": [
+        "missing",
+        "import"
+      ],
+      "walking": false,
+      "compared_through": "2026-12-22T18:00:10.000Z",
+      "compared_at": "2026-12-22T18:00:29.000Z",
+      "listed_at": "2026-12-22T18:00:29.000Z",
+      "open": {
+        "failed": 1,
+        "signature": 0,
+        "unstored": 0
+      },
+      "error": {
+        "code": "rate_limited",
+        "at": "2026-12-22T17:59:00.000Z"
+      },
+      "import": {
+        "reason": "missing",
+        "at": "2026-12-22T17:58:00.000Z"
+      },
+      "redelivery": {
+        "address": "ours",
+        "held_until": "2026-12-22T18:05:29.000Z"
+      }
+    }
+  ],
+  "gaps": [
+    {
+      "hook": "app:6080269",
+      "delivery_id": "6c1c1b40-dfd2-11ef-8a2e-4b1f0a8e7d11",
+      "event": "pull_request",
+      "action": "synchronize",
+      "reason": "failed",
+      "http_status": 0,
+      "delivered_at": "2026-12-22T18:00:05.000Z",
+      "listed_at": "2026-12-22T18:00:29.000Z",
+      "asks": 1,
+      "ask_at": "2026-12-22T18:02:29.000Z"
+    }
+  ],
+  "truncated": false,
+  "budgets": [
+    {
+      "identity": "app:6080269",
+      "hour": "2026-12-22T18:00:00.000Z",
+      "this_hour": 1,
+      "last_hour": 12
+    }
+  ]
+}

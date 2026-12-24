@@ -1,10 +1,9 @@
 {
-  "ceiling": 3,
+  "ceiling": 2,
   "tasks": {
     "github_pr_watch": "P9"
   },
   "github": {
-    "agent_runner.github.moved_target": "P9",
     "agent_runner.github.pullbatch": "P9"
   }
 }

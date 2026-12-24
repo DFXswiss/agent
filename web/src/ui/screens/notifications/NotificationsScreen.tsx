@@ -5,6 +5,7 @@
 // Volume (ADR-086 section 1): the rows are a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move or
 // loaded page, at most `MAX_ROWS` rendered), memoized on the row and its names; the names of all rows come from one
 // selector of the list, never one per row.
+import '../../../core/i18n/lazy/notifications';
 import { useEffect, useMemo, useState } from 'react';
 import { parseTime } from '../../../core/encoding/time';
 import { exactTime, relativeTime } from '../../../core/calm/time';

@@ -27,14 +27,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
-  'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
+  'src/ui/shell/HeaderSignedIn.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the responsible part of each organisation the user belongs to that names the pull request, and its section ' +
-      '"Merge through the hub" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
+      '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -55,6 +55,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
+  'src/ui/screens/deploy/DeployApprovalScreen.tsx': {
+    count: 5,
+    reason:
+      'the lines of one signed deploy request, shown whole before a signature (the text is at most 1024 bytes, ' +
+      'ADR-849 sections 3.3 and 7), its one image artifact (the gate takes at most one), its three time lines, the ' +
+      "result lines of the device's newest status about this request (one run), and the reasons signing is refused " +
+      '(a closed set of eleven); the approval keys go through the shared list',
+  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
@@ -73,6 +81,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/composer/OrderTodos.tsx': {
+    count: 1,
+    reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
+  },
   'src/ui/vm-queue/VmQueue.tsx': {
     count: 2,
     reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
@@ -390,7 +402,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
   'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
-  'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
+  'src/ui/shell/bell/Bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
   'src/ui/settings/sections/model-quotas/index.tsx': {
     count: 1,
@@ -409,10 +421,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
-      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
+      'of the filter "State" (online, limited, offline; closed list), the seven fixed hardware columns of the sort ' +
+      'select (type, model, chip, variant, cores, memory, disk; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -481,11 +494,60 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
   },
+  'src/ui/screens/board/BoardScreen.tsx': {
+    count: 7,
+    reason:
+      'the status board of a topic, each list bounded: the boards of the topic as choices (a handful), the figures of ' +
+      'the summary (at most five), its columns (a handful) and their heads beside the lanes (from md and on a phone), ' +
+      'the first ten cards of each column (the hub page of CARDS_SHOWN; every other one is on ' +
+      'the full list /o/:org/topics/:topic/board/columns/:column) and the first ten lanes (every other one is on ' +
+      '/o/:org/topics/:topic/board/lanes)',
+  },
+  'src/ui/screens/timeline/TimelineScreen.tsx': {
+    count: 6,
+    reason:
+      'the timeline of a topic, each list bounded: the first ten epics, and the first ten children of an epic opened ' +
+      'on request (the hub page of TIMELINE_SHOWN; every other one is on the full list ' +
+      '/o/:org/topics/:topic/timeline/all); the three figures of the summary; the marks of the axis (at most 53, the ' +
+      'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
+      'as drop targets while a handle is lifted (at most 364, never shown as a list)',
+  },
   'src/ui/screens/tasks/CaptureWork.tsx': {
     count: 1,
     reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
   },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
+  // the organization's configuration of work management (ADR-906 sections 2 and 10, WM-19a)
+  'src/ui/screens/work-config/IssueTypesScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed lists of a type in its dialog: native <option>s of the three levels and of the eight colours, and ' +
+      'the sixteen icon codes as radio buttons',
+  },
+  'src/ui/screens/topic-settings/TopicSettingsScreen.tsx': {
+    count: 1,
+    reason:
+      'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
+      'name yet (at most the five built-in types and the 50 live own types)',
+  },
+  'src/ui/screens/topic-settings/BoardsSection.tsx': {
+    count: 5,
+    reason:
+      'the closed lists of the dialogs of a board: native <option>s of its two modes, four swimlanes and three units, ' +
+      'its live columns (at most 10, LIVE_COLUMNS of the hub) as rows and as native <option>s of the column of a ' +
+      'status, the live statuses of its topic (at most 30, LIVE_STATUSES of a workflow) and its quick filters (at ' +
+      'most 10, body_board_profile)',
+  },
+  'src/ui/screens/automation/RuleScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
+      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+  },
+  'src/ui/screens/automation/parts.tsx': {
+    count: 1,
+    reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
@@ -663,7 +725,26 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
+  'src/ui/merges/ConditionTree.tsx': {
+    count: 2,
+    reason:
+      'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
+      'the bound of workgroup-merge-conditions.response.json)',
+  },
   // milestones (ADR-1049 section 9)
+  'src/ui/records/PullRecords.tsx': {
+    count: 3,
+    reason:
+      'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
+      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/records/TodoList.tsx': {
+    count: 1,
+    reason:
+      'the five cells of one to-do in a row of the full list (the columns of its table, a closed list); the to-dos ' +
+      'themselves are the WindowedList task.todos',
+  },
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
@@ -725,6 +806,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
       'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+  },
+  'src/ui/subscriptions/AddressOutcomes.tsx': {
+    count: 1,
+    reason:
+      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
+      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
+      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

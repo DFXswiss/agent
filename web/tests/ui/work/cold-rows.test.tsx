@@ -9,7 +9,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { type NotificationRow, receive } from '../../../src/core/store/slices/notifications';
 import { NotificationsScreen } from '../../../src/ui/screens/notifications/NotificationsScreen';
-import { Bell } from '../../../src/ui/shell/header/bell';
+import { Bell } from '../../../src/ui/shell/bell/Bell';
 import { type NamedTask, useWorkTasksOf } from '../../../src/ui/work/hooks';
 import { notification } from '../../core/notifications/rows';
 import { taskRow } from '../../core/tasks/world';

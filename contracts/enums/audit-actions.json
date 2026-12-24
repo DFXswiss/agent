@@ -298,6 +298,10 @@
       "group": "credential"
     },
     {
+      "action": "credential.reveal",
+      "group": "credential"
+    },
+    {
       "action": "subscription.transfer_start",
       "group": "credential"
     },
@@ -378,6 +382,18 @@
       "group": "github_hook"
     },
     {
+      "action": "github_owner.request",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.confirm",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.end",
+      "group": "github_owner"
+    },
+    {
       "action": "read.device.github_events",
       "group": "read"
     },
@@ -387,6 +403,10 @@
     },
     {
       "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_mirror",
       "group": "read"
     },
     {
@@ -482,6 +502,14 @@
       "group": "runner"
     },
     {
+      "action": "session.target_moved",
+      "group": "runner"
+    },
+    {
+      "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -518,6 +546,14 @@
       "group": "pr"
     },
     {
+      "action": "session.moved_target",
+      "group": "session"
+    },
+    {
+      "action": "session.early_stop",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -531,6 +567,10 @@
     },
     {
       "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
+      "action": "pr.same",
       "group": "pr"
     },
     {
@@ -706,6 +746,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -783,6 +827,10 @@
     },
     {
       "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.kas",
       "group": "read"
     },
     {
@@ -931,6 +979,10 @@
     },
     {
       "action": "read.org.tasks.counts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.tasks.counts.status",
       "group": "read"
     },
     {
@@ -1118,7 +1170,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.ci_starts",
+      "group": "read"
+    },
+    {
       "action": "read.device.launcher_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.guest_links",
+      "group": "read"
+    },
+    {
+      "action": "read.device.images",
       "group": "read"
     },
     {
@@ -1126,7 +1190,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
+      "action": "read.device.early_stop_rule",
+      "group": "read"
+    },
+    {
       "action": "read.org.pulls_auto_fix",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_local_ci",
       "group": "read"
     },
     {
@@ -1135,6 +1211,10 @@
     },
     {
       "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_reviews",
       "group": "read"
     },
     {
@@ -1310,6 +1390,10 @@
       "group": "read"
     },
     {
+      "action": "ghmirror.rebuild",
+      "group": "platform"
+    },
+    {
       "action": "github.default",
       "group": "credential"
     },
@@ -1382,6 +1466,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.ci_start",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1410,6 +1498,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.ci_starts",
+      "group": "read"
+    },
+    {
       "action": "read.workgroup.release_approvals",
       "group": "read"
     },
@@ -1427,6 +1519,10 @@
     },
     {
       "action": "read.workgroup.merge_constraints",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_conditions",
       "group": "read"
     },
     {
@@ -2006,6 +2102,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_records",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_record_findings",
+      "group": "read"
+    },
+    {
       "action": "org.pull_overview",
       "group": "org"
     },
@@ -2170,6 +2274,18 @@
       "group": "read"
     },
     {
+      "action": "task.follow_retry",
+      "group": "task"
+    },
+    {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2262,6 +2378,10 @@
       "group": "settings"
     },
     {
+      "action": "rule.switch",
+      "group": "settings"
+    },
+    {
       "action": "task.offer",
       "group": "task"
     },
@@ -2315,6 +2435,30 @@
     },
     {
       "action": "read.deploy_target.entries",
+      "group": "read"
+    },
+    {
+      "action": "task.todo_add",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_done",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_reopen",
+      "group": "task"
+    },
+    {
+      "action": "read.task.todos",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_todos",
       "group": "read"
     }
   ]

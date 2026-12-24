@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.target_moved.json",
+  "title": "audit detail session.target_moved",
+  "description": "detail of audit rows with action session.target_moved (ADR-497, ADR-1316 P9b decision D-5, contracts/changes/ADR-1316-P9b.md): the final text of a main session's turn matched the hub's moved-target rule in its guest - the session ended its turn with the moving of its pull request's target branch as the reason to wait, stop or defer; rule = the version of the rule the guest applied, at = the time of the guest's idle record, kept in the audit only: the hub binds the case to the session's idle or suspended transition it holds (its seq, agent_hub.movedtarget.store.record) and never compares a guest's or device's clock. The hub decides from its own state whether the session is answered (agent_hub.movedtarget.store). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "rule": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "rule",
+    "at"
+  ],
+  "additionalProperties": false
+}

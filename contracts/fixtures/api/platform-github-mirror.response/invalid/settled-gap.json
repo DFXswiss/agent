@@ -1,0 +1,17 @@
+{
+  "as_of": "2026-12-22T18:00:30.000Z",
+  "hooks": [],
+  "gaps": [
+    {
+      "hook": "app:6080269",
+      "delivery_id": "6c1c1b40-dfd2-11ef-8a2e-4b1f0a8e7d11",
+      "reason": "size",
+      "http_status": 413,
+      "delivered_at": "2026-12-22T18:00:05.000Z",
+      "listed_at": "2026-12-22T18:00:29.000Z",
+      "asks": 0
+    }
+  ],
+  "truncated": false,
+  "budgets": []
+}

@@ -19,10 +19,9 @@
 // the account. It stays in view while the page scrolls. A count of an entry (the community's unread messages) is the
 // design's quiet count, monospace in the tertiary colour, left out on the rail; an entry's own badge (Home's decisions)
 // keeps its look.
-import { type ComponentType, lazy, Suspense, useId } from 'react';
+import { type ComponentType, useId } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workManagementOn } from '../../core/work/features';
-import { ChunkBoundary } from '../lazy/ChunkBoundary';
 import { badgeText, inCategory, isCurrent, menuItems, type NavEntry, navEntries, useNavState } from '../nav';
 import { SidebarWorkgroups } from '../responsive/Workgroups';
 import { useI18n } from '../i18n';
@@ -31,6 +30,7 @@ import { Brand } from './Brand';
 import { useAppEnv } from './context';
 import { ShellIcon } from './icons';
 import { Avatar, usePerson } from './person';
+import SidebarTopics from '../work/SidebarTopics';
 
 export { initials } from './person';
 
@@ -182,22 +182,15 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
   );
 }
 
-/** The topics of work management below the workgroups (ADR-906 section 10; WM-18): loaded on first use and only while
- *  the hub has work management on, so the first load carries none of it; off, nothing renders and nothing is read. A
- *  chunk that cannot be loaded leaves the place empty, never the sidebar broken. */
-const SidebarTopics = lazy(() => import('../work/SidebarTopics'));
+/** The topics of work management below the workgroups (ADR-906 section 10; WM-18): shown only while the hub has work
+ *  management on; off, nothing renders and nothing is read. The sidebar itself loads with the first signed-in screen
+ *  (`ui/shell/layout.tsx`), so the first load carries none of it. */
 
 function TopicsSlot({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const on = useStore(workManagementOn, app.store);
   if (!on) return null;
-  return (
-    <ChunkBoundary fallback={null}>
-      <Suspense fallback={null}>
-        <SidebarTopics org={org} />
-      </Suspense>
-    </ChunkBoundary>
-  );
+  return <SidebarTopics org={org} />;
 }
 
 /** The person at the foot of the sidebar (the design's profile row): the initials in a circle, from `lg` the own name

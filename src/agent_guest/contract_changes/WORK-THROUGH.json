@@ -1,0 +1,11 @@
+{
+  "summary": "The guest takes the hub's question rule and early-stop rule with the start of a main session (question_rule, early_stop_rule; ADR-2194, the switch work_through): it refuses AskUserQuestion of such a session with the sentence question_needs_reason instead of passing it on, knows the operation error code question_needs_reason, and applies the early-stop rule to the last instruction of a person and the final text of each turn, naming only the rule's version and the kind of an early stop in session.state idle (early_stop).",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code",
+    "contracts/guest/journal/record.json",
+    "contracts/guest/objects.json",
+    "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/hook-deny-reasons.json",
+    "contracts/mcp/objects.json"
+  ]
+}

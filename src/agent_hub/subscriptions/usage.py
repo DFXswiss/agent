@@ -71,9 +71,11 @@ caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the 
 `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
 running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some
 out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
-slot, as `last_at` of `by_session`). Nothing else about the owner (no name - the caller's client reads it in the
-organization's member list -, no address, no device, no owner ID of a pool-only one) and nothing of other people but
-the measured percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
+slot, as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the
+caller's organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
+ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
+list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
+percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
 may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 """
 
@@ -96,6 +98,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state as state_of
 from agent_hub.orgs import rights
+from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
@@ -605,8 +608,13 @@ def shared_rows(
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
+    # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
+    # none (ADR-1892 section 6c): three statements for every row
+    sealed = addresses.annotate(
+        connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
+    )
     found: list[dict[str, Any]] = []
-    for shared in usable:
+    for shared, address in zip(usable, sealed, strict=True):
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]
@@ -618,6 +626,7 @@ def shared_rows(
                 "reading": without_device(reading),
                 "state": state_of(windows, now, limit),
                 "fable_state": state_of(windows, now, limit, fable=True),
+                "address": address,
             }
         )
     if brief:

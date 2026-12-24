@@ -18,6 +18,9 @@
 // - Each list loads pages of 50: "Load more" reads one more, "Load all" every page up to `MAX_PAGES`; every read of the
 //   page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
 //   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
+// - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with its
+//   controls (`WindowedList`), so the one page stays within its element budget however many pages a list loaded
+//   (KOR-35).
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -50,6 +53,7 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { BUTTON } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { ONE_PAGE_MAX_ROWS } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment). */
@@ -268,7 +272,7 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
               })}
               newest="start"
               page={25}
-              maxRows={200}
+              maxRows={ONE_PAGE_MAX_ROWS}
               testId={`${testId}.rows`}
               className="flex flex-col divide-y divide-gray-200"
               rowClassName="min-w-0 px-4 py-3"

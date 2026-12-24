@@ -40,7 +40,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useWorkOn } from '../../work/hooks';
-import { CaptureWork, EMPTY_WORK, type WorkValues } from './CaptureWork';
+import { CaptureWork, captureDatesProblem, EMPTY_WORK, type WorkValues } from './CaptureWork';
 import { FieldInput, FieldLabel, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
 import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
@@ -285,6 +285,9 @@ export function CaptureForm({
   const parentMissing = workOn && level === 'subtask' && work.parent === null;
   // type and parent go only as a combination the topic's list allows: not while it is read or after a failed read
   const workUnchecked = workOn && !workWritten && !workChecked;
+  // the dates go only in an order the hub takes (WM-22, `CaptureWork.tsx`): no capture while the start is after the due
+  const datesBad = workOn && !workWritten && captureDatesProblem(work) !== null;
+  const workBlocked = parentMissing || datesBad;
   const defs = useFieldDefs(org, shown.topic === '' ? null : shown.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
@@ -318,7 +321,7 @@ export function CaptureForm({
   const submit = async (choice: 'old' | 'fresh' | null = null) => {
     // a second submit while one is on its way (a double click, Enter twice) starts nothing: `busy` disables the button
     // only after the next render, the ref at once
-    if (sending.current || workUnchecked || parentMissing) return;
+    if (sending.current || workUnchecked || workBlocked) return;
     // the kept request as it was: its workgroup and values
     const old = choice === 'old' && kept !== null ? (JSON.parse(kept.input) as [string, TicketValues]) : null;
     const wgSent = old?.[0] ?? wg;
@@ -458,7 +461,13 @@ export function CaptureForm({
       // type and parent follow in one write of the hub fields (WM-18); the form keeps them until the hub took them, so
       // a refusal loses nothing and "Save" writes them again - also after another choice
       let workDone = workWritten;
-      const hubFields = workOn && !workWritten ? captureFields(workSent.type, workSent.parent?.task_id ?? null) : {};
+      const hubFields =
+        workOn && !workWritten
+          ? captureFields(workSent.type, workSent.parent?.task_id ?? null, {
+              start: workSent.start ? workSent.start : null,
+              due: workSent.due ? workSent.due : null,
+            })
+          : {};
       // the owner holds the captured task while its writes are on their way (`writing`), never its request again
       if (Object.keys(hubFields).length > 0 || !sameSet(set, EMPTY_SET)) {
         const waits = { workWritten, workFailed: null, fieldsFailed: null };
@@ -759,9 +768,15 @@ export function CaptureForm({
               {t(asking === 'cancel' ? 'worknav.capture.lost' : 'worknav.capture.changed')}
             </p>
             {/* a send waits for what the form needs first: never a button that silently does nothing */}
-            {(workUnchecked || parentMissing) && (
+            {(workUnchecked || workBlocked) && (
               <p className="text-sm" role="status" data-testid="tickets.capture.lost.blocked">
-                {t(parentMissing ? 'worknav.capture.blocked-parent' : 'worknav.capture.blocked-types')}
+                {t(
+                  parentMissing
+                    ? 'worknav.capture.blocked-parent'
+                    : datesBad
+                      ? 'timeline.dates.problem.blocked'
+                      : 'worknav.capture.blocked-types',
+                )}
               </p>
             )}
             <div className="flex flex-wrap gap-2">
@@ -769,7 +784,7 @@ export function CaptureForm({
                 ref={again}
                 type="button"
                 className="min-h-11 rounded bg-blue-700 px-4 text-white aria-disabled:opacity-50"
-                aria-disabled={busy || workUnchecked || parentMissing}
+                aria-disabled={busy || workUnchecked || workBlocked}
                 onClick={() => void submit('old')}
                 data-testid="tickets.capture.lost.retry"
               >
@@ -778,7 +793,7 @@ export function CaptureForm({
               <button
                 type="button"
                 className="min-h-11 rounded border border-gray-300 px-4 aria-disabled:opacity-50"
-                aria-disabled={busy || (asking === 'changed' && (workUnchecked || parentMissing))}
+                aria-disabled={busy || (asking === 'changed' && (workUnchecked || workBlocked))}
                 onClick={() => {
                   if (busy) return;
                   if (asking === 'cancel') close();
@@ -807,7 +822,7 @@ export function CaptureForm({
               ref={main}
               type="submit"
               className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-              disabled={busy || values.title.trim() === '' || parentMissing || workUnchecked}
+              disabled={busy || values.title.trim() === '' || workBlocked || workUnchecked}
               data-testid="tickets.capture.submit"
             >
               {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}

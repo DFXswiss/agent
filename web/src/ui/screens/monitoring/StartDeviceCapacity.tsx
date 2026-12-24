@@ -12,6 +12,7 @@
 // what the monitoring page reads with the same rights - a member of the organization, the workgroups the member reads
 // -, and shows nothing until the organization is known as one the user is a member of; the charts read only while
 // the section is open.
+import '../../../core/i18n/lazy/home';
 import '../../../core/i18n/lazy/monitoring';
 import { Link } from 'react-router-dom';
 import { orgSection } from '../../../core/calm/collapse';

@@ -1,0 +1,23 @@
+{
+  "kept": true,
+  "facts": {
+    "number": 2264,
+    "title": "01a2a2dd - Write checks read the pull request's facts from the hub instead of GitHub",
+    "state": "open",
+    "draft": true,
+    "labels": [
+      "ci"
+    ],
+    "author": "someone",
+    "node_id": "PR_kwDOAbCdEf5x",
+    "head": {
+      "ref": "01a2a2dd-hub-pull-facts",
+      "sha": "0b11833f80278b7360627c1b959580039fab6c82"
+    },
+    "base": "develop",
+    "changed_files": null,
+    "release": false,
+    "default_branch": "develop",
+    "as_of": "2026-12-23T10:00:00.000Z"
+  }
+}

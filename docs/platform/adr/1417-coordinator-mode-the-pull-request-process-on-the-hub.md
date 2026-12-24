@@ -142,6 +142,8 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
     Changed by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the session requests `draft: false` in every repository, also where `lifecycle.auto_ready` is set (`coordinator.texts.READY`).
 - Job: `ask`
   - The session: asks the person with `human.question` in the hub's words.
+    Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): the question names the reason `order_conflict` (the working mode the person chose cannot finish the pull request); the other job texts tell the session to decide an open point itself and to ask only for one
+    of the four reasons of the harness rules, and a manual retry of a red check is asked with the reason `reserved_approval` (`coordinator.texts`).
 
 The session does not decide the next step; it ends its turn after each job.
 
@@ -201,6 +203,8 @@ The session does not decide the next step; it ends its turn after each job.
 
 ## Addendum 2026-12-17: light checks on push (ADR-1478)
 
+- Amended on 2026-12-24 ([ADR-1478](1478-coordinator-light-checks-on-push.md), amendment of that day): the light checks of a task in the mode start only after a Review 1 without a defect.
+  The points below, and every later addendum that names light checks in a `review_1` job, hold only while the switch `coordinator_light_on_push` is on.
 - Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
@@ -263,7 +267,8 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
     The device keeps them (`runner.task_mode.turns`, runner migration `20261221181125_task_mode_turns`) and carries them out; it holds no mode name and no list of its own, and every other mode gets null, for which it does as before.
   - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
     A case of ADR-497 is still counted (metric) and reported (`runner.alert`) as that ADR decides; only the answer is left out (`unanswered` in the log).
-    Amended by the addendum "The hand-back": a task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (null), so its turn ends are answered as for a task without the mode.
+    Since ADR-1316 P9b the hub decides such a case `final` `unanswered` (`agent_hub.movedtarget.store`): it is counted by the guest's report `session.target_moved` and audited as `session.moved_target`, and the device carries out only `quiet_operations` and `wake_on_stopped_child` (see ADR-497, amendment of 2026-12-21).
+    Amended by the addendum "The hand-back": a task that keeps a hand-back while the machine drives no open pull request of it gets no turn rules (null), so its turn ends are answered as for a task without the mode (since ADR-1316 P9b by the hub's moved-target decision, which reads the same condition, `coordinator.store.normal_turns`).
   - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
 - **Runner version.**
@@ -465,6 +470,24 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.
   The hub's own posting of a review comment (section 6) waits for the hub-started review runs (task T2): the reviewer's text and verdict are sealed for the hub, so only such a run can tell the hub that a pass was clean.
   That is larger than this amendment, so the job `review_1` now says what the job `review_2` says where the central policy governs it: the subagent runs under the profile `review` and answers with its comment, and the session posts it unchanged with `github.comment` and `a38_review`.
+- No new refusal or gate; the switch `coordinator_default` is unchanged.
+
+## Addendum 2026-12-24: the gaps of test (a) and test (c)
+
+Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed that the driver left a pull request waiting where only a message of a person moved it on; the hub's audit rows `task.mode_driver` of that task name the jobs below.
+
+- **A review run that ended without a result was not ordered again** (Review 1 ended by the GitHub quota; a Review 2 whose start failed was ordered again only after the four hours of `REVIEW_WAIT`, 19:24Z to 23:27Z).
+  The store now reads the task's subagents (`store.helpers_of`): whether one runs, and the newest state change of the main session or of a subagent.
+  When none runs, no operation of the task is pending and `REVIEW_IDLE` (the delivery bound) passed since the job's delivery and since that change, the run ended without a result, and the review job is ordered again within `REVIEW_TRIES` (`machine._run_ended`).
+  A pending operation - `accepted` or `executing` (`store.operating`, the states `PENDING_OPERATIONS` of ADR-1517's guard), for example the full suite of a `review_2` job's step 0b - keeps the run open, still bounded by `REVIEW_WAIT`.
+- **A first review job beside a review that runs already** waits with the new reason `review_running` while a subagent that began after the step's start runs, at most `REVIEW_WAIT` (`machine._review_running`).
+- **A conflict under auto-fix never reached the session** (15:41Z `auto_fix`, 15:42Z `merge_unknown`, then nothing until 16:20Z).
+  Auto-fix now has `AUTO_FIX_WAIT`, twice the delivery bound; after it the session gets the job `conflict` once, and a job without a new head asks the person after `FIX_WAIT` (`no_push`), as without auto-fix.
+- **An interrupted job changed its kind on recovery** (test (c): 41 minutes, and `fix_checks` instead of the interrupted step).
+  When the session of a delivered job ended (`store.gone`) before the job was answered, the same job is offered again to the next session as a new order of the same kind, at most `REOFFERS` times (`machine._interrupted`); the driver's next sweep finds it.
+  A `review_1` job offered again names no light checks: they were dispatched on the head with the first job (ADR-1478, `State.lit`).
+- **A defect fixed only in the pull request's text left the head unchanged**, so no review of a new head followed: the review and fix texts now tell the session to give the same subagent the run once more.
+- **`fix_checks` for a check that is red on the base too**: the job text compares with the base branch's checks first, waits once for a red base, and merges a green base before it fixes what remains.
 - No new refusal or gate; the switch `coordinator_default` is unchanged.
 
 ## Later

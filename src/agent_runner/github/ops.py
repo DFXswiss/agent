@@ -36,6 +36,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import PurePath
 from typing import Any
 
 from agent_runner.ci.tail import masked
@@ -195,8 +196,9 @@ async def app_installation_lists(
 
 READ_PULLS, READ_CONTENTS = "github.read_pulls", "github.read_contents"
 READ_REFS = "github.read_refs"
-"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the outcomes and the
-moved-target check (`GET /pulls/{n}`: pull requests),
+"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the outcomes (`GET
+/pulls/{n}`: pull requests; the moved-target check read it too until the hub took that check over, ADR-1316 P9b,
+`agent_hub.movedtarget`),
 the central conflict watch of a linked pull request the hub's reader does not cover
 (`github.watch`, ADR-608) (`GET /pulls/{n}` and a git ref: pull requests and contents), and an upstream's tip (a git
 ref: contents). No operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub
@@ -350,14 +352,37 @@ def printable_cut(text: str) -> str:
 
 
 def refused_line(ctx: OperationContext, error: GitHubError) -> str:
-    """The runner's log line of a refusal that ends as `refused_text`: the operation, its type, the call, the status
-    and the kind; GitHub's message only in the operation's failure."""
+    """The runner's log line of a refusal that ends as `refused_text`: the operation, its type, the call, the status,
+    the kind and the place it was raised; GitHub's message only in the operation's failure."""
     status = "none" if error.status is None else str(error.status)
     call = _printable(error.call).replace(" ", "_") if error.call else "none"
     op_type = getattr(ctx.operation, "type", None) or "none"
     return (
         f"runner.github github_refused operation_id={ctx.operation.id} type={op_type} call={call}"
-        f" status={status} kind={error.kind}\n"
+        f" status={status} kind={error.kind} at={raised_at(error)}\n"
+    )
+
+
+def raised_at(error: BaseException) -> str:
+    """Where `error` was raised, `<module>.<function>:<line>` of its innermost frame (`none` without a traceback): an
+    answer the runner itself takes as invalid names no request, so this is the only trace of the check that refused."""
+    found = error.__traceback__
+    if found is None:
+        return "none"
+    while found.tb_next is not None:
+        found = found.tb_next
+    code = found.tb_frame.f_code
+    return f"{PurePath(code.co_filename).stem}.{code.co_name}:{found.tb_lineno}"
+
+
+def precheck_refused(op_id: object, op_type: str, code: str, error: GitHubError) -> str:
+    """The runner's log line of a pre-check GitHub's answer ended: the operation, its type, the code of the refusal, the
+    request, GitHub's HTTP status, the kind and the place it was raised; never GitHub's message."""
+    status = "none" if error.status is None else str(error.status)
+    call = _printable(error.call).replace(" ", "_") if error.call else "none"
+    return (
+        f"precheck_refused operation_id={op_id} type={op_type} code={code} call={call} status={status}"
+        f" kind={error.kind} at={raised_at(error)}"
     )
 
 

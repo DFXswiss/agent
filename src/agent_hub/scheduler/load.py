@@ -115,7 +115,7 @@ from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
+from agent_hub.features import CHILD_ANYWHERE, MAC_BOOKING, MULTI_AGENT, PLACEMENT_FREE_FIGURE, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
@@ -142,17 +142,24 @@ from agent_hub.scheduler.core import (
 )
 
 Connection = psycopg.Connection[Any]
-_bound: dict[str, bool] = {"mac_booking": False, "vm_classes": False, "placement_free_figure": False}
+_bound: dict[str, bool] = {
+    "mac_booking": False,
+    "vm_classes": False,
+    "placement_free_figure": False,
+    "child_anywhere": False,
+}
 
 
 def bind(switches: Switches) -> None:
     """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
     workgroup's live booking the preference of `inputs`; whether it places by device class (`class_allows`,
-    ADR-1085 D15); and whether it places by the free figure (`free_placement`, ML-22). The app binds its switches when
-    it is built (`agent_hub.app.create_app`); code that runs without an app places as a hub with all three off."""
+    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); and whether a child is placed by the
+    one order of every candidate (`child_anywhere`, ML-17). The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app places as a hub with all four off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
     _bound["placement_free_figure"] = switches.enabled(PLACEMENT_FREE_FIGURE)
+    _bound["child_anywhere"] = switches.enabled(CHILD_ANYWHERE)
 
 
 def free_placement() -> bool:
@@ -160,6 +167,14 @@ def free_placement() -> bool:
     `candidates` then gives every device with a stored figure that figure (`Candidate.free_milli`) and the work VM a
     new session lets expect (`Candidate.work_disk_mib`, `work_memory_mib`). Off, every candidate is as before."""
     return _bound["placement_free_figure"]
+
+
+def child_anywhere() -> bool:
+    """Whether the child of a `subagent.request` is placed by the one order of every candidate, its parent's device
+    judged like any other, and waits without a device when none has room (the switch `child_anywhere`, ADR-2020
+    package ML-17, ADR-1774 gap V5, `agent_hub.operations.placement`). Off, the decision of before
+    (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md` section 4.6.2)."""
+    return _bound["child_anywhere"]
 
 
 OCCUPYING = occupancy.OCCUPYING
@@ -377,11 +392,28 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
-        + " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
-        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
-        " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
+        + ASSIGNED
+        + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL" + structural_sql(run=run) + " ORDER BY d.id"
+    )
+
+
+ASSIGNED = (
+    " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
+    " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
+)
+"""The devices of `candidates_sql` (module docstring): every assignment `a` of a workgroup `w` to an active device `d`
+that is an active member of its organization (`m`); the caller names the workgroup and leaves out ended assignments."""
+
+
+def structural_sql(*, run: bool = False) -> str:
+    """The conditions of `candidates_sql` on a device `d` of the workgroup `w` that do not depend on the moment - not on
+    its presence, its capacity, its load, its keys or its refusals -, each with its rule: no platform device that joined
+    by itself while the org has no platform access (ADR-471), no device a central certificate names (ADR-538), and the
+    device class (`class_allows`). `run` as `candidates_sql` takes it. A device outside them is never a candidate of a
+    placement of the workgroup, however long it waits (`agent_hub.operations.placement.other_mover`)."""
+    return (
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
@@ -392,8 +424,36 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # class offers the session VM's size, a device without a class takes nothing; a placed test run's targets only
         # by the organization rule (`RUN_CLASS_ALLOWS`)
         f" AND {class_allows(run=run)}"
-        " ORDER BY d.id"
     )
+
+
+def other_structural_sql() -> str:
+    """The statement of `other_structural`: named parameters `wg`, `device`, `feature` and `runtime`. One probe of the
+    workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
+    at the first device found (`EXISTS`); a `runtime` other than NULL asks the announcement `with_runtime` asks."""
+    return (
+        "SELECT EXISTS (SELECT 1"
+        + ASSIGNED
+        + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
+        " AND %(feature)s = ANY(d.features) AND (%(runtime)s::text IS NULL OR %(runtime)s::text = ANY(d.features))"
+        + structural_sql()
+        + ")"
+    )
+
+
+def other_structural(
+    connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str, *, runtime: str | None = None
+) -> bool:
+    """Whether the workgroup has a device other than `device_id` that announced `feature` - and `runtime`, the device
+    feature of the program a task is pinned to (`runtime_of`), as `with_runtime` and `inputs` ask it - and that the
+    conditions of `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline,
+    stale, below the minimum runner version, without keys or full now and still take work once that passes, while a
+    device those conditions leave out never does (a class that does not offer the workgroup's session VM size, a
+    central certificate, a self-joined device without platform access, a device that does not run the task's program).
+    One statement (`other_structural_sql`)."""
+    params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
+    row = connection.execute(other_structural_sql(), params).fetchone()
+    return bool(row is not None and row[0])
 
 
 def candidates(
@@ -404,13 +464,16 @@ def candidates(
     *,
     run: bool = False,
     reserved_now: bool = True,
+    reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
     and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
     placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
     `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
     reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
-    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory)."""
+    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory).
+    `reads`: the reservations of a caller that holds the placement lock already and reads each device's once per call
+    (`diskroom.Reads` at `now`, the work start's judgement; V23 of the hub call inventory)."""
     # ML-22: only while the switch `placement_free_figure` is on do the statements read the free figure and the placed
     # sessions (`free_placement`); off, both are the statements of before, byte for byte. A placed test run's targets
     # read the placed sessions' disk as every placement does (`refreshed`), but never the free figure: they are judged
@@ -423,7 +486,7 @@ def candidates(
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
     reserved = (
-        diskroom.reservations(connection, [str(row[0]) for row in found], now, sessions=free)  # #1855, one statement
+        _reservations(connection, [str(row[0]) for row in found], now, sessions=free, reads=reads)  # #1855
         if reserved_now
         else {}
     )
@@ -495,8 +558,24 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
+def _reservations(
+    connection: Connection, devices: list[str], now: datetime, *, sessions: bool, reads: diskroom.Reads | None
+) -> dict[str, diskroom.Reserved]:
+    """The disk reservations of `devices` at `now` (`diskroom.reservations`, one statement), or from `reads`, the
+    reservations of the call read after its placement lock at the same clock, which reads only the devices it has not
+    read yet (V23 of the hub call inventory)."""
+    if reads is not None and reads.now == now:
+        return reads.of(devices, sessions=sessions)
+    return diskroom.reservations(connection, devices, now, sessions=sessions)
+
+
 def refreshed(
-    connection: Connection, found: list[Candidate], *, locked: bool = True, run: bool = False
+    connection: Connection,
+    found: list[Candidate],
+    *,
+    locked: bool = True,
+    run: bool = False,
+    reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
     after the placement lock (ADR-1452,
@@ -505,7 +584,9 @@ def refreshed(
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
     (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
     its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `run`: the targets of a placed
-    test run, whose reservations stay whole (`_reserved`)."""
+    test run, whose reservations stay whole (`_reserved`). `reads`: a caller that took the placement lock before its
+    `candidates` read them (the work start's judgement, `diskroom.Reads`): what they read already is not read again, as
+    nothing could have been promised meanwhile (V23 of the hub call inventory)."""
     if not found:
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
@@ -516,7 +597,7 @@ def refreshed(
     reserved = (
         {}
         if at is None
-        else diskroom.reservations(connection, [item.device_id for item in found], at, sessions=free_placement())
+        else _reservations(connection, [item.device_id for item in found], at, sessions=free_placement(), reads=reads)
     )
     return [
         replace(

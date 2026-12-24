@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.moved_target.json",
+  "title": "audit detail session.moved_target",
+  "description": "detail of audit rows with action session.moved_target (ADR-497, ADR-1316 P9b decision D-5, contracts/changes/ADR-1316-P9b.md): the hub decided a case of the moved-target check of a main session (the device's report session.target_moved) - ordered: it answers the session, answers = the answers in a row with this one; final: it leaves the case, reason = why (legitimate, no_pull_state, nothing_open, conflict, ready, expired, newer_turn, task_closed, superseded, exhausted - answers = the count past the bound, unanswered - a mode on for the task answers no turn end, answer_turn_end false of the hub's turn rules); both with the hub as actor - or the device of the session reported the answer delivered (delivered), with the device as actor; case_id = the case (hub.moved_target_event); target the session. Metadata only (02-data-model.md section 2.9): never the session's text; every value is flat.",
+  "type": "object",
+  "properties": {
+    "case_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "final",
+        "delivered"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "answers": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "case_id",
+    "step",
+    "reason",
+    "answers"
+  ],
+  "additionalProperties": false
+}

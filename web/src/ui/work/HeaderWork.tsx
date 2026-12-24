@@ -11,6 +11,18 @@
 // is said by a polite live region once the typing rests. Below `sm` the header shows the search as an icon button that
 // opens the same field in the one dialog (`Sheet`).
 //
+// **A query** of the query language (work package WM-11b; ADR-906 sections 6 and 10, "a search, which takes a key, a
+// title or a query") is parsed and resolved here with the names of the organization, as the query field of the task
+// overview does (`useQuery` of WM-11a, the same reads, each once): a query the resolver takes offers "Find the tasks of
+// this query", which leads it to that query field with the text in the fragment (`#query=`, never sent to the hub); a
+// refused query is said with the character or the field it concerns, the field is marked invalid, the refusal is
+// announced, and it offers only the title search of the same text - it is never led to the overview. A text the parser
+// takes without an operator or a keyword in capitals (`urgency is empty`) may as well be a title: its title search stays
+// the first option, as before WM-11b, the query is the second one when the resolver takes it, and it is never said as
+// refused. The names are read only while the text is a query the parser takes (`QueryResolver`): the field at rest, a
+// title, a key and a number read none of them. The header search evaluates no query itself: the overview is the one
+// place that applies one (its hub part with the reader's zone).
+//
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -25,14 +37,26 @@ import {
   findByNumber,
   heldByNumber,
   optionsForm,
+  overviewQueryPath,
   overviewSearchPath,
   SEARCH_MAX,
 } from '../../core/work/search';
+import { isProblem, type QueryProblem } from '../../core/query/search';
+import { orgEntry } from '../../core/store/slices/orgs';
+import { PROFILE_KINDS } from '../../core/tasks/directory';
+import { loadFieldDefs } from '../../core/tasks/fields';
+import { loadLabels } from '../../core/tasks/labels';
+import { pullOnce } from '../../core/tasks/pull';
+import { loadTopics } from '../../core/tasks/tickets';
+import { loadResolutionNames, loadWorkNames } from '../../core/work/names';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { Sheet } from '../responsive/Sheet';
 import { useKeyLookup } from '../screens/task/work/useKeyLookup';
+import { useProblemText } from '../screens/tasks/QueryBar';
+import { useOrgView } from '../screens/tasks/hooks';
+import { useQuery } from '../screens/tasks/useQuery';
 import { HEADER_ICON_BUTTON, ShellIcon } from '../shell/icons';
 import { useAppEnv } from '../shell/context';
 import { useWorkNames } from './hooks';
@@ -83,6 +107,77 @@ function useNumberLookup(org: string, number: number | null): Numbered | null {
   return number !== null && found?.number === number ? found : null;
 }
 
+/** Whether the names a query is resolved with are read (`read`), still being read, could not be read (`failed`), or
+ *  are read while the organization's log is not verified yet (`unverified`). */
+type NamesRead = 'reading' | 'read' | 'failed' | 'unverified';
+
+/**
+ * Whether the sealed names of `org` that a query reads are read: the same reads as the query field of the task
+ * overview starts (`useQuery`), each shared with it (`pullOnce`, `loadKindToStart`), and the verified log of the
+ * organization, which names its people. A query resolved before then would be refused for a name not read yet. A log
+ * the browser refused (`blocked`) is never verified: the names count as not read, so the search ends with the title
+ * search instead of waiting for good. A log not verified yet once the reads ended (a failed read of the log is tried
+ * again with a pause, `log-verify`) ends the wait as well (`unverified`), until the log is verified.
+ */
+function useNamesRead(org: string): NamesRead {
+  const { app } = useAppEnv();
+  const { state } = useOrgView(org);
+  const blocked = useStore((store) => orgEntry(store.orgs, org).blocked !== null, app.store);
+  const [read, setRead] = useState<{ readonly org: string; readonly result: NamesRead } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const reads = [loadTopics, loadLabels, loadFieldDefs, loadWorkNames, loadResolutionNames].map((load) =>
+      load(app.tasks, org),
+    );
+    reads.push(pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }));
+    void Promise.allSettled(reads).then((results) => {
+      if (live) setRead({ org, result: results.every((one) => one.status === 'fulfilled') ? 'read' : 'failed' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [app, org]);
+  if (state === null && blocked) return 'failed';
+  if (read === null || read.org !== org) return 'reading';
+  return read.result === 'read' && state === null ? 'unverified' : read.result;
+}
+
+/** How far a query of the header search is resolved: for `text` of `org`, whether its names are read, whether the keys
+ *  it writes are still being resolved, and the resolver's refusal. */
+interface Resolution {
+  readonly org: string;
+  readonly text: string;
+  readonly namesRead: NamesRead;
+  readonly pending: boolean;
+  readonly problem: QueryProblem | null;
+}
+
+/**
+ * Resolves the query `text` with the names of `org` as the query field of the task overview does (`useQuery`), and
+ * hands its state to `onResolved`. The search mounts it only while its text is a query the parser took, so the reads
+ * of the names - the organization's profiles among them - start for a query and never for a field at rest, a title, a
+ * key or a number; for a text the parser took without a mark they start as well, since only they tell whether the
+ * query is offered beside its title search.
+ */
+function QueryResolver({
+  org,
+  text,
+  onResolved,
+}: {
+  readonly org: string;
+  readonly text: string;
+  readonly onResolved: (resolution: Resolution) => void;
+}) {
+  const { app } = useAppEnv();
+  const userId = useStore((state) => state.me.userId, app.store);
+  const namesRead = useNamesRead(org);
+  const query = useQuery(org, text, userId, namesRead === 'read');
+  useEffect(() => {
+    onResolved({ org, text, namesRead, pending: query.pending, problem: query.problem });
+  }, [onResolved, org, text, namesRead, query.pending, query.problem]);
+  return null;
+}
+
 /** One option of the listbox. */
 interface SearchOption {
   readonly id: string;
@@ -111,6 +206,25 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
       numbered?.status === 'found' && numbered.task !== null ? (state.tasks.tasks[numbered.task] ?? null) : null,
     app.store,
   );
+  // a query the parser took is resolved with the organization's names once they are read (module comment), by
+  // `QueryResolver`, which is mounted only then; its state counts only for the text and the organization it resolved
+  const parsedQuery = kind.kind === 'query' && !isProblem(kind.parsed);
+  const [resolution, setResolution] = useState<Resolution | null>(null);
+  const resolved =
+    kind.kind === 'query' && resolution?.org === org && resolution.text === kind.text ? resolution : null;
+  const namesRead: NamesRead = resolved?.namesRead ?? 'reading';
+  const query = { pending: resolved?.pending ?? false, problem: resolved?.problem ?? null };
+  // a text the parser took without an operator or a keyword in capitals may as well be a title (`marked` of
+  // `classifySearch`): its title search stays the first option, the query is only offered beside it, and it is never
+  // said as a refused query - a text the resolver refuses is simply a title
+  const unmarked = kind.kind === 'query' && !kind.marked;
+  const parseProblem = kind.kind === 'query' && isProblem(kind.parsed) ? kind.parsed : null;
+  const queryProblem = parseProblem ?? (parsedQuery && !unmarked && namesRead === 'read' ? query.problem : null);
+  const problemText = useProblemText(queryProblem);
+  const queryWaits = parsedQuery && (namesRead === 'reading' || (namesRead === 'read' && query.pending));
+  const queryReady = parsedQuery && namesRead === 'read' && !query.pending && query.problem === null;
+  // names that could not be read, or a log not verified yet, end the wait of a marked query with its title search
+  const queryUnread = parsedQuery && !unmarked && (namesRead === 'failed' || namesRead === 'unverified');
   const foundRow: TaskRow | null =
     kind.kind === 'key' && lookup.status === 'found' ? lookup.row : kind.kind === 'number' ? numberRow : null;
   const foundWords = useStore(
@@ -124,8 +238,12 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
     navigate(to);
     onDone?.();
   };
+  // an unmarked text offers its title search at once: its status counts that option while the query is resolved beside
+  // it, so the status and the live region match the options shown
   const searching =
-    (kind.kind === 'key' && lookup.status === 'resolving') || (kind.kind === 'number' && numbered === null);
+    (kind.kind === 'key' && lookup.status === 'resolving') ||
+    (kind.kind === 'number' && numbered === null) ||
+    (queryWaits && !unmarked);
   const missed =
     (kind.kind === 'key' && lookup.status === 'missed') ||
     (kind.kind === 'number' && numbered?.status === 'found' && numbered.task === null) ||
@@ -138,33 +256,49 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
       go: () => finish(`/o/${encodeURIComponent(foundRow.org_id)}/t/${encodeURIComponent(foundRow.task_id)}`),
     });
   }
-  if (kind.kind === 'title' || missed) {
-    const typed = text.trim().slice(0, SEARCH_MAX);
+  const typed = text.trim().slice(0, SEARCH_MAX);
+  const queryOption: SearchOption = {
+    id: `${id}-query`,
+    label: t('worknav.search.query'),
+    go: () => finish(overviewQueryPath(org, typed)),
+  };
+  // a marked query the resolver takes comes first: the person wrote a query
+  if (queryReady && !unmarked) options.push(queryOption);
+  // a text that is no query here may be a title: a refused query offers the title search of the same text, never the
+  // query; an unmarked text keeps it first, so Enter searches the titles as for any title
+  if (kind.kind === 'title' || missed || problemText !== null || queryUnread || unmarked) {
     options.push({
       id: `${id}-titles`,
       label: t('worknav.search.titles', { text: typed }),
       go: () => finish(overviewSearchPath(org, typed)),
     });
   }
+  if (queryReady && unmarked) options.push(queryOption);
+  // no option in words of its own, else the count in the plural form of the language
+  const counted = t(`worknav.search.options.${optionsForm(options.length, locale)}`, {
+    count: formatNumber(options.length, locale),
+  });
   const status =
     kind.kind === 'empty'
       ? ''
       : searching
         ? t('worknav.search.searching')
-        : kind.kind === 'key' && lookup.status === 'missed'
-          ? t(`work.key.${lookup.reason}`, { key: lookup.key })
-          : kind.kind === 'number' && numbered?.status === 'error'
-            ? t('worknav.search.failed', { reason: error(numbered.code).title })
-            : kind.kind === 'number' && numbered?.status === 'unavailable'
-              ? t('worknav.search.number-unavailable')
-              : kind.kind === 'number' && missed
-                ? t('worknav.search.no-number', { number: kind.number })
-                : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
-                  ? t('worknav.search.former', { key: lookup.key })
-                  : // no option in words of its own, else the count in the plural form of the language
-                    t(`worknav.search.options.${optionsForm(options.length, locale)}`, {
-                      count: formatNumber(options.length, locale),
-                    });
+        : problemText !== null
+          ? // the refusal first, then what the person can do instead: the title search of the same text
+            `${t('worknav.search.query-refused', { problem: problemText })} ${counted}`
+          : queryUnread
+            ? `${t(namesRead === 'unverified' ? 'worknav.search.query-unverified' : 'worknav.search.query-unread')} ${counted}`
+            : kind.kind === 'key' && lookup.status === 'missed'
+              ? t(`work.key.${lookup.reason}`, { key: lookup.key })
+              : kind.kind === 'number' && numbered?.status === 'error'
+                ? t('worknav.search.failed', { reason: error(numbered.code).title })
+                : kind.kind === 'number' && numbered?.status === 'unavailable'
+                  ? t('worknav.search.number-unavailable')
+                  : kind.kind === 'number' && missed
+                    ? t('worknav.search.no-number', { number: kind.number })
+                    : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
+                      ? t('worknav.search.former', { key: lookup.key })
+                      : counted;
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (searching) return;
@@ -211,6 +345,7 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
         aria-describedby={`${id}-status`}
+        aria-invalid={problemText !== null}
         {...(open && options.length > 0 && { 'aria-activedescendant': options[shownActive]!.id })}
         onChange={(event) => {
           setText(event.target.value);
@@ -252,6 +387,7 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
         </p>
       </div>
       <LiveRegion text={said} testId="work.search.live" />
+      {kind.kind === 'query' && parsedQuery && <QueryResolver org={org} text={kind.text} onResolved={setResolution} />}
     </div>
   );
 }
@@ -343,11 +479,13 @@ function CreateButton({ org }: { readonly org: string }) {
     <>
       <button
         type="button"
-        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
+        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         data-testid="work.create"
       >
+        {/* hovered darker, never lighter: the white label keeps at least 4.5:1 (blue-700 has 4.55:1, an opacity of 90 %
+            fell below it while the pointer stayed on the button) */}
         <ShellIcon id="plus" className="h-4 w-4" />
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>

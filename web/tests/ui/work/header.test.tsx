@@ -19,7 +19,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { type CaptureDraft, CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { headerItem, WorkActions } from '../../../src/ui/shell/header/work';
-import { keepCapture, SearchBox } from '../../../src/ui/work/HeaderWork';
+import { keepCapture, SEARCH_REST_MS, SearchBox } from '../../../src/ui/work/HeaderWork';
 import { accept } from '../ticketing-kit';
 import { putSealed, sealed, switched, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
@@ -118,6 +118,9 @@ describe('the header item', () => {
     mount(t, `/o/${t.org}/tasks/x`);
     expect(await screen.findByTestId('work.header')).toBeInTheDocument();
     expect(screen.getByTestId('work.create')).toHaveAccessibleName('Create');
+    // hovered darker, never lighter: an opacity on the primary blue (4.55:1 with white) fails the label's contrast
+    expect(screen.getByTestId('work.create').className).toContain('hover:bg-blue-800');
+    expect(screen.getByTestId('work.create').className).not.toContain('opacity');
     expect(screen.getByTestId('work.search.open')).toHaveAccessibleName('Search tasks');
     cleanup();
     for (const on of [false, null]) {
@@ -260,6 +263,288 @@ describe('the header search', () => {
     expect(router.state.location.hash).toBe('#q=login+form');
   });
 
+  it('leads a query to the query field of the task overview, resolved with the names of the organization (WM-11b)', async () => {
+    const { t } = await world();
+    // beside every page, as the header is, so the field stays after the jump
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />, true);
+    expect(field()).toHaveAttribute('placeholder', 'Key, number, title or query');
+    type('topic = Payments AND urgency = high');
+    // the names are read first: nothing is offered before the query is resolved with them
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual(['Find the tasks of this query on the task overview']),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/tasks`));
+    // the text stands only in the fragment, which a browser never sends; no request names it or a name of it
+    expect(router.state.location.hash).toBe('#query=topic+%3D+Payments+AND+urgency+%3D+high');
+    expect(router.state.location.search).toBe('');
+    for (const call of t.client.calls) {
+      expect(call.target).not.toMatch(/Payments|urgency|query=/);
+      expect(JSON.stringify(call.body ?? null)).not.toContain('Payments');
+    }
+    // the header evaluates no query: it asks the hub for no task list or count
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
+    // the field is empty again and closed
+    expect(field()).toHaveValue('');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('waits for the keys a query writes, resolved by the hub, before it offers the query (WM-11b)', async () => {
+    const { t, epic } = await world();
+    let release = () => undefined as void;
+    t.client.on(
+      `GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`,
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ task_id: E1, current: true });
+        }),
+    );
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('parent = SEC-21');
+    await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('/keys/21'))).toBe(true));
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    act(() => release());
+    await waitFor(() => expect(options()).toHaveLength(1));
+    fireEvent.click(options()[0]!);
+    await waitFor(() => expect(router.state.location.hash).toBe('#query=parent+%3D+SEC-21'));
+  });
+
+  it('says a query the parser refuses, announces it, marks the field and offers only the title search (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    const before = t.client.calls.length;
+    type('status = ');
+    const status = screen.getByTestId('work.search.status');
+    expect(status).toHaveTextContent(
+      /^This is no query: The query ends where more must follow \(at character \d+\)\. 1 result\. Press Enter to open it\.$/,
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "status ="']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('This is no query'));
+    // a text the parser refuses reads no names
+    expect(t.client.calls.slice(before)).toEqual([]);
+    // Escape closes the listbox only: the field keeps the refused text and its mark
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(field()).toHaveValue('status = ');
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    // never led to the query field: only the title search of the same text
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=status+%3D'));
+  });
+
+  it('says a query the resolver refuses with the field it concerns, never leads it on (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('topic = Nowhere');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^This is no query: No such name \(topic\)\./),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "topic = Nowhere"']);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=topic+%3D+Nowhere'));
+  });
+
+  it('keeps the title search first for a lower-case query without a mark, the query second (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />, true);
+    type('urgency is empty');
+    // the title search is there at once, as before WM-11b, and the status counts it; the query waits for the names
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual([
+        'Search the titles of all tasks for "urgency is empty"',
+        'Find the tasks of this query on the task overview',
+      ]),
+    );
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+      /^2 results\. Use the arrow keys to choose one and Enter to open it\.$/,
+    );
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('2 results'));
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    // Enter takes the first option: the title search, as for any title
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=urgency+is+empty'));
+    // the second option leads the query on
+    type('order by urgency');
+    await waitFor(() => expect(options()).toHaveLength(2));
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#query=order+by+urgency'));
+  });
+
+  it('never says an unmarked text the resolver refuses as a refused query: it is a title (WM-11b)', async () => {
+    const { t } = await world();
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('this is empty');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
+    expect(screen.getByTestId('work.search.status')).not.toHaveTextContent('This is no query');
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "this is empty"']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    expect(screen.getByTestId('work.search.live')).not.toHaveTextContent('This is no query');
+  });
+
+  it('offers an unmarked text as a title only when the names could not be read, without a word of a query (WM-11b)', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency is empty');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
+    expect(screen.getByTestId('work.search.status')).not.toHaveTextContent('could not be read');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+  });
+
+  it('says when the names a query reads could not be read, and offers the title search (WM-11b)', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization could not be read, so the query cannot be checked\. 1 result\./,
+      ),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+  });
+
+  it('ends the wait for a log not verified yet with the title search, and offers the query once it is (WM-11b)', async () => {
+    const { t } = await world();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    // while the names are read the search runs; once they are read and the log is still not verified (its read is
+    // tried again with a pause), the wait ends: the status says why and the title search is offered, never searching
+    // for good
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization are still being checked, so the query cannot be checked yet\. 1 result\./,
+      ),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('still being checked'));
+    // an unmarked text meanwhile offers its title search and counts it, never searching for good
+    type('urgency is empty');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    type('urgency = high');
+    act(() => setLog(t.store, t.org, log));
+    // the verified log names the people: the query is resolved and offered, the one option
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual(['Find the tasks of this query on the task overview']),
+    );
+  });
+
+  it('reads no profiles of the organization at rest, for a title, a key or a number - only for a query (WM-11b)', async () => {
+    const { t, epic } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: true }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    const profiles = () => t.client.calls.filter((call) => call.target.includes('member.profile'));
+    const before = profiles().length;
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    // at rest, the log of the organization verified
+    await act(async () => new Promise((resolve) => setTimeout(resolve, SEARCH_REST_MS + 50)));
+    expect(profiles()).toHaveLength(before);
+    for (const text of ['login form', 'SEC-21', '#21', '5']) {
+      type(text);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, SEARCH_REST_MS + 50)));
+      expect(profiles(), text).toHaveLength(before);
+    }
+    // a query reads them, for the query
+    type('urgency = high');
+    await waitFor(() => expect(profiles().length).toBeGreaterThan(before));
+    await waitFor(() => expect(options()).toHaveLength(1));
+  });
+
+  it('ends with the title search when the log of the organization was refused, never searching for good (WM-11b)', async () => {
+    const { t } = await world();
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: {
+        ...orgs.byId,
+        [t.org]: { ...orgs.byId[t.org]!, log: null, blocked: { code: 'signature_invalid' } as never },
+      },
+    }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization could not be read, so the query cannot be checked\. 1 result\./,
+      ),
+    );
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+    // an unmarked text offers its title search at once and keeps it
+    type('urgency is empty');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
+  });
+
+  it('drops the read of the names of a query the person left meanwhile (WM-11b)', async () => {
+    const { t } = await world();
+    const held: (() => void)[] = [];
+    t.client.on(
+      `GET /v1/scopes/${t.org}/events`,
+      () =>
+        new Promise((resolve) => {
+          held.push(() => resolve({ events: [], next_before: null }));
+        }),
+    );
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    type('login form');
+    // every read of the names answers only after the person left the query
+    for (let round = 0; round < 5; round += 1) {
+      await act(async () => {
+        while (held.length > 0) held.shift()!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "login form"']);
+  });
+
+  it('keeps the query texts of both languages complete, the German without sharp s (WM-11b)', () => {
+    for (const key of ['search.placeholder', 'search.query', 'search.query-refused', 'search.query-unread']) {
+      expect(navEn[key as keyof typeof navEn], key).toBeTruthy();
+      expect(navDe[key as keyof typeof navDe], key).toBeTruthy();
+      expect(navDe[key as keyof typeof navDe], key).not.toContain('ß');
+    }
+    expect(navDe['search.query-refused']).toBe('Das ist keine Abfrage: {problem}.');
+  });
+
   it("searches a key as a title for a reader who cannot open the organization's names (invariant 16)", async () => {
     const { t } = await world();
     withoutOrgKey(t);
@@ -391,6 +676,39 @@ describe('"Create"', () => {
     void router;
   });
 
+  it('takes the start and the due date in the same write, never in an order the hub refuses (WM-22)', async () => {
+    const { t } = await world();
+    capture(t);
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    const start = screen.getByTestId('tickets.capture.start');
+    const due = screen.getByTestId('tickets.capture.due');
+    expect(start).toHaveAccessibleName('Start date');
+    expect(due).toHaveAccessibleName('Due date');
+    expect(start).toHaveAttribute('min', '1900-01-01');
+    expect(due).toHaveAttribute('max', '2999-12-31');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Card payments' } });
+    fireEvent.change(start, { target: { value: '2027-02-01' } });
+    fireEvent.change(due, { target: { value: '2027-01-01' } });
+    const problem = screen.getByTestId('tickets.capture.dates.problem');
+    expect(problem).toHaveTextContent('The start date must not be after the due date.');
+    expect(due).toHaveAttribute('aria-describedby', problem.id);
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    // another type keeps the dates
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'epic ' } });
+    expect(screen.getByTestId('tickets.capture.start')).toHaveValue('2027-02-01');
+    fireEvent.change(screen.getByTestId('tickets.capture.due'), { target: { value: '2027-02-28' } });
+    expect(screen.queryByTestId('tickets.capture.dates.problem')).toBeNull();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { issue_type: 'epic', start_date: '2027-02-01', due_date: '2027-02-28' },
+    ]);
+  });
+
   it('needs a parent for a sub-task, takes its topic, and says a refusal of the hub that "Save" repairs', async () => {
     const { t } = await world();
     let refuse = true;
@@ -468,7 +786,7 @@ describe('"Create"', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Broken link' } });
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('tickets.capture.work-error')).toHaveTextContent(
-      'The task is captured, but its type and parent were not set',
+      'The task is captured, but its type, parent and dates were not set',
     );
     // "Cancel" keeps the captured task: the dialog shows it as done
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
@@ -1831,7 +2149,7 @@ describe('"Create"', () => {
       expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(
         outcome === 'type refused'
           ? 'The task is captured, but the parent does not fit its type'
-          : 'The task is captured, but its type and parent were not set',
+          : 'The task is captured, but its type, parent and dates were not set',
       );
       expect(screen.getByTestId('tickets.capture.work-error')).toHaveAttribute(
         'data-code',

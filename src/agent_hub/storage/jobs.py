@@ -42,8 +42,13 @@ def write_textfile(context: Any) -> bool:
     directory = context.config.textfile_dir
     if directory is None:
         return False
+    from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1 imports the hub's clients
+
+    hooks, expected = ledger.current_hooks(context.config), ledger.expected_hooks(context.config)
     with context.pool.connection() as connection:
-        textfile.write(connection, directory, time.time(), context.config.data_volume_dir)
+        textfile.write(
+            connection, directory, time.time(), context.config.data_volume_dir, hooks=hooks, expected=expected
+        )
     return True
 
 

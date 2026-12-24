@@ -24,10 +24,28 @@ the test asserts that each of them ran.
 Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section 2: the first request cold, then
 `TRIES` more) and every statement of those requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per
 statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
-scene comes from a run of that scene alone). The statement budget of the test run
+scene comes from a run of that scene alone).
+
+On top of that as well (`_pulls`, contracts/changes/PULL-REPOS.md): every listed task holds `PULLS_PER_TASK` open core
+pull requests it created. The device state names the repositories (`pull_repos`) for every listed main session, at
+rest included, in one statement driven from the open pull requests; the test asserts that it ran and named them.
+
+A third scene, `restarts` (V1, the cold first request after #2162): `original` with tasks that were started again
+and again. The other sessions of each listed task started three hours before the listed main session (`_EARLIER`),
+and after the newest of them the task had `RESTARTS` more main sessions, each worked and stopped (`_RESTARTS`); the
+checkpoints are seeded on top, so they name the restarts. The device state read every session of each task for its
+overflowed sessions and every main session of each task without a start of the routing for the prompt routing: about
+66,000 rows of `hub.session` per request in each of the two reads. The partial index
+`session_overflowed` and `prompts.routing_of`, which reads no main session of a task without a prompt since its start,
+read none of them. The statement budget of the test run
 (`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
 The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
-skipped."""
+skipped.
+
+In every scene the preferred Review 2 model is in effect and no task of the estate holds a record of its family, beside
+`CREDENTIALS` records of other owners: the device state names the base's model for every listed task
+(`review2_task_models`, ADR-1882 second amendment of 2026-12-23), and the test asserts that its live read ran inside the
+statement of the fallbacks (`review2_fallback.OF_TASKS_LIVE`), so the route runs no statement more for it."""
 
 from __future__ import annotations
 
@@ -36,12 +54,14 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.agents import acceptance
+from agent_hub.automerge.rules import policy
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _copied, _estate
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -158,6 +178,88 @@ OFFER_STATEMENTS = (
 """The starts of the statements of `start_failures.offered_many` (pinned, newest, sessions, failures, previous starts):
 the measurement asserts that each of them ran."""
 
+CREDENTIALS = 60_000
+"""Records of other owners in `hub.credential` (`_CREDENTIALS`): the live read of a task that cannot start the preferred
+Review 2 model (`review2_fallback.NO_ACCESS_OF_TASKS`) probes that table per listed task."""
+_CREDENTIALS = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+  is_primary)
+SELECT {V7}, {V7}, (ARRAY['github', 'openai_subscription', 'openai_api_key', 'claude'])[1 + i %% 4], 1, 1, '{{}}',
+  '\\x00', decode(repeat('00', 64), 'hex'), now(), now(), true
+FROM generate_series(1, %(count)s) i
+"""
+PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, ("
+"""The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect: the measurement
+asserts that it ran, in place of the statement of the fallbacks alone."""
+SEPARATE_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
+"""The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
+
+REPOS = 50
+PULLS_PER_TASK = 2
+"""`pull_repos` (contracts/changes/PULL-REPOS.md, `_pulls`): every listed task has `PULLS_PER_TASK` open core pull
+requests it created, spread over `REPOS` repositories of the organization; the device state names them for every listed
+main session, at rest included."""
+_CORE_REPOS = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s FROM generate_series(1, {REPOS}) r
+"""
+_PULL_LINKS = f"""
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, r.a[1 + (l.n * {PULLS_PER_TASK} + k) %% cardinality(r.a)], l.n * {PULLS_PER_TASK} + k, l.task_id,
+  {V7}, 'created', 'operation', %(now)s
+FROM (SELECT d.task_id, row_number() OVER (ORDER BY d.task_id) AS n FROM (SELECT DISTINCT task_id FROM hub.session
+    WHERE device_id = %(device)s AND depth = 0 AND state NOT IN ('stopped', 'failed')) d) l,
+  (SELECT array_agg(id ORDER BY id) AS a FROM hub.core_repo WHERE org_id = %(org)s) r,
+  generate_series(1, {PULLS_PER_TASK}) k
+"""
+"""The `created` link of each pull request to its listed task, written before the pull requests: each pull request's
+insert then takes its responsible task from its link (the trigger of `20261222190503_core_pull_responsible_task`)."""
+_CORE_PULLS = f"""
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, x.org_id, x.repo_id, x.number, 'Pull ' || x.number, 'author', true, 'open', 'develop',
+  'feature-' || x.number, repeat('b', 40), %(now)s, %(now)s, 'draft', false, false, false, %(now)s, 'reconcile'
+FROM hub.core_pull_task x WHERE x.org_id = %(org)s
+"""
+PULL_TABLES = ("hub.core_repo", "hub.core_pull_task", "hub.core_pull")
+PULL_READ = "SELECT p.responsible_task::text, r.full_name FROM hub.core_repo r"
+"""The start of `agent_hub.sessions.pull_repos.OPEN_PULL_REPOS`: the measurement asserts that it ran."""
+
+RESTARTS = 100
+"""The ended main sessions each listed task had before the listed one (scene `restarts`)."""
+_EARLIER = """
+UPDATE hub.session s SET created_at = s.created_at - interval '3 hours'
+FROM (SELECT DISTINCT task_id FROM hub.session
+  WHERE device_id = %(device)s AND depth = 0 AND state NOT IN ('stopped', 'failed')) l
+WHERE s.task_id = l.task_id AND NOT (s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed'))
+"""
+"""Scene `restarts`: the other sessions of the listed tasks started three hours before the listed main sessions, in
+their order (the estate gives every session the same time)."""
+_RESTARTS = """
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM (SELECT DISTINCT ON (l.task_id) p.* FROM hub.session l JOIN hub.session p ON p.task_id = l.task_id
+    AND p.depth = 0 AND (p.created_at, p.id) < (l.created_at, l.id)
+  WHERE l.device_id = %(device)s AND l.depth = 0 AND l.state NOT IN ('stopped', 'failed')
+  ORDER BY l.task_id, p.created_at DESC, p.id DESC) x, generate_series(1, %(restarts)s) i
+"""
+"""Scene `restarts`: `RESTARTS` main sessions of each listed task after its newest earlier one, each started a second
+after the one before, worked and stopped, on the other device."""
+_RESTART_VALUES = {
+    "id": V7,
+    "device_id": "%(other_device)s::uuid",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "state_reason": "NULL",
+    "created_at": "x.created_at + make_interval(secs => i)",
+    "ended_at": "x.created_at + make_interval(secs => i + 1)",
+    "first_working_at": "x.created_at + make_interval(secs => i)",
+    "restore_object": "NULL",
+    "failover_of": "NULL",
+    "moved_from": "NULL",
+    "retry_of": "NULL",
+}
+
 
 def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
     """The checkpoints, pins and failed starts of `_CHECKPOINTS` to `_FAILURES` (seeded after the fixture of #1872)."""
@@ -166,6 +268,31 @@ def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
         for statement in (_CHECKPOINTS, _PINS, _OWNERS, *_FAILURES):
             owner.execute(statement, values)
     owner.execute("ANALYZE " + ", ".join(CHECKPOINT_TABLES))
+
+
+def _restarts(owner: psycopg.Connection[Any], desk: Desk) -> int:
+    """Scene `restarts` (`_EARLIER`, `_RESTARTS`, seeded before the checkpoints, which then name the restarts); the
+    number of main sessions added."""
+    values = {"device": desk.scene.device.id, "other_device": desk.scene.other_device.id, "restarts": RESTARTS}
+    with owner.transaction():
+        owner.execute(_EARLIER, values)
+        added = owner.execute(_copied(owner, _RESTARTS, "session", _RESTART_VALUES), values).rowcount
+    owner.execute("ANALYZE hub.session")
+    return added
+
+
+def _pulls(owner: psycopg.Connection[Any], desk: Desk) -> int:
+    """The open core pull requests of the listed tasks; their number. The seed runs as a backup restore does
+    (`agent_hub.restoring`): one `created` link per listed task in one transaction would take a lock per task
+    (`max_locks_per_transaction`, the migration's header)."""
+    values = {"now": desk.hub.clock(), "device": desk.scene.device.id, "org": desk.org}
+    with owner.transaction():
+        owner.execute("SET LOCAL agent_hub.restoring = 'on'")
+        owner.execute(_CORE_REPOS, values)
+        owner.execute(_PULL_LINKS, values)
+        pulls = owner.execute(_CORE_PULLS, values).rowcount
+    owner.execute("ANALYZE " + ", ".join(PULL_TABLES))
+    return pulls
 
 
 def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
@@ -214,7 +341,7 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("scene", ["original", "device_600"])
+@pytest.mark.parametrize("scene", ["original", "device_600", "restarts"])
 def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_100_ms(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
@@ -226,8 +353,16 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     desk = Desk(org_device_scene(world))
     _estate(desk, owner)
     _vms(owner, desk, elsewhere=scene == "device_600")
+    restarts = _restarts(owner, desk) if scene == "restarts" else 0
     _checkpoints(owner, desk)
-    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES)))
+    pulls = _pulls(owner, desk)
+    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
+    owner.execute("ANALYZE hub.credential")
+    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES, *PULL_TABLES, "hub.credential")))
+    # ADR-1882 second amendment of 2026-12-23: the preferred Review 2 model is in effect, and no task of the estate
+    # holds a record of its family, so the device state names the base's model for every listed task
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
     hub = desk.hub
     listed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')",
@@ -247,6 +382,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert len(sessions) == listed
     assert len(response.json()["agent_profiles"]["sessions"]) == listed
     offers = _offers(sessions)
+    named = [item for item in sessions if "pull_repos" in item]
     # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
     # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {
@@ -254,13 +390,14 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         for shape, (count, over, largest) in _route_statements().items()
     }
     lines = [
-        f"{scene}: {listed} sessions listed for the measured device",
+        f"{scene}: {listed} sessions listed for the measured device, {restarts} ended main sessions added",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
         f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
         f"{scene} statements of the route: {sum(count for count, _, _ in statements.values())} runs in"
         f" {1 + TRIES} requests",
         f"{scene} checkpoint offers of the listed main sessions: {dict(sorted(offers.items()))}",
+        f"{scene} pull_repos: {pulls} open core pull requests of the listed tasks, {len(named)} sessions named them",
     ]
     lines.extend(
         f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
@@ -275,5 +412,13 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         start for start in OFFER_STATEMENTS for shape, (count, _, _) in statements.items() if count and start in shape
     }
     assert ran == set(OFFER_STATEMENTS), "\n".join(lines)
+    assert any(count and PREFERRED_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert not any(count and SEPARATE_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert response.json()["review2_task_models"], "the preferred model's live read named no task"
+    # `pull_repos`: every listed main session names its task's repositories, at rest included, in one statement
+    assert len(named) == sum(item["depth"] == 0 for item in sessions), "\n".join(lines)
+    assert all(len(item["pull_repos"]) == PULLS_PER_TASK and item["depth"] == 0 for item in named), named[:3]
+    assert any(count and PULL_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert (restarts > 0) == (scene == "restarts"), restarts
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)

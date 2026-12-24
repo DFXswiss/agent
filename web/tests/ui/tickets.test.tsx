@@ -408,6 +408,19 @@ describe('the ticket filters and their chips', () => {
     expect(screen.getByTestId('filtered').textContent).toBe('false');
   });
 
+  it('keeps every select at most 280 px wide from sm and its field within the page, whatever its longest choice', async () => {
+    const { t } = await world();
+    mount(t, '/x', [{ path: '/x', element: <Harness org={t.org} /> }]);
+    // jsdom has no layout: the classes that bound a long person's or topic's name (devices/task-overview.spec.ts)
+    for (const name of ['overview', 'status', 'urgency', 'assignee', 'topic']) {
+      const select = screen.getByTestId(`tickets.filter.${name}`);
+      expect(select.classList).toContain('max-w-full');
+      expect(select.classList).toContain('sm:max-w-[280px]');
+      expect(select.parentElement!.classList).toContain('max-w-full');
+      expect(select.parentElement!.classList).toContain('min-w-0');
+    }
+  });
+
   it('leaves out the chips of the filters another control names', async () => {
     const { t } = await world();
     mount(t, '/x', [{ path: '/x', element: <Harness org={t.org} skip={new Set(['status'])} /> }]);

@@ -39,6 +39,7 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   await expect(platformEntry(page)).toHaveCount(1);
   await expect(platformEntry(page)).toHaveAttribute('href', '/platform/fleet');
   // the landing page: the tiles and the card table of the devices (or its one sentence that there is none)
+  await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
   await expect(page.getByTestId('platform-fleet.tiles').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
   await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);
   const fleet = (await user.request('GET', '/v1/platform/fleet')) as {
@@ -57,7 +58,8 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
     );
     await expect(shown.first().getByTestId('platform-fleet.device.online')).toHaveText(/^(Online|Limited|Offline)$/);
-    // the VMs of a device are on its page: the six groups, each closed unless it needs attention
+    // the VMs of a device are on its page: the seven groups of `GROUPS` (the test VMs of #1836 among them), each closed
+    // unless it needs attention
     await shown.first().getByTestId('platform-fleet.device.link').click();
     await expect(page).toHaveURL(/\/platform\/fleet\/[0-9a-f-]{36}$/);
     await expect(page.getByTestId('platform-fleet.device.screen')).toBeVisible();
@@ -66,7 +68,7 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
       page.getByTestId('platform-fleet.device').or(page.getByTestId('platform-fleet.device.gone')),
     ).toBeVisible();
     if ((await page.getByTestId('platform-fleet.device').count()) > 0) {
-      await expect(page.getByTestId('platform-fleet.group')).toHaveCount(6);
+      await expect(page.getByTestId('platform-fleet.group')).toHaveCount(7);
       const foreign = fleet.orgs.find((item) => item.org_id !== ada.org);
       const label = page.locator(`[data-testid="platform-fleet.org"][data-org="${foreign?.org_id ?? ''}"]`).first();
       if (foreign !== undefined && (await label.count()) > 0) {

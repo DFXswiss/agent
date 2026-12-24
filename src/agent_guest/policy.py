@@ -9,7 +9,9 @@ Rules in this order; the first match decides (rule numbers as in 05 section 5.3,
 1a. ``AskUserQuestion`` of a main session whose question could be built (``ask``) -> deny ``question_passed``
    (journaled as rule 1); the caller requests the operation ``human.question`` with ``question_text(tool_input)``
    before it answers (KOR-39, ADR-076 section 3). A subagent's call, or one without any question text, falls
-   through to rule 2
+   through to rule 2; so does the call of a main session whose start held the hub's question rule (``agent_guest.
+   questions``, ADR-2194): the caller passes ``ask`` false and denies it with ``question_needs_reason`` (rule 2), and
+   nobody is asked
 1b. ``WebSearch`` of a session whose model access offers Claude Code's own web search (``web_search``: access
    ``api_key`` or ``subscription``, 13-work-vm.md section 13.7) -> allow (journaled as rule 1); for the platform
    access it falls through to rule 2. The search runs at the model provider, not in the sandbox; ``WebFetch`` stays
@@ -52,6 +54,8 @@ import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
+
+from agent_guest import questions
 
 HARNESS_DIR = "/run/agent-guest/harness"
 STOP_ERRORS = frozenset(
@@ -155,6 +159,7 @@ REASONS: dict[str, str] = {
         "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as "
         "your next prompt."
     ),
+    "question_needs_reason": questions.ASK_REFUSED,
     "tool_forbidden_unnamed": (
         "This tool is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
         "(mcp__platform__request_operation)."

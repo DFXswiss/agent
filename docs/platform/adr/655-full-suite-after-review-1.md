@@ -87,7 +87,7 @@ its head cannot be reused.
 `agent_runner.workvm.full_suite`:
 
 1. **What it holds** (`is_full_suite`): a command of the shell line that runs `agent a38 run` or `agent a38 job`, in
-   every form `public_ci.is_a38_run` recognises (now with the subcommands as a parameter).
+   every form `a38_command.is_a38_run` recognises (now with the subcommands as a parameter).
    These two produce or
    reproduce the A38 evidence and are recognised by what they run, not by a file name.
 2. **The head** (`bundle_heads`, `targets`): the A38 run of a platform session runs in a clone of the bundle the task
@@ -103,8 +103,8 @@ its head cannot be reused.
    changed after it, which is no Review 1 of the new head), in any task of the runner.
    `github.comment` runs the
    check for `a38_review` true and for every body with the review marker, so both count.
-4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`, after the public
-   repository rule of ADR-552, before any VM is used.
+4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`,
+   before any VM is used.
    Both refuse `params_invalid` with a message that names the
    repository, the short head and what to do; no contract changes, both already carry a message.
 

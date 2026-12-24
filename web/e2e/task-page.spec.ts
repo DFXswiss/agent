@@ -103,30 +103,30 @@ test('the tab Details in two columns shows status, type, parent, epic, key and t
   expect(Math.abs(shown - waiting)).toBeLessThanOrEqual(shown * 0.35);
   await page.unroute(childrenRead);
   await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
-  const status = page.getByTestId('task.details.status');
+  // the status and the details are the facts of the card "About this task" in the content (the DFX Work design, #1608:
+  // `DetailColumn`, the status after the urgency); the cards "Agent" and "Labels" stand in the column beside it
   const content = page.getByTestId('task.details.content');
   const side = page.getByTestId('task.details.side');
+  const facts = content.getByTestId('task.detail');
+  const status = facts.getByTestId('task.details.status');
   await expect(status.getByTestId('task.status.lozenge')).toHaveText('In review');
-  await expect(side.getByTestId('task.type.name')).toHaveText('Story');
-  await expect(side.getByTestId('task.parent.link')).toHaveText('PAY-1 Payments revamp');
-  await expect(side.getByTestId('task.epic.badge')).toHaveText('Epic: Payments revamp');
-  await expect(side.getByTestId('task.key.value')).toHaveText('PAY-2');
-  await expect(side.getByTestId('task.detail.person')).toContainText('Ada');
+  await expect(facts.getByTestId('task.type.name')).toHaveText('Story');
+  await expect(facts.getByTestId('task.parent.link')).toHaveText('PAY-1 Payments revamp');
+  await expect(facts.getByTestId('task.epic.badge')).toHaveText('Epic: Payments revamp');
+  await expect(facts.getByTestId('task.key.value')).toHaveText('PAY-2');
+  await expect(facts.getByTestId('task.detail.person')).toContainText('Ada');
   const children = content.getByTestId('task.children');
   await expect(children.getByTestId('task.children.link')).toHaveText(['PAY-3 Card form', 'PAY-4 Address form']);
   await expect(children.getByTestId('task.children.progress-all')).toHaveText(
     '1 of 2 children completed (1 to do, 0 begun, 1 completed)',
   );
-  // the columns: content on the left, the status and the details on the right; on a phone one column, status first
+  // the columns: the content on the left and the side on its right from 1100 px of content (the page's size
+  // container), else one column with the side below the content; the status always inside the content
   const [s, c, d] = [(await status.boundingBox())!, (await content.boundingBox())!, (await side.boundingBox())!];
-  if (phone(info)) {
-    expect(s.y).toBeLessThan(c.y);
-    expect(c.y).toBeLessThan(d.y);
-  } else {
-    expect(s.x).toBeGreaterThan(c.x + c.width - 1);
-    expect(d.y).toBeGreaterThan(s.y);
-    expect(d.x).toBe(s.x);
-  }
+  expect(s.y).toBeGreaterThanOrEqual(c.y);
+  expect(s.x + s.width).toBeLessThanOrEqual(c.x + c.width + 1);
+  if (phone(info)) expect(d.y).toBeGreaterThanOrEqual(c.y + c.height - 1);
+  else expect(d.x >= c.x + c.width - 1 || d.y >= c.y + c.height - 1).toBe(true);
   await checks(page);
   await picture(page, info, '01-two-columns', page.getByTestId('task.tabs'));
   await picture(page, info, '02-detail-column', side);
@@ -578,7 +578,9 @@ test('with the switch off the task page is as before and reads nothing of work m
   await expect(page.getByTestId('task.title')).toHaveText('Checkout page');
   await expect(page.locator('[data-testid^="task.status"]')).toHaveCount(0);
   await expect(page.locator('[data-testid^="task.children"]')).toHaveCount(0);
-  expect(await page.getByTestId('task.screen').getAttribute('class')).toContain('max-w-3xl');
+  // the design's page frame, the whole content column, with the switch on and off alike (the DFX Work design, #1608;
+  // tests/ui/task-page/layout.test.tsx)
+  expect(await page.getByTestId('task.screen').getAttribute('class')).not.toContain('max-w');
   // the full list of the children is no page of a hub with the switch off
   await navigateInApp(page, `/o/${seed.org}/t/${seed.story}/children`);
   await expect(page.getByTestId('notfound.title')).toHaveText('Page not found');

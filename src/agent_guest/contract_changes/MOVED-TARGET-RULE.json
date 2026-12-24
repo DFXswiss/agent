@@ -1,0 +1,8 @@
+{
+  "summary": "The guest applies the hub's moved-target rule (moved_target_rule of the session start) to the final text of a main session's turn and names the matched rule's version in session.state idle (moved_target).",
+  "parts": [
+    "contracts/guest/journal/record.json",
+    "contracts/guest/objects.json",
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

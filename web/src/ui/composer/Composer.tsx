@@ -44,6 +44,11 @@
 // field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
 // combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
 // below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
+// The field "To-dos" (`OrderTodos`, `core/tasks/orderTodos.ts`) appears only while the hub has `task_todos` on, for an
+// agent's start and for "To-do only" alike: the listed texts are sealed in the browser as the task's first to-dos of
+// origin `order` and go with the task as `todos`, at most 20. Off: neither the field nor a request field - the composer
+// as before. The listed to-dos belong to the request: a kept request is repeated only with the same list.
+import '../../core/i18n/lazy/home';
 import '../../core/i18n/lazy/github';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -82,7 +87,9 @@ import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { useModeCatalogue } from '../modes/catalogue';
-import { coordinatorDefaultOn } from '../../core/work/features';
+import { coordinatorDefaultOn, taskTodosOn } from '../../core/work/features';
+import { orderTodosProblem, sameTodos, withOrderTodos } from '../../core/tasks/orderTodos';
+import { OrderTodos } from './OrderTodos';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
 import '../../core/i18n/lazy/combination';
@@ -227,6 +234,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)
   const sentHandling = handling.on && handling.value !== null && handling.value !== 'todo' ? handling.value : undefined;
   const capture = useRef<{ readonly key: string; readonly prepared: PreparedCapture } | null>(null);
+  // the to-dos of the order (`OrderTodos`): only while the hub has `task_todos` on; off, none is shown or sent
+  const todosOn = useStore(taskTodosOn, app.store);
+  const [todoList, setTodoList] = useState<readonly string[]>([]);
+  const sentTodos = todosOn ? todoList : [];
+  // the list of to-dos the kept request of an agent's start carries (`prepared`)
+  const preparedTodos = useRef<readonly string[]>([]);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
@@ -236,7 +249,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const attachments = useAttachments();
   // a captured task takes no files: they go with a prompt
   const filesInTodo = todo && attachments.items.length > 0;
-  const disabled = sending || !online || !sendable(text) || filesInTodo;
+  const disabled = sending || !online || !sendable(text) || filesInTodo || orderTodosProblem(sentTodos) !== null;
   const handlers = attachHandlers(attachments, sending);
   const mention = mentionsGithub(text);
   const offerGithub = githubStatus !== 'connected' && (github || (mention && githubStatus !== 'unknown'));
@@ -261,20 +274,26 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       known.org === org &&
       known.wg === wg &&
       known.prompt === text &&
+      sameTodos(preparedTodos.current, sentTodos) &&
       known.body.handling === undefined &&
       !handling.picked;
     if (todo && !keptWithout) {
       // "To-do only": the task is captured (the same request again after a failure that can pass, as below)
-      const key = JSON.stringify([org, wg, text]);
+      const key = JSON.stringify([org, wg, text, sentTodos]);
       try {
         const known = capture.current;
         const ready =
           known?.key === key
             ? known.prepared
-            : await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo' });
+            : await withOrderTodos(
+                app.tasks,
+                await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo' }),
+                sentTodos,
+              );
         capture.current = { key, prepared: ready };
         const row = await sendCapture(app.tasks, ready);
         capture.current = null;
+        setTodoList([]);
         // nothing started: the task opens on "Details"
         navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`);
       } catch (failure) {
@@ -295,6 +314,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.wg === wg &&
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
+            sameTodos(preparedTodos.current, sentTodos) &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
             // an untouched field shows the kept request's modes (`fieldModes`), so only a pick of the person differs
             sameModes(known.body.modes ?? [], modes) &&
@@ -304,17 +324,22 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             // preselection is read; only a choice of the person makes a new one
             (known.body.handling === sentHandling || (known.body.handling === undefined && !handling.picked))))
           ? known
-          : await prepareTask(app.tasks, {
-              org,
-              wg,
-              prompt: text,
-              attachments: refs,
-              modes,
-              ...(identity !== AUTOMATIC && { githubIdentity: identity }),
-              ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
-              ...(sentHandling !== undefined && { handling: sentHandling }),
-              ...(agent !== null && { agent }),
-            });
+          : await withOrderTodos(
+              app.tasks,
+              await prepareTask(app.tasks, {
+                org,
+                wg,
+                prompt: text,
+                attachments: refs,
+                modes,
+                ...(identity !== AUTOMATIC && { githubIdentity: identity }),
+                ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
+                ...(sentHandling !== undefined && { handling: sentHandling }),
+                ...(agent !== null && { agent }),
+              }),
+              sentTodos,
+            );
+      if (task !== known) preparedTodos.current = sentTodos;
       prepared.current = task;
       setKeptModes(task.body.modes ?? []);
       const sent = await sendTask(app.tasks, task, {
@@ -323,6 +348,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       prepared.current = null;
       setKeptModes(undefined);
       attachments.clear();
+      setTodoList([]);
       // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details"); a
       // task of another agent program has no terminal and opens on the shared chat (ADR-1027)
       const tab = otherProgram(sent.task) ? 'chat' : 'terminal';
@@ -412,6 +438,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             {t('handling.todo.files')}
           </p>
         )}
+        {/* the order's to-dos, only while the hub has `task_todos` on (module comment) */}
+        {todosOn && <OrderTodos value={todoList} onChange={setTodoList} disabled={sending} testId="composer.todos" />}
         {/* the fields only an agent's start takes: not shown while "To-do only" is chosen */}
         {!todo && (
           <>

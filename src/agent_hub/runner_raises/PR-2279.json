@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names no pull_page and writes the text of a pull request without the hub's page address first"}

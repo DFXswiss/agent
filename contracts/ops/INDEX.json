@@ -433,6 +433,30 @@
       "params": "ops/milestone.link_task.params.json",
       "result": "ops/milestone.link_task.result.json",
       "dedupe": false
+    },
+    {
+      "type": "task.todo_list",
+      "params": "ops/task.todo_list.params.json",
+      "result": "ops/task.todo_list.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "task.todo_add",
+      "params": "ops/task.todo_add.params.json",
+      "result": "ops/task.todo_add.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "task.todo_done",
+      "params": "ops/task.todo_done.params.json",
+      "result": "ops/task.todo_done.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "task.todo_drop",
+      "params": "ops/task.todo_drop.params.json",
+      "result": "ops/task.todo_drop.result.json",
+      "dedupe": false
     }
   ]
 }

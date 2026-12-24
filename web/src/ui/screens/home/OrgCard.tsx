@@ -4,10 +4,13 @@
 // "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", each with its ring, its word and the hub's
 // number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and `done_today` for the last
 // tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
+// While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
+// tasks are being counted (`CountingNote`), never an earlier figure.
 // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
 // table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
 // in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
+import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -17,7 +20,7 @@ import { readableWorkgroups } from '../../../core/tasks/overview';
 import { WORK_STATES, type WorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
-import { useTaskCounts } from '../tasks/TaskCounters';
+import { CountingNote, useTaskCounts } from '../tasks/TaskCounters';
 import { TaskTable } from '../tasks/TaskTable';
 import { WORK_RING } from '../tasks/WorkStateLabel';
 import { CARD_BUTTON } from './HomeCards';
@@ -52,7 +55,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
   const [shown, setShown] = useState<WorkState | null>(null);
   const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
   // the hub's counters of the organization, as the task list reads them (no filter: every task of the organization)
-  const { counts } = useTaskCounts([org], null, [], wgs);
+  const loaded = useTaskCounts([org], null, [], wgs);
+  const { counts } = loaded;
   const states = counts?.workStates ?? null;
   const count = (name: WorkState): number | null =>
     states === null ? null : name === 'done' ? states.doneToday : states.byWorkState[name];
@@ -123,6 +127,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           );
         })}
       </div>
+      {/* while the hub counts the tasks again (KEPT-COUNTS) every tile shows a dash: the card says why */}
+      <CountingNote loaded={loaded} testId="home.org-card.counting" className="-mt-2 px-4 pb-4" />
       {shown !== null && (
         <div
           id={resultId}
