@@ -258,13 +258,17 @@ esac
 # the bound of `bounded`'s watcher: it passes only while a command hangs (a stand-in that hangs writes its process ID
 # to `hangs` first; the mark stays and counts only while that process lives, so no other watcher can take it away),
 # never by how long a loaded machine takes. It ends without passing when its watcher ended (the rehearsal's USR1),
-# and ends its watcher when the shell that runs `bounded` is gone (an interrupted rehearsal)
+# and ends its watcher when the shell that runs `bounded` is gone (an interrupted rehearsal). Its watcher is a subshell
+# of the rehearsal: a parent that is none (the watcher ended before this stand-in started and handed it to another
+# process), or a parent that is no longer the watcher, ends the wait, so no ID that is free again keeps it waiting
 watcher=$PPID
+case $(command -p ps -o args= -p "$watcher") in *stall-rehearsal.sh*) ;; *) exit 0 ;; esac
 caller=$(command -p ps -o ppid= -p "$watcher" | tr -d ' ')
 while :; do
   hanging=$(cat "$STANDIN_STATE/hangs" 2> /dev/null)
   [ -n "$hanging" ] && kill -0 "$hanging" 2> /dev/null && exit 0
   kill -0 "$watcher" 2> /dev/null || exit 0
+  [ "$(command -p ps -o ppid= -p $$ | tr -d ' ')" = "$watcher" ] || exit 0
   if ! kill -0 "$caller" 2> /dev/null; then
     kill -KILL "$watcher"
     exit 0
@@ -313,8 +317,12 @@ class Device:
         path = self.state / "calls"
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
-    def run(self, script: str, *args: str, test_root: bool = True) -> subprocess.CompletedProcess[str]:
-        """The script over the stand-ins; without test_root it runs without the harness's switch, as on a device."""
+    def run(
+        self, script: str, *args: str, test_root: bool = True, usr1_ignored: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        """The script over the stand-ins; without test_root it runs without the harness's switch, as on a device. With
+        usr1_ignored a shell that ignores USR1 starts it, so USR1 is ignored on the script's entry (an ignored signal
+        stays ignored across exec)."""
         env = {
             **os.environ,
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -326,8 +334,14 @@ class Device:
         }
         if not test_root:
             del env["LAUNCHER_TEST_ROOT"]
+        ignoring = [shell(), "-c", "trap '' USR1; exec \"$@\"", shell()] if usr1_ignored else []
         return subprocess.run(
-            [shell(), str(IMAGES / script), *args], env=env, capture_output=True, text=True, timeout=120, check=False
+            [*ignoring, shell(), str(IMAGES / script), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
         )
 
     def spawn(self) -> int:
@@ -991,6 +1005,20 @@ def test_the_rehearsal_refuses_a_freeze_without_whole_minutes(
     assert result.returncode == 2, result.stdout + result.stderr
     assert message in result.stderr
     assert device.calls() == []
+
+
+def test_the_rehearsal_refuses_a_start_with_usr1_ignored(device: Device) -> None:
+    """USR1 ignored on entry stays ignored in every watcher of `bounded`, so no bound could end early and a late kill -9
+    could hit a free process ID: the rehearsal refuses before it calls any program or freezes anything."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0", usr1_ignored=True)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "stall-rehearsal: USR1 is ignored, so no bound of a call could end early" in result.stderr
+    assert result.stdout == ""
+    assert device.calls() == []
+    assert not (device.state / "frozen").exists()
 
 
 def test_an_interrupt_while_the_resume_runs_is_ignored_until_it_is_verified(device: Device) -> None:

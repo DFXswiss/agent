@@ -27,6 +27,7 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, st
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     AtHub,
@@ -229,18 +230,18 @@ def _changes(studio: Studio, hub: AtHub, primary: str, ids: list[str]) -> dict[s
             "PUT /v1/subscriptions/{id} (beyond the bound)",
             lambda r=beyond: status(_put(admin, r, 0, org_id=studio.org), 400),
         )
-    held = studio.rows("SELECT id::text, version FROM hub.credential WHERE owner_id = %s", studio.org)
-    assert len(held) == FURTHER + 1
+    held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
+    assert len(held) == FURTHER + 2  # the KAS login as well, which every rotation carries
     sealed_again = [
         studio.desk.record(
-            studio.org_actor, KIND, record_id=record_id, version=version + 1, epoch=2, author=admin,
-            key=studio.org_key(2), body=PROGRAM_LOGIN,
+            studio.org_actor, kind, record_id=record_id, version=version + 1, epoch=2, author=admin,
+            key=studio.org_key(2), body=PROGRAM_LOGIN if kind == KIND else kas.STORED_BODY,
         )
-        for record_id, version in held
+        for record_id, version, kind in held
     ]  # fmt: skip
     readers = [device, studio.scene.other_device, admin]
     once(
-        "POST /v1/orgs/{org}/credentials/rotate (201 records)",
+        "POST /v1/orgs/{org}/credentials/rotate (201 records and the KAS login)",
         lambda: status(_key_epoch(studio, 2, readers, sealed_again), 200),
     )
     once(
@@ -256,6 +257,7 @@ def test_the_routes_by_id_answer_within_100_ms_with_201_program_records(
     assert FURTHER == MAX_SUBSCRIPTIONS
     studio = _studio(desk)
     primary = _primary(studio)
+    kas._stored(studio)
     with statement_budget.fixture_setup("201 records"):
         ids = _further(studio)
         _volume(studio, owner, migrated_db, primary)

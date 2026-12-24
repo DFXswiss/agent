@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner cannot read the limits of result files once the hub names device_bytes in test_run_files and refuses a test.run that names files or files_from, and its work image leaves out entries unnamed"}

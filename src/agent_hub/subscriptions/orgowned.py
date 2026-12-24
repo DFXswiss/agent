@@ -23,8 +23,9 @@ another user's record.
   back, by the same steps: the record is updated in place, so there is never a second live copy of the login, and a
   renewal stored meanwhile is a newer version the item's write refuses (`version_conflict`) until the client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
-  admins, their agents) and every record of the organization sealed again under it, all or nothing; the client of an
-  admin runs it after an admin was removed or demoted (section 2).
+  admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
+  (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
+  (section 2).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -696,12 +697,15 @@ def rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool = False,
 ) -> records.Rotation:
     """A new epoch of the organization's credential key and every record of the organization sealed again under it
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
     extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
-    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`)."""
+    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`). An admin's
+    agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
+    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete."""
     with verdict.held():
         return _rotate_org(
             connection,
@@ -713,6 +717,7 @@ def rotate_org(
             record_list=record_list,
             now=now,
             root_key=root_key,
+            session=session,
         )
 
 
@@ -727,12 +732,17 @@ def _rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool,
 ) -> records.Rotation:
     """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     # the admin right again under the organization's lock, which a demotion in its log holds as well
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    # the KAS login's presence under the same lock, which its first store and its move hold too (`orgkas`): a session
+    # is refused whenever the login exists when its rotation is decided, after the 404 rule
+    if session and orgkas.held(connection, org):
+        raise HubError("forbidden", detail={"reason": "human_only"})
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
@@ -792,15 +802,20 @@ def _rotate_org(
         agent=author.id if author.kind == "agent" else None,
     )
     # every record of the organization, its primary record of the second program's subscription kind included, is
-    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23)
-    devices = notices.note_change(connection, org, sorted(kinds), now, root_key=root_key) if kinds else []
+    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its KAS login to no device, since no
+    # device reads it (`agent_hub.credentials.orgkas`)
+    noticed = sorted(kinds - {records.KAS})
+    devices = notices.note_change(connection, org, noticed, now, root_key=root_key) if noticed else []
     return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)
 
 
 def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
     """The organization's credential key has a holder that is no reader any more (a removed or demoted admin, a
     removed agent): some wrap of its current epoch names a recipient outside today's readers. The client of an admin
-    then runs `rotate_org`; the hub cannot rotate (it holds no key)."""
+    then runs `rotate_org`; the hub cannot rotate (it holds no key). Read in the `REPEATABLE READ` snapshot of
+    `GET /v1/orgs/{org}/subscriptions`, which writes nothing: the readers come without a lock of the organization's row
+    (`share=False`), since a `FOR SHARE` there fails with a serialization error once a membership append updated the
+    row after the snapshot began."""
     epoch = cred_epoch(connection, str(org))
     if epoch is None:
         return False
@@ -811,4 +826,4 @@ def rotation_due(connection: Connection, org: UUID, root_key: bytes) -> bool:
             (org, epoch),
         )
     }
-    return not holders <= org_cred_readers(connection, org, root_key, admins=True)
+    return not holders <= org_cred_readers(connection, org, root_key, admins=True, share=False)

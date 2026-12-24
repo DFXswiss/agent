@@ -114,6 +114,8 @@ ALL = frozenset(
         "github_owner_map",
         "guest_hub_link",
         "pr_outcomes_book",
+        "central_images",
+        "org_kas",
         "org_program_subscriptions",
     }
 )
@@ -246,6 +248,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_owner_map",
         "guest_hub_link",
         "pr_outcomes_book",
+        "central_images",
+        "org_kas",
         "org_program_subscriptions",
     )
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
@@ -257,6 +261,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
     assert features.GUEST_HUB_LINK == "guest_hub_link"
     assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
+    assert features.ORG_KAS == "org_kas"
+    assert features.ORG_KAS not in features.KIND_FEATURES.values()
     assert features.ORG_PROGRAM_SUBSCRIPTIONS == "org_program_subscriptions"
     assert features.ORG_PROGRAM_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
@@ -265,6 +271,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.PR_OUTCOMES_BOOK not in features.KIND_FEATURES.values()
     assert features.ROUNDS_FROM_HUB == "rounds_from_hub"
     assert features.ROUNDS_FROM_HUB not in features.KIND_FEATURES.values()
+    assert features.CENTRAL_IMAGES == "central_images"
+    assert features.CENTRAL_IMAGES not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
     assert features.WORK_VM_ANYWHERE not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -492,7 +500,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, child_anywhere,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, central_images,"
+            " child_anywhere,"
             " ci_check_anywhere, ci_start_action, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_default, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
             " cost_monitoring,"
@@ -504,6 +513,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
+            " org_kas,"
             " org_program_subscriptions,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_book, pr_outcomes_compare,"
             " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories, pull_records_closing,"
@@ -729,6 +739,8 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_owner_map",
                 "guest_hub_link",
                 "pr_outcomes_book",
+                "central_images",
+                "org_kas",
                 "org_program_subscriptions",
             }
         ),

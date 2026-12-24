@@ -27,8 +27,10 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.models import limits
 from agent_hub.subscriptions import refusals
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _primary_login
@@ -449,6 +451,22 @@ def test_the_list_names_every_record_with_its_reading_state_need_and_address(des
     history = studio.scene.admin.browser.get(path).json()
     assert [item["kind"] for item in history["limits"]] == ["exhausted", "blocked"]
     assert studio.scene.admin.browser.get(f"/v1/subscriptions/{further}/limits").json()["limits"] == []
+
+
+def test_the_kas_login_comes_after_every_record_and_never_to_a_session(desk: Any) -> None:
+    """The organization's KAS login (ADR-418 as amended on 2026-12-23) is the last item, with its kind and sealed record
+    alone; an admin's agent paired to a session gets the subscriptions without it."""
+    studio = _studio(desk)
+    session = kas._in_session(studio, admin_agent(desk).actor)
+    held = [_primary(studio), _created(studio)]
+    login = kas._stored(studio)
+    rows = _list(studio)["program_records"]
+    assert [(row["kind"], row["record"]["header"]["id"]) for row in rows] == [
+        *((KIND, record_id) for record_id in held),
+        (kas.KAS, login),
+    ]
+    assert set(rows[-1]) == {"kind", "record"}
+    assert [row["id"] for row in _list(studio, session)["program_records"]] == held
 
 
 def test_the_history_of_the_primary_record_pages_over_both_keys(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:

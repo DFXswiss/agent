@@ -77,3 +77,16 @@ def test_a_target_that_cannot_offer_the_files_leaves_the_result_and_the_reason(
     assert result["state"] == "passed"
     assert (result["files"]["reason"], result["files"]["missing"]) == ("not_collected", ["x"])
     assert any("runner.runplace files_failed" in line for line in devices[DEVICE_B].world.logs)
+
+
+def test_parts_the_target_cannot_read_cost_the_files_and_never_the_result(
+    devices: dict[str, Device], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_path: Path, _index: int) -> bytes:
+        raise OSError("read")
+
+    monkeypatch.setattr(target, "_read_part", broken)
+    result = run_on(devices, DEVICE_B, "echo x > x", files=["x"])
+    assert (result["state"], result["files"]["reason"]) == ("passed", "not_collected")
+    assert left_over(tmp_path) == []
+    assert any("files_failed" in line and "error=OSError" in line for line in devices[DEVICE_B].world.logs)

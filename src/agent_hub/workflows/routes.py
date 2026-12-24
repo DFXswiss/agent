@@ -9,6 +9,9 @@ to the feature `work_management`: while it is off in the hub's environment the a
   …/archive`, `POST …/unarchive` (`org:admin`): its resolutions.
 - `GET /v1/orgs/{org}/topics/work` and `GET /v1/orgs/{org}/topics/{topic}/work` (`org:member`), `PUT
   /v1/orgs/{org}/topics/{topic}/workflow` (`org:admin`): what the hub holds about a topic, the workflow it uses.
+- `GET /v1/orgs/{org}/topics/{topic}/workflow/move` (`org:member`) and `POST …/workflow/move/retry` (`org:admin`): the
+  move of a topic's tasks that a change of its workflow or an archive left to the job, and the retry of a failed one
+  (`agent_hub.workflows.moves`).
 - `GET /v1/tasks/{task}/transitions` (`task:read`): the moves a task may take now.
 
 The writes and reads live in `agent_hub.workflows.store` and `agent_hub.workflows.status`; a write runs in one
@@ -31,7 +34,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.sessions.effects import Effects
-from agent_hub.workflows import conditions, status, store
+from agent_hub.workflows import conditions, moves, status, store
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -187,7 +190,6 @@ async def put_workflow(
         "expected_version": body.expected_version,
         "statuses": _statuses(body),
         "transitions": _transitions(body),
-        "effects": Effects(),
     }
     return await asyncio.to_thread(
         _write, context, store.put_workflow, _user(principal), path_id(org), path_id(workflow), **options
@@ -311,11 +313,30 @@ async def put_topic_workflow(
         "mapping": {
             _body_id(source, "/mapping"): _body_id(target, "/mapping") for source, target in body.mapping.items()
         },
-        "effects": Effects(),
     }
     return await asyncio.to_thread(
         _write, context, store.put_topic_workflow, _user(principal), path_id(org), path_id(topic), **options
     )
+
+
+@router.get(
+    "/v1/orgs/{org}/topics/{topic}/workflow/move",
+    auth="browser",
+    right="org:member",
+    read_resource="org.topic.move",
+    feature=WORK_MANAGEMENT,
+)
+async def get_topic_move(context: Context, principal: CurrentPrincipal, org: str, topic: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_read, context, moves.read, _user(principal), path_id(org), path_id(topic))
+
+
+@router.post(
+    "/v1/orgs/{org}/topics/{topic}/workflow/move/retry", auth="browser", right="org:admin", feature=WORK_MANAGEMENT
+)
+async def retry_topic_move(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, body: EmptyRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_write, context, moves.retry, _user(principal), path_id(org), path_id(topic))
 
 
 @router.get(

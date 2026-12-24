@@ -56,6 +56,10 @@ export const LIST_IDS = [
   'topics',
   // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
   'topic.timeline',
+  // every card of one column of the status board of a topic, and every lane of its swimlane, in the order of the hub
+  // (work management, WM-20; ADR-796 C4)
+  'topic.board.cards',
+  'topic.board.lanes',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
   // ADR-796 C4)
   'work.types',
@@ -118,6 +122,9 @@ export const LIST_IDS = [
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
+  // user is an active admin of, `/v1/me` names at most 1000)
+  'settings.kas',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)
   'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period

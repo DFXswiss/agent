@@ -705,6 +705,27 @@ def test_collect_follows_no_link_and_takes_no_protected_or_special_entry(job: An
     assert (names, listing["excluded"]) == ([], ["link/key"])
 
 
+def test_collect_names_what_its_format_cannot_hold(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    out = ws(job) / "out"
+    (out / "deep").mkdir(parents=True)
+    (out / "deep" / "much-too-long").write_text("1")
+    for name in (b"ok", b"a\\b.xml", b"\xff.x"):
+        Path(os.fsdecode(os.path.join(os.fsencode(out), name))).write_text("1")
+    monkeypatch.setattr(job, "MAX_PATH", 16)
+    listing, names = collect(job, ["out"])
+    assert names == listing["files"] == ["out/ok"]
+    assert listing["excluded"] == ["out/a%5Cb.xml", "out/deep/", "out/%FF.x"]
+
+
+def test_collect_counts_what_it_leaves_out(job: Any) -> None:
+    for number in range(3):
+        (ws(job) / "out").mkdir(exist_ok=True)
+        (ws(job) / "out" / f"link{number}").symlink_to("gone")
+    assert len(collect(job, ["out"], files=3)[0]["excluded"]) == 3
+    with pytest.raises(job.TooLarge):
+        collect(job, ["out"], files=2)
+
+
 @pytest.mark.parametrize("limits", [(1, 10_000), (100, 3)])
 def test_collect_beyond_a_limit_exits_with_the_code_of_pack(
     job: Any, limits: tuple[int, int], monkeypatch: pytest.MonkeyPatch

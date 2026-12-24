@@ -6,7 +6,7 @@ The feature switch `org_program_subscriptions` (`dev` and `local` on, `stg` and 
 - `GET`, `PUT` and `DELETE /v1/subscriptions/{id}` and `GET /v1/subscriptions/{id}/limits` take an organization's `openai_subscription` record, the primary one included, for every active admin of it; a person's own one stays behind `/v1/me/credentials`.
   A `PUT` that creates a further one is `400 request_invalid` at `/record/header/kind` while the switch is off, and at `/org_id` without an organization; it takes no `use`.
   A `DELETE` is possible at any time, whatever a switch says.
-- `api/org-subscriptions.response.json`: `program_records` lists every record of the kind (`maxItems` 1 to 201), the primary one first; each row keeps `kind` and `record` and adds the optional fields of a first-program row.
+- `api/org-subscriptions.response.json`: `program_records` lists every record of the kind, at most 201, the primary one first, and after them the organization's KAS login (`maxItems` 2 to 202); each row of a subscription keeps `kind` and `record` and adds the optional fields of a first-program row.
 - `credentials/openai_subscription.json`: optional `name`, `note` and `email`, and the value `logged_out` of `relogin`, the form of a record an admin logged out.
 - `requests/program.login.request.json`: optional `subscription_id`, `name` and `note`; without `subscription_id` the login is the owner's primary record's, as before.
 - `api/requests-create.request.json`: the `slot` of a `program.login` that names a subscription is that subscription's ID (no field changes).
@@ -26,4 +26,4 @@ The switch goes on in an environment only once every device that holds an organi
 - An older agent tool, web client or runner checks a body against its own contract: a record with `name`, `note`, `email` or `relogin` `logged_out` does not pass there.
   It shows such a record as one that cannot be read and serves nothing from it; no client writes these fields yet, and the tool and the web that write them come after the runners.
 - An older agent tool reads `kind` and `record` of each row of `program_records`, so its rotation of the organization's key carries every record, and its list shows each one.
-- After a rollback the previous hub code reads the primary record alone and keeps the further ones untouched; it cannot remove them, and a rotation of the organization's key is refused with `409 version_conflict` there while one exists, because its list does not name it.
+- After a rollback the previous hub code keeps the further records untouched; it cannot remove them, and a rotation of the organization's key is refused with `409 version_conflict` there while one exists, because its list does not name it.

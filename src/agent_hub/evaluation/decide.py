@@ -37,9 +37,11 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    4, ADR-2363);
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
-   the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
+   the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
+   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions). A
+   verdict `merge` that does not name exactly the head
    or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
-   While the switch `records_decide` is off, the write is the one from before (`_WRITE`) and the decision is always
+   While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
    stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
    one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
    which every change of the freeze moves forward) and the repository's revision (`r.decision_revision`, which every
@@ -72,6 +74,8 @@ from itertools import dropwhile
 from typing import Any, cast
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.automerge import review_columns
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
@@ -82,7 +86,7 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.mergepolicy import contract, engine
+from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
@@ -200,14 +204,16 @@ def repo_revision_at(classes: bool) -> int:
 
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at, rules)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
-    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at,"
+    " rules = EXCLUDED.rules"
 )
-"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is off: the write from before,
-unchanged, which always stores the decision (`decided`)."""
+"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is off: the write without guards,
+which always stores the decision (`decided`)."""
 _STORED_ORDER = (
     "(COALESCE(EXCLUDED.source_changed_at, '-infinity'), COALESCE(EXCLUDED.facts_built_at, '-infinity'),"
     " COALESCE(EXCLUDED.freeze_revision, -1), COALESCE(EXCLUDED.repo_revision, -1), EXCLUDED.assessed_at)"
@@ -220,13 +226,13 @@ _STORED_ORDER = (
 of the same inputs, the later one's decision stays; a stored NULL is no bound."""
 _WRITE_GUARDED = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, source_changed_at, freeze_revision, repo_revision)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at, freeze_revision, repo_revision, rules)"
     " SELECT v.repo_id, v.number, v.org_id, v.head_sha, v.assessed_sha, v.verdict, v.blockers, v.rule_version,"
-    " v.assessed_at, v.facts_built_at, v.source_changed_at, v.freeze_revision, v.repo_revision"
+    " v.assessed_at, v.facts_built_at, v.source_changed_at, v.freeze_revision, v.repo_revision, v.rules"
     " FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
-    " %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::bigint, %s::bigint)) AS v (repo_id, number, org_id,"
-    " head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at,"
-    " freeze_revision, repo_revision)"
+    " %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::bigint, %s::bigint, %s::jsonb)) AS v (repo_id, number,"
+    " org_id, head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at,"
+    " source_changed_at, freeze_revision, repo_revision, rules)"
     " JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number AND p.head_sha = v.head_sha"
     " AND p.changed_at IS NOT DISTINCT FROM v.source_changed_at"
     " JOIN hub.core_repo r ON r.id = p.repo_id AND r.decision_revision = v.repo_revision"
@@ -237,7 +243,7 @@ _WRITE_GUARDED = (
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
     " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at,"
-    " freeze_revision = EXCLUDED.freeze_revision, repo_revision = EXCLUDED.repo_revision"
+    " freeze_revision = EXCLUDED.freeze_revision, repo_revision = EXCLUDED.repo_revision, rules = EXCLUDED.rules"
     " WHERE (hub.core_pull_decision.source_changed_at IS NULL"
     " OR EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at)"
     " AND (hub.core_pull_decision.facts_built_at IS NULL"
@@ -272,9 +278,9 @@ decisions too then), in one statement with two guards (ADR-2363, #2383).
 So a computation of older inputs, also of an older freeze or repository state, never replaces the decision of a newer
 one, in whichever order and however concurrently they write: the older one writes nothing (`rowcount` 0) and the newer
 one stays. Nothing waits for a decision but another decision of the same pull request: the freeze route and the reader
-only move the revision of their own row. The parameters are the eleven values of `_WRITE`, the freeze revision
-(`revision_at`) and the repository's revision (`repo_revision_at`) the decision read, in the order of the columns,
-each selected by its name."""
+only move the revision of their own row. The parameters are the first eleven values of `_WRITE`, the freeze revision
+(`revision_at`) and the repository's revision (`repo_revision_at`) the decision read and the outcomes of its rules, in
+the order of the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -303,6 +309,8 @@ class Decision:
     """Whether `decided` stored it; false when its write stored nothing because its inputs are no longer the pull
     request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
     `records_decide` is on), so this one is stale and nobody may act on it."""
+    rules: dict[str, Any] | None = field(default=None, compare=False)
+    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
 
     def unread(self) -> bool:
         """The head was not judged for want of fresh facts: the verdict is `unknown` and the first blocker after the
@@ -364,6 +372,7 @@ def decision_of(
             (ORIGIN, *row[:15], *count, *reviews), request, now, classes=classes, records=records
         )
         found = assess(inputs)
+        rules = tree.stored(found, inputs, head_sha)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
@@ -379,7 +388,12 @@ def decision_of(
         verdict = "blocked" if verdict in ("merge", "person") else verdict
     method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
     return Decision(
-        verdict, assessed, _blockers(blockers), method=method if isinstance(method, str) else None, stage=found.stage
+        verdict,
+        assessed,
+        _blockers(blockers),
+        method=method if isinstance(method, str) else None,
+        stage=found.stage,
+        rules=rules,
     )
 
 
@@ -412,11 +426,12 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
         row[7],
         row[9],
     )
+    rules = None if decision.rules is None else Jsonb(decision.rules)
     if not records:
-        connection.execute(_WRITE, params)
+        connection.execute(_WRITE, (*params, rules))
         return decision
     revisions = (row[revision_at(classes)], row[repo_revision_at(classes)])
-    written = connection.execute(_WRITE_GUARDED, (*params, *revisions)).rowcount
+    written = connection.execute(_WRITE_GUARDED, (*params, *revisions, rules)).rowcount
     return decision if written == 1 else replace(decision, stored=False)
 
 
