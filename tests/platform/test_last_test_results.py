@@ -285,6 +285,14 @@ def test_the_newer_run_wins_and_a_list_changes_no_result() -> None:
     assert results.merged({"b": NEVER}, [{"b": old}]) == {"b": old}
 
 
+def test_a_test_no_suite_claims_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    table, given = root / "results.csv", root / "given.csv"
+    given.write_text(results.text_of({"elsewhere/test_a.py::test_b": NEVER}), encoding="utf-8")
+    assert results.main(["--file", str(table), str(given)], root) == 1
+    assert "elsewhere/test_a.py::test_b: neither light nor in a heavy suite" in capsys.readouterr().err
+    assert not table.exists()
+
+
 def test_prune_drops_what_nothing_names() -> None:
     held = dict.fromkeys(["gone", "kept"], NEVER)
     assert results.merged(held, [{"kept": NEVER}]) == held
