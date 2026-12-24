@@ -302,7 +302,8 @@ export function parseRun(value: unknown): Run | null {
   };
 }
 
-function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | null): Paged<T> | null {
+/** A page of `key` with the position of the next one (`next_before`), every item in form; out of form: null. */
+export function parsePage<T>(body: unknown, key: string, item: (value: unknown) => T | null): Paged<T> | null {
   if (!isRecord(body) || !Array.isArray(body[key]) || (body[key] as unknown[]).length > PAGE_MAX) return null;
   if (body.next_before !== null && !isId(body.next_before)) return null;
   const items = (body[key] as unknown[]).map(item);
