@@ -440,7 +440,7 @@ def test_no_dispatch_without_the_flow_its_chain_its_pull_request_or_a_known_head
     [
         {"draft_hold": "held"},  # the assessment holds the pull request
         {"checks": "success", "light_missing": False},  # the light checks passed already
-        {"built_head": "stale"},  # no fresh facts of the head: no assessment, the planner plans nothing
+        {"built_head": "stale"},  # facts of the head before, whose trusted lifecycle requires no light check
     ],
 )
 def test_no_dispatch_where_the_planners_transitions_plan_none(
@@ -452,7 +452,7 @@ def test_no_dispatch_where_the_planners_transitions_plan_none(
 ) -> None:
     """The record dispatches only as the planner's own transitions would (`plan.record_dispatch`), on the assessment of
     the head before the record's review row: never while it holds the pull request, once its light checks are no
-    longer `missing`, or without fresh facts of the head."""
+    longer `missing`, or on facts of an earlier head that name no required light check (`prflow.start`)."""
     if changes.get("built_head") == "stale":
         facts_of(owner, scene)
         owner.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
