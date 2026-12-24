@@ -37,7 +37,9 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `record_planned`, called by `agent_hub.records.store.decide_review`). That dispatch and its one recovery carry the mark
 `plan.RECORDS` and are recorded in the mode `live` (`plan.hub_starts`, `store.record_new`), and the job
 `prflow.dispatch` carries them out through the coordinator role of the shared provider (`dispatch`), without
-`hub_pr_live`; every other intent keeps the mode above.
+`hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
+the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
+(`store.unstarted`), and records a start missing two minutes after its record as an error (`start.overdue`).
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHEST
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import dispatch, handoff, live, plan, ready, routes, store
+from . import dispatch, handoff, live, plan, ready, routes, start, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -132,11 +134,46 @@ def decide(
         assessment, outcome = None, "stale_assessment"
     done = store.read_done(connection, pull, now, records=records)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
-    added = store.record_new(connection, pull, planned.intents, now, mode)
+    intents = (*planned.intents, *(_start(connection, pull, chain, assessment, done=done, now=now) if records else ()))
+    added = store.record_new(connection, pull, intents, now, mode)
     if handed is not None:
         handed.extend(handoff.hand_over(connection, pull, added, now))
-    writes = sum(1 for intent in planned.intents if intent.kind in plan.WRITES)
+    writes = sum(1 for intent in intents if intent.kind in plan.WRITES)
     return outcome, len(added), writes
+
+
+def _start(
+    connection: Any, pull: store.Pull, chain: routes.Chain, assessment: plan.Assessment | None, *, done: Any, now: Any
+) -> list[plan.Intent]:
+    """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
+    facts, whatever their age, while the head has no fresh assessment (with one the planner plans it), and the question
+    of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per key."""
+    found: list[plan.Intent | None] = []
+    try:
+        # a savepoint: a statement that fails rolls back to here, so the pass records what the planner planned
+        with connection.transaction():
+            deciding = assessment
+            if deciding is None:
+                pull, deciding = start.on_kept(connection, pull)
+                if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
+                    view = pull.view
+                    found.append(
+                        plan.record_dispatch(
+                            view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
+                        )
+                    )
+            found.append(start.overdue(connection, pull, chain, deciding, now))
+    except Exception:  # the next pass tries again
+        LOG.exception("prflow.shadow start repo=%s number=%d failed", pull.repo_id, pull.view.number)
+        return []
+    new = [intent for intent in found if intent is not None and intent.key not in done.keys]
+    for intent in new:
+        if intent.kind == "ask":
+            LOG.error(
+                "prflow start missing repo=%s number=%d head=%s: a clean Review 1 record and no light checks after %d s",
+                pull.full_name, pull.view.number, intent.head_sha, start.START_SECONDS,
+            )  # fmt: skip
+    return new
 
 
 @dataclass(frozen=True)
@@ -153,11 +190,12 @@ def plan_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, s
     """The dispatch of the light checks of `head_sha` that its Review 1 record without a merge blocker starts (switch
     `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a comment"), planned as
     the flow plans every other step: the pull request (`store.read_pull`) and the assessment of its head
-    (`facts.FactsAssessor` with the review columns, one statement; a failing one is none) go to the planner's own
-    transitions (`plan.record_dispatch`), so nothing is dispatched while the assessment holds the pull request, while
-    its light checks are not `missing` (for example `not_required`) or without an assessment of the head. Read before
-    the record's review row is written: that row moves the pull request's `changed_at` and so makes the kept facts of
-    the head stale until the reader builds them again. Outcome without an intent: `off` while `hub_pr_orchestration`
+    (`facts.FactsAssessor` with the review columns, one statement; without fresh facts the kept ones, `start.on_kept`;
+    a failing one is none) go to the planner's own transitions (`plan.record_dispatch`), so nothing is dispatched while
+    the assessment holds the pull request, while its light checks are not `missing` (for example `not_required`) or
+    without any facts of the pull request; the passes plan it then (`_start`). Read before the record's review row is
+    written: that row moves the pull request's `changed_at` and so makes the kept facts of the head stale until the
+    reader builds them again. Outcome without an intent: `off` while `hub_pr_orchestration`
     is off (the workflow that listens for the comment still starts the checks), `gone`, `unchained` or `none`."""
     if not switches.enabled(HUB_PR_ORCHESTRATION):
         return RecordPlan("off")
@@ -171,6 +209,8 @@ def plan_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, s
         # a savepoint: a statement of the assessor that fails rolls back to here, as in `decide`
         with connection.transaction():
             assessment = FactsAssessor(records=True).assess(connection, pull)
+            if assessment is None:  # no fresh facts: the start is decided on the kept ones (`start`)
+                pull, assessment = start.on_kept(connection, pull)
     except Exception:  # an assessor's failure is no assessment: no dispatch, the passes plan it later
         LOG.exception("prflow record assessor repo=%s number=%d failed", repo_id, number)
         assessment = None
@@ -203,6 +243,7 @@ def sweep(context: Any) -> dict[str, int]:
     known = chains()
     with transaction(context.pool) as connection:
         opened, ended = store.candidates(connection, SWEEP_LIMIT, now, _after[0])
+        waiting = store.unstarted(connection, SWEEP_LIMIT) if switches.enabled(RECORDS_DECIDE) else []
     # a full pass goes on after its last open pull request; a shorter one reached the end, so the next starts a cycle
     _after[0] = opened[-1] if len(opened) == SWEEP_LIMIT else store.FIRST
     counted: dict[str, int] = {}
@@ -220,7 +261,8 @@ def sweep(context: Any) -> dict[str, int]:
     if records and isinstance(assessor, FactsAssessor):
         assessor = FactsAssessor(records=True)  # the record decides: the reviews of the review columns
 
-    for repo_id, number in [*opened, *ended]:
+    # each pull request once, those that wait for their start first
+    for repo_id, number in dict.fromkeys([*waiting, *opened, *ended]):
         handed: list[str] | None = [] if handing else None
         try:
             with transaction(context.pool) as connection:

@@ -9,8 +9,8 @@ request. The plans of the two candidate reads must use the partial indexes `core
 `core_pull_ended`, and `CHANGES` changes of each open pull request in the reader's feed, whose reopened and draft rows
 the view's open cycle and the shown transition read through `core_pull_change_cycle`, and `HEAD_CHANGES` head changes,
 the heads the view left, read through `core_pull_change_head`. Measured: both candidate
-statements, the view, what was recorded, the shown transition and the insert of a pass's intents - every call, never
-an average.
+statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads of the start
+of the light checks (`prflow.start`), with a clean Review 1 on every open pull request - every call, never an average.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import events, store
+from agent_hub.prflow import events, start, store
 from agent_hub.prflow.plan import Intent, intent_key
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -194,3 +194,17 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
             store.record_new(writer, pull, [Intent("status", key, pull.view.head_sha, {"description": attempt})], now)
 
     _each_call("record", record)
+    # the start of the light checks (`prflow.start`): every open pull request has a clean Review 1 and no start
+    owner.execute(
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect' WHERE repo_id = %s"
+        " AND state = 'open'",
+        (repo,),
+    )
+    owner.execute("ANALYZE hub.core_pull")
+    quiet(migrated_db, *SEEDED)
+    assert len(store.unstarted(writer, 200)) == 200
+    _each_call("unstarted", lambda: store.unstarted(writer, 200))
+    assert start.kept(writer, pull) is not None
+    _each_call("kept", lambda: start.kept(writer, pull))
+    started = ("0", repo, middle, pull.view.head_sha)
+    _each_call("started", lambda: writer.execute(start._STARTED, started).fetchone())

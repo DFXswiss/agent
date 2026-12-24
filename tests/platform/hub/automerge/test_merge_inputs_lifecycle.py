@@ -239,12 +239,17 @@ def _kept(
 
 def test_every_rank_of_the_builds(scene: Scene) -> None:
     """`hubfacts._RANK` (incident of 2026-12-22, Review 1 of #2043): a pull request taken out of draft whose facts are
-    not current (1) and a finished one whose facts merely aged (2) are urgent; a moved head - here none built yet -
-    (3), a change (4), aged facts (5), and last the aged facts of one that cannot be merged and a build that failed
-    after the last change (6), however finished it is. Red on the old order: least recently built first."""
-    _many(scene, 6)
+    not current (1), a finished one whose facts merely aged (2) and one whose clean Review 1 waits for its light checks
+    (2, DFXswiss/agent#2569) are urgent; a moved head - here none built yet - (3), a change (4), also after a clean
+    Review 1 whose light checks ran, aged facts (5), and last the aged facts of one that cannot be merged and a build
+    that failed after the last change (6), however finished it is. Red on the old order: least recently built first."""
+    _many(scene, 9)
     now = scene.desk.hub.clock()
-    first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
+    first, readied, changed, aged, red, failed, waiting, unread, ran = (support.NUMBER + n for n in range(1, 10))
+    for number in (waiting, unread, ran):
+        _row(scene, number, review1_on_head=True, review1_result="no_defect", ci="pending", draft=True)
+    _kept(scene, waiting, built=now - timedelta(minutes=2), changed=True, facts='{"light_missing": true}')
+    _kept(scene, ran, built=now - timedelta(minutes=2), changed=True, facts='{"light_missing": false}')
     for number in (readied, changed, aged):
         _row(scene, number, draft=False, ci="success", mergeable="clean")
     _row(scene, first, **FINISHED)
@@ -259,8 +264,8 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:
         order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
         urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
-    assert order == [readied, first, support.NUMBER, changed, aged, red, failed]
-    assert urgent == [readied, first]
+    assert order == [readied, unread, first, waiting, support.NUMBER, ran, changed, aged, red, failed]
+    assert urgent == [readied, unread, first, waiting]
 
 
 def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:

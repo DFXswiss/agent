@@ -26,7 +26,7 @@ the question `ask` with `ci_lost` (`plan._light`), which the view of the intents
 
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
-review columns (`facts.FactsAssessor` with `records`: a clean Review 1 and missing light checks, `live.RECHECK`), the
+review columns (`start.StartAssessor`, on kept facts of any age without fresh ones: a clean Review 1 and missing light checks, `live.RECHECK`), the
 claim committed before the call, the call outside every transaction and its outcome in a second transaction - so each
 intent is carried out at most once, also when `prflow.live` runs as well. The write (`Dispatcher.write`) refuses a
 repository outside the organization's scope (`refused:not_found`, `Scope.permits`, as the coordination executor does)
@@ -52,9 +52,8 @@ pass at its next page read.
 
 The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
 `prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
-which the hub's reader keeps with the facts of the head (`mergepolicy.inputs.config_subset`) and this job reads for
-exactly the intent's head (`trusted_of`, one statement by the primary keys of `hub.core_repo` and
-`hub.core_pull_facts`). A start for which neither names any is held as `held:no_light_workflows` like the starts
+which the hub's reader keeps with the facts of the pull request (`mergepolicy.inputs.config_subset`) and this job reads
+from them (`trusted_of`, one statement by the primary keys of `hub.core_repo` and `hub.core_pull_facts`). A start for which neither names any is held as `held:no_light_workflows` like the starts
 above, so facts built before the reader kept the list do not spend it. Those are the workflows the CI controller
 dispatched after the Review 1 comment and starts no more while the records decide (`agent_runner.ci.controller`,
 `_gate`); every one of them declares the inputs `head` and `pr` today, and none `base`. The hub reads no workflow file
@@ -90,8 +89,8 @@ from agent_hub.mergepolicy import inputs
 
 from . import live, store
 from .assessors import Assessor
-from .facts import FactsAssessor
 from .plan import RECORDS_WRITES
+from .start import StartAssessor
 
 LOG = logging.getLogger("agent_hub.prflow")
 INTERVAL_SECONDS = 30.0
@@ -119,11 +118,12 @@ so an intent that already ran is never fetched from the table; only the at most 
 (`core_pull_intent_key`)."""
 _TRUSTED = (
     "SELECT r.full_name, f.facts -> %s -> 'config' -> 'lifecycle' -> %s FROM hub.core_repo r"
-    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s AND f.head_sha = %s WHERE r.id = %s"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s WHERE r.id = %s"
 )
 """The repository's name and the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json` as the hub's reader
-kept it with the facts of exactly the intent's head (`mergepolicy.inputs.config_subset`), by the primary keys of
-`hub.core_repo` and `hub.core_pull_facts`."""
+kept it with the facts of the pull request (`mergepolicy.inputs.config_subset`), by the primary keys of `hub.core_repo`
+and `hub.core_pull_facts`. The trusted file is the default branch's, never the head's, so facts of an earlier head name
+it as well."""
 NO_LIGHT = "no_light_workflows"
 """Why a start is held while neither `light.LIGHT` nor the kept facts of its head name light workflows (`_one`)."""
 PLATFORM = live.PLATFORM_CI
@@ -250,9 +250,9 @@ def names_of(found: object) -> tuple[str, ...]:
 
 def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
     """The name of the intent's repository and the light workflows its trusted file names, as kept with the facts of
-    exactly its head (`_TRUSTED`); none without such facts."""
+    the pull request (`_TRUSTED`); none without facts."""
     with transaction(pool) as connection:
-        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[2], row[3], row[1])).fetchone()
+        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[2], row[1])).fetchone()
     if found is None:
         return "", ()
     return str(found[0]), names_of(found[1])
@@ -283,7 +283,7 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
 def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
     `refused:<code>`, `failed`, `error`, `read_failed`)."""
-    deciding = FactsAssessor(records=True) if assessor is None else assessor
+    deciding = StartAssessor() if assessor is None else assessor
     counted: dict[str, int] = {}
     start = now - store.LIVE_WINDOW
     # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window

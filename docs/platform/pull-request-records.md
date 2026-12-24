@@ -310,6 +310,11 @@ The kind `release` keeps what the platform's session prepared for a release pull
 - The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
   It plans it with the planner's own conditions, on the assessment of the head before the record: nothing while the assessment holds the pull request or its light checks are not required.
   It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
+  The start waits for no fresh facts of the head (DFXswiss/agent#2569, `agent_hub.prflow.start`): without them it is planned and sent on the kept facts of the pull request, whatever their age, and only on what they can still answer.
+  That is that the pull request is no fork's, that the base requires light checks and that no person holds it; the head, the clean Review 1, a conflict and a run seen come from the hub's own rows.
+  Ready and the merge still need fresh facts.
+  Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
+  A clean Review 1 record without a start two minutes later is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows; the start still follows as soon as the hub can send it.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
