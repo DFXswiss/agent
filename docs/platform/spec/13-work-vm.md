@@ -867,6 +867,10 @@ refused address-independently; private ranges are in the table.
   file allows) requires pf enabled, the anchor rules equal to the rendered text for the live egress interface or for
   none, the hook as the first `anchor` line with no `pass quick` before it (`not_hooked` otherwise), our anchor as
   the first child of `com.apple` (`not_first`), no `set skip on lo0`, and the table.
+- A load of the filter while `check` lists the rules cuts the listing off: the kernel swaps the rules in one commit, so every packet is decided by the old or by the new ones, but it refuses the rest of a listing begun before (`EBUSY`), and `pfctl` prints the rules so far, the error on stderr and exits 0.
+  Such a listing of the anchor or of the main ruleset is no result: `check` reads the rules in effect again at once, up to five times, and only a whole listing passes.
+  It fails closed when every listing is cut (`anchor_unread`, `main_unread`), when a cut listing already shows a rule that must not be there, and at the first read when a whole listing deviates or is short without that error.
+- With `anchor_mismatch` the check names what deviates as `<count>*<kind>` of the missing and the additional rules (for example `2*block-return-out-quick-tcp-port_25-slot`), at most six kinds each, without addresses, accounts, ports of the device or interface numbers.
 
 ### 6.3 Egress through the device's Cloudflare client (addendum 3)
 - The operator installs and enrolls the Cloudflare One client on the device (managed preferences, service token,
@@ -925,6 +929,7 @@ refused address-independently; private ranges are in the table.
   problems=<codes>`, audit `runner.alert` (`{alert: workvm_boundary, value: <number of problems>}`, target kind
   `workvm_boundary`, target the first problem), metric `agent_runner_workvm_boundary_ok` 0 (alert rule
   `agent-runner-workvm-boundary`); `runner.workvm boundary_restored` when it holds again.
+  With `anchor_mismatch` the log line also carries `missing=<kinds> additional=<kinds>` (§6.2, `-`: none).
   `doctor` fails
   `workvm_boundary`.
   The refusal tells the session the real reason (the boundary does not hold right now, it is back
@@ -1635,7 +1640,8 @@ it runs on the device whose controller holds its head archive.
   The result's `files_from` names the same runs with `present`, `count`, `missing_count` and `reason`.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
-  Files that do not arrive - a full disk, or a stream that breaks until the hub closes the result - are `not_collected`, and the run keeps the result of its command.
+  Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
+  Files that arrived and cannot be stored are `not_kept`; the parts that wait for the device of their session count for `device_bytes` as well.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 

@@ -1735,14 +1735,13 @@ def test_with_the_switch_off_the_remote_listing_sends_no_new_reason(ops: Ops, mo
 
 
 @pytest.mark.parametrize("anywhere", [False, True], ids=["off", "on"])
-def test_choosing_a_task_device_reruns_the_scheduler_in_the_request_only_while_the_switch_is_off(
+def test_choosing_a_task_device_never_reruns_the_scheduler_in_the_request(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
 ) -> None:
-    """`PUT /v1/tasks/{task}/placement`: off, the request re-runs the scheduler for the task's workgroup itself, as
-    `develop` does, except the first children left from a time the switch was on (`reschedule.FIRSTS_OUT`: the
-    background job ends them, `reschedule.end_leftovers`, which no request calls); on, it runs no pass and queues the
-    workgroup on the scheduler's background thread (`scheduler_signals.on_workgroup`, Review 2 of #2046 at 0420519e,
-    finding 4)."""
+    """`PUT /v1/tasks/{task}/placement`, with the switch on or off: the request runs no pass and queues the workgroup
+    on the scheduler's background thread after its commit (ADR-2431: its signal `sessions.waiting`, whose subscriber
+    `scheduler_signals.on_waiting` hands it to `on_workgroup`; with the switch on also Review 2 of #2046 at 0420519e,
+    finding 4); no request ends a leftover (`reschedule.end_leftovers` is the job's)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     calls: list[list[UUID]] = []
@@ -1759,7 +1758,7 @@ def test_choosing_a_task_device_reruns_the_scheduler_in_the_request_only_while_t
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
     wg = UUID(ops.desk.wg)
-    assert (calls, queued) == (([], [wg]) if anywhere else ([[wg]], []))
+    assert (calls, queued) == ([], [wg])
     assert ended == []
 
 
@@ -1867,22 +1866,24 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
     assert not scheduler_signals._pending
 
 
-def test_with_the_switch_off_choosing_a_task_device_runs_the_pass_of_develop_inside_the_request(
+def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_signal_thread(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2046 at 0420519e, finding 4: with the switch off the request keeps the pass of `develop` - it takes
-    the turn of another task's main session that waits in the workgroup before it answers, and queues no re-run of the
-    workgroup on the signal thread (whose queue records the signals here and runs none of them)."""
+    """ADR-2431: with the switch off as well the request runs no pass - it takes no turn of another task's main session
+    that waits in the workgroup - and queues one re-run of its workgroup on the signal thread (whose queue records the
+    entries here and runs none of them)."""
     task, _parent = ops.session()
-    waiting = _main_waiting(ops)
+    _main_waiting(ops)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     queued: list[tuple[Any, ...]] = []
     monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
     turned = _turns(monkeypatch)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
-    assert waiting in turned
-    assert [args for args in queued if args[1] == scheduler_reschedule.BY_WG] == []
+    assert turned == []
+    assert [args[1:] for args in queued if args[1] == scheduler_reschedule.BY_WG] == [
+        (scheduler_reschedule.BY_WG, (UUID(ops.desk.wg),))
+    ]
 
 
 class _Counted:
@@ -1978,11 +1979,11 @@ def test_with_the_switch_off_a_request_reads_no_leftover_and_the_sweep_ends_them
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 (Review 2 of #2046 at b190312a, defect 1, and at a81f3c97, defects 1 and 2): with the switch off, the
-    re-run inside `PUT /v1/tasks/{task}/placement` reads no first child left from a time the switch was on - its one
-    statement leaves them out in its SQL (`reschedule.FIRSTS_OUT`) and reads the partial index
-    `session_waiting_ordinary`, which holds none of them (with the switch on that request runs no pass, Review 2 of
-    #2046 at 0420519e, finding 4); the job's read of the workgroups with waiting sessions (`reschedule.wgs_sql`) reads
-    `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
+    re-run of a workgroup (`reschedule.reschedule`, which the signal thread runs after `PUT /v1/tasks/{task}/placement`,
+    ADR-2431) reads no first child left from a time the switch was on - its one statement leaves them out in its SQL
+    (`reschedule.FIRSTS_OUT`) and reads the partial index `session_waiting_ordinary`, which holds none of them (no
+    request runs a pass, with the switch on or off); the job's read of the workgroups with waiting sessions
+    (`reschedule.wgs_sql`) reads `session_waiting_ordinary` too. Each examines as many rows of `hub.session` with three
     leftovers as with one (the plan's rows, not the rows returned), and every leftover still waits after them. The job
     reads at most `LEFTOVERS_PER_PASS` of them per pass (here 2: `child_retry.LEFTOVER_SQL` returns 2 of 3 and its
     plan examines 2 entries of `session_waiting_first`), oldest first, and ends them `stopped` with

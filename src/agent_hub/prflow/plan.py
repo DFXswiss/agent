@@ -156,6 +156,9 @@ class Assessment:
     light_rerunnable: bool = True
     """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
     not the failure of an older head); the engine reports a run still going as `pending`."""
+    light_read: bool = True
+    """Whether the light checks of the head ran was read when the facts were built (`hubfacts.LIGHT_UNREAD`); False
+    makes `light` unknown for their start (`agent_hub.prflow.start.settled`), whatever it says."""
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
     light_timed_out: bool = False

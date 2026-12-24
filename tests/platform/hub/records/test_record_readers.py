@@ -51,6 +51,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The coordinator's carry-over and scoped Review 1 read the review records (`coordinator/carry.py`,
       `RECORD_CANDIDATES`, `RECORD_DUE`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
+    - The start of the light checks reads the time of the clean Review 1 record of the head (`prflow/start.py`,
+      `_STARTED`) only while `records_decide` is on (`tests/platform/hub/prflow/test_record_start.py`).
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
       (`tests/platform/hub/merging/test_merge_conditions.py`)."""
@@ -68,6 +70,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "mergepolicy/engine.py",
         "merging/conditions.py",
         "operations/local_ci_records.py",
+        "prflow/start.py",
         "pulls/store.py",
         "records/contained.py",
         "records/device_local_ci.py",

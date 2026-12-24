@@ -894,6 +894,33 @@ Store wipe: the runner's store is deleted (identity kept); the first new outbox 
 - GitHub: dedicated test account and private test repository configured via `AGENT_LIVE_GITHUB_*`; cleanup at the
   end and on failure (close PR, delete branch).
 
+### 6.1 Shared browser tests on the running systems
+
+The specs of `web/e2e/shared/` are written once and run in `ci` (the suite of `web/playwright.config.ts`) and against `dev`, `stg` and `prd`.
+A test belongs there when it only reads, needs no sign-in, passkey, double or test data, and the running system shows the same.
+Every other spec runs in `ci` only.
+
+- **Where a spec runs**: `web/test-environments.json` has one line per shared spec with the places `ci`, `dev`, `stg` and `prd`.
+  A new line has `ci` true and the others false; switching a running system on is a reviewed change of one value.
+  A run takes a shared spec without its line as `ci` only, and the light check fails.
+- **The run**: `E2E_RUN_ENVIRONMENT=dev npx playwright test -c playwright.environments.config.ts` in `web/`, after `npm ci` and `npx playwright install chromium`.
+  The environment has no default; the run uses no hub of its own, no database, no double and no credential.
+  Exit code 0: every test passed; 1: a test or the log failed; 3: nothing is switched on, so nothing was checked.
+- **What it may send**: the reads (GET, HEAD) of `web/allowed-requests.json`, to the origin of the environment only.
+  The request guard (`web/e2e/fixtures/environment-guard.ts`) checks every request, also each hop of a redirect, before it leaves.
+  Another host, a write, an unlisted path, a WebSocket, an event stream or a connection of the test code is blocked, logged and fails the test.
+  The browser runs behind a local proxy that refuses everything, so a request that bypasses the guard, for example of a worker, ends there and fails the test too.
+- **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
+  Each request has its waiting time (`wait_ms`); values that may be secret are removed.
+  The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).
+- **Topics**: every shared test names its area, its group and a label with `topic(...)`; `web/live-topics.json` is the ordered catalogue of areas and groups.
+  The label says to an operator what works, in English and in plain words, with at most 60 characters.
+  An area has at most 10 groups and a group at most 10 tests.
+  The `test` record carries `topic` with `area`, `group`, `label` and `order` (position of the area × 1000000 + of the group × 1000 + of the test, each counted from 1).
+- **A new shared test**: import `test` and `topic` from `../fixtures/environment.ts`, name its topic, add the line of a new file and the paths it reads.
+  The lint rules of `web/eslint.config.js` name the modules a shared spec may import.
+  `web/tests/build/live-check.test.ts` checks the lists and the topics without a browser, `web/e2e/environment-run.spec.ts` proves the run against local servers.
+
 ## 7. Execution on the work devices
 
 - Command: `make platform-ci` (each repo)
@@ -1031,7 +1058,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node, since the release suites run them on the release head (ADR-1998).
     One step runs the platform consistency tests and, at the same time in a copy of the checkout outside the workspace, the web checks and then the release build checks, so `npm ci` never writes a `node_modules` into the tree the hygiene scan walks.
     On a dispatch and in the merge queue the same step has a part for the check of the launcher (`make launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) in that copy, after the web checks and before the release build checks, so its build never appears in the checkout while the platform tests run.
-    The part decides as the release build part does: a dispatch on a feature branch runs the check only when the head differs from the tip of `develop` in `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or the workflow file, and says so in one line otherwise.
+    The part decides as the web and the release build part do ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)): a dispatch on a feature branch compares with its merge base with `develop`.
+    It runs the check only when the branch changes `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or the workflow file, and says so in one line otherwise.
     A fetch or a comparison that fails runs the check, and the merge queue and a dispatch on `develop` or `main` always run it.
     It never runs beside the web checks: in a lane of its own it took the processor from the web and UI tests, and one of their hooks ran into its 10 s (run 51547383463, whose job took 402 s of its 420 s).
     The one guard of `tests/platform/launcher` that reads that build is skipped in the platform tests of the job (`LAUNCHER_CHECK=skipped`, `tests/platform/launcher/source.py`); the launcher part runs it right after the check, on the build of the copy (`python3 -I scripts/light_consistency.py launcher`).

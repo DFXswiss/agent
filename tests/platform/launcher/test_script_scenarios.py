@@ -930,8 +930,18 @@ def test_the_rehearsal_fails_on_missing_or_stale_evidence(
         device.flag(name, text)
     result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
     assert result.returncode == 1, result.stdout + result.stderr
-    assert failure in result.stdout
-    assert "PASS" not in result.stdout
+    assert failure in result.stdout, whole(device, result)
+    assert "PASS" not in result.stdout, whole(device, result)
+
+
+def whole(device: Device, result: subprocess.CompletedProcess[str]) -> str:
+    """Everything a rehearsal left, for the message of a failed assertion: pytest cuts the compared texts to their
+    ends, and a failure that shows only on a loaded runner is then seen once, without the lines that name its cause
+    (which failures the rehearsal counted, what its shells wrote about ended processes, the calls of the stand-ins in
+    their order and the records of the log)."""
+    log = device.log.read_text(encoding="utf-8", errors="replace") if device.log.exists() else ""
+    parts = {"stdout": result.stdout, "stderr": result.stderr, "calls": "\n".join(device.calls()), "log": log}
+    return "\n".join(f"--- {name} ---\n{text}" for name, text in parts.items())
 
 
 def test_the_rehearsal_passes_when_limactl_answers_and_the_scratch_vm_is_gone(device: Device) -> None:
