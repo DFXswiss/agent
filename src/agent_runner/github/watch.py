@@ -185,6 +185,16 @@ every watching session in every live state itself, and computes nothing of a con
    once that time passed or the hub serves the link's open state no more. A close costs one read as before (a pull
    request may be reopened), and so does every link without it - an older hub, the switch off, a link the hub does not
    cover or whose reader's row is not current.
+12. **Covered for the outcome round** (ADR-2032, the hub's switch `pr_outcomes_book`): a `pull` that names `covered`
+   is a link whose outcome the hub books itself, and the outcome round reads nothing of it at GitHub
+   (`covered_outcome`). Its state, GitHub's time of its merge or close (`covered_ended_at`), the hub's `served_until`
+   and the merged head and base are kept per link (`Memory.covered`, `_keep_covered`), also after the link leaves the
+   assignment - the hub books an end only once this watch reported it (`agent_hub.tasks.hub_outcomes.seen_end`), so
+   the end is kept here before the link leaves. A link still assigned without the hub's state keeps a merge (final)
+   and nothing else current; a `pull` without `covered` (the switch off) ends the coverage, and the link is read as
+   before. The outcome round drops the links it no longer works on (`keep_covered_of`). The first assignment since
+   the start is signalled (`Memory.assigned`): the outcome round's first pass waits for it, so a start reads no link
+   the hub covers before the hub named it.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -197,7 +207,7 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -288,6 +298,11 @@ class HubPull:
     `served_outcome`; the hub's switch `rounds_from_hub`, a current row of its reader); None when the hub names none."""
     ended_at: datetime | None = None
     """GitHub's time of the merge the hub's reader keeps; None for any other state or without such a time."""
+    covered: bool = False
+    """The hub covers the outcome of the link (step 12, the hub's switch `pr_outcomes_book`)."""
+    covered_ended_at: datetime | None = None
+    """GitHub's time of the merge or close of a covered link, whatever the age of the hub's row (step 12); None while
+    open or without such a time."""
 
     def as_pull(self) -> dict[str, Any]:
         """The fields of a GitHub answer the round reads of a pull request (`_deliver`)."""
@@ -328,7 +343,11 @@ def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
     # a hub with the switch `rounds_from_hub` on names both for a current row; without `served_until` nothing is served
     served_until = _time(value.get("served_until"))
     ended_at = _time(value.get("ended_at")) if served_until is not None and state == MERGED else None
-    return HubPull(str(state), str(head), head_sha, str(base), base_sha, due, mark, served_until, ended_at)
+    # a hub with the switch `pr_outcomes_book` on names `covered` (always true) with the end's time (step 12)
+    covered = value.get("covered") is True
+    covered_at = _time(value.get("covered_ended_at")) if covered and state in (MERGED, CLOSED) else None
+    pulled = (str(state), str(head), head_sha, str(base), base_sha, due, mark)
+    return HubPull(*pulled, served_until, ended_at, covered=covered, covered_ended_at=covered_at)
 
 
 @dataclass(frozen=True)
@@ -450,6 +469,25 @@ class Memory:
     """Report key -> (the hub's state, GitHub's time of its end, the hub's `served_until`) of every link whose `pull`
     names `served_until` (step 11, `_keep_served`): what the outcome round takes instead of its own read until then
     (`served_outcome`)."""
+    covered: dict[tuple[str, int, str], Covered] = field(default_factory=dict)
+    """Report key -> what the hub named of a link whose outcome it covers (step 12, `_keep_covered`), kept after the
+    link leaves the assignment while the outcome round works on it (`keep_covered_of`)."""
+    assigned: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set by the first assignment since the start (step 12): the outcome round's first pass waits for it."""
+
+
+@dataclass(frozen=True)
+class Covered:
+    """A link whose outcome the hub covers, as its newest assignment named it (step 12)."""
+
+    state: str
+    ended_at: datetime | None
+    """GitHub's time of the merge or close (`covered_ended_at`), None while open, without such a time or while the
+    hub serves nothing of the link (a merge excepted, which is final)."""
+    served_until: datetime | None
+    """The hub's time until which the open state may be taken; None while it names none."""
+    head_sha: str
+    base: str
 
 
 def memory(context: Any) -> Memory:
@@ -1858,6 +1896,55 @@ def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> t
     return ("open", None)
 
 
+def _keep_covered(kept: Memory, links: list[Link]) -> None:
+    """Step 12: what the hub names of every link whose `pull` names `covered`; a link the hub names without it (the
+    switch off) is covered no more; a covered link still assigned without the hub's state keeps a merge (final) and
+    nothing else current. A link that left the assignment keeps its entry (`keep_covered_of` drops it)."""
+    for link in links:
+        key, hub = link.report_key, link.hub
+        if hub is not None and hub.covered:
+            kept.covered[key] = Covered(hub.state, hub.covered_ended_at, hub.served_until, hub.head_sha, hub.base)
+        elif hub is not None:
+            kept.covered.pop(key, None)
+        elif key in kept.covered and kept.covered[key].state != MERGED:
+            kept.covered[key] = replace(kept.covered[key], ended_at=None, served_until=None)
+    kept.assigned.set()
+
+
+def covered_outcome(
+    context: Any, link: tuple[str, int, str], now: datetime
+) -> tuple[str | None, datetime | None] | None:
+    """Step 12, for the outcome round (`agent_runner.contexts.outcomes`): None when the hub does not cover the link
+    `(wg, epoch, tag)` - the round reads it as before; else the hub's outcome of it, never read at GitHub: `merged` or
+    `closed` at GitHub's time, `open` while `now` is not past the hub's `served_until`, and `(None, None)` when nothing
+    current is named (an end without its time, an open state past `served_until` or without it)."""
+    found = memory(context).covered.get(link)
+    if found is None:
+        return None
+    if found.state in (MERGED, CLOSED):
+        return (found.state, found.ended_at) if found.ended_at is not None else (None, None)
+    if found.served_until is not None and now <= found.served_until:
+        return ("open", None)
+    return (None, None)
+
+
+def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | None:
+    """The merged head and base the hub named of a covered merged link (step 12), for the review facts of the merge
+    (`agent_runner.contexts.obligations.read`); None for any other link."""
+    found = memory(context).covered.get(link)
+    if found is None or found.state != MERGED:
+        return None
+    return (found.head_sha, found.base)
+
+
+def keep_covered_of(context: Any, links: set[tuple[str, int, str]]) -> None:
+    """Drop the covered links that are not in `links`, the outcome round's work (step 12), so the map never grows with
+    the links the daemon ever watched; the watch names a link it still assigns again at its next tick."""
+    covered = memory(context).covered
+    for key in [key for key in covered if key not in links]:
+        del covered[key]
+
+
 async def run_once(deliverer: Any) -> int:
     """One round (module docstring); the number of items reported."""
     env: SessionEnv = deliverer.env
@@ -1867,6 +1954,7 @@ async def run_once(deliverer: Any) -> int:
         return 0
     links, notices, unopened = found
     _keep_served(kept, links, datetime.fromtimestamp(env.wall(), UTC))  # the outcome round's clock (`ContextEnv.now`)
+    _keep_covered(kept, links)
     links += await local_links(env, links)
     kept.own_forks = await own_forks(env)
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions

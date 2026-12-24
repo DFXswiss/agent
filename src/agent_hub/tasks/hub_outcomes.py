@@ -78,7 +78,12 @@ books the hub's outcome of every covered link of an open task (its own task: an 
 booked) whose kind is not `same` and whose end has GitHub's time (`Decision.book`, `bookable`), each in a transaction
 of its own after its window's, at most `BOOK_MAX` tried per pass. A booked `merged` is never replaced by an outcome
 other than `merged`: a merge is final at GitHub, and a reader that shows the pull request otherwise is behind (the
-comparison still counts that kind).
+comparison still counts that kind). A pass books an end the link has not booked only once the link's watch row shows
+that end (`Seen.watched`, the device's last report of the hub's own state, `agent_hub.contexts.watch`): a booked end
+takes the link out of the watch's assignment, and the device whose outcome round reads nothing of a covered link at
+GitHub (ADR-2032) learns the end only from that assignment, so it must have seen the end first - else it never reports
+the merge, and the review facts the merge waits for never arrive. A reopen and a new time of the same outcome wait for
+nothing: they keep the link in the assignment or change nothing there.
 """
 
 from __future__ import annotations
@@ -134,7 +139,7 @@ _ROWS = (
     f"SELECT w.wg_id, w.epoch, w.tag, {WATCHING_TASK}, {WATCHED_OPEN}, cp.state, cp.merged_at, cp.closed_at,"
     " cp.changed_at, l.outcome, l.outcome_at, l.outcome_seen_at, c.task_id, c.kind, c.covered, c.left_reason,"
     " c.hub_outcome, c.hub_at, c.booked_outcome, c.booked_at, c.booked_seen_at, c.hub_changed_at, c.hub_since,"
-    " c.kind_since, c.changed_at, t.state <> 'closed'"
+    " c.kind_since, c.changed_at, t.state <> 'closed', w.state"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) AS k(wg_id, epoch, tag)"
     " JOIN hub.pr_link_watch w ON w.wg_id = k.wg_id AND w.epoch = k.epoch AND w.tag = k.tag"
     " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.session_id IS NOT NULL"
@@ -143,8 +148,8 @@ _ROWS = (
 )
 """The rows of a window's links a session made (module docstring, "Covered"): the watching task, whether the link is
 watched for an open task, the reader's row when it is served (`cp.state` NULL otherwise), the booked outcome and the
-link's kept comparison (`c.covered` NULL without one), and whether the link's own task is open (the booking's
-condition, module docstring "Booking")."""
+link's kept comparison (`c.covered` NULL without one), whether the link's own task is open and the state the link's
+watch row shows (the booking's conditions, module docstring "Booking")."""
 _COLUMNS = (
     "wg_id, epoch, tag, task_id, kind, covered, left_reason, hub_outcome, hub_at, booked_outcome, booked_at,"
     " booked_seen_at, hub_changed_at, hub_since, kind_since, changed_at"
@@ -213,6 +218,9 @@ class Seen:
     prior: Prior | None
     own_open: bool = True
     """The link's own task is open (an adopted link's own task may be closed while its watching task is open)."""
+    watched: str | None = None
+    """The state the link's watch row shows (`hub.pr_link_watch.state`, the device's last report; module docstring,
+    "Booking"), None before its first report."""
 
 
 @dataclass(frozen=True)
@@ -284,6 +292,12 @@ def bookable(hub: Outcome, booked: Outcome) -> bool:
     return booked[0] != "merged" or hub[0] == "merged"
 
 
+def seen_end(item: Seen, hub: Outcome) -> bool:
+    """Whether the link's watch row shows the end the hub books (module docstring, "Booking"): always for a reopen and
+    for a new time of the booked outcome, else only once the device's last report named that end."""
+    return hub[0] is None or hub[0] == item.booked[0] or item.watched == hub[0]
+
+
 def seen(row: Sequence[Any]) -> Seen:
     """A row of `_ROWS`."""
     prior = None
@@ -313,6 +327,7 @@ def seen(row: Sequence[Any]) -> Seen:
         row[11],
         prior,
         bool(row[25]),
+        None if row[26] is None else str(row[26]),
     )
 
 
@@ -353,7 +368,7 @@ def decide(item: Seen, now: datetime) -> Decision:
     kind = kind_of(hub, item.booked)
     left = None if covered else CLOSED
     values = (item.task_id, kind, covered, left, hub, item.booked, item.booked_seen_at)
-    book = (item.key, hub) if covered and item.own_open and bookable(hub, item.booked) else None
+    book = (item.key, hub) if covered and item.own_open and bookable(hub, item.booked) and seen_end(item, hub) else None
     if prior is None:
         return Decision(kind, Row(item.key, *values, item.changed_at, now, now, now, True), book)
     same_hub = prior.hub == hub

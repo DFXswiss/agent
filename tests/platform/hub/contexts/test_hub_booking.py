@@ -79,6 +79,18 @@ def outcome_audits(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return [(row[0], row[2], row[3]) for row in audit_rows(checkpoints.outbox.desk, "pr.outcome")]
 
 
+def ended(checkpoints: Checkpoints, state: str, at: datetime) -> None:
+    """GitHub's end in the reader's row, and the device's watch reported it (`hub.pr_link_watch.state`): the booking of
+    an end waits for that report (ADR-2032, `hub_outcomes.seen_end`)."""
+    github(checkpoints, state, at)
+    watch_reported(checkpoints, state)
+
+
+def watch_reported(checkpoints: Checkpoints, state: str) -> None:
+    """The device's watch reported the hub's state `state` of the link."""
+    checkpoints.outbox.desk.execute("UPDATE hub.pr_link_watch SET state = %s WHERE tag = %s", state, TAG)
+
+
 # ------------------------------------------------------------------------------------------------- the booking
 
 
@@ -88,7 +100,7 @@ def test_the_pass_books_the_hubs_merge_once_audited_as_the_hub(checkpoints: Chec
     audits the change with the hub as actor; the next pass finds the same outcome and books nothing."""
     bound(checkpoints, core_org)
     clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     now = clock()
     done = hub_outcomes.sweep(context)
     assert done is not None
@@ -108,7 +120,7 @@ def test_the_booking_switch_alone_runs_the_pass(checkpoints: Checkpoints, core_o
     """One switch: with `pr_outcomes_book` on and `pr_outcomes_compare` off the pass runs and books; with both off it
     does not run."""
     bound(checkpoints, core_org)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     assert hub_outcomes.sweep(context_of(checkpoints, book=False, compare=False)) is None
     assert booking_of(checkpoints) == []
     now = checkpoints.outbox.hub.clock()
@@ -116,6 +128,28 @@ def test_the_booking_switch_alone_runs_the_pass(checkpoints: Checkpoints, core_o
     assert done is not None
     assert (done.booked, done.tried) == (1, 1)
     assert booking_of(checkpoints) == [("merged", MERGED_AT, now)]
+
+
+@without_auto_fix
+@pytest.mark.parametrize(("state", "at"), [("merged", MERGED_AT), ("closed", CLOSED_AT)])
+def test_an_end_is_booked_only_once_the_devices_watch_reported_it(
+    checkpoints: Checkpoints, core_org: CoreOrg, state: str, at: datetime
+) -> None:
+    """ADR-2032: a booked end takes the link out of the watch's assignment, and the device that reads nothing of a
+    covered link at GitHub learns the end only there - so the pass books an end only once the link's watch row shows it.
+    Red before: the pass booked the reader's end at once, and in about one pass of five before the device's watch had
+    seen it, so the device never reported the merge and its review facts."""
+    bound(checkpoints, core_org)
+    context = context_of(checkpoints)
+    github(checkpoints, state, at)
+    waiting = hub_outcomes.sweep(context)
+    assert waiting is not None
+    assert (waiting.booked, waiting.tried, waiting.kinds["hub_ahead"], link_of(checkpoints)[0]) == (0, 0, 1, None)
+    watch_reported(checkpoints, state)
+    checkpoints.outbox.hub.clock.advance(300)
+    done = hub_outcomes.sweep(context)
+    assert done is not None
+    assert (done.booked, link_of(checkpoints)[:2]) == (1, (state, at))
 
 
 @without_auto_fix
@@ -188,7 +222,7 @@ def test_a_pass_tries_at_most_book_max(
     """`BOOK_MAX` bounds the bookings tried in one pass; the rest wait for the next one."""
     bound(checkpoints, core_org)
     monkeypatch.setattr(hub_outcomes, "BOOK_MAX", 0)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     done = hub_outcomes.sweep(context_of(checkpoints))
     assert done is not None
     assert (done.booked, done.tried, link_of(checkpoints)[0]) == (0, 0, None)
@@ -207,7 +241,7 @@ def test_a_booked_merge_of_a_device_link_waits_for_its_review_facts(
     bound(checkpoints, core_org)
     task, session = task_of(checkpoints)
     idle(checkpoints, task, session)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     done = hub_outcomes.sweep(context_of(checkpoints))
     assert done is not None
     assert done.booked == 1
@@ -226,7 +260,7 @@ def test_the_report_of_a_booked_link_is_counted_never_written(checkpoints: Check
     another second count `differs`; the link keeps the hub's outcome and no device audit row is written."""
     bound(checkpoints, core_org)
     _task, session = task_of(checkpoints)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     assert hub_outcomes.sweep(context_of(checkpoints)) is not None
     booked_link = link_of(checkpoints)
     device_report(checkpoints, session, "merged", MERGED_AT.replace(microsecond=250000))  # the device's milliseconds
@@ -267,7 +301,7 @@ def test_while_the_switch_is_off_the_report_books_a_booked_link_again(
     nothing; on: the same report is counted and the link keeps the hub's outcome."""
     bound(checkpoints, core_org)
     _task, session = task_of(checkpoints)
-    github(checkpoints, "merged", MERGED_AT)
+    ended(checkpoints, "merged", MERGED_AT)
     assert hub_outcomes.sweep(context_of(checkpoints)) is not None
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     [(device,)] = desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)

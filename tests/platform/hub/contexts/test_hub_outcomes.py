@@ -117,6 +117,7 @@ def seen_of(state: str | None = "merged", *, opened: bool = True, **changes: Any
         booked=NIL,
         booked_seen_at=None,
         prior=None,
+        watched=state,  # the device's watch reported the hub's state (`hub_outcomes.seen_end`)
     )
     return replace(found, **changes)
 
@@ -162,6 +163,14 @@ def test_an_unchanged_link_is_compared_and_not_written() -> None:
         ({"own_open": False}, None),  # an adopted link of a closed task
         ({"merged_at": None}, None),  # a merge without GitHub's time: nothing to book it at
         ({"opened": False, "prior": "kept"}, None),  # the last comparison of a link whose task closed
+        # ADR-2032: an end waits until the device's watch reported it, so the device saw it before the booking takes
+        # the link out of its assignment; a new time of the booked end and a reopen wait for nothing
+        ({"watched": "clean"}, None),
+        ({"watched": None}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "clean"}, None),
+        ({"state": "closed", "closed_at": CLOSED_AT, "watched": "closed"}, (KEY, ("closed", CLOSED_AT))),
+        ({"watched": "clean", "booked": ("merged", MERGED_AT + timedelta(minutes=3))}, (KEY, ("merged", MERGED_AT))),
+        ({"state": "open", "watched": "closed", "booked": ("closed", CLOSED_AT)}, (KEY, NIL)),
     ],
 )
 def test_which_links_a_pass_names_for_the_booking(changes: dict[str, Any], book: Any) -> None:
