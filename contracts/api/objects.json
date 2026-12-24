@@ -12918,6 +12918,22 @@
                     "hint"
                   ],
                   "additionalProperties": false
+                },
+                "automerge_class": {
+                  "description": "the auto-merge class the review confirms, null for none; absent from a hub before limits.api 14",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "bugfix",
+                        "feature_off",
+                        "tests"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [

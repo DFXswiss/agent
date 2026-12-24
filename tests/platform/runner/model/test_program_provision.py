@@ -393,8 +393,6 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
-    from agent_runner.credentials import cache  # noqa: PLC0415
-
     login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
 
@@ -502,6 +500,9 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
         choice=selection.Choice(access="subscription", model_id="m"), credential={}, stamp=stamp, label="subscription"
     )
     asyncio.run(ordered._resolved(env, desired(), given, found))
+    # the guest confirmed the delivery: the proposed stamp is installed (`sessions.start.Starter._provision`)
+    kept = access.provisions(env.context)
+    kept.stamps[desired().session_id] = kept.proposed.pop(desired().session_id)
     session = SimpleNamespace(id=desired().session_id, model_access="subscription")
     asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
     assert [args[1] for args in remembered] == ["subscription", "subscription"]
@@ -557,12 +558,16 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
 
 
+async def unguessed(_env: Any, _session_id: str) -> bool:
+    """`access.backfilled` of a world without a store: no holder here was guessed by the upgrade."""
+    return False
+
+
 @pytest.fixture
 def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The cache rows `owner_target` reads (`credentials.cache.cached`) and what it opens."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
-    from agent_runner.credentials import cache  # noqa: PLC0415
     from agent_runner.model import gateways  # noqa: PLC0415
 
     state: dict[str, Any] = {"rows": {}, "asked": []}
@@ -587,11 +592,18 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         found_holder: str | None = state.get("held", "owner:" + OWNER)
         return found_holder
 
+    async def held_access(_env: Any, _session_id: str) -> str | None:
+        # the access kind kept with that holder (`access.held_access`): the session's own, `subscription`
+        found_kind: str | None = state.get("held_access", "subscription")
+        return found_kind
+
     monkeypatch.setattr(gateways, "store_session", session)
     monkeypatch.setattr(gateways, "stored_program", stored)
     monkeypatch.setattr(cache, "cached", row)
     monkeypatch.setattr(access, "owner_opened", opened)
     monkeypatch.setattr(access, "held", held)
+    monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     return state
 
 
@@ -665,8 +677,10 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
 
 
 def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
-    """A direct-path environment of a running second-program session (no relay) for the switches below."""
-    from agent_runner.model import gateways  # noqa: PLC0415
+    """A direct-path environment of a running second-program session (no relay) for the switches below. The session
+    was never on the first program's pool: the store keeps no binding and no origin for it
+    (`gateways._pool_evidence`, which a holder that is not known asks)."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     async def family(_env: Any, _session: Any) -> str:
         return provision.OPENAI
@@ -674,6 +688,14 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     async def relayed(_env: Any, _desired: Any) -> bool:
         return False
 
+    async def no_binding(_context: Any, _session_id: str) -> str | None:
+        return None
+
+    async def no_origin(_context: Any, _session_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(operator, "stored_binding", no_binding)
+    monkeypatch.setattr(operator, "used_pool", no_origin)
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(
@@ -820,7 +842,7 @@ def test_after_a_restart_the_kept_organizations_holder_decides_the_renewal_and_t
     organization's record of the family (`held_holder` `owner:<org>:<record>`), or no known holder. Without an order
     the renewal of the owner's own record never replaces it (`KEEP`, also with the own record cached and opening), and
     an own order whose record does not open is refused (`REFUSED`, the organization's credential withdrawn by
-    `refresh`) - never `KEEP` for a holder that is not the session's owner (`gateways.installed_owner`)."""
+    `refresh`) - never `KEEP` for a holder that is not the session's owner (`gateways.Holding.owner`)."""
     from agent_runner.model import gateways, operator  # noqa: PLC0415
 
     env, session = _switch_env(monkeypatch)
@@ -941,6 +963,26 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     asyncio.run(body())
 
 
+def test_an_attempt_leaves_no_proposal_of_its_session_on_any_exit() -> None:
+    """Review 2 of #2349 at 24396739, finding 4 (`access.attempt`): the proposal of the attempt's session is gone after
+    it ends normally and after it raises; another session's proposal stays. Without a daemon context nothing was
+    proposed, and nothing is cleared."""
+    context = SimpleNamespace()
+    kept = access.provisions(context)
+    stamp = access.Stamp(access="subscription", owner_id=OWNER)
+    kept.proposed.update({"s1": stamp, "s2": stamp})
+    with access.attempt(context, "s1"):
+        assert kept.proposed["s1"] is stamp  # the attempt's own proposal lives while it runs
+    assert sorted(kept.proposed) == ["s2"]
+    kept.proposed["s1"] = stamp
+    with pytest.raises(RuntimeError), access.attempt(context, "s1"):
+        raise RuntimeError("the guest failed")
+    assert sorted(kept.proposed) == ["s2"]
+    with access.attempt(None, "s2"):
+        pass
+    assert sorted(kept.proposed) == ["s2"]
+
+
 OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
 """Another record of the organization's login of the family: the ordered one was moved back and this one moved in."""
 
@@ -994,7 +1036,9 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     async def taken(_env: Any, found: Any, *_args: Any) -> Any:
         return found
 
-    async def keep_held(_env: Any, _session_id: str, holder: str | None, kind: str | None = None) -> None:
+    async def keep_held(
+        _env: Any, _session_id: str, holder: str | None, kind: str | None = None, **_confirmed: bool
+    ) -> None:
         env.held, env.held_kind = holder, kind  # the session's row of a delivery (`access.keep_held`; no store here)
 
     async def held(_env: Any, _session_id: str) -> str | None:
@@ -1008,6 +1052,7 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     monkeypatch.setattr(access, "keep_held", keep_held)
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)
@@ -1215,7 +1260,9 @@ def _purge_world(
     # so the session's row is a dict of the context
     context.held, context.held_kind = {}, {}
 
-    async def keep_held(_env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+    async def keep_held(
+        _env: Any, session_id: str, holder: str | None, kind: str | None = None, **_confirmed: bool
+    ) -> None:
         context.held[session_id], context.held_kind[session_id] = holder, kind
 
     async def held(_env: Any, session_id: str) -> str | None:
@@ -1229,6 +1276,7 @@ def _purge_world(
     monkeypatch.setattr(access, "keep_held", keep_held)
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
+    monkeypatch.setattr(access, "backfilled", unguessed)
     monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=env, tasks={}))
     monkeypatch.setattr(gateways, "live_sessions", live)
     monkeypatch.setattr(session_records, "get", row)
@@ -1240,7 +1288,7 @@ def _purge_world(
 
 def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2227: a member's session on the organization's record keeps it when the member's own login is
-    purged (also a transfer's notice), and a purge of the organization's record withdraws it (`gateways.holder_of`)."""
+    purged (also a transfer's notice), and a purge of the organization's record withdraws it (`gateways.holding`)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     org = desired().org_id
@@ -1263,7 +1311,7 @@ def test_a_purge_withdraws_the_record_the_gateway_holds_not_the_sessions_owner(m
 def test_a_purge_of_the_owners_record_by_the_provisioning_the_gateway_holds(
     monkeypatch: pytest.MonkeyPatch, stamp: access.Stamp | None, withdrawn: bool
 ) -> None:
-    """`holder_of` for every other form: no stamp and the relay form take the session's owner, the own record its
+    """`gateways.holding` for every other form: no stamp and the relay form take the session's owner, the own record its
     stamp's owner, and an entry of the organization's pool names nobody here (its binding has its own rule)."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
@@ -1271,8 +1319,9 @@ def test_a_purge_of_the_owners_record_by_the_provisioning_the_gateway_holds(
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == ([("s1", "credential_deleted")] if withdrawn else [])
     assert ("s1" in access.provisions(context).withdrawn) is withdrawn
-    session = SimpleNamespace(id="s1", owner_id=OWNER)
-    assert gateways.holder_of(None, session) == OWNER  # type: ignore[arg-type]
+    session: Any = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription")
+    bare: Any = SimpleNamespace(context=None)
+    assert asyncio.run(gateways.holding(bare, session)).owner(session) == OWNER
     # a second purge of a withdrawn session withdraws nothing again
     asyncio.run(gateways.on_purge(context, OWNER, "openai_subscription"))
     assert done == ([("s1", "credential_deleted")] if withdrawn else [])
@@ -1476,8 +1525,8 @@ def test_two_renewals_whose_purges_name_each_other_never_wait_for_each_other(mon
 
 
 def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A purge left to a task of its own (`gateways._later`) that fails is logged (`purge_failed`) and leaves
-    `Provisions.later`; one that succeeds leaves it as well."""
+    """A purge left to a task of its own (`gateways._later`) that fails is logged (`purge_failed`), leaves
+    `Provisions.later` and stays in `Provisions.purges`; one that succeeds leaves `later` as well."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     context, _done = _purge_world(monkeypatch, None)
@@ -1485,7 +1534,7 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
     assert service is not None
     lines: list[str] = []
 
-    async def broken(*_args: Any) -> None:
+    async def broken(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("store")
 
     monkeypatch.setattr(gateways, "_line", lambda _env, text: lines.append(text))
@@ -1497,13 +1546,16 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
         await asyncio.sleep(0)
 
     asyncio.run(scene())
-    assert lines == ["purge_failed session_id=s1 error=RuntimeError"]
+    assert lines == ["purge_failed session_id=s1 error=RuntimeError retry=true"]
     assert access.provisions(context).later == set()
+    # the purge stays as the session's obligation for the next renewal of all sessions (`gateways.retry_purges`)
+    assert access.provisions(context).purges == {"s1": {(OWNER, provision.OPENAI, "subscription", None)}}
+    access.provisions(context).purges.clear()
 
     # the task starts in a fresh context: it inherits none of the listener's held locks (`gateways._HELD`)
     seen: list[frozenset[str]] = []
 
-    async def record(*_args: Any) -> None:
+    async def record(*_args: Any, **_kwargs: Any) -> None:
         seen.append(gateways._HELD.get())
 
     monkeypatch.setattr(gateways, "_purge_one", record)
@@ -1666,8 +1718,6 @@ def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_fr
     the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
     may have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
-
-    from agent_runner.credentials import cache  # noqa: PLC0415
 
     @asynccontextmanager
     async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:

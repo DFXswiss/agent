@@ -47,7 +47,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -202,6 +203,16 @@ class Provisions:
     later: set[asyncio.Task[None]] = field(default_factory=set)
     """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
     renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
+    purges: dict[str, set[tuple[str, str, str, str | None]]] = field(default_factory=dict)
+    """Session ID -> the purges `(owner, family, credential kind, record)` whose task (`later`) failed before it decided
+    the session - `record` the one the installed stamp named when the purge was left (`Stamp.record`, None when none
+    was named): the cache deleted the record already, so no second purge calls the listener again; the next renewal of
+    all sessions decides each under the session's lock (`model.gateways.retry_purges`) and drops it once decided."""
+    transitions: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    """Session ID -> `(access kind, cause, delivered)` of a withdrawal whose guest part went through
+    (`model.gateways._withdraw`: the withdrawn credential put, its holder kept) but whose session transition - the
+    pause or the failure - did not (a store error): the next renewal of all sessions finishes it
+    (`model.gateways.finish_withdrawal`), also when the gateway holds nothing any more."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -214,6 +225,21 @@ def provisions(context: Any) -> Provisions:
     created = Provisions()
     setattr(context, ATTRIBUTE, created)
     return created
+
+
+@contextmanager
+def attempt(context: Any, session_id: str) -> Iterator[None]:
+    """One attempt of a start or resume, from the resolution of its access - `model.ordered._resolved` proposes its
+    stamp (`Provisions.proposed`) - through its delivery (`sessions.start.Starter._provision`, which takes it): on
+    every exit of the attempt - a delivery, a failure before or after the guest session was created, a retry of the
+    steps, a cancellation - no proposal of the session is left, so none outlives the attempt that made it and none is
+    read by a later attempt or kept by the renewal for a session that stays `resuming` (Review 2 of #2349, finding 4).
+    Without a daemon context nothing is proposed."""
+    try:
+        yield
+    finally:
+        if context is not None:
+            provisions(context).proposed.pop(session_id, None)
 
 
 @dataclass(frozen=True)
@@ -501,16 +527,22 @@ def holder_of(stamp: Stamp) -> str:
     return "owner:" + stamp.owner_id + ("" if stamp.record is None else ":" + stamp.record)
 
 
-async def keep_held(env: Any, session_id: str, holder: str | None, kind: str | None = None) -> None:
+async def keep_held(
+    env: Any, session_id: str, holder: str | None, kind: str | None = None, confirmed: bool = True
+) -> None:
     """Keep the holder of the credential the session's guest holds (`runner.session.held_holder`, the runner migration
     `20261223180457_session_held_holder`) and its access kind (`held_access`, `20261223201504_session_held_access`) in
     one statement: `holder_of` and `Stamp.access` of a delivery once the guest took it; before a delivery that changes
     either the holder and kind the guest may hold afterwards (`before_delivery`); None (unknown) while the guest may
     hold either of two; `HELD_NONE` (no kind) only when the guest provably holds nothing. It survives a restart of the
-    daemon, whose stamps live in memory only."""
+    daemon, whose stamps live in memory only. A `confirmed` write - the guest took the delivery or provably holds
+    nothing - clears the mark of a holder the upgrade guessed (`backfilled`); the write-ahead of an unconfirmed
+    delivery and the restore after a refusal (`before_delivery`, `after_refusal`) keep it."""
     async with store_session(env.context.pool) as conn:
         await conn.execute(
-            "UPDATE runner.session SET held_holder = %s, held_access = %s WHERE id = %s", (holder, kind, session_id)
+            "UPDATE runner.session SET held_holder = %s, held_access = %s,"
+            " held_backfilled = held_backfilled AND NOT %s WHERE id = %s",
+            (holder, kind, confirmed, session_id),
         )
 
 
@@ -532,6 +564,16 @@ async def held_access(env: Any, session_id: str) -> str | None:
     return None if row is None else cast(str | None, row[0])
 
 
+async def backfilled(env: Any, session_id: str) -> bool:
+    """Whether the holder the session's row keeps is the guess of the runner migration
+    `20261224013500_session_held_holder_backfill` (`runner.session.held_backfilled`) that no delivery confirmed yet: a
+    row an interrupted change of the holder left NULL got the former evidence, which may not be what the guest holds."""
+    async with store_session(env.context.pool) as conn:
+        cur = await conn.execute("SELECT held_backfilled FROM runner.session WHERE id = %s", (session_id,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 Held = tuple[str | None, str | None]
 """`(held_holder, held_access)` of a session's row (`before_delivery`, `after_refusal`)."""
 
@@ -551,17 +593,17 @@ async def before_delivery(env: Any, session_id: str, holder: str, kind: str) -> 
     if before[0] == HELD_NONE:
         await keep_held(env, session_id, holder, kind)
     elif before[0] == holder:
-        await keep_held(env, session_id, holder, None)
+        await keep_held(env, session_id, holder, None, confirmed=False)
     else:
-        await keep_held(env, session_id, None, None)
+        await keep_held(env, session_id, None, None, confirmed=False)
     return before
 
 
 async def after_refusal(env: Any, session_id: str, before: Held, holder: str, kind: str) -> None:
     """A delivery of `holder` with `kind` the guest provably did not take (`guestlink.errors.credential_not_taken`):
-    the values `before_delivery` replaced are true again."""
+    the values `before_delivery` replaced are true again, also a guessed holder's mark (`backfilled`)."""
     if before != (holder, kind):
-        await keep_held(env, session_id, *before)
+        await keep_held(env, session_id, *before, confirmed=False)
 
 
 def owner_held(kept: str | None, owner: str) -> str | None:

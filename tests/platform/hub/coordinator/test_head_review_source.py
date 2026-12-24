@@ -32,8 +32,8 @@ from agent_hub.automerge import review_columns
 from agent_hub.cistart import store as cistart
 from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
-from agent_hub.openpulls import store as openpulls
 from agent_hub.glance import read as glance_read
+from agent_hub.openpulls import store as openpulls
 from agent_hub.pulls import read, reader, review_source
 from agent_hub.pulls import store as pulls_store
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -53,7 +53,7 @@ from tests.platform.hub.operations.support import Ops
 
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 
-REVIEWED = {
+REVIEWED: dict[str, Any] = {
     f"review{run}_{name}": value
     for run in (1, 2)
     for name, value in (("result", "no_defect"), ("head_sha", HEAD), ("on_head", True), ("count", 1))

@@ -16,8 +16,10 @@ under a new operation ID (`duplicate`), a later rejection of the same head, a re
 one out of the rules (`visual_facts`), the visual review comment (`visual_recorded`) and a plain comment - every single
 request from the client's call to its answer, and at the hub every request and every statement of the route held to
 the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull
-request's head (`store.visual_of_heads`, the facts build) and its review columns with the carry
-(`review_columns.COLUMNS`), each statement held to the bound. Marked `timing`: CI runs it without coverage tracing."""
+request's head (`store.visual_of_heads`, the facts build) and its review columns with the carry and the auto-merge
+classes their records confirm and the time of the Review 1 record of the head, which ends a person's draft hold
+(`review_columns.COLUMNS`, #2425), each statement held to the bound. Marked `timing`: CI
+runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -140,7 +142,8 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
 
 
 def _timed_statements(owner: psycopg.Connection[Any], ops: Ops, repo: Any) -> None:
-    """The visual records of the measured head and the review columns with the carry, each run `ROUNDS` times."""
+    """The visual records of the measured head and the review columns with the carry, the classes and the time of the
+    Review 1 record of the head, each run `ROUNDS` times."""
     [found] = store.visual_of_heads(owner, [(repo, 7)])[(repo, 7)][:1]
     fact = json.dumps({visual_carry.KEY: [{"base": REVIEWED, "record": str(found.id)}]})
     owner.execute(
@@ -156,7 +159,9 @@ def _timed_statements(owner: psycopg.Connection[Any], ops: Ops, repo: Any) -> No
         store.visual_of_heads(owner, [(repo, 7)])
         took["visual_of_heads"].append((time.perf_counter() - start) * 1000)
         start = time.perf_counter()
-        assert owner.execute(columns, (repo,)).fetchone() is not None
+        found_row = owner.execute(columns, (repo,)).fetchone()
+        assert found_row is not None
+        assert len(found_row) == review_columns.COUNT
         took["review columns"].append((time.perf_counter() - start) * 1000)
     for name, found_ms in took.items():
         median = sorted(found_ms)[ROUNDS // 2]

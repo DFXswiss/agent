@@ -197,10 +197,13 @@ def inputs_of(
     (ADR-2294), which adds the open merge blockers of the head (`_blockers`) as a condition; with `records`
     (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
     `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
-    (`review_columns.reviews_of`). The row is that of `row_statement` for the same switches."""
+    (`review_columns.reviews_of`), and kept facts of a build without the switch that may carry what only a comment
+    decided are not fresh (`hubfacts.fresh` with `records`). The row is that of `row_statement` for the same
+    switches."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
-    fresh = hubfacts.fresh(reads, now)
+    # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
+    fresh = hubfacts.fresh(reads, now, records=records)
     conditions = Conditions(merge_order=origin == ORDER)
     found = None
     if fresh:

@@ -67,8 +67,8 @@ from agent_hub.automerge.rules.review import models_named
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
-from agent_hub.pulls.a38_reviews import ReviewError, parse_review_block
 from agent_hub.pulls import review_source
+from agent_hub.pulls.a38_reviews import ReviewError, parse_review_block
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 

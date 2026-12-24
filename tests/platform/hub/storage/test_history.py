@@ -16,6 +16,7 @@ import hashlib
 import re
 import secrets
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -85,6 +86,21 @@ def _events(kept: Kept) -> int:
     return 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
 
 
+CONDITION_LEAVES_OUT: dict[str, tuple[str, ...]] = {
+    # 20261223113814_guest_link (#2235) fires on `enrolled_at` or `ended_at` alone and keeps `end_reason` as a watched
+    # column: both writers (guestlink/store.py `_SUPERSEDE`, `_END`) set it only with `ended_at` from NULL, and the
+    # check `(ended_at IS NULL) = (end_reason IS NULL)` ties the two, so no change of it passes the condition unseen
+    "guest_link_history": ("end_reason",),
+}
+"""Watched columns a trigger's condition leaves out because a change of another watched column always comes with
+theirs; the catalog keeps them watched, as the trigger's arguments do."""
+
+
+def _changed_condition(name: str, kept: Kept) -> str:
+    left_out = CONDITION_LEAVES_OUT.get(name, ())
+    return replace(kept, watched=tuple(c for c in kept.watched if c not in left_out)).changed_condition()
+
+
 def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
     found = _triggers(owner, "keep_row")
     expected = {(table, f"{table}_{kept.suffix}"): kept for table, triggers in HISTORY.items() for kept in triggers}
@@ -102,7 +118,7 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             # an update that changed a watched column, only for a trigger of updates alone (NEW is no delete's)
             assert kept.events == "UPDATE", name
             assert kept.watched, name
-            assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
+            assert f" FOR EACH ROW {_changed_condition(name, kept)} EXECUTE " in definition, definition
         else:
             assert " WHEN " not in definition, definition
             assert kept.changed_condition() == "", name
@@ -987,8 +1003,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
-        # the pull requests outside the core repositories: a re-read that changes nothing but its time
-        # (20261223213000_pull_record_pull)
+        # the pull requests outside the core repositories: overwritten by the next registration and by a stored review
+        # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull)
         "pull_record_pull",
     }
 
