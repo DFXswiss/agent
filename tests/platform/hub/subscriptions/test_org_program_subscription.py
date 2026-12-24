@@ -313,7 +313,7 @@ def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
     """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
-    organization's one primary record of it - the same ID, the next version sealed under the organization's key, its
+    primary record of an organization that holds none - the same ID, the next version sealed under the organization's key, its
     reading along -, so there is one record and never two live copies of the login; afterwards the person holds none,
     the organization's list carries it, and the way back makes it the person's own record again."""
     studio = Studio(desk)
@@ -388,6 +388,7 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         listed = person.browser.get("/v1/me/subscriptions").json()["shared"]
         [entry] = [item for item in listed if item["id"] == record_id]
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
+        assert entry["provider"] == "openai"
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
@@ -453,26 +454,6 @@ def test_a_renewal_during_the_move_refuses_the_item_until_it_is_sealed_again(des
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
     late = studio.desk.record(admin, KIND, author=scene.device, version=3, record_id=record_id, body=PROGRAM_LOGIN)
     assert _renew(desk.client(scene.device), admin, late, 2).status_code in (403, 404)
-
-
-def test_no_move_takes_an_organization_beyond_its_one_login(desk: Any) -> None:
-    """An organization holds at most one record of the kind (`credential_owner_primary`): a job towards an
-    organization that holds one already is `409 conflict` (`exists`), and so is its item when the organization
-    logged one in after the job started; nothing moves."""
-    studio = Studio(desk)
-    scene = studio.scene
-    _first_key(studio)
-    record_id = _own(studio, scene.admin)
-    job = _job(studio, scene.admin, "to_org", record_id)
-    program_device(desk, scene.device)
-    held = _record(studio, scene.device)
-    assert _store(studio, held, 0, request_id=_login(studio, scene.admin)).status_code == 200
-    item = _item(studio, scene.admin, job, _record(studio, scene.admin, version=2, record_id=record_id), 1)
-    assert (item.status_code, item.json()) == (409, {"error": "conflict", "detail": {"reason": "exists"}})
-    body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
-    refused = scene.admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
-    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "exists"}})
-    assert _owner(studio, record_id) == [(scene.admin.id, "user", True, 1)]
 
 
 def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions(desk: Any) -> None:
@@ -2102,9 +2083,10 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
     assert pending == [2, 2]
 
 
-def test_a_login_without_a_subscription_and_a_transfer_know_the_primary_record_alone(desk: Any) -> None:
+def test_a_login_without_a_subscription_knows_the_primary_record_and_a_way_back_a_moved_one_alone(desk: Any) -> None:
     """A login that names no subscription writes the organization's primary record as before: a record of another ID is
-    refused. A job that names a further record is refused as well: a transfer moves the primary one alone."""
+    refused. A job back to a person that names a further record the person never moved there is refused as well (the
+    moves of a further record are tested in `test_org_program_manage.py`)."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)

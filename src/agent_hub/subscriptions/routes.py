@@ -33,8 +33,9 @@ The routes by ID and the organization's list serve an organization's subscriptio
 (`openai_subscription`, ADR-1882 amendment of 2026-12-24) with the same rights and forms: every active admin of the
 organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`), and a
 person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
-creation of a further one, on the browser's and the device's `PUT` and at a `program.login`
-(`agent_hub.requests.store.create_request`); while `multi_agent` is off these records are unknown here, except to the
+creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
+(`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
+primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are unknown here, except to the
 deletion, which stays possible at any time. A device writes a further one while answering an active `program.login`
 whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or without a request by
 the rules below.
@@ -772,6 +773,7 @@ async def post_subscription_transfer(
             filter_text=body.filter,
             subscriptions=[UUID(item) for item in body.subscriptions],
             now=now,
+            create_further=_creates_program(context),
         )
 
     return await _in_transaction(context, work)
@@ -857,12 +859,13 @@ async def put_subscription_transfer_item(
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
+            create_further=_creates_program(context),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored and owner.kind == KIND:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
         elif change.stored:
-            # the primary subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
+            # a subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
             # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
             # any change of an own record; the organization's sessions take it with their next decision
             # (`agent_hub.models.occasions`), as after a login of the organization's record

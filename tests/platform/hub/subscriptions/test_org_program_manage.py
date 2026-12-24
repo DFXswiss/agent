@@ -499,7 +499,7 @@ def test_a_transfer_counts_the_program_it_moves_alone(desk: Any, monkeypatch: py
     mine = [_mine(studio) for _ in range(3)]
     job, started = _start(studio, mine[0])
     assert started.status_code == 200, started.text
-    # an item the store marks for the second program, which no route makes (`orgowned.movable`)
+    # a pending item of the second program that becomes a further record of the organization (`orgowned.Moved.further`)
     studio.execute(
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further, further_kind) VALUES (%s, %s, %s, %s, 'pending', now(), true, %s)",
@@ -644,6 +644,145 @@ def test_two_creations_at_once_beside_a_pending_item_never_pass_the_limit(
     _full(_start(studio, other)[1], "first")
     _full(_moved(studio, job, waiting), "first")
     assert _counts(studio) == (3, 3)
+
+
+# --- the move of a person's own login beside a held one (ADR-1882 amendment of 2026-12-25) ---------------------------
+
+
+def _transfer(studio: Studio, person: Any, direction: str, *moved: str) -> tuple[str, Any]:
+    """The start of a job of logins of the second program; its ID and the answer."""
+    job = str(uuid7())
+    body = {"id": job, "direction": direction, "filter": "program", "subscriptions": list(moved)}
+    return job, person.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+
+
+def _item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record['header']['id']}"
+    return person.browser.put(url, json={"record": record, "expected_version": expected})
+
+
+def _to_org(studio: Studio, person: Any) -> str:
+    """The person's own login of the second program moved to the organization; the record's ID."""
+    record_id = _own(studio, person)
+    job, started = _transfer(studio, person, "to_org", record_id)
+    assert started.status_code == 200, started.text
+    moved = _item(studio, person, job, _sealed(studio, person, record_id, 2), 1)
+    assert moved.json() == {"state": "done", "version": 2}, moved.text
+    return record_id
+
+
+def _exists(answer: Any) -> None:
+    expected = {"error": "conflict", "detail": {"reason": "exists"}}
+    assert (answer.status_code, answer.json()) == (409, expected), answer.text
+
+
+def _mark(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
+    query = "SELECT owner_id::text, owner_kind, is_primary, version FROM hub.credential WHERE id = %s"
+    return studio.rows(query, record_id)
+
+
+def test_the_logins_of_several_admins_move_to_the_organization_and_back(desk: Any) -> None:
+    """The first login becomes the organization's primary record, the next ones further records - each keeps its ID, is
+    listed and read by the organization's devices -, and each one moves back to the person who moved it alone, where
+    it is the person's primary record again, also the further one and also the primary one beside a further one."""
+    studio = _studio(desk)
+    admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    first, second = _to_org(studio, admin), _to_org(studio, other)
+    assert _held(studio) == [(first, True, 2), (second, False, 2)]
+    assert [(row["id"], row["primary"]) for row in _list(studio)["program_records"]] == [(first, True), (second, False)]
+    read = desk.client(studio.scene.device).get(f"/v1/device/subscriptions/{second}")
+    assert (read.status_code, read.json()["record"]["header"]["version"]) == (200, 2)
+    # nobody takes back what somebody else moved there
+    for person, record_id in ((admin, second), (other, first)):
+        _refused(_transfer(studio, person, "to_user", record_id)[1], 400, "request_invalid", "/subscriptions")
+    for person, record_id in ((other, second), (admin, first)):
+        job, started = _transfer(studio, person, "to_user", record_id)
+        assert started.status_code == 200, started.text
+        back = desk.record(person, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+        assert _item(studio, person, job, back, 2).json() == {"state": "done", "version": 3}
+        assert _mark(studio, record_id) == [(person.id, "user", True, 3)]
+        assert person.browser.get(f"/v1/me/credentials/{KIND}").json()["record"] == back
+    assert _held(studio) == []
+
+
+def test_a_person_takes_one_login_back_and_none_beside_an_own_one(desk: Any) -> None:
+    """A person holds one login of the program: a job back is `409 conflict` (`exists`) for two of them at once, beside
+    an own one, and at the item's write when the person logged in after the start; nothing moves."""
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    first, second = _to_org(studio, admin), _to_org(studio, admin)
+    _exists(_transfer(studio, admin, "to_user", first, second)[1])
+    job, started = _transfer(studio, admin, "to_user", second)
+    assert started.status_code == 200, started.text
+    _own(studio, admin)
+    back = desk.record(admin, KIND, record_id=second, version=3, body=PROGRAM_LOGIN)
+    _exists(_item(studio, admin, job, back, 2))
+    _exists(_transfer(studio, admin, "to_user", first)[1])
+    assert _held(studio) == [(first, True, 2), (second, False, 2)]
+
+
+def test_the_switch_guards_the_further_record_of_a_move(desk: Any) -> None:
+    """Off, a login moves only to an organization that holds none: the start is `409 conflict` (`exists`) as before,
+    and so is the item when the organization logged one in after the start. The way back of a further record creates
+    nothing at the organization and works."""
+    studio = _studio(desk)
+    admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    own = _own(studio, admin)
+    job, started = _transfer(studio, admin, "to_org", own)
+    assert started.status_code == 200, started.text
+    primary = _primary(studio)
+    further = _to_org(studio, other)
+    with _without(desk, ORG_PROGRAM_SUBSCRIPTIONS):
+        _exists(_item(studio, admin, job, _sealed(studio, admin, own, 2), 1))
+        _exists(_transfer(studio, admin, "to_org", own)[1])
+        assert _mark(studio, own) == [(admin.id, "user", True, 1)]
+        back, started = _transfer(studio, other, "to_user", further)
+        assert started.status_code == 200, started.text
+        returned = desk.record(other, KIND, record_id=further, version=3, body=PROGRAM_LOGIN)
+        assert _item(studio, other, back, returned, 2).json() == {"state": "done", "version": 3}
+    assert _held(studio) == [(primary, True, 1)]
+    # on again, the pending item goes on: the organization logged in meanwhile, so the login becomes a further record
+    assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}
+    assert _held(studio) == [(primary, True, 1), (own, False, 2)]
+
+
+def test_a_moved_login_counts_against_the_limit_of_its_program(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit (3 here) holds for a login that becomes a further record: a pending one takes a place, a start beyond
+    it and an item whose place was taken meanwhile are refused with the program's reason, and a full first program
+    refuses none. A login that becomes the primary record takes no place."""
+    _small(monkeypatch)
+    studio = _studio(desk)
+    admin, other = studio.scene.admin, studio.promote(studio.scene.writer)
+    _fill(studio, first_program.KIND, 3)
+    _fill(studio, KIND, 3)
+    primary = _to_org(studio, admin)
+    assert _held(studio)[0] == (primary, True, 2)
+    mine, theirs = _own(studio, admin), _own(studio, other)
+    _full(_transfer(studio, admin, "to_org", mine)[1], "second")
+    further = [record_id for record_id, is_primary, _version in _held(studio) if not is_primary]
+    assert admin.browser.delete(f"/v1/subscriptions/{further[0]}").status_code == 200
+    job, started = _transfer(studio, admin, "to_org", mine)
+    assert started.status_code == 200, started.text
+    marked = "SELECT further, further_kind FROM hub.subscription_transfer_item WHERE transfer_id = %s"
+    assert studio.rows(marked, job) == [(True, KIND)]
+    _full(_transfer(studio, other, "to_org", theirs)[1], "second")
+    _created(studio)  # a client takes the place the pending item waits for
+    _full(_item(studio, admin, job, _sealed(studio, admin, mine, 2), 1), "second")
+    assert _mark(studio, mine) == [(admin.id, "user", True, 1)]
+    assert _counts(studio) == (3, 3)
+
+
+def test_a_pending_login_becomes_primary_when_the_primary_record_is_gone(desk: Any) -> None:
+    """What the login becomes is judged at the item's write: the organization's primary record removed after the start
+    leaves its place to the moved one."""
+    studio = _studio(desk)
+    admin = studio.scene.admin
+    primary, own = _primary(studio), _own(studio, admin)
+    job, started = _transfer(studio, admin, "to_org", own)
+    assert started.status_code == 200, started.text
+    assert admin.browser.delete(f"/v1/subscriptions/{primary}").status_code == 200
+    assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}
+    assert _held(studio) == [(own, True, 2)]
 
 
 # --- the list ------------------------------------------------------------------------------------------------------
