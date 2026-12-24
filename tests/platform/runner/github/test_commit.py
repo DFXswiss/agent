@@ -143,13 +143,13 @@ def test_commit_on_an_existing_branch_takes_its_head_as_parent(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        await checked_out(r, sid)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "topic"})).state == "succeeded"
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello" / README).write_text("on topic\n")
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "refs/heads/topic", "message": "M."})
         assert op.result is not None, op.answer
         assert op.result["parent_sha"] == topic
         after = files_of(github, op.result["commit_sha"])
-        assert "docs/a.md" not in after  # not in the workspace: deleted
-        assert after == files_of(github, repo(github).refs["refs/heads/main"])
+        assert after == {**files_of(github, topic), README: (gitobj.FILE_MODE, b"on topic\n")}
         assert repo(github).refs["refs/heads/topic"] == topic
 
     run10(store_dsn, github, tmp_path, body)
@@ -192,19 +192,28 @@ async def pushed(r: R10, sid: str, branch: str, sha: str) -> None:
     assert op.state == "succeeded", op.answer
 
 
+async def forgotten(r: R10, sid: str) -> None:
+    """The runner holds no state of the session's directories, as for a session restored without its references: a
+    commit goes on as before, with the log line `commit_base_unknown` (`commit.on_base`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
+
+
 def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub, which the runner need not
-    have recorded (here `topic`, while the session checked out `main`). The commit's tree is recorded all the same -
-    the parent's listing at GitHub with the commit's changes, without links -, so the push makes it the base with the
-    session's branch and the tree a checkpoint counts against is the workspace's."""
+    have recorded (here `topic`, while the session checked out `main` and the runner holds no state of the directory).
+    The commit's tree is recorded all the same - the parent's listing at GitHub with the commit's changes, without
+    links -, so the push makes it the base with the session's branch and the tree a checkpoint counts against is the
+    workspace's."""
     github = start_github(world=world())
     topic = repo(github).refs["refs/heads/topic"]
 
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
         (root / README).write_text("on topic\n")
         start = len(r.journal())
         made = await committed(r, sid, "topic", topic)
@@ -215,15 +224,13 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "topic")
-        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
-        assert "link" not in found.tree
-        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
+        assert any("commit_base_unknown operation_id=" in line and f"head={topic}" in line for line in r.ok.lines)
         await pushed(r, sid, "topic", made)
         found = await tip_of(r, sid)
         assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "topic", None, True)
-        assert dict(found.tree) == workspace_tree(root)
+        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
+        assert "link" not in found.tree
+        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -233,7 +240,8 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: when GitHub does not list the parent at the commit, the commit is recorded with
     an unknown tree - the directory's reference all the same, which the push makes the base with the session's branch
-    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again."""
+    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again. The
+    runner holds no state of the directory before (`forgotten`), so the parent is no row of it."""
     github = start_github(world=world())
     feature = repo(github).refs["refs/heads/feature"]
     real, calls = commit._parent_files, []
@@ -247,12 +255,10 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
         monkeypatch.setattr(commit, "_parent_files", parent_files)
         made = await committed(r, sid, "feature", feature)
         assert calls == [feature, feature]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "feature")
-        assert (found.known, dict(found.tree)) == (False, {})
         assert any("commit_tree_unknown operation_id=" in line and "error=GitHubError" in line for line in r.ok.lines)
         await pushed(r, sid, "feature", made)
         found = await tip_of(r, sid)

@@ -50,7 +50,8 @@ Executor:
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
    at the head the pre-check saw (else `non_fast_forward`); then `PATCH /repos/{repo}/git/refs/heads/{branch} {sha,
    force: true}`. A refused update is settled like `github.push`: at the new head means an earlier attempt won,
-   anything else is `non_fast_forward`.
+   anything else is `non_fast_forward`. The new head is then the base of the session's directory that recorded the
+   old one, with its tree (`gittree.record_rebase`), as a push makes it: the next `github.commit` stands on it.
 
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the number
 of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of each of
@@ -67,6 +68,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
 
+from agent_runner.contexts import gittree
 from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, reach, signing
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import checks, results
@@ -77,6 +79,7 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
+from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MAX_COMMITS = 100
@@ -388,6 +391,14 @@ async def _upload(
         return await commit.upload_tree(wide, repo, tree, entries, new=texts, read=read, tree_sha=expected)
 
 
+async def _recorded(ctx: OperationContext, *, branch: str, old: str, new: str, files: merge_base.Files) -> None:
+    """The new head is the base the next `github.commit` of the directory that recorded the old head stands on
+    (executor step 3, `gittree.record_rebase`)."""
+    async with store_session(ctx.context.pool) as conn:
+        found = gittree.checked_out(files)
+        await gittree.record_rebase(conn, ctx.session.id, old=old, new=new, branch=branch, files=found)
+
+
 async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     params, data = ctx.params, ctx.data
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
@@ -441,6 +452,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if found != head:
             raise OperationFailed("non_fast_forward", message=LEASE)
         await _move(ctx, github, branch=branch, head=head, current=current)
+    await _recorded(ctx, branch=branch, old=head, new=current, files=files)
     # FIX-03: GitHub's verification of every commit written, newest first, as `github.push` names it
     checked = [{"sha": sha, "verification": await push.verified(github, repo, sha)} for sha in reversed(written)]
     return {**result, "new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}
