@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import importlib
 import sys
 from collections.abc import Iterator
 from datetime import timedelta
@@ -199,7 +200,7 @@ def test_without_the_module_of_2550_the_hub_does_not_merge_every_pull_request(mo
     def missing(name: str) -> Any:
         raise ModuleNotFoundError(name)
 
-    monkeypatch.setattr(outside_merge.importlib, "import_module", missing)
+    monkeypatch.setattr(importlib, "import_module", missing)
     assert outside_merge.self_merge() is False
     assert outside_merge.conditions() == Conditions()
 

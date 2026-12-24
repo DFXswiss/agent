@@ -68,6 +68,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import assess as merge_assess
+from agent_hub.mergepolicy import contract as merge_contract
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.mergepolicy.constraints import UNREAD
@@ -229,7 +230,7 @@ def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
     )
 
 
-def judged(row: Any, repo: str, now: datetime) -> tuple[merge_assess.Assessment, tuple[str, ...]]:
+def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessment, tuple[str, ...]]:
     """The assessment of the row of `repo` and its failing rules in its order, `checks` named `NO_CHECKS` for a head
     without any check (module docstring, step 2)."""
     found = merge_assess.assess(inputs_of(row, repo, now))
