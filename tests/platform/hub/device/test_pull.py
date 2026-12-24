@@ -210,7 +210,7 @@ def test_a_pull_ends_when_its_time_is_over(world: World, fleet: Fleet, monkeypat
     whole, more = pulled()
     assert ({scope for scope, _ in whole}, more) == ({scene.wg, scene.org}, False)
     monkeypatch.setattr(pull, "PAGE_SECONDS", -1.0)
-    answers = []
+    answers: list[list[tuple[str, int]]] = []
     while more or not answers:
         found, more = pulled()
         answers.append(found)

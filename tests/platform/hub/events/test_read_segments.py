@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 from itertools import product
 from typing import Any, cast
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -144,9 +144,7 @@ def test_the_pages_hold_every_matching_event_once(
         assert all(len(page) == limit for page in pages[:-1])
 
 
-def test_the_bytes_of_a_segment_bound_no_page(
-    filled: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_bytes_of_a_segment_bound_no_page(filled: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
     """Small segments in bytes: more statements, the same page; the page's own bound ends it where it says."""
     monkeypatch.setattr(read, "clock", lambda: 0.0)
     query = {"kinds": {"prompt", "task.meta"}}
@@ -244,7 +242,8 @@ def test_positions_of_a_session_that_do_not_match_are_passed_over(
     monkeypatch.setattr(read, "SEGMENT_EVENTS", 1)
     page = read.read_events(filled, SCOPE, limit=5, until=-1.0, **cast(Any, query))
     assert (page.events, page.short) == ([], True)
-    assert page.next_after is not None and page.next_after < expected[0]
+    assert page.next_after is not None
+    assert page.next_after < expected[0]
     rest = read.read_events(filled, SCOPE, after=page.next_after, limit=1000, **cast(Any, query))
     assert [item["scope_seq"] for item in rest.events] == expected
 
