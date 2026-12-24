@@ -6,8 +6,8 @@ The first slice compares the hub's outcome of every covered link with the booked
 switch `pr_outcomes_book` of `src/agent_hub/features.json` is on, the comparison's pass books the hub's outcome of each
 covered link of an open task whose kind is not `same` (`book`, `hub_outcomes.bookable`: never over a booked merge the
 hub does not show), at most `hub_outcomes.BOOK_MAX` tried a pass. The comparison keeps running
-beside it - booking runs inside its pass, so it needs the switch `pr_outcomes_compare` as well - and its daily counts
-are the figure that decides the switch. While the switch is off nothing is booked here and the device's report books
+beside it: booking runs inside its pass, which the switch `pr_outcomes_book` runs by itself, also while
+`pr_outcomes_compare` is off. While the switch is off nothing is booked here and the device's report books
 the outcome as before (`agent_hub.tasks.completion.report`), the fallback.
 
 **One booking** (`book`, a transaction of its own; the lock order of `completion.report` and `completion.

@@ -8,7 +8,8 @@ is on, the job `contexts.pr_outcomes_compare` (`sweep`, every `INTERVAL_SECONDS`
 link and keeps it beside the outcome the link has booked, with the kind of their difference. The comparison itself
 books, closes, notifies and answers nothing and reads no GitHub; the device's reports
 (`agent_hub.tasks.completion.report`) and the watch's bookings (`completion.settle_watched`) stay as they are. Only
-while the separate switch `pr_outcomes_book` is on does a pass also book (second slice, "Booking" below).
+while the switch `pr_outcomes_book` is on does a pass also book (second slice, "Booking" below); that switch alone
+runs the pass, with or without `pr_outcomes_compare`.
 
 **Covered** (`_ROWS`): a link for which the watch serves its reader's state (ADR-1316 P3), built from the watch's own
 parts, with no second copy of its conditions: the link's own task is open or an open task watches the adopted link
@@ -72,12 +73,12 @@ expectation from the measured figures, to be confirmed by a person's heavy run o
 to 2000, so one pass still reaches as many watch rows.
 
 **Booking** (`agent_hub.tasks.hub_booking`, ADR-1316 P8 second slice): while the switch `pr_outcomes_book` of
-`src/agent_hub/features.json` is on, a pass also books the hub's outcome of every covered link of an open task (its
-own task: an adopted link of a closed task is not booked) whose kind is not `same` and whose end has GitHub's time
-(`Decision.book`, `bookable`),
-each in a transaction of its own after its window's, at most `BOOK_MAX` tried per pass. A booked `merged` is never
-replaced by an outcome other than `merged`: a merge is final at GitHub, and a reader that shows the pull request
-otherwise is behind (the comparison still counts that kind).
+`src/agent_hub/features.json` is on - it runs the pass by itself, whatever `pr_outcomes_compare` says -, a pass also
+books the hub's outcome of every covered link of an open task (its own task: an adopted link of a closed task is not
+booked) whose kind is not `same` and whose end has GitHub's time (`Decision.book`, `bookable`), each in a transaction
+of its own after its window's, at most `BOOK_MAX` tried per pass. A booked `merged` is never replaced by an outcome
+other than `merged`: a merge is final at GitHub, and a reader that shows the pull request otherwise is behind (the
+comparison still counts that kind).
 """
 
 from __future__ import annotations
@@ -491,9 +492,12 @@ def walk(
 
 
 def sweep(context: Any) -> Pass | None:
-    """One pass of the job `contexts.pr_outcomes_compare` (module docstring), logged; None while the switch is off or
-    another hub process walks (then logged as skipped, with no write)."""
-    if not context.config.features.enabled(PR_OUTCOMES_COMPARE):
+    """One pass of the job `contexts.pr_outcomes_compare` (module docstring), logged; None while both switches are off
+    (`pr_outcomes_book` alone runs the pass, "Booking") or another hub process walks (then logged as skipped, with no
+    write)."""
+    switches = context.config.features
+    booking = switches.enabled(PR_OUTCOMES_BOOK)
+    if not booking and not switches.enabled(PR_OUTCOMES_COMPARE):
         return None
     now = context.clock()
     with context.pool.connection() as connection:
@@ -506,7 +510,6 @@ def sweep(context: Any) -> Pass | None:
             cursor, started = CURSORS.get(id(context.pool), (START, now))
             if cursor == START:
                 started = now  # a new cycle begins with this pass
-            booking = context.config.features.enabled(PR_OUTCOMES_BOOK)
             done, cursor = walk(connection, cursor, started, now, booking=booking)
             CURSORS[id(context.pool)] = (cursor, started)
         finally:

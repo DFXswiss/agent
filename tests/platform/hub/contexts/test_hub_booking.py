@@ -43,10 +43,10 @@ def fresh_cursors() -> Iterator[None]:
     hub_outcomes.CURSORS.clear()
 
 
-def context_of(checkpoints: Checkpoints, *, book: bool = True) -> Any:
-    """A job context with the comparison on and the booking on or off."""
+def context_of(checkpoints: Checkpoints, *, book: bool = True, compare: bool = True) -> Any:
+    """A job context with the comparison and the booking each on or off."""
     hub = checkpoints.outbox.hub
-    on = frozenset({PR_OUTCOMES_COMPARE, PR_OUTCOMES_BOOK} if book else {PR_OUTCOMES_COMPARE})
+    on = frozenset(name for name, wanted in ((PR_OUTCOMES_COMPARE, compare), (PR_OUTCOMES_BOOK, book)) if wanted)
     return SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("local", on)))
 
 
@@ -101,6 +101,21 @@ def test_the_pass_books_the_hubs_merge_once_audited_as_the_hub(checkpoints: Chec
     assert again is not None
     assert (again.booked, again.tried, again.kinds["same"]) == (0, 0, 1)
     assert len(outcome_audits(checkpoints)) == 1
+
+
+@without_auto_fix
+def test_the_booking_switch_alone_runs_the_pass(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """One switch: with `pr_outcomes_book` on and `pr_outcomes_compare` off the pass runs and books; with both off it
+    does not run."""
+    bound(checkpoints, core_org)
+    github(checkpoints, "merged", MERGED_AT)
+    assert hub_outcomes.sweep(context_of(checkpoints, book=False, compare=False)) is None
+    assert booking_of(checkpoints) == []
+    now = checkpoints.outbox.hub.clock()
+    done = hub_outcomes.sweep(context_of(checkpoints, compare=False))
+    assert done is not None
+    assert (done.booked, done.tried) == (1, 1)
+    assert booking_of(checkpoints) == [("merged", MERGED_AT, now)]
 
 
 @without_auto_fix
