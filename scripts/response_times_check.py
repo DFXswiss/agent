@@ -23,6 +23,7 @@ passed, 1 not passed, 2 not judged, because the file or the routes cannot be ope
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import importlib.util
 import io
@@ -42,15 +43,12 @@ MAX_AGE_HOURS = 72
 BUDGET_MS = 100.0
 """The bound of every hub call (rule E-87, ADR-1191). It is reported here, not judged."""
 
-FEED = (
-    "feed the hub's log to `scripts/response_times.py`; for a route the log does not name, "
-    "run the timing test that calls it"
-)
+MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
 REASONS = {
     "no_row": ("without row", "run `scripts/response_times.py --routes`, then measure the route"),
-    "not_measured": ("not measured", FEED),
-    "too_old": ("too old", FEED),
-    "future": ("in future", f"the clock of the measuring machine was wrong: {FEED}"),
+    "not_measured": ("not measured", MEASURE),
+    "too_old": ("too old", MEASURE),
+    "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
     "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
 }
 """Why a route does not pass, in the order of the message: the words of the message and what to do."""
@@ -152,7 +150,7 @@ def message(verdict: Verdict) -> str:
         text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {oldest}"
         return f"{text}, valid until {verdict.valid_until:%Y-%m-%dT%H:%MZ}; {over}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
-    return f"Response times: {counts}; {oldest}; {over}"
+    return f"Response times: {counts}; {oldest}; {over}"[:MESSAGE]
 
 
 def summary(verdict: Verdict) -> str:
@@ -208,14 +206,15 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     try:
         text = (args.root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
         verdict = judge(rows_of(text), times.endpoints(args.root), now or datetime.now(UTC))
+        if args.json:
+            write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:
         line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
-            write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
+            with contextlib.suppress(OSError):  # the file that cannot be written may be this one
+                write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
         return 2
-    if args.json:
-        write(args.json, document(verdict))
     print(message(verdict), summary(verdict), sep="\n\n", end="")
     return 0 if verdict.passed else 1
 

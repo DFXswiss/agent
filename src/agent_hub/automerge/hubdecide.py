@@ -30,7 +30,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
   (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts nobody works on (`_FINISHED_DRAFTS`)
   and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
-  (`_readied_only`), so a finished draft needs no device's report. A link decided
+  (`_readied_only`), so a finished draft needs no device's report, nor does the next attempt after a hub Ready that
+  ended without the write (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link decided
   without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
 - **Bounds**: each statement of the pull requests reads at most `SCAN_LIMIT` of them - one while the switch
   `hub_self_merge` is off, three while it is on (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`), so at most
