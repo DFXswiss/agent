@@ -8,6 +8,7 @@ rights of the workflow token and GitHub's signature on the commit.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 import yaml
 
+from agent_runner.github import text_rules
 from tests.platform import dispatch_status as ds
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +41,7 @@ SUITES = (*CALLED.values(), "platform-guest-linux.yml")
 DEFINITION = ROOT / "tests" / "platform" / "heavy-suites.json"
 RESULTS = "docs/platform/test-results.csv"
 HEADER = "test,last_run,duration_seconds,cpu_cores,result"
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def load(name: str) -> dict[Any, Any]:
@@ -82,7 +85,7 @@ WAITS = {
 
 def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_none() -> None:
     jobs = load(NAME)["jobs"]
-    assert list(jobs) == ["commit", *CALLED, "enter"]
+    assert list(jobs) == ["commit", *CALLED, "enter", "open"]
     for name, file in CALLED.items():
         volume = name == "platform-hub-volume"
         assert jobs[name] == {
@@ -96,7 +99,58 @@ def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_non
     enter = jobs["enter"]
     assert enter["needs"] == ["commit", *CALLED]
     assert enter["if"] == "${{ !cancelled() && needs.commit.result == 'success' }}"
-    assert enter["permissions"] == {"actions": "read", "contents": "write", "pull-requests": "write"}
+
+
+def test_only_the_job_that_runs_no_code_of_the_tested_commit_may_write() -> None:
+    data = load(NAME)
+    jobs = data["jobs"]
+    assert jobs["enter"]["permissions"] == {"actions": "read", "contents": "read"}
+    writes = {
+        (name, right)
+        for name, job in jobs.items()
+        for right, access in job.get("permissions", data["permissions"]).items()
+        if access == "write" and right != "statuses"
+    }
+    assert writes == {("open", "contents"), ("open", "pull-requests")}
+    opens = jobs["open"]
+    assert opens["needs"] == ["commit", "enter"]
+    assert opens["if"] == "${{ !cancelled() && needs.enter.result == 'success' }}"
+    assert opens["permissions"] == {"contents": "write", "pull-requests": "write"}
+    # nothing but the artifact comes in: no checkout, no cache and no other action
+    download, check, write = opens["steps"]
+    assert download["uses"].startswith("actions/download-artifact@")
+    upload = jobs["enter"]["steps"][-1]
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert download["with"] == {"name": upload["with"]["name"], "path": "entered"}
+    # the check of the untrusted file has no token, and no value stands inside a script
+    assert set(check) == {"name", "env", "run"}
+    assert check["env"] == {"BLOB": "${{ needs.enter.outputs.blob }}"}
+    assert set(write) == {"name", "env", "run"}
+    for one in (check, write):
+        assert "${{" not in one["run"]
+        # no program of the workspace: `python3 -I` reads the check of this file alone
+        assert not re.search(r"\bgit (clone|fetch|checkout|init)\b|\bpip3? |\bnpm |\bmake |scripts/", one["run"])
+    assert re.findall(r"python3?.*", check["run"]) == ["python3 -I - << 'CHECK'"]
+    assert "python" not in write["run"]
+
+
+def test_the_blob_of_the_replaced_file_is_read_before_any_code_of_the_commit_runs() -> None:
+    enter = load(NAME)["jobs"]["enter"]
+    checkout, blob = enter["steps"][:2]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"]["persist-credentials"] is False
+    assert blob["id"] == "blob"
+    assert enter["outputs"] == {"blob": "${{ steps.blob.outputs.blob }}"}
+
+
+def test_the_job_enter_hands_over_the_file_and_the_first_line_of_the_verdict(tmp_path: Path) -> None:
+    (tmp_path / RESULTS).parent.mkdir(parents=True)
+    (tmp_path / RESULTS).write_text(f"{HEADER}\n", encoding="utf-8")
+    (tmp_path / "check.md").write_text(f"{MESSAGE}\n\n# Heavy results check: not passed\n", encoding="utf-8")
+    done = bash(step("enter", "Hand over")["run"], tmp_path, {"RESULTS": RESULTS, "RUNNER_TEMP": str(tmp_path)})
+    assert done.returncode == 0, done.stderr
+    entered = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "entered").iterdir()}
+    assert entered == {"test-results.csv": f"{HEADER}\n", "verdict.txt": f"{MESSAGE}\n"}
 
 
 def most_jobs(name: str) -> int:
@@ -407,65 +461,219 @@ def test_a_red_verdict_is_a_result_but_a_file_that_cannot_be_judged_is_not(
         assert summary.read_text(encoding="utf-8") == "Heavy tests: 1 failed\n"
 
 
+# --- the job `open` -------------------------------------------------------------------------------------------------
+
+MESSAGE = "Heavy tests: 1 failed"
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
   "pr create"*) echo https://github.com/DFXswiss/agent/pull/9 ;;
-  "pr list"*) printf '5 heavy-results/6-1\\n9 heavy-results/7-1\\n11 heavy-results-run\\n' ;;
+  *"/pulls?state=open"*) cat "$PULLS" ;;
+  *DELETE*) exit "$DELETED" ;;
 esac
 """
+BOT = "github-actions[bot]"
+RUN = "https://github.com/DFXswiss/agent/actions/runs/7"
+TITLE = f"{SHA[:8]} - Heavy test results of develop (run 7)"
 
 
-def test_it_opens_one_draft_with_the_result_file_alone_and_closes_the_older_one(tmp_path: Path) -> None:
+def pull(number: int, head: str, title: str, login: str = BOT, repo: str | None = "DFXswiss/agent") -> dict[str, Any]:
+    return {
+        "number": number,
+        "title": title,
+        "user": {"login": login},
+        # a deleted fork has no repository
+        "head": {"ref": head, "repo": None if repo is None else {"full_name": repo}},
+    }
+
+
+def hand_over(cwd: Path, content: bytes = f"{HEADER}\n".encode(), verdict: bytes = f"{MESSAGE}\n".encode()) -> None:
+    (cwd / "entered").mkdir()
+    (cwd / "entered" / "test-results.csv").write_bytes(content)
+    (cwd / "entered" / "verdict.txt").write_bytes(verdict)
+
+
+def check(cwd: Path, blob: str = "b" * 40) -> subprocess.CompletedProcess[str]:
+    return bash(step("open", "Check what")["run"], cwd, {"BLOB": blob})
+
+
+def open_pull(cwd: Path, pulls: list[list[dict[str, Any]]], deleted: int = 0) -> subprocess.CompletedProcess[str]:
     if subprocess.run(["bash", "-c", "command -v jq"], capture_output=True, check=False).returncode:
         pytest.skip("needs jq, as the runner images have it")
-    file = tmp_path / RESULTS
-    file.parent.mkdir(parents=True)
-    file.write_text("before\n", encoding="utf-8")
-    git(tmp_path, "init", "--quiet")
-    git(tmp_path, "add", RESULTS)
-    git(tmp_path, "commit", "--quiet", "-m", "tested")
-    commit, blob = git(tmp_path, "rev-parse", "HEAD"), git(tmp_path, "rev-parse", f"HEAD:{RESULTS}")
-    file.write_text("after\n", encoding="utf-8")
-    (tmp_path / "check.md").write_text("Heavy tests: 1 failed\n\n# Heavy results check: not passed\n", "utf-8")
-    tools = tmp_path / "bin"
+    (cwd / "pulls").write_text(json.dumps(pulls), encoding="utf-8")
+    tools = cwd / "bin"
     tools.mkdir()
     (tools / "gh").write_text(FAKE_GH, encoding="utf-8")
     (tools / "gh").chmod(0o755)
-    run = "https://github.com/DFXswiss/agent/actions/runs/7"
     env = {
         "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "CALLS": str(tmp_path / "calls"),
-        "COMMIT": commit,
+        "CALLS": str(cwd / "calls"),
+        "PULLS": str(cwd / "pulls"),
+        "DELETED": str(deleted),
+        "COMMIT": SHA,
+        "BLOB": "b" * 40,
         "RESULTS": RESULTS,
-        "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "RUNNER_TEMP": str(cwd),
+        "GITHUB_STEP_SUMMARY": str(cwd / "summary"),
         "GITHUB_RUN_ID": "7",
-        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ATTEMPT": "2",
         "GH_REPO": "DFXswiss/agent",
-        "RUN_URL": run,
+        "RUN_URL": RUN,
     }
-    done = bash(step("enter", "Open the pull request")["run"], tmp_path, env)
+    return bash(step("open", "Open the pull request")["run"], cwd, env)
+
+
+def test_it_opens_one_draft_with_the_result_file_alone(tmp_path: Path) -> None:
+    hand_over(tmp_path)
+    done = open_pull(tmp_path, [[]])
     assert done.returncode == 0, done.stderr
-    title = f"Heavy test results of develop {commit[:8]} (run 7)"
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    assert calls[0] == f"api repos/DFXswiss/agent/git/refs -f ref=refs/heads/heavy-results/7-1 -f sha={commit}"
+    assert calls[0] == f"api repos/DFXswiss/agent/git/refs -f ref=refs/heads/heavy-results/7-2 -f sha={SHA}"
     assert calls[1] == f"api -X PUT repos/DFXswiss/agent/contents/{RESULTS} --input {tmp_path / 'commit.json'}"
-    assert json.loads((tmp_path / "commit.json").read_text(encoding="utf-8")) == {
-        "message": title,
-        "branch": "heavy-results/7-1",
-        "sha": blob,
-        "content": "YWZ0ZXIK",
+    written = json.loads((tmp_path / "commit.json").read_text(encoding="utf-8"))
+    assert base64.b64decode(written.pop("content")).decode() == f"{HEADER}\n"
+    assert written == {
+        "message": f"Enter the heavy test results of develop {SHA[:8]} (run 7).",
+        "branch": "heavy-results/7-2",
+        "sha": "b" * 40,
     }
     body = tmp_path / "body.md"
-    head = "--base develop --head heavy-results/7-1"
-    assert calls[2] == f"pr create --draft {head} --title {title} --body-file {body}"
-    assert calls[3].startswith("pr list --state open --base develop ")
-    # the older one of this kind alone, neither its own nor another branch
-    assert [call.split()[2] for call in calls[4:]] == ["5"]
-    assert calls[4].startswith("pr close 5 --comment ")
+    # without a checkout `gh pr create` needs the repository by name
+    head = "--repo DFXswiss/agent --draft --base develop --head heavy-results/7-2"
+    assert calls[2] == f"pr create {head} --title {TITLE} --body-file {body}"
+    assert len(calls) == 4
     text = body.read_text(encoding="utf-8")
-    assert commit in text.splitlines()[0]
-    assert f"- Run: {run} (attempt 1)\n" in text
-    assert "- Verdict of the heavy results check: Heavy tests: 1 failed\n" in text
-    assert text.index("## Production impact") < text.index("## Depends on") < text.index("<details>")
+    assert f"- Tested commit: {SHA}\n- Run: {RUN} (attempt 2)\n" in text
+    assert f"- Verdict of the heavy results check: `{MESSAGE}`\n" in text
+
+
+def test_its_title_and_text_keep_the_rule_of_every_pull_request(tmp_path: Path) -> None:
+    """`github.merge` refuses a pull request whose title or text breaks the rule of `CONTRIBUTING.md`, and only the
+    release pull requests are exempt from it."""
+    hand_over(tmp_path)
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 0, done.stderr
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    assert rule.title_prefix
+    assert rule.sections
+    text = (tmp_path / "body.md").read_text(encoding="utf-8")
+    assert text_rules.pull_request(TITLE, text, rule, markdown_only=False, release=False) == []
+
+
+@pytest.mark.parametrize("deleted", [0, 1])
+def test_it_closes_only_the_older_pull_requests_it_opened_and_deletes_their_branches(
+    tmp_path: Path, deleted: int
+) -> None:
+    ours = "0a1b2c3d - Heavy test results of develop (run 6)"
+    pulls = [
+        [
+            pull(9, "heavy-results/7-2", TITLE),
+            pull(5, "heavy-results/6-1", ours),
+            pull(11, "heavy-results/6-1", ours, login="someone"),
+            pull(12, "heavy-results/6-1", ours, repo="someone/agent"),
+            pull(13, "heavy-results/6-1", ours, repo=None),
+            pull(14, "heavy-results/6-1-more", ours),
+            pull(15, "heavy-results-run", ours),
+            pull(16, "heavy-results/6-1", "0a1b2c3d - The heavy results run"),
+        ],
+        # the title before the rule of the prefix
+        [pull(4, "heavy-results/3-1", "Heavy test results of develop 0a1b2c3d (run 3)")],
+    ]
+    hand_over(tmp_path)
+    done = open_pull(tmp_path, pulls, deleted)
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()[4:]
+    comment = "--comment Closed: https://github.com/DFXswiss/agent/pull/9 holds the results of a newer run."
+    delete = "api -X DELETE repos/DFXswiss/agent/git/refs/heads"
+    assert calls == [
+        f"pr close 5 {comment}",
+        f"{delete}/heavy-results/6-1",
+        f"pr close 4 {comment}",
+        f"{delete}/heavy-results/3-1",
+    ]
+    assert done.stdout.count("::warning::the branch") == 2 * deleted
+
+
+ROW = "tests/test_a.py::test_b,2026-12-24T09:00:00Z,0.100,4,pass"
+CONTROL = "it holds a control character"
+COLUMNS = "line 3 has not the 5 columns of the header"
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (b"", "its last line has no end"),
+        # cut off in the middle of a row
+        (f"{HEADER}\n{ROW}".encode(), "its last line has no end"),
+        (b"something else\n", "its first line is no header"),
+        (f"\n{HEADER}\n".encode(), "its first line is no header"),
+        (f"{HEADER}\n".encode() + b"a" * 20_000_000, "it is larger than 20 MB"),
+        (f"{HEADER}\n".encode() + b"a\xffb,,,,\n", "it is not UTF-8"),
+        (f"{HEADER}\r\n{ROW}\r\n".encode(), CONTROL),
+        *(
+            (f"{HEADER}\n{row}\n".encode(), CONTROL)
+            for row in ("a\tb,,,,", "a\x1b[2Jb,,,,", "a\0b,,,,", "a\u0085b,,,,")
+        ),
+        *(
+            (f"{HEADER}\n{ROW}\n{row}\n".encode(), COLUMNS)
+            for row in ("", "a,,,", "a,,,,,", '"a"b,,,,', '"a,,,,', '"a\nb",,,,')
+        ),
+    ],
+)
+def test_a_file_that_is_no_table_is_refused(tmp_path: Path, content: bytes, why: str) -> None:
+    hand_over(tmp_path, content)
+    done = check(tmp_path)
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == f"::error::the job enter handed over no result file: {why}\n"
+
+
+@pytest.mark.parametrize("name", ["test-results.csv", "verdict.txt"])
+@pytest.mark.parametrize("link", [False, True])
+def test_a_missing_file_or_a_link_is_refused(tmp_path: Path, name: str, link: bool) -> None:
+    hand_over(tmp_path)
+    (tmp_path / "entered" / name).rename(tmp_path / "secret")
+    if link:
+        (tmp_path / "entered" / name).symlink_to(tmp_path / "secret")
+    done = check(tmp_path)
+    assert done.returncode == 1, done.stderr
+    assert "a file is missing or is no plain file" in done.stdout
+
+
+@pytest.mark.parametrize("blob", ["", "b" * 39, "B" * 40, "b" * 40 + "\n"])
+def test_a_blob_id_of_another_form_is_refused(tmp_path: Path, blob: str) -> None:
+    hand_over(tmp_path)
+    done = check(tmp_path, blob)
+    assert done.returncode == 1, done.stderr
+    assert "the replaced file has no blob id" in done.stdout
+
+
+def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_path: Path) -> None:
+    """The check knows the shape of a table and no name or form of a column, so a change of the rows needs none here."""
+    quoted = '"web/a.test.ts > ""é"", \U0001f600",,,,\n'
+    contents = ((ROOT / RESULTS).read_bytes() + quoted.encode(), b'suite,test,result\nx,"a, b",\n')
+    for number, content in enumerate(contents):
+        cwd = tmp_path / str(number)
+        cwd.mkdir()
+        hand_over(cwd, content)
+        done = check(cwd)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    ("verdict", "shown"),
+    [
+        ("Heavy tests: 1 failed: test_a_b (2), c\nmore", "Heavy tests: 1 failed: test_a_b (2), c"),
+        ("x` #12 @someone <b> [a](//b) **c** \\ é\x1b", "x 12 someone b a(//b) c  "),
+        ("a\0b\x85", "ab"),
+        ("a" * 5000, "a" * 140),
+        ("`#@\n", "none"),
+        ("", "none"),
+    ],
+)
+def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Path, verdict: str, shown: str) -> None:
+    hand_over(tmp_path, verdict=verdict.encode())
+    done = open_pull(tmp_path, [[]])
+    assert done.returncode == 0, done.stderr
+    text = (tmp_path / "body.md").read_text(encoding="utf-8")
+    assert f"- Verdict of the heavy results check: `{shown}`\n" in text

@@ -524,6 +524,22 @@ Limits:
 
 Switched off again, the hub switches no further mode on; the modes it switched on stay on until a person switches them off.
 
+## Addendum 2026-12-24: A draft without a change stands still for nobody
+
+Review 1 of DFXswiss/agent#2620 found it: a task opens its draft on an empty first commit, the hub took it over within a minute, and the machine waited with `no_change_yet`.
+When that session stopped before its first push, no job came, and the early-stop continuation and the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) left the task alone because the mode was on.
+
+- **Not taken over yet.**
+  `enrol` takes a task only through a pull request whose head is not known to add nothing to its base (`store.UNCHANGED`, the fact of the addendum "No job for a head without change").
+- **Every task in the mode, whoever chose it.**
+  While the head of a pull request is known to add nothing to its base, the guard of ADR-1517 and the supervision ([ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md)) count the task as a normal one for it (`store.left_to_task`).
+  While that holds for every open pull request the machine drives for the task, the task gets the turn rules of a task without the mode (`store.normal_turns`).
+  The first push with a change ends both, and the machine goes on.
+  The machine still gives such a head no job, and it is still no hand-back.
+  This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
+- **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`).
+- None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:

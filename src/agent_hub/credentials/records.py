@@ -984,8 +984,8 @@ def org_program_records(connection: Connection, org: UUID) -> list[dict[str, Any
     """The organization's primary records of `ORG_SINGLE_KINDS` (at most one per kind, one statement), each as
     `{kind, record}`, ordered by kind: what every admin's list shows and the rotation of the organization's key seals
     again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`). The `kas` record is listed whatever
-    the switch `org_kas`: a client from before ADR-418 as amended seals it again like the program's record, by its
-    header, so its rotation stays complete."""
+    the switches `org_kas` and `org_subscriptions` say: a client from before ADR-418 as amended seals it again like
+    the program's record, by its header, so its rotation stays complete."""
     rows = connection.execute(
         "SELECT kind, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org'"
         " AND is_primary AND kind = ANY(%s::text[]) ORDER BY kind",

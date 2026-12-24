@@ -933,6 +933,14 @@ class Estate:
                 (new_id(), self.session, self.task, device.id, device.id, now, now, now, now, now, self.session),
             ),
             (
+                # what the VM of a CI check of the session carries, as the device's runner reported it last
+                # (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)
+                "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
+                " check_name, head_sha) VALUES ('wvm-0000000a', %s, %s, %s, 'ci', 'work-2026.12.20', true,"
+                " 'ck-0123456789ab', 'light', %s)",
+                (self.session, device.id, now, "a" * 40),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),

@@ -240,6 +240,8 @@ class Source:
     base: str
     state: str
     mergeable: str | None
+    """GitHub's answer on a conflict of this head with the base as it is now; None while the hub has none: after a move
+    of the head or of the base until GitHub answered again."""
     now: datetime
     pull_read_at: datetime
     rules: Mapping[str, Any] | None = None
@@ -248,8 +250,9 @@ class Source:
     decision_blockers: tuple[str, ...] = ()
     policy_current: bool = False
     outdated: bool = False
-    """The pull request or its checks changed after the stored decision read them: what it says of the checks may be
-    old, so nothing that rests on it is met until the hub decided again."""
+    """The pull request or a check of its head or of GitHub's merge commit changed after the stored decision read them.
+    What it says of the checks and of the conflict may be old, so no entry that rests on them is met by it alone until
+    the hub decided again (`Tree.awaited`)."""
     executor_ready: bool = True
     """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
@@ -436,6 +439,13 @@ class Tree:
             kind or PLACES[code], state, found, values=values or {}, read_at=self.source.facts_at, link=link
         )  # fmt: skip
 
+    def awaited(self, node: Node) -> Node:
+        """`node`, an entry of a rule that rests on checks or on GitHub's answer; not met while the decision is
+        outdated: the hub reads again what it rests on."""
+        if self.source.outdated and node.state == MET:
+            return replace(node, state=RUNNING, found="facts_waiting")
+        return node
+
     # ---- the points
 
     def ready(self) -> Node:
@@ -467,6 +477,11 @@ class Tree:
         clean = self.rule("not_mergeable", "no_conflict", "conflict", values=base, link=PULL)
         if clean.state == OPEN and self.source.mergeable != "conflict":
             clean = Node(clean.kind, UNKNOWN, "conflict_unjudged", values=base, read_at=clean.read_at, link=PULL)
+        elif self.source.outdated and clean.state == MET and self.source.mergeable == "conflict":
+            # the row of the pull request is newer than the decision and names the conflict itself
+            clean = replace(clean, state=OPEN, found="conflict", read_at=self.source.pull_read_at)
+        elif self.source.mergeable != "clean":
+            clean = self.awaited(clean)
         methods = {method: f"method_{method}" for method in METHODS}
         return group("conflict", [clean, self.rule("merge_method", "method_merge", "no_method", words=methods)])
 
@@ -527,7 +542,7 @@ class Tree:
         }
         found = self.rule("guard", "verdict_ok", "verdict_failed", words=words, link=PULL)
         if found.found != "verdict_by_reviews":
-            return found
+            return self.awaited(found)
         # the repository has no guard of its own: the hub counts both reviews itself
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=PULL)
 
@@ -607,7 +622,8 @@ class Tree:
 
     def gate(self) -> Node:
         words = {"none": "gate_none", "pending": "gate_pending", "missing": "gate_missing", "failure": "gate_failed"}
-        return self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        found = self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        return found if found.found == "gate_none" else self.awaited(found)
 
     def migrations(self) -> Node:
         words = {
@@ -618,7 +634,7 @@ class Tree:
         }
         found = self.rule("migrations", "migrations_ok", "migrations_failed", words=words, link=FILES)
         if found.found != "migrations_untouched":
-            return found
+            return self.awaited(found)
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=FILES)
 
     def files(self) -> Node:

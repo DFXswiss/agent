@@ -5,6 +5,8 @@ It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests) and its consequences and alternatives (the push run of `develop` shows what two pull requests break together only for the checks a push still runs).
 It amends [ADR-1471](1471-a-merge-queue-on-develop.md) section 1 (a push run of `develop` no longer runs the release build checks of the web client; a merge group run still does).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed; the jobs `web`, `vitest` and `e2e static` of `platform-web` run in the run of the heavy suites a person orders on `develop`, and both releases need their results of the last 72 hours instead of a run on the release head.
+Every sentence below on the release suites or on a required run at the release head reads that way.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -67,6 +69,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    - The release build checks of the web client, which the push run of `check` ran (`make platform-web-check`: `npm ci` and `npm run build:check`, that is `web/scripts/build-check.mjs` with the reproducible build, CSP/SRI, the guide's bytes and the first-load budget): the job `web` runs the same `npm ci` and `npm run build:check` in `web/`.
 3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; every job of that run must succeed, and its table `REQUIRED_JOBS` names `web` and `e2e static`, so a run without one of them never passes.
    The job `vitest` counts like every job of the run; the gate's script does not name it, since a control workflow may not name the command of a heavy suite (`HEAVY_COMMAND` of `tests/platform/test_ci_start_rule.py`), and `tests/platform/test_release_gate.py` keeps it in `platform-web.yml`.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): each of the three jobs has a row of its own in the result file, and the table `REQUIRED_JOBS` is gone.
 4. A feature pull request keeps every one of these checks in the job `check` of `platform-pr-check.yml`, unchanged, and the merge queue of `develop` keeps them there as well.
    Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a feature pull request that changes nothing the web checks read runs only the Python checks of `e2e/platform` of its web part; the merge queue still runs all of them.
 5. The push run of `check` keeps the JSON and Markdown checks and the platform consistency tests; it skips both web steps and sets up no Node (`actions/setup-node` runs only when the event is no push).
@@ -135,6 +138,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    The platform tests of the job never run it: the step tells them in every run that it is skipped, so no run fetches the Go toolchain and builds inside the platform tests, and nothing waits for a build.
    The launcher part runs that guard itself, right after the check wrote the build and on that build (`python3 -I scripts/light_consistency.py launcher`).
 4. The release head gets the check in the release suites: the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and the release gate requires that job by name (`REQUIRED_JOBS`) at exactly the release head before `main`.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the ordered run on `develop` gets it, and the releases need the row of that job.
    The suites start by hand only, so the step costs no second of a push.
    The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
 5. The limits and the budget sums stay as decision 6 names them.
@@ -232,6 +236,8 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - No release gate run on the update of the release pull request: the new head would have no `release gate` status until the next event or the schedule.
 
 ## Amendment of 2026-12-24: a manual run of `check` on `staging` runs what its push run runs
+
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the parts left out are covered by the required fresh results of the jobs of `platform-web`, no longer by a run at the same head.
 
 ### Context
 

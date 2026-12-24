@@ -49,7 +49,7 @@ import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
-from agent_hub.ghmirror import checks, facts, rebuild, store, totals
+from agent_hub.ghmirror import checks, facts, rebuild, reviews, store, totals
 
 LOG = logging.getLogger("agent_hub.ghmirror")
 PASS_SECONDS = 1.0
@@ -226,7 +226,7 @@ def _project(
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        if checks_on:  # S4's events name their object and commit; with the switch off the names are S3a's
+        if checks_on or event in reviews.EVENTS:  # S4's events and the reviews' name their own objects, S4's a commit
             subject = store.Subject(*checks.named(event, payload), owner, checks.head_of(event, payload))
         else:
             subject = store.Subject(*facts.named(event, payload), owner)

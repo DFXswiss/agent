@@ -72,13 +72,14 @@ def test_only_the_device_of_the_hosted_orchestrator_serves_the_link(bot: Bot) ->
     insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
     refused(bot.send(bot.link()), 403, "device_not_assigned")
     assert bot.send(bot.link(moved)).status_code == 200
-    # a session that has no device yet serves nobody
+    # a newer session that has no device yet moves nothing: the device of the one before keeps the bot
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state="requested")
     with bot.hub.pool.connection() as connection:
-        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) is None
-    refused(bot.send(bot.link(moved)), 403, "device_not_assigned")
-    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(1,)]
+        assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(moved.id)
+    refused(bot.send(bot.link()), 403, "device_not_assigned")
+    assert bot.send(bot.link(moved)).status_code == 200
+    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(2,)]
 
 
 def test_a_link_after_a_move_ends_the_former_devices_link_and_its_write(bot: Bot) -> None:
