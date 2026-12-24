@@ -10,10 +10,12 @@
 //   ID -, as the hub answers them: every live status of the topic's workflow stands in one live column of a stored board
 //   or in its `unmapped` (`liveKeys`), and the computed default board has one column per live status. The page reads no
 //   workflow for them and orders nothing of its own.
-// - **A write is the hub's row first, then the profile**, as the agent tool's `board save` writes them: a new board takes
-//   an ID the client chose once (a UUIDv7), so a repeated `PUT` after a lost answer is the same board; a change sends the
-//   `version` the page read (`expected_version`), and the hub refuses it with `409 version_conflict` when the board
-//   changed since - the page says so and reads again on request, it never overwrites.
+// - **A new board is named first, then stored**: its sealed name goes before its row, so no reader ever sees a stored
+//   board without a name; its ID is chosen once by the client (a UUIDv7), so a repeated `PUT` after a lost answer is the
+//   same board, and its `409 version_conflict` then means the first `PUT` arrived. **A change is the hub's row first,
+//   then the profile**, as the agent tool's `board save` writes it: it sends the `version` the page read
+//   (`expected_version`), and the hub refuses it with `409 version_conflict` when the board changed since (also by a
+//   column or a WIP limit another writer added) - the page says so and reads again on request, it never overwrites.
 // - **Not called here**: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its
 //   planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's.
 //

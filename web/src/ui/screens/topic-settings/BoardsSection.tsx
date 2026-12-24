@@ -424,8 +424,11 @@ function SettingsDialog({
         }
         await writeName();
       }
-      const label = typed ?? before ?? t('topicconfig.boards.unnamed');
-      onSaved('done', t(board === null ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
+      // a board without a readable name (none yet, or locked) is named by no stand-in text in the notice
+      const label = typed ?? before;
+      if (label === null) onSaved('done', t('topicconfig.boards.saved-plain'));
+      else
+        onSaved('done', t(board === null ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
     } catch (error) {
       setFailure(saveCode(error));
       setBusy(false);

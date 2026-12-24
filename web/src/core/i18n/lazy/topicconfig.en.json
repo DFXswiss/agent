@@ -97,6 +97,7 @@
   "boards.archived-meanwhile": "This board was archived meanwhile, so nothing was saved. Reload to see the boards as they are now.",
   "boards.added": "The board {name} is added.",
   "boards.saved": "The board {name} is saved.",
+  "boards.saved-plain": "The board is saved.",
   "boards.columns-saved": "The columns are saved.",
   "boards.names-failed": "The columns are saved, but their names could not be saved: {reason}",
   "boards.column-name": "Name of column {place}",
