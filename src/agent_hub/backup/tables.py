@@ -699,6 +699,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_link_notice", WG_ROWS),
     # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
     TableRule("pr_link_outcome_compare", WG_ROWS),
+    # the hub's booking of a link's outcome from its own state (ADR-1316 P8, `tasks.hub_booking`): after its link; a
+    # restored hub keeps the device's report off the links it booked
+    TableRule("pr_link_outcome_booking", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -729,6 +732,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_slot", ALL_ROWS),
     # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
     TableRule("pr_link_outcome_compare_day", ALL_ROWS),
+    # the device's items for links the hub booked per UTC day (ADR-1316 P8), hub-wide counts, kept like the above
+    TableRule("pr_link_outcome_report_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -853,6 +858,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
         " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
+    "subscription_step_fill": (
+        "the hub-wide cursor of the one-time backfill of the step tables (migration"
+        " 20261224093006_subscription_step_fill): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
+        " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
+        " already"
+    ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
@@ -940,12 +951,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table."""
+table, and a restored hub's backfill runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

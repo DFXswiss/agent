@@ -709,6 +709,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the hub's booking of a link's outcome from its own state (ADR-1316 P8, 20261223171153_pr_outcome_booking):
+        # every rebooking and the removal with its link
+        "pr_link_outcome_booking": (
+            Kept(WG, ("wg_id", "epoch", "tag"), watched=("outcome", "outcome_at", "booked_at")),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -1149,6 +1154,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
@@ -1299,6 +1310,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
             " 20261223040233_pr_outcome_compare)",
+        ),
+        "pr_link_outcome_report_day": (
+            "additive",
+            "an update only adds: the device's items for links the hub booked, agreeing or differing, per UTC day"
+            " (ADR-1316 P8, 20261223171153_pr_outcome_booking)",
         ),
         "github_hook_delivered": (
             "additive",

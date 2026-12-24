@@ -579,10 +579,10 @@
     },
     "pull_records_all_repositories": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "work_through": {
@@ -620,6 +620,14 @@
     "guest_hub_link": {
       "environments": {
         "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pr_outcomes_book": {
+      "environments": {
+        "dev": false,
         "stg": false,
         "prd": false,
         "local": true
