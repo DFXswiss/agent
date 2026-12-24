@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 89 | 205 |
 | total | 424 | 69 | 107 | 600 |
 
-600 items in 974 modules; 474 modules decide nothing (their line in the module table names why).
+600 items in 982 modules; 481 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -98,6 +98,8 @@ On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub 
 The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
 The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 They were counted again on 2026-12-23 by #2265, which removed GA-10 and WV-38 with the refusal of test runs for public repositories: 599 items, 974 module lines, of which 474 name no item.
+On 2026-12-24 #2347 (pull request records) added eight module lines: the two legacy modules the runner now calls (`a38_visual`, `local_ci_gate`) and six modules of `src/agent_runner/operations/` (`local_ci_record`, `notice_record`, `release_record`, `record_fields`, `record_kinds`, `review_record`), of which seven name no item.
+It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4772,12 +4774,16 @@ covers that.
   - Items: none - format: validates the config of an immutable job
 - Module: `src/agent_cli/a38_review.py`
   - Items: GU-31
+- Module: `src/agent_cli/a38_visual.py`
+  - Items: GU-31
 - Module: `src/agent_cli/account_login.py`
   - Items: GU-32, GU-36
 - Module: `src/agent_cli/keys.py`
   - Items: none - signed text formats
 - Module: `src/agent_cli/local_ci.py`
   - Items: none - report block parsing
+- Module: `src/agent_cli/local_ci_gate.py`
+  - Items: none - format: writes the hub's local CI records of a head as the author's report comments, which the guard's own selection and report gate judge (EB-01); `job_digest` is the one form of the digest of a job's definition
 - Module: `src/agent_cli/object_ids.py`
   - Items: none - format: the shape of a commit ID
 - Module: `src/agent_cli/pg.py`
@@ -5495,6 +5501,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/github/a38.py`
   - Items: GA-01
+- Module: `src/agent_runner/github/a38_local_ci.py`
+  - Items: none - reads the hub's local CI records of a head (pull request records, switch `records_decide`, `agent_hub.records.device_local_ci`), which decide whether the records or the comments count; an answer outside its contract, of another head or pull request, or a failed read after the hub named the records deciding counts no report, so the approval gate holds
 - Module: `src/agent_runner/github/a38_models.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/a38_report.py`
@@ -6003,14 +6011,26 @@ covers that.
   - Items: none - carries out the hub's hold of a send for the owner's confirmation (ADR-904 decision 8, the one reading for `telegram.send` and `mail.send`): acts when the hub says so and asks again after the hub's `retry_after_seconds`, `decision_missing` without the hub's schedule (rule E-76); `MAX_ASK_AGAIN` is the contract's bound (format, bound)
 - Module: `src/agent_runner/operations/journal.py`
   - Items: SE-33
+- Module: `src/agent_runner/operations/local_ci_record.py`
+  - Items: none - format: names the clear facts of a local CI report for the hub (check H3g) and passes on its answer; the hub checks and stores the record (pull request records, rule E-76)
+- Module: `src/agent_runner/operations/notice_record.py`
+  - Items: none - format: the form of a session's `notice` and the clear facts of its notice record for the hub (check H3h); the hub checks and stores it
 - Module: `src/agent_runner/operations/pipeline.py`
   - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51
+- Module: `src/agent_runner/operations/record_fields.py`
+  - Items: none - format: the table of the kinds of record a registration names and of the hub's answers the pipeline keeps and words
+- Module: `src/agent_runner/operations/record_kinds.py`
+  - Items: none - format: reads the hub's flags `limits.<kind>_record` and `limits.<kind>_decides` of the device state; `decides` reads the hub's flag and decides nothing
 - Module: `src/agent_runner/operations/records.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/register.py`
   - Items: SE-50
+- Module: `src/agent_runner/operations/release_record.py`
+  - Items: none - format: names the clear facts of a release record for the hub (check H3f) and carries out its answer (`post`); the hub checks and stores the record
 - Module: `src/agent_runner/operations/results.py`
   - Items: SE-48
+- Module: `src/agent_runner/operations/review_record.py`
+  - Items: none - format: names the clear facts of a review or visual review record for the hub (check H3f) and passes on its answer; `decides` reads the hub's answer `{accepted, decides}` and decides nothing
 - Module: `src/agent_runner/operations/rules.py`
   - Items: SE-40
 - Module: `src/agent_runner/operations/settings.py`

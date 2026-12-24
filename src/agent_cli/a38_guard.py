@@ -58,7 +58,7 @@ from .readme_only import (
     pull_is_markdown_only,
     pull_markdown_and_guard_docs,
 )
-from . import object_ids
+from . import local_ci_gate, object_ids
 
 API_ORIGIN = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -2848,13 +2848,21 @@ REVIEW1_LATER = (
     "local CI run started before the defect-free Review 1 comment of this head;"
     " run the full suite again after that comment"
 )
+REVIEW1_UNRECORDED = (
+    "local CI report needs the clean Review 1 record of this head before its run;"
+    " run the full suite again after that record"
+)
+"""``report_review_order_reason`` while the hub's review records decide and no clean, counting Review 1 record of the
+head names its time (``assess_pull`` ``review_at``)."""
 
 
-def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
+def report_review_order_reason(body: str, first_on_head_at: str, *, missing: str = REVIEW1_MISSING) -> str | None:
     """Why a local CI report is no Ready evidence because of its order to Review 1; None when the order holds.
 
     The full suite runs only after the defect-free Review 1 comment of the
-    same head (``first_on_head_at``, from ``first_review_on_head_at``). The
+    same head (``first_on_head_at``, from ``first_review_on_head_at``; while
+    the hub's review records decide, the time of the clean Review 1 record
+    of the head, and ``missing`` the reason without one). The
     report does not record when its run started, only ``recorded_at`` when
     it ended (truncated to the second) and each job's duration. Every job
     ran between the start and the end, so the start was at the latest
@@ -2867,7 +2875,7 @@ def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
 
     review_at = _utc(first_on_head_at) if first_on_head_at else None
     if review_at is None:
-        return REVIEW1_MISSING
+        return missing
     try:
         report = parse_comment(body)
     except LocalCiError:
@@ -3517,6 +3525,29 @@ def select_gate_report(
     )
 
 
+def _gate_report(
+    api: GitHubApi,
+    snap: PullSnapshot,
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    policy: Mapping[str, Any] | None,
+    changed_paths: Sequence[str] | None,
+    local_ci: local_ci_gate.Records | None,
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    """``select_gate_report`` on the report comments, or - while the hub's local CI records decide (``local_ci``) - on
+    the records of the head in the shape of the author's report comments (``local_ci_gate.as_comments``), so the same
+    selection and report gate judge them; no report comment counts then. Without a record that is a report, the
+    absence names why (``local_ci_gate.absent``)."""
+    if local_ci is None:
+        return select_gate_report(api, snap, comments, policy=policy, changed_paths=changed_paths)
+    if local_ci.unread is not None:
+        return None, local_ci_gate.absent(local_ci)
+    pull = (snap.repo, snap.head_sha, snap.author_id)
+    reports = local_ci_gate.as_comments(local_ci, policy, pull=pull, changed_paths=changed_paths)
+    found, absence = select_gate_report(api, snap, reports, policy=policy, changed_paths=changed_paths)
+    return found, absence if found is not None or absence is not None else local_ci_gate.absent(local_ci)
+
+
 def reload_gate_report(
     api: GitHubApi,
     snap: PullSnapshot,
@@ -3543,7 +3574,16 @@ def assess_pull(
     runtime_env: Mapping[str, str] | None = None,
     event_actor: tuple[int, str] | None = None,
     classes: bool | None = None,
+    local_ci: local_ci_gate.Records | None = None,
+    review_at: str | None = None,
 ) -> Assessment:
+    """The guard's assessment of one pull request. ``local_ci``: the hub's local CI records of the head while they
+    decide (switch ``records_decide``, ``local_ci_gate``); in the shape of the author's report comments they take the
+    place of those, and no report comment counts then. None: the author's report comment decides, as before.
+    ``review_at``: while the hub's review records decide, the time of the clean, counting Review 1 record of exactly
+    this head ('' without one), which takes the place of the first defect-free Review 1 comment's time in the order of
+    the report to Review 1 (``report_review_order_reason``, ``REVIEW1_UNRECORDED`` without one). None: the comments'
+    time, as before."""
     # ``classes``: the hub's switch finding_classes (ADR-2294); None takes
     # this run's (``classes_now``), off unless the run read it on.
     review_switch = {"classes": True} if classes_now(classes) else {}
@@ -3617,8 +3657,8 @@ def assess_pull(
             )
     workflow_problems.extend(migration_problems)
     comments = collect_comments(api, snap.repo, snap.number)
-    author_comment, absence = select_gate_report(
-        api, snap, comments, policy=policy, changed_paths=paths
+    author_comment, absence = _gate_report(
+        api, snap, comments, policy=policy, changed_paths=paths, local_ci=local_ci
     )
     write_ready, write_ready_reason = resolve_write_ready(
         api, snap, event_actor=event_actor
@@ -3656,8 +3696,10 @@ def assess_pull(
         **review_switch,
     )
     report_body = author_comment.get("body") if author_comment is not None else None
+    first_at = str(review_record.get("first_on_head_at") or "") if review_at is None else review_at
+    missing = REVIEW1_MISSING if review_at is None else REVIEW1_UNRECORDED
     order_reason = (
-        report_review_order_reason(report_body, str(review_record.get("first_on_head_at") or ""))
+        report_review_order_reason(report_body, first_at, missing=missing)
         if isinstance(report_body, str)
         else None
     )

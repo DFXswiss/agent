@@ -26,6 +26,7 @@ import pullDecisionNone from './contract/pull-decision-none.json';
 import pullWithRecords from './contract/pull-with-records.json';
 import recordsBasic from './contract/records-basic.json';
 import recordsMore from './contract/records-more.json';
+import recordsNotices from './contract/records-notices.json';
 import todoDone from './contract/todo-done.json';
 import todoDoneRequest from './contract/todo-done-request.json';
 import todoDrop from './contract/todo-drop.json';
@@ -481,6 +482,29 @@ describe('readRecords and readFindings', () => {
     );
     expect(second.rows.map((row) => row.record.kind)).toEqual(['review', 'notice']);
     expect(second.nextCursor).toBeNull();
+  });
+
+  it('takes the codes and login of closing and notice records, and no code out of the catalog (#2350)', async () => {
+    const t = await taskWorld();
+    const RECORDS_REF = { ...FIXTURE_REF, number: 2350 };
+    t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, () => recordsNotices);
+    const page = await readRecords(t.context, t.org, RECORDS_REF, null);
+    expect(page.rows.map((row) => [row.record.kind, row.record.codes, row.record.login])).toEqual([
+      ['closing', ['finished', 'review2_carried'], null],
+      ['notice', ['waits_for'], 'owner-login'],
+    ]);
+    const closing = recordsNotices.records[0]!;
+    for (const wrong of [
+      { ...closing, codes: ['commented'] },
+      { ...closing, codes: [] },
+      { ...closing, codes: ['finished', 'finished'] },
+      { ...closing, codes: ['finished', 'told', 'started', 'gave_up'] },
+      { ...closing, login: 'not a login' },
+      { ...closing, kind: 'local_ci' },
+    ]) {
+      t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, () => ({ records: [wrong], next: null }));
+      expect(await rejects(readRecords(t.context, t.org, RECORDS_REF, null))).toBe('unavailable');
+    }
   });
 
   it('refuses more than a page, a record of another pull request and an answer without next', async () => {

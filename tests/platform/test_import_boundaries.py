@@ -50,6 +50,9 @@ HUB_LEGACY = frozenset(
 # `agent_cli.local_ci`: the parser of the local CI report block behind the comment gate (ADR-382).
 # `agent_cli.a38_guard`, `agent_cli.pr_guard_config` and `agent_cli.readme_only`: the A38 guard's own judgment of a
 # pull request, which the approval gate takes over (`agent_runner.github.approval_gate`, ADR-871 section 7).
+# `agent_cli.a38_visual`: the visual review's facts behind `review.verdict` `visual` (`agent_runner.operations.
+# review_record`, ADR-1525); `agent_cli.local_ci_gate`: the guard's report gate on the hub's local CI records
+# (`agent_runner.github.a38_local_ci`, `agent_runner.github.approval_gate`; docs/platform/pull-request-records.md).
 RUNNER_LEGACY = frozenset(
     {
         "agent_cli.pg",
@@ -62,6 +65,8 @@ RUNNER_LEGACY = frozenset(
         "agent_cli.a38_guard",
         "agent_cli.pr_guard_config",
         "agent_cli.readme_only",
+        "agent_cli.a38_visual",
+        "agent_cli.local_ci_gate",
     }
 )
 # Packages of the hub image (copied into it); everything the hub reaches must lie inside.
