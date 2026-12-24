@@ -189,10 +189,10 @@ async def collect(shell: jobs.Shell, ask: Ask, packed: Path) -> str | None:
 def _hold(ask: Ask, files: Collection[str], size: int, left_out: Collection[str]) -> None:
     """Hold what a VM or another device handed over to what the run asked for and the hub's limits (`RunnerError`):
     `files` with `size` bytes together, and the entries that were left out."""
+    if len(files) + len(left_out) > ask.max_files or size > ask.max_bytes:  # first: it bounds the comparisons below
+        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
     if any(not any(_covers(asked, path) for asked in ask.paths) for path in files):
         raise RunnerError(sync.INVALID, "path_invalid")
-    if len(files) + len(left_out) > ask.max_files or size > ask.max_bytes:
-        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
     if sum(len(json.dumps(path)) for path in (*files, *left_out)) > LIST_BYTES:
         raise RunnerError(sync.TOO_LARGE, "size_exceeded")
 
@@ -252,7 +252,9 @@ def read(archive: Path) -> dict[str, Any]:
     held = {path: (item.size, item.sha256) for path, item in export.manifest.items() if path != RUN_FILE}
     if listed != held or not whole:
         raise RunnerError(sync.INVALID, "manifest_invalid")
-    return dict(run)
+    # the list anew from the checked members: a repeated entry or a further key of another device goes no further
+    files = [{"path": path.removeprefix(FILES), "bytes": size, "sha256": sha} for path, (size, sha) in held.items()]
+    return {**run, "files": files}
 
 
 def archive_bytes(ask: Ask) -> int:
@@ -332,7 +334,7 @@ def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> l
             if path != RUN_FILE:
                 target = f"{FOLDER}/{run_id}/{path.removeprefix(FILES)}"
                 pieces.append(sync.Piece(target, sync.FileEntry(entry.size, entry.sha256, mode), archive, at[path]))
-        listing.append({"run_id": run_id, "present": True, **run})
+        listing.append({**run, "run_id": run_id, "present": True})
         given.append(
             {
                 "run_id": run_id,
@@ -398,7 +400,7 @@ class Kept:
         try:
             try:
                 run = await bulkio.run(read, archive)
-                _verify(run, ask)
+                await bulkio.run(_verify, run, ask)
             except (RunnerError, CryptoError, OSError):
                 run = await empty(NOT_COLLECTED)
             try:
@@ -420,7 +422,8 @@ class Kept:
         self, archive: Path, policy: Policy, task_id: str, run_id: str, *, always: bool = False
     ) -> datetime:
         """Store the archive and its row; `Full` when the task's archives would exceed `task_bytes` or the device's
-        `device_bytes` (`always`: an archive without files, which only says so)."""
+        `device_bytes`, where the parts that wait for the device of their session count too (`_parts_bytes`; `always`:
+        an archive without files, which only says so)."""
         size = await bulkio.run(sealfile.plain_size, archive)
         target = self.path(task_id, run_id)
         async with self.lock:
@@ -435,7 +438,8 @@ class Kept:
                 of_task, of_device = await cursor.fetchone()
             if of_task + size > policy.task_bytes and not always:
                 raise Full(TASK_LIMIT)
-            if of_device + size > policy.device_bytes and not always:
+            waiting = await bulkio.run(_parts_bytes, self.directory)
+            if of_device + waiting + size > policy.device_bytes and not always:
                 raise Full(NOT_KEPT)
             try:
                 await bulkio.run(ensure_private_dir, self.directory)
@@ -485,6 +489,15 @@ class Kept:
         if gone:
             self.log(f"runner.testrun files_swept files={gone}")
         return gone
+
+
+def _parts_bytes(root: Path) -> int:
+    """The bytes of the parts placed runs keep below `root` until their source took them (`runplace.target`)."""
+    size = 0
+    for path in root.glob("*.parts"):
+        with contextlib.suppress(FileNotFoundError):  # taken meanwhile
+            size += path.stat().st_size
+    return size
 
 
 def _remove_others(root: Path, kept: frozenset[str]) -> int:
