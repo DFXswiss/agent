@@ -142,8 +142,8 @@ class Source:
         result durably on this device; only after it returned does the target learn that its copy may go (`T`), so a
         restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
         a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded. A run whose result
-        only waited for its files (`_Follow.held`) ends with that result instead, whatever else would end it here but a
-        cancel of the daemon."""
+        only waited for its files (`_Follow.held`) ends with that result instead of any such end and of an
+        `OperationFailed`; a cancel of the daemon and every other error go on to the caller."""
         ticket = secrets.token_hex(8)
         body = {
             "session_id": order.session_id,
@@ -425,7 +425,7 @@ class Source:
                 if transfer is not None and order.files is not None and order.files_to is not None:
                     follow.held = dict(result)
                     await self._files(socket, transfer, fields, order)
-                    follow.held = None
+                follow.held = None  # this delivery ends the run, also one without the files an earlier one had named
                 if record is not None:
                     await record(result)
                 recorded = result
@@ -444,8 +444,8 @@ class Source:
 
         One that does not open, is not whole or cannot be written here (a full disk) is dropped and the result still
         counts (the caller finds no archive and says so); its parts are read to the end, so the target gets its `T`.
-        `StreamBroken` begins the phase again. An archive larger than what the run may hand over is not read at all: the
-        target's word never fills this disk."""
+        `StreamBroken` begins the phase again, without the parts that came before it. An archive larger than what the
+        run may hand over is not read at all: the target's word never fills this disk."""
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None
@@ -473,6 +473,10 @@ class Source:
                         await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
                     except (CryptoError, OSError) as error:
                         refused = error
+        except stream.StreamBroken:
+            with contextlib.suppress(OSError):  # a later delivery may bring no archive: no part of this one stays
+                await bulkio.run(out.unlink)
+            raise
         finally:
             if sink is not None:
                 try:

@@ -1,5 +1,6 @@
 {
   "requests": [],
+  "target": null,
   "canary": {
     "model_access": false
   }

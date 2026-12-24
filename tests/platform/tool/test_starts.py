@@ -6,13 +6,14 @@ double. Answers outside the API shape are counted or refused."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agent_platform import starts as tool_starts
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.session_starts import starts
+from .fakes.session_starts import SESSION_FIELDS, starts
 from .hubfake import HubFake, User
 from .test_attention import World
 
@@ -72,7 +73,8 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
     ]
     nodes = {node.get("session_id"): node for node in shown["nodes"]}
     assert nodes[None]["id"] == account.id
-    assert nodes[None]["started"] == 1
+    assert nodes[None]["started"] == 1  # the hub's figure of the card
+    assert nodes[None]["groups"] is None  # the tasks have no group
     assert nodes[main] | {"title": None} == {
         "level": 1,
         "kind": "session",
@@ -105,6 +107,177 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
     # the limit of the hub: the rest is counted
     starts(hub).limit = 1
     assert tool.run("session", "starts", "--org", world.org)[1]["more"] == 1
+
+
+def _answering(answer: dict[str, Any]) -> Callable[[Any, Any], tuple[int, Any]]:
+    """A hook of the fake hub that answers `answer`."""
+
+    def hook(body: Any, request: Any) -> tuple[int, Any]:
+        return 200, answer
+
+    return hook
+
+
+def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: HubFake, account: User) -> None:
+    """The figures of a creator's node are the hub's (`creators`): one task with two main sessions counts once, the
+    groups as the hub counts them; none in a cut read and none from an older hub (ADR-715 addendum of 2026-12-23)."""
+    world = World(tool, hub, account)
+    first = world.task("A task continued once")
+    second = world.task("A finished task")
+    hub.tasks[first]["sessions"] = [_session(first, uuid7(), 1), _session(first, uuid7(), 2)]
+    hub.tasks[second]["sessions"] = [_session(second, uuid7(), 3)]
+    starts(hub).groups |= {first: "running", second: "finished"}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    top = shown["nodes"][0]
+    assert (top["kind"], top["started"]) == ("creator", 2)
+    assert top["groups"] == {"waiting": 0, "running": 1, "noagent": 0, "finished": 1}
+    # both main sessions stay nodes of the tree
+    assert len([node for node in shown["nodes"] if node.get("task_id") == first]) == 2
+    # a cut read and an older hub: no figure
+    starts(hub).limit = 1
+    assert tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]["started"] is None
+    starts(hub).limit = 200
+    starts(hub).older = True
+    older = tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]
+    assert (older["started"], older["groups"]) == (None, None)
+    # figures outside the API form are left out, the tree stays
+    person = {"kind": "user", "id": account.id, "session": None}
+    main = hub.tasks[second]["sessions"][0]["session"]
+    groups = {"waiting": 0, "running": 0, "noagent": 0, "finished": 1}
+    for broken in (
+        "x",
+        ["x"],
+        [{"creator": person, "tasks": 0, "groups": None}],
+        [{"creator": person, "tasks": True, "groups": None}],
+        [{"creator": {"kind": "device", "id": account.id, "session": None}, "tasks": 1, "groups": None}],
+        [{"creator": person, "tasks": 1, "groups": groups | {"running": -1}}],
+        [{"creator": person, "tasks": 1, "groups": {"waiting": 1}}],
+        [{"creator": person, "tasks": 1, "groups": "x"}],
+    ):
+        answer = {
+            "generated_at": "2026-12-07T12:00:00.000Z",
+            "tasks": [{"task": hub.tasks[second]["task"], "pinned_at": None, "creator": person, "group": "finished"}],
+            "more": 0,
+            "sessions": [{name: main[name] for name in SESSION_FIELDS}],
+            "sessions_cut": False,
+            "creators": broken,
+        }
+        hub.hooks[("GET", f"/v1/orgs/{world.org}/session-starts")] = _answering(answer)
+        shown = tool.run("session", "starts", "--org", world.org)[1]
+        assert (shown["nodes"][0]["started"], shown["nodes"][0]["groups"]) == (None, None), broken
+        assert len(shown["nodes"]) == 2
+        # the rejected row of `creators` is counted like every row outside the API form
+        assert shown["unverified"] == 1, broken
+
+
+def test_a_figure_without_its_key_creator_or_groups_is_left_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """`start_count` requires `creator` and `groups`: a missing key is no explicit null - the entry is left out, while
+    an explicit null of either is a figure (a creator the hub knows none of, groups it does not count)."""
+    world = World(tool, hub, account)
+    task = world.task("A task without a recorded creator")
+    hub.tasks[task]["sessions"] = [_session(task, uuid7(), 1)]
+    main = hub.tasks[task]["sessions"][0]["session"]
+    groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
+
+    def figures(entry: dict[str, Any]) -> tuple[Any, Any, Any]:
+        answer = {
+            "generated_at": "2026-12-07T12:00:00.000Z",
+            "tasks": [{"task": hub.tasks[task]["task"], "pinned_at": None, "creator": None, "group": "running"}],
+            "more": 0,
+            "sessions": [{name: main[name] for name in SESSION_FIELDS}],
+            "sessions_cut": False,
+            "creators": [entry],
+        }
+        hub.hooks[("GET", f"/v1/orgs/{world.org}/session-starts")] = _answering(answer)
+        shown = tool.run("session", "starts", "--org", world.org)[1]
+        top = shown["nodes"][0]
+        assert top["creator"] == "unknown"
+        return top["started"], top["groups"], shown["unverified"]
+
+    # explicit nulls: figures of the card "unknown"
+    assert figures({"creator": None, "tasks": 1, "groups": groups}) == (1, groups, 0)
+    assert figures({"creator": None, "tasks": 1, "groups": None}) == (1, None, 0)
+    # a missing key: left out and counted
+    assert figures({"tasks": 1, "groups": groups}) == (None, None, 1)
+    assert figures({"creator": None, "tasks": 1}) == (None, None, 1)
+
+
+def test_a_cycle_of_two_creators_places_every_session_once(tool: Tool, hub: HubFake, account: User) -> None:
+    """Two tasks that created each other, the first with two main sessions: each session is a node exactly once, and
+    the count of sessions is the number of distinct sessions."""
+    world = World(tool, hub, account)
+    first = world.task("The first task")
+    second = world.task("The second task")
+    one, again, two = uuid7(), uuid7(), uuid7()
+    hub.tasks[first]["sessions"] = [_session(first, one, 1), _session(first, again, 2)]
+    hub.tasks[second]["sessions"] = [_session(second, two, 3)]
+    # the first task is listed first (the newest activity), so its creator's tasks are placed first
+    hub.tasks[first]["task"]["last_activity_at"] = "2026-12-07T12:00:00.000Z"
+    hub.tasks[second]["task"]["last_activity_at"] = "2026-12-07T11:00:00.000Z"
+    agent = uuid7()
+
+    def node(session: str, task: str, second_: int) -> dict[str, Any]:
+        return {
+            "session_id": session,
+            "task_id": task,
+            "parent_session_id": None,
+            "model_id": OPUS,
+            "created_at": f"2026-12-07T12:00:{second_:02d}.000Z",
+        }
+
+    starts(hub).creators[first] = {"kind": "agent", "id": agent, "session": node(two, second, 3)}
+    starts(hub).creators[second] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    ids = [item["session_id"] for item in shown["nodes"] if item["kind"] == "session"]
+    assert sorted(ids) == sorted([one, again, two])
+    assert len(ids) == len(set(ids))
+    assert shown["sessions"] == 3
+    assert sum(item["sessions"] for item in shown["models"]) == 3
+
+
+def test_a_cycle_keeps_each_task_directly_in_its_creators_node(tool: Tool, hub: HubFake, account: User) -> None:
+    """Two tasks that created each other and a third task created by the second creator: every session is a node once,
+    and each task stands directly below the node of its creator, never below another node's session."""
+    world = World(tool, hub, account)
+    first = world.task("The first task")
+    second = world.task("The second task")
+    third = world.task("The third task")
+    one, two, three = uuid7(), uuid7(), uuid7()
+    hub.tasks[first]["sessions"] = [_session(first, one, 1)]
+    hub.tasks[second]["sessions"] = [_session(second, two, 2)]
+    hub.tasks[third]["sessions"] = [_session(third, three, 3)]
+    for task, hour in ((first, 12), (second, 11), (third, 10)):
+        hub.tasks[task]["task"]["last_activity_at"] = f"2026-12-07T{hour}:00:00.000Z"
+    agent = uuid7()
+
+    def node(session: str, task: str, second_: int) -> dict[str, Any]:
+        return {
+            "session_id": session,
+            "task_id": task,
+            "parent_session_id": None,
+            "model_id": OPUS,
+            "created_at": f"2026-12-07T12:00:{second_:02d}.000Z",
+        }
+
+    starts(hub).creators[first] = {"kind": "agent", "id": agent, "session": node(two, second, 2)}
+    starts(hub).creators[second] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    starts(hub).creators[third] = {"kind": "agent", "id": agent, "session": node(one, first, 1)}
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    ids = [item["session_id"] for item in shown["nodes"] if item["kind"] == "session"]
+    assert sorted(ids) == sorted([one, two, three])
+    assert len(ids) == len(set(ids))
+    # the node at the top above each task's main session, and the level of that session
+    above: dict[str, tuple[Any, int]] = {}
+    head = None
+    for item in shown["nodes"]:
+        if item["level"] == 0:
+            head = item["id"]
+        else:
+            above[item["session_id"]] = (head, item["level"])
+    assert above == {one: (two, 1), two: (one, 1), three: (one, 1)}
+    # the hub's figure of each node is the number of tasks it shows
+    tops = {item["id"]: item["started"] for item in shown["nodes"] if item["level"] == 0}
+    assert tops == {two: 1, one: 2}
 
 
 def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
@@ -181,8 +354,8 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     whole = tool.run("session", "starts", "--org", world.org)[1]
     tops = [(node["creator"], node["id"]) for node in whole["nodes"] if node["kind"] == "creator"]
     assert sorted(tops, key=str) == sorted([("unknown", None), ("agent", agent)], key=str)
-    # a cycle of creators: each orchestrator is a session node once, one of them names the cycle's tasks at the top
-    # (as the web client shows it), and every session is counted once
+    # a cycle of creators: each orchestrator is a session node once and heads a node at the top with its own task
+    # below it (as the web client shows it), and every session is counted once
     made_session = host_session | {"session_id": made_main, "task_id": made, "model_id": OPUS}
     starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": made_session}
     cycle = tool.run("session", "starts", "--org", world.org)[1]
@@ -191,15 +364,16 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     assert cycle["sessions"] == 3
     assert sum(item["sessions"] for item in cycle["models"]) == 3
     at_top = [node for node in cycle["nodes"] if node["level"] == 0]
-    assert sorted(str(node.get("creator")) for node in at_top) == ["orchestrator", "unknown"]
-    orchestrator = next(node for node in at_top if node.get("creator") == "orchestrator")
-    assert orchestrator["id"] in (host_main, made_main)
-    assert orchestrator["short_id"] == orchestrator["id"][:13]
+    assert sorted(str(node.get("creator")) for node in at_top) == ["orchestrator", "orchestrator", "unknown"]
+    orchestrators = [node for node in at_top if node.get("creator") == "orchestrator"]
+    assert sorted(node["id"] for node in orchestrators) == sorted([host_main, made_main])
+    assert all(node["short_id"] == node["id"][:13] for node in orchestrators)
     # a cycle of sessions that asked persons: the node says so
     starts(hub).creators[host] = {"kind": "user", "id": agent, "session": made_session}
     starts(hub).creators[made] = {"kind": "user", "id": agent, "session": host_session}
     asking = tool.run("session", "starts", "--org", world.org)[1]
-    assert sorted(str(node.get("creator")) for node in asking["nodes"] if node["level"] == 0) == ["asking", "unknown"]
+    heads = sorted(str(node.get("creator")) for node in asking["nodes"] if node["level"] == 0)
+    assert heads == ["asking", "asking", "unknown"]
 
 
 def test_a_pinned_task_below_an_orchestrator_brings_its_tree_first(tool: Tool, hub: HubFake, account: User) -> None:
@@ -261,14 +435,30 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
         {"task": row | {"org_id": uuid7()}, "pinned_at": None, "creator": person},
         {"task": row | {"task_id": "x"}, "pinned_at": None, "creator": person},
         {"task": row | {"wg_id": "x"}, "pinned_at": None, "creator": person},
+        # a required key missing is no explicit null: a creator without `session`, a task without `creator` or
+        # `pinned_at` (the valid task below keeps the explicit nulls)
+        {"task": row, "pinned_at": None, "creator": {"kind": "user", "id": account.id}},
+        {"task": row, "pinned_at": None},
+        {"task": row, "creator": person},
+        {"task": row, "pinned_at": 5, "creator": person},
+        # `pinned_at` a time of the API form, `group` absent, null or one of the four
+        {"task": row, "pinned_at": "yesterday", "creator": person},
+        {"task": row, "pinned_at": "2026-12-07T12:00:00Z", "creator": person},
+        {"task": row, "pinned_at": None, "creator": person, "group": "later"},
+        {"task": row, "pinned_at": None, "creator": person, "group": 1},
     ]
     bad_sessions = [
         "x",
+        {name: value for name, value in session.items() if name != "parent_session_id"},
+        {name: value for name, value in session.items() if name != "model_id"},
         session | {"session_id": "x"},
         session | {"task_id": "x"},
         session | {"parent_session_id": "x"},
         session | {"model_id": 5},
         session | {"created_at": None},
+        session | {"created_at": "soon"},
+        session | {"model_id": "a model"},
+        session | {"model_id": "claude-opus-5-5\n"},
         session | {"task_id": uuid7()},
     ]
     answer = {
@@ -287,10 +477,17 @@ def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) 
     focused = tool.run("session", "starts", "--org", world.org, "--task", uuid7())[1]
     assert focused["nodes"] == []
     assert focused["unverified"] == len(bad_tasks) + 1 + len(bad_sessions) + 1
-    hub.hooks[path] = lambda body, request: (200, {"tasks": None, "sessions": []})
-    code, refused = tool.run("session", "starts", "--org", world.org)
-    assert code != 0, refused
-    assert refused["reason"] == "response_invalid", refused
+    # `tasks` or `sessions` that is no list: refused (a valid `tasks` with no `sessions` or `sessions` of another form)
+    refusals: list[dict[str, Any]] = [
+        {"tasks": None, "sessions": []},
+        {"tasks": [{"task": row, "pinned_at": None, "creator": person}]},
+        answer | {"sessions": {"x": session}},
+    ]
+    for broken in refusals:
+        hub.hooks[path] = _answering(broken)
+        code, refused = tool.run("session", "starts", "--org", world.org)
+        assert code != 0, refused
+        assert refused["reason"] == "response_invalid", refused
 
 
 def test_model_names_and_short_ids() -> None:

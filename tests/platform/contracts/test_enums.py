@@ -325,7 +325,8 @@ WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types
 # ADR-906 section 3 (contracts/changes/WM-05.md): an admin wrote, archived or restored a board, a board's map followed a
 # status that goes, a task's rank changed by a move of many or a spread; the reads come from INDEX.json.
 WM05_AUDIT = "board.put board.archive board.unarchive board.remap task.rank"
-# ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
+# ADR-715 (contracts/changes/ADR-715.md): a person pinned a task in "Who started whom" (listed first there), or
+# removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
 # an event of a task; the read comes from INDEX.json.

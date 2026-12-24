@@ -173,10 +173,11 @@ The device writes them into its status of ADR-849 (kind `status`, signed in the 
 
 **The place.**
 The status text `dfx-deploy-status-v1` begins with five head lines: its version line, `target`, `time`, `deployed` and `request`.
-The result lines of the last run (`approved`, `rejected`, `failed`) follow them.
+The result lines of the last run (`approved`, `rejected`, `failed`, `running`) follow them.
 The records follow the result lines, up to the end of the text, one record per line; a record line is the JSON object itself and starts with `{`, with nothing before it.
 Nothing else of the status changes: not its version line, its head lines, its `meta` or its size limit of 16384 bytes.
-A reader of version 1 takes only the result lines it knows and skips every other line, so a status with records stays readable to every reader built before this section, and a status without records stays valid.
+A reader of the approvals takes only the result lines it knows and skips every other line, so a status with records stays readable to every reader built before this section, and a status without records stays valid.
+A reader of the rollout never skips a line that starts with `{`: one that is no valid record counts as not readable.
 
 **The record.**
 Exactly these keys, in any order; the line below shows them in the order the device writes:
@@ -189,7 +190,7 @@ Exactly these keys, in any order; the line below shows them in the order the dev
 - `n` counts 1, 2, 3 and so on in the order the steps begin, one per step and device, without a gap; several `n` can share a step such as `pause`.
 - `step` is one of `pause`, `backup`, `hub`, `canary`, `device`, `executor`, `reopen` and `done`.
 - `pause`, `device` and `reopen` stand once per device; the first device appears only as `canary` and never again as `device`.
-- When no device was paused there is one `reopen` with `device` null and the state `skipped`; every other `reopen` names its device.
+- When no device was paused there is one `reopen` with `device` null, first `running` and then `skipped`, never in another state; every other `reopen` names its device.
 - `done` is written only at the end, never as `running` or `skipped`.
 - `state` is one of `running`, `done`, `failed`, `not_permitted` and `skipped`.
 - `started` and `ended` are times `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC, and `ended` is never before `started`.
@@ -198,8 +199,9 @@ Exactly these keys, in any order; the line below shows them in the order the dev
 - `cause` is null for `running` and `done`; for every other state it is a text of 1 to 200 characters without control characters.
 - A cause that begins with `State unknown: ` belongs to `failed` only: the step failed because its result is unknown.
 - A cause that begins with `Not available: ` belongs to `not_permitted` only.
-- The text is printable ASCII, so every other character inside a string is written as a JSON escape `\uXXXX`.
+- The text is printable ASCII, so every other character inside a string is written as a JSON escape `\uXXXX`, never as half of a surrogate pair.
 - No key appears twice, and the object holds no further key.
+- Every number is written as a whole number without a fraction or an exponent, and every year is 1 or later.
 
 **What the device keeps.**
 Every status carries the whole flow of the newest release request the device began or refused, not only what changed, and later runs repeat it until the next one.
@@ -207,18 +209,49 @@ It holds only the newest line of each `n`, so that the text stays within its siz
 A later line with the same `n` replaces the earlier one.
 The step `done` ends the flow, and while it is missing the rollout is running, also after a step that failed.
 
-- `done` in the state `done`: the rollout is finished.
+Two marker lines may follow the records; both start with `{` and are on purpose no valid records:
+
+- `{"cut":n}`: not every step fits into the text.
+  The device then keeps the steps that run or failed first and after them the newest ones; `n` is the number of steps it left out.
+- `{"unreadable":true}`: the device could not read the steps, or no new step came for four hours; the result line `running <request> <reason>` names why.
+
+Every reader counts both as not readable, so the flow is `unclear` unless a readable `done` says that it stopped.
+
+- `done` in the state `done`: the rollout is finished when every earlier step has ended and the step `hub` is `done`; beside a step that still runs or without that `hub` it is a contradiction.
 - `done` in the state `not_permitted` with a cause that begins with `Incomplete: `: the rollout ended and is incomplete, for example because the devices are not updated yet; this is never a success.
 - `done` in the state `failed`, or `not_permitted` with another cause: the rollout stopped.
 - A request refused before the start is a single line: the step `done`, the state `failed`, and the reason as its cause.
 
+**Which target.**
+The steps come only from the production target an operator bound on the hub's host (section 10).
+`GET /v1/workgroups/{wg}/release-approvals` names it in `target` when it is live in the workgroup with exactly the configured device key, else null.
+The trusted configuration holds one target, so there are never several.
+Without a named one the page says so and picks none: any member who writes to the workgroup can add a target with a device key of their own, and its reports are no rollout of production.
+
 **What the page does.**
+The agent tool (`release rollout`) reads and says the same; `contracts/release/rollout-status.json` holds the cases both are tested with.
 It reads only the newest status whose signature verifies with the target's device key and that names the target, for the newest request of the pull request the hub ordered.
 It ignores a record of another request, and it shows a record that is not exactly of this form as not readable and never guesses it.
 While a record is not readable or missing, or the records contradict these rules, it says neither that the rollout runs nor that it finished.
 It says plainly when the flow was refused, stopped or ended incomplete and names the step.
 It never calls a rollout a success in which a step failed or was not permitted.
-Without records it says that the target has not reported a rollout yet.
+A flow that still goes on in a report older than five hours is shown as out of date, because a device at work reports again after at most four hours.
+The page stops reading again once the target has said its last word on the release.
+
+Without a record of the release it says what the status says of it, in this order:
+
+- the head line `request` names it: the target deployed this release last;
+- `failed <request>`: it failed, with the target's reason;
+- `running <request>` or `approved <request>`: the target accepted it and has reported no step yet;
+- `rejected <request>` with a reason that ends with `nonce already used`: the target ran it once and does not repeat it; how that ended is not said;
+- another `rejected <request>`: the target refused it, with its reason;
+- records of another release only: the last report holds the steps of another release;
+- none of these: the last report does not name this release.
+
+Only when no status was read does it say that there is no report.
+The result lines hold only the last run: a request that stays in the mailbox after a refused or failed start is `failed` in one status and `nonce already used` in the next.
+A lasting record of that end needs a change of the target's gate, tracked in its own repository.
+
 The steps are a report for people; neither the hub nor the page decides anything from them.
 
 ### 13. The canary task of a rollout

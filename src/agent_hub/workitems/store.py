@@ -126,7 +126,9 @@ topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the ro
 lock, never 1, 2 or 2b. The dates (ADR-906 section 5) add no lock: their write is a field of the fields route (its
 task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - it inserts the keys of its own table
 `hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
-lock (4). A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
+lock (4). The projection job of the reports (`agent_hub.reports.projection`, ADR-906 section 7) takes none of these
+locks: it reads the audit rows after their commit and writes only its own tables under its own advisory lock, which it
+only tries. A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
 `hub.automation_cursor` first, before every lock of this order - no request takes that row, so it closes no circle -,
 then carries out its actions through the write of the fields route (`agent_hub.tasks.fields.write_checked`: 1, 2, 2b
 and 2c, the task's row, 4). So the advisory locks of this order never close a circle between two writers of this release

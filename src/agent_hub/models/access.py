@@ -1679,6 +1679,15 @@ _LATER = {None: 1, DEFERRED: 2, RATE_LIMITED: 3}
 (`_ranked_steps`); 0 is the record the session runs on, 4 one that is not free."""
 
 
+def _spent(held: Sequence[limits.Limit], reading: dict[str, Any] | None, now: datetime) -> bool:
+    """The record is used up - by a limit of its use or by its newest reading -, not only refusing the session's model:
+    what tells the two reasons apart in the decision log (`_ranked_steps`), as `candidates` does for the first
+    program."""
+    return any(limit.kind == limits.EXHAUSTED for limit in held) or (
+        reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+    )
+
+
 def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader: Reader | None) -> list[Step]:
     """The steps of the records of the pinned family an organization holds, when it holds a further one (ADR-1882), in
     the order `_program_order` takes them: the first free one is the choice.
@@ -1721,12 +1730,15 @@ def _ranked_steps(connection: Connection, facts: Facts, org: OrgRecords, reader:
         reading = readings.get(record)
         step = Step(REFUSED, why=TOKEN) if key in stale else _judged(facts, held, reading)
         reason, until = _RECORD_REASON.get(step.state, step.why), None if step.probe else step.until
+        if step.state == USED_UP and not _spent(held, reading, facts.now):
+            reason = REFUSES_MODEL
         if step.state == FREE:
-            deferred = [limit.until or facts.now for limit in held if limit.kind == limits.DEFERRED]
+            deferred = [limit.until for limit in held if limit.kind == limits.DEFERRED]
             tried = _on_probation(live[key])
             deferred += [tried] if tried is not None and tried > facts.now else []
             reason = RATE_LIMITED if key in limited else DEFERRED if deferred else None
-            until = limited[key] if key in limited else max(deferred, default=None)
+            # a deferral without an end names none, as the first program's log (`candidates`)
+            until = limited[key] if key in limited else max((end for end in deferred if end is not None), default=None)
         figures, read_at = _read_at(reading)
         free = product(figures, facts.now)
         place = 4 if step.state != FREE else 0 if key == keep and reason in KEPT else _LATER[reason]

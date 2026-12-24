@@ -21,8 +21,13 @@ from agent_hub.coordinator import store, turns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.modes import catalog
+from agent_hub.modes import store as modes
 
 API = 1
+DEVICE_WAY = {modes.HUB_WAY: modes.INHERITED}
+"""The way a device gets for one it does not know: a runner refuses the whole section for an unknown way
+(`agent_runner.modes.state.WAYS`), and none decides anything by it. A mode the hub switched on itself therefore reads
+`inherited` there; the record and the audit keep `hub`."""
 
 
 MODES = (
@@ -48,7 +53,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 "mode": mode,
                 "version": version,
                 "chosen_by": str(chosen_by),
-                "way": way,
+                "way": DEVICE_WAY.get(way, way),
                 "changed_at": format_time(changed_at),
                 # a mode the hub runs itself keeps its state at the hub (ADR-1417): the device gets none
                 "driver": driver if catalog.driven(mode) else None,

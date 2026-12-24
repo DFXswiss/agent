@@ -322,7 +322,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    # the tasks a person pinned in "Who started whom" (ADR-715; listed first there), open and ended ones: the org's
+    # rows
     TableRule("task_pin", ORG_ROWS),
     # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
     TableRule("repo_watch", ORG_ROWS),
@@ -903,6 +904,20 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
+    ),
+    **dict.fromkeys(
+        (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+            "report_cursor",
+        ),
+        "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
+        " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
+        " again from the first row",
     ),
     "topic_move_scan": (
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"

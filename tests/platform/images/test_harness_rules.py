@@ -1024,6 +1024,13 @@ SWITCHED = {
         "A repository its organization lists for the overview only keeps its review comments",
         *OUTSIDE_RECORDS,
     ],
+    "hub_self_merge": [
+        "Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class:",
+        "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
+        "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
+        'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
+        " next sentence asks for a valid Review 1 of exactly the current head alone;",
+    ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
 TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
@@ -1094,9 +1101,17 @@ def flat_of(switches: frozenset[str]) -> str:
 
 
 def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
-    """Every switch of the rules is one of the four of the concept or `pull_records_all_repositories`, the guest takes
-    them in `harness.rule_switches`, and every one of them states something."""
-    names = {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
+    """Every switch of the rules is one of the four of the concept, `pull_records_all_repositories` or `hub_self_merge`
+    (the hub merges by itself), the guest takes them in `harness.rule_switches`, and every one of them states
+    something."""
+    names = {
+        "pull_records",
+        "finding_classes",
+        "task_todos",
+        "records_decide",
+        "pull_records_all_repositories",
+        "hub_self_merge",
+    }
     assert names == harness.RULE_SWITCHES == set(SWITCHED)
     schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
     field = schema["properties"]["harness"]["properties"]["rule_switches"]
