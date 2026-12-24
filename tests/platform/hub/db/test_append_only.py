@@ -131,7 +131,7 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
             list(record.values()),
         )
         row["record_id"] = record["id"]
-    if table == "release_approval":
+    if table in ("release_approval", "release_approval_again"):
         row["release_id"] = _release_request(connection)
     if table == "core_pull_open_person":
         snapshot = _row("core_pull_open_snapshot")

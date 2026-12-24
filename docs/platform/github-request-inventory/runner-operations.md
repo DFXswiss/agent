@@ -297,6 +297,11 @@ A write is marked **WRITE** in the endpoint column.
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
 
+Added by #2486 (2026-12-24, after this inventory and outside its counts): the device request `github.release_review` (ADR-1821 section 7, `src/agent_runner/github/release_review.py`), sent by the central executor only.
+
+- `_write` is the **WRITE** `POST /repos/{r}/pulls/{n}/reviews` with the event `APPROVE` and the released commit, its only request to GitHub: once per approved release, and at most three times when the hub's facts, read after an unclear write, show no review.
+- It reads nothing at GitHub: whether the release is unmoved and whether the review stands comes from the hub's database (`POST /v1/device/requests/{id}/release-review`), which H-61 of [hub.md](hub.md) fills.
+
 Notes:
 
 1. `identity.resolved` wraps every `github.*` pre-check except `github.request_connection` and `github.list_identities`; `listing.execute`, `commit._person` and `identity.signs_for` call `check_account` as well, each once per record version.

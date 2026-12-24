@@ -286,7 +286,9 @@ class DeviceRequests(RequestService):
         self.event_loop: asyncio.AbstractEventLoop | None = None
         """The loop the connection runs in (`_connect`)."""
 
-    async def respond(self, request: Incoming, body: Mapping[str, object], *, final: bool) -> None:
+    async def respond(
+        self, request: Incoming, body: Mapping[str, object], *, final: bool, outcome: str | None = None
+    ) -> None:
         assert request is not self.flow.request  # `serve` answers only the follow-ups; the handler answers the root
         self.answers.append((request.id, dict(body), final))
 
