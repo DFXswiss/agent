@@ -223,6 +223,43 @@ def test_go_test_functions_hold_their_subtests(root: Path) -> None:
     }
 
 
+def job(name: str, conclusion: str | None, end: str | None = "2026-12-24T09:00:07Z") -> dict[str, object]:
+    times = {"started_at": AT, "completed_at": end}
+    return {"name": name, "workflow_name": "platform-web", "conclusion": conclusion, **times}
+
+
+@pytest.mark.parametrize("head", ['{"jobs": ', '{\n  "total_count": 3,\n  "jobs": '])
+def test_the_jobs_the_definition_names_have_a_row(head: str) -> None:
+    jobs = [
+        job("web", "success"),
+        job("e2e static", None, None),
+        job("another job", "failure"),
+        job("platform-runner / combine", "failure"),
+        job("platform-runner / guest-linux / guest-linux", "success"),
+        job("test / pytest", "success"),
+        job("test / pytest", "timed_out"),
+        job("platform-web / vitest", "cancelled"),
+        job("platform-web-e2e / e2e merge", "skipped", "2026-12-24T08:59:59Z"),
+    ]
+    report = results.read(head + json.dumps(jobs) + "}", "4")
+    assert report == {
+        ("job::platform-web/web", ""): Run(AT, "7.000", "4", "pass"),
+        ("job::platform-web/e2e static", ""): NEVER,
+        ("job::platform-runner/combine", ""): Run(AT, "7.000", "4", "fail"),
+        ("job::test/pytest", ""): Run(AT, "7.000", "4", "pass"),
+        ("job::test/pytest", "#2"): Run(AT, "7.000", "4", "fail"),
+        ("job::platform-web/vitest", ""): Run(AT, "7.000", "4", ""),
+        ("job::platform-web-e2e/e2e merge", ""): Run(AT, "0.000", "4", ""),
+    }
+    rows = results.claimed(results.rows_of([report]), results.ROOT)
+    assert rows["job::test/pytest"] == Run(AT, "14.000", "4", "fail")
+
+
+def test_a_run_without_a_job_of_the_definition_is_refused() -> None:
+    with pytest.raises(results.ReportError, match="no job of the heavy suites"):
+        results.read(json.dumps({"jobs": [job("another job", "success")]}), "4")
+
+
 def test_the_list_of_pytest(root: Path) -> None:
     text = (
         "hub/test_a.py::test_c[a b]\n"
@@ -260,9 +297,20 @@ def test_a_table_with_another_head_is_refused() -> None:
         results.table("test,result\n")
 
 
+def test_a_file_with_a_line_out_of_its_form_stays_as_it_is(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    table, listed = root / "results.csv", root / "list.txt"
+    listed.write_text("hub/test_a.py::test_c\n", encoding="utf-8")
+    text = results.text_of({"tests/test_old.py::test_c": NEVER})
+    for line, why in (("\n", "a blank line"), ("a,b\n", "2 columns instead of 5")):
+        table.write_text(text + line, encoding="utf-8")
+        assert results.main(["--file", str(table), str(listed)], root) == 1
+        assert capsys.readouterr().err == f"{table}: line 3: {why}\n"
+        assert table.read_text(encoding="utf-8") == text + line
+
+
 @pytest.mark.parametrize(
     ("first", "second", "result"),
-    [("pass", "pass", "pass"), ("pass", "fail", "fail"), ("", "pass", "pass"), ("", "fail", "fail"), ("", "", "")],
+    [("pass", "pass", "pass"), ("pass", "fail", "fail"), ("", "pass", ""), ("", "fail", "fail"), ("", "", "")],
 )
 def test_a_row_folds_its_cases(first: str, second: str, result: str) -> None:
     listed = {("t", "[1]"): NEVER, ("t", "[2]"): NEVER}
@@ -314,6 +362,7 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
         "launcher/internal/a::TestA": [events(started, {"Action": "pass", "Test": "TestA", "Elapsed": 1})],
         "tests/test_old.py::test_c": [legacy],
         "tests/platform/hub/test_a.py::test_c": [platform],
+        "job::platform-web/web": [json.dumps({"jobs": [job("web", "success")]})],
     }
     for top in results.PLAYWRIGHT_ROOTS:
         # with its list, which names the projects: the cases of the test

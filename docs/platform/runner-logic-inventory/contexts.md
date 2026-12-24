@@ -391,6 +391,7 @@
 - kind: schedule, rank, admit, choose, threshold
 - decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
   Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
+  Since 2026-12-24 (#2495) a pull request whose link the hub covers (switch `pr_outcomes_book`) is never read at GitHub; the hub decides its outcome (`covered_outcome`).
 - inputs: this device's operations and sessions, workgroup settings, the membership log, GitHub's answer, the hub's answer per task.
 - hub knows today: only the reported outcome; it books the task (`agent_hub.tasks.completion`).
 - two devices differ: only the device that opened a pull request reads it; while that device is off, failed or stripped, the task is never booked as done.

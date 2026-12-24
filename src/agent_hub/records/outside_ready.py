@@ -27,6 +27,7 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `review2_defects`, `review2_missing`: the Review 2 record of the head names a merge blocker, or there is none; the
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
+- `no_checks`: the head has no check run and no status at all, which is never green: a person marks Ready and merges;
 - `checks_not_green`: the checks of the head are not `success`;
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 
@@ -52,9 +53,13 @@ from agent_hub.records import outside, outside_read
 FRESH = timedelta(seconds=3 * outside_read.READ_SECONDS)
 """How old the hub's read of a pull request may be for a decision on it: three periods of the read."""
 FACTS_UNAVAILABLE = "facts_unavailable"
+NO_CHECKS = "no_checks"
+"""The head has no check run and no status at all (`outside_read._checks` names `none`): never counted as green, so the
+hub neither marks it ready nor merges it, and a person does, as before."""
 REASONS = (
     "guard_sets_ready",
     "merge_blockers",
+    NO_CHECKS,
     "checks_not_green",
     "conflict",
     "mergeability_unknown",
@@ -211,6 +216,8 @@ def _review_reason(review1: int | None, review2: int | None) -> str | None:
 def _merge_reason(blockers: int, facts: Mapping[str, Any]) -> str | None:
     if blockers > 0:
         return "merge_blockers"
+    if facts.get("checks") == "none":
+        return NO_CHECKS  # nothing is green without a check: a person marks Ready and merges
     if facts.get("checks") != "success":
         return "checks_not_green"
     mergeable = facts.get("mergeable")

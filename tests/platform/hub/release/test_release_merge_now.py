@@ -35,6 +35,8 @@ from tests.platform.hub.release.support import (
     scene_release,
 )
 
+pytestmark = pytest.mark.usefixtures("two_keys")
+
 REFUSED = (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
 """The one answer of the agent route into `main` of `dfxswiss/agent` (`agent_hub.release.text.refuse_unapproved`)."""
 

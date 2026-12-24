@@ -81,7 +81,8 @@ Proposal measurement for A38 migrations or bootstrap may follow publication; it 
 
 The full test suite of the pull request (the A38 local CI run, `agent a38 job`, a manifest job command or CI script under any name, the pull request's CI checks on agent.dfx.swiss) runs only after the defect-free Review 1 comment of the same head; until then only targeted tests of the changed files run, and a new head needs a new Review 1 comment before its next full run.
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
-The one narrow exception is [ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md): while the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1 (never a fork's branch, never another task).
+That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
+The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
 Only the light checks start automatically.
 The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
@@ -111,7 +112,6 @@ A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
-[ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1.
 The second review may run in parallel to the full suite or after it.
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines the order, what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 
@@ -318,10 +318,10 @@ While `records_decide` and `pull_records_visual_review` are on, the record alone
 #### Starting the light checks of a carried head
 
 The CI gate of ADR-902 starts the light checks only for a Review 1 comment that names exactly the current head, and a visual review is none; in `DFXswiss/app` `.github/workflows/ci-after-review-1.yml` checks exactly that, also when it is run by hand.
-So, until the companion change below exists, the light checks of a carried head start in one of two ways:
+So, until the companion change below exists, a person starts the light checks of a carried head:
 
 - A person starts the light workflow for exactly the head: `gh workflow run pr.yml --repo DFXswiss/app --ref <branch> -f pr=<number> -f head=<head sha> -f base=develop` (its first step fails a run whose branch moved).
-- A task in the working mode `coordinator`, while its switch is on, starts them with `github.workflow_dispatch` ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md)); every other task is refused (`light_not_coordinated`).
+- No session starts them: the platform refuses that dispatch with `light_not_coordinated`, to a task in the working mode `coordinator` while the switch `coordinator_light_on_push` is off and to every other task always ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 
 No Review 1 comment is ever posted for a carried head to start its CI: that would present a code review that did not happen.
 
@@ -331,7 +331,7 @@ No Review 1 comment is ever posted for a carried head to start its CI: that woul
 
 - `.github/workflows/a38-guard.yml` pins the guard action to a commit of this repository (today `4893350b5f6317a3f04a7a2607b44e03187acc10`); the guard's status `A38 / report (develop)`, which the approval policy requires, carries nothing until the pin moves to a release that holds ADR-1525.
 - `.github/workflows/ci-after-review-1.yml` would start the light checks for a visual review of the current head only after a change that accepts the marker `<!-- A38-VISUAL-REVIEW:v1 -->` with the head, `approved` and `defects` 0, from a poster with write access or `dfx-agent[bot]`, while the guard counts the carry.
-  Until then the start is the person's or the coordinator's (above).
+  Until then the start is a person's (above).
 - The guard workflow runs on A38 review and report comments, on a completed `PR CI` run and on its sweep; a visual review comment alone does not start it, so it judges a carried head after the light checks or at the next sweep.
 
 ## Merge / completion

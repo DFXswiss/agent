@@ -88,12 +88,12 @@ class Release:
 
 
 def governs(repo: str, base: str) -> bool:
-    """A merge of `repo` into `base` is this release (ADR-1821 section 1): only two approvals order it."""
+    """A merge of `repo` into `base` is this release (ADR-1821 section 1): only its release approval orders it."""
     return repo.lower() == REPO and base.lower() == BRANCH
 
 
 ORIGIN = "release"
-"""The origin of the one merge request the second release approval inserts (`merging.requests.insert_release`)."""
+"""The origin of the one merge request the release approval inserts (`merging.requests.insert_release`)."""
 
 
 def refuse_unapproved(repo: str, base: str, origin: str) -> None:

@@ -184,7 +184,7 @@ def test_a_subagent_whose_device_can_never_hold_the_size_ends_at_once(scene: Mov
         "reason": "disk",
         "need_mib": 120 * GIB,
         "max_mib": 60 * GIB,
-        "message": "A work VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold;"
+        "message": "A VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold;"
         " its device gives one VM at most 60 GiB. Ask for fewer cores.",
     }
     assert ticket(scene, sub) == [(None, "disk", 120 * GIB, True)]
@@ -324,7 +324,7 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
         120 * GIB,
         188 * GIB,
     )
-    assert answer["message"].startswith(f"A work VM of 8 cores waited {BACKSTOP_S + 12} s for 120 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 8 cores waited {BACKSTOP_S + 12} s for 120 GiB of disk")
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
     assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "closed"}
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(0,)]

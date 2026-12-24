@@ -7,6 +7,7 @@ So the coverage of two real runs is combined by a third real one. The store is r
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 import os
@@ -338,6 +339,21 @@ def test_a_task_or_a_device_beyond_its_bytes_keeps_the_reason_only(
     assert first["files"]["reason"] is None
     assert (second["files"]["count"], second["files"]["reason"]) == (0, reason)
     assert (last["files_from"][0]["present"], last["files_from"][0]["reason"]) == (True, reason)
+
+
+def test_the_parts_that_wait_for_another_device_count_for_this_one(world: World) -> None:
+    folder = resultfiles.directory(world.tmp)
+    folder.mkdir()
+    (folder / "placement.task.parts").write_bytes(bytes(HUB.device_bytes))
+
+    async def body(runs: Runs) -> Any:
+        full = await runs.execute(ctx("echo x > x", files=["x"]))
+        (folder / "placement.task.parts").unlink()
+        return full, await runs.execute(ctx("echo x > x; true", files=["x"]))
+
+    full, fits = play(world, body)
+    assert (full["files"]["count"], full["files"]["reason"]) == (0, "not_kept")
+    assert (fits["files"]["count"], fits["files"]["reason"]) == (1, None)
 
 
 @pytest.mark.parametrize("params", [{"files": ["x"]}, {"files_from": ["tr-0123456789ab"]}])
@@ -729,6 +745,15 @@ def test_a_broken_archive_is_refused_and_counts_as_absent(tmp_path: Path) -> Non
         (given,) = resultfiles.merge(export, [("tr-0123456789ab", bad)], tmp_path / "merged.tar")
         assert given["present"] is False
     assert resultfiles.read(archive(whole, {})) == whole
+    entry = {"path": "a", "bytes": 1, "sha256": hashlib.sha256(b"1").hexdigest()}
+    odd = {**whole, "files": [entry, {**entry, "more": "x"}], "run_id": "tr-ffffffffffff", "present": False}
+    foreign = archive(odd, {"files/a": b"1"})
+    assert resultfiles.read(foreign)["files"] == [entry]  # each file once, without the further key
+    (given,) = resultfiles.merge(export, [("tr-0123456789ab", foreign)], tmp_path / "merged.tar")
+    assert (given["run_id"], given["count"]) == ("tr-0123456789ab", 1)
+    listing = f"{resultfiles.FOLDER}/{resultfiles.RUNS_FILE}"
+    (listed,) = json.loads(sync.read_files(tmp_path / "merged.tar", [listing], 4096)[listing])["runs"]
+    assert (listed["run_id"], listed["present"]) == ("tr-0123456789ab", True)
 
 
 def test_the_lists_of_a_result_are_bounded_and_its_counts_whole(monkeypatch: pytest.MonkeyPatch) -> None:
