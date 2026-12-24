@@ -2576,7 +2576,7 @@ an hour before `complete_from` and an hour not begun by the hub clock (the end o
 window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
-since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 

@@ -77,7 +77,7 @@
                 "type": "null"
               }
             ],
-            "description": "null while the device is open for new sessions; else since when, which platform operator and why it is closed (PUT /v1/platform/devices/{device}/pause). online stays the presence: the scheduler counts a closed device as offline. Absent from an older hub"
+            "description": "null while the device is open for new sessions; else since when, which platform operator (or which production release) and why it is closed (PUT /v1/platform/devices/{device}/pause). online stays the presence: the scheduler counts a closed device as offline. Absent from an older hub"
           },
           "vm_class": {
             "anyOf": [
@@ -92,6 +92,18 @@
           },
           "runner_version": {
             "$ref": "../common.json#/$defs/device_runner_version"
+          },
+          "runner_commit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/DEVICE-RELEASE.md: the release commit the device's runner named on its last live-channel connection (header Agent-Runner-Commit); null while it named none; absent from an older hub"
           },
           "start_failures": {
             "$ref": "../common.json#/$defs/device_start_failures"

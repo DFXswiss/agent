@@ -671,16 +671,27 @@
     },
     "placement_pause": {
       "type": "object",
-      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote",
+      "description": "a device closed for new sessions (ADR-075 addendum 11): since when (hub time), which platform operator closed it (a user with the platform role operator) and the reason the operator wrote; by is null for a device the platform closed for a production release (addendum 12), whose request release names",
       "properties": {
         "at": {
           "$ref": "#/$defs/time"
         },
         "by": {
-          "$ref": "#/$defs/uuid"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "reason": {
           "$ref": "#/$defs/placement_pause_reason"
+        },
+        "release": {
+          "$ref": "#/$defs/sha256_hex",
+          "description": "the ID of the release request the platform closed the device for; present exactly when by is null"
         }
       },
       "required": [

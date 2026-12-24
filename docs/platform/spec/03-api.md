@@ -1466,8 +1466,8 @@ records carry a ref (`operation` or `session`; none for `needs_decision/merge`, 
 #### 4.6.2 Scheduler (deterministic)
 
 Candidates = devices assigned to the workgroup, `active`, online; never a device a central certificate names (ADR-538 §1, step P1, §4.16a: a central executor runs no session VM).
-**A device a platform operator closed for new
-sessions** (`device.placement_paused_at`, `PUT /v1/platform/devices/{device}/pause`, §4.11; ADR-075 addendum 11)
+**A device a platform operator or a production release closed for new
+sessions** (`device.placement_paused_at`, `PUT /v1/platform/devices/{device}/pause`, §4.11, or the operator command `agent-hub release pause` on the hub's host; ADR-075 addenda 11 and 12)
 counts as offline: the hub reads the switch from the database on every placement (a new main session, the
 next session after a stop, the next attempt after a refusal, re-scheduling, the move after a device failure of §4.6.5),
 so a task whose chosen device is closed goes to another device and a workgroup whose every device is closed waits
@@ -3740,6 +3740,8 @@ row a reader does not see.
     `unclean_24h` counts the starts whose process before ended without its orderly stop, `oom_kill` the kills for memory in the hub's container since its cgroup was created (null where the hub cannot read `memory.events`).
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
+    For a device the platform closed for a production release, `by` is null and `release` names the release request (ADR-075 addendum 12).
+    `runner_commit` of a device: the release commit its runner named on its last connection (header `Agent-Runner-Commit`, §6.2), null while it named none.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.
     The `assignment` holds `role` as its runner reported it, `image` (the index of the work image's name in the answer's `images`), `activity` (`starting`, `executing`, `idle`, or `unknown` without a fresh sample and report within 60 s), `reported_at` (null when it is the time of the VM's newest sample) and `ci` (the check's name and ID while the report is fresh).
@@ -3752,6 +3754,7 @@ row a reader does not see.
   - Right: platform:operator
   - Request → Response: `{paused:true,reason}` or `{paused:false}` → `{device_id,changed,pause:{at,by,reason}|null}`: closes the device for new sessions (`reason`: one line of 1-200 characters without control characters and not only spaces U+0020; the agent tool checks the same rule) or opens it again (ADR-075 addendum 11, §4.6.2; `agent_hub.platform.pause`).
     Idempotent: a device closed or open already is left as it is (`changed: false`; a closed one keeps its first time, operator and reason).
+    A device the platform closed for a production release is taken over by the operator who closes it (`changed: true`; the time stays), so the end of that rollout does not open it (ADR-075 addendum 12).
     Each change writes an audit row, `device.pause` (empty detail; the reason stays on the device row) or `device.resume {since}` (actor: the operator, target: the device); an opening re-runs the scheduler for the waiting sessions of the device's workgroups.
     `400 request_invalid` (pointer `/reason`) for a reason without `paused: true` or none with it, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
     Neither stops nor moves anything that runs (no drain; the evacuation is the runbook's, `runbooks/device-certification.md` §5).
@@ -6156,6 +6159,9 @@ with the next one.
 It carries `Agent-Runner-Version: <version>`, the runner version of the runner's release (a whole number from 1, no sign, no leading zero; KONZEPT E-89, ADR-1299).
 The hub stores it on every connection in `device.runner_version`; a missing or malformed header stores none, which counts as below every minimum.
 A device whose runner is below the version the hub release expects gets no new work (no session, move, child, handed operation or new device request, which `POST /v1/device-requests` refuses `409 peer_outdated`), and `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` serve `runner_version` per device (`{state, running, expected}`, `state` `ok` or `below_minimum_version`).
+It carries `Agent-Runner-Commit: <commit>` when the runner runs from a release directory: the commit of that release (40 lower-case hex; ADR-075 addendum 12).
+The hub stores it on every connection in `device.runner_commit` and decides nothing by it; a missing or malformed header stores none.
+`agent-hub release runs` and `GET /v1/platform/fleet` (`runner_commit`) read it.
 It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
 (a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
 line).

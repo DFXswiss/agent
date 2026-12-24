@@ -102,6 +102,8 @@ OTHER_BRACES = {
     "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
     "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
+    # the quantifiers of the release request a device is closed for and of its runner's release commit (#2498)
+    "20261224111851_device_release_pause": "'^[0-9a-f]{40}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
