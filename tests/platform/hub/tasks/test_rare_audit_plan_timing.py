@@ -102,9 +102,15 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
             if mode == "force_generic_plan":
                 switch_plan = _generic_plan(connection, task_read.MODEL_SWITCH_SQL)
                 restart_plan = _generic_plan(connection, hub_watch._RESTART_FACTS)
-    print(switch_plan, restart_plan, sep="\n")
+                # the same facts of every candidate of a pr-watch report at once (`watch._startable`, ADR-2431), with
+                # a person's stop of each session through the partial index of `failover.HELD_SQL`
+                start_plan = _generic_plan(connection, hub_watch._START_FACTS)
+    print(switch_plan, restart_plan, start_plan, sep="\n")
     assert "audit_task_rare" in switch_plan, switch_plan
     assert "audit_task_rare" in restart_plan, restart_plan
+    assert "audit_task_rare" in start_plan, start_plan
+    # the stop by each session, not one hashed read of every `session.control` row of the index
+    assert "Index Cond: ((session_id = s.id) AND (action = 'session.control'::text))" in start_plan, start_plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 

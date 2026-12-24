@@ -108,9 +108,10 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
 
 IN_REQUEST = 5
 """The most tasks the credential write itself reads, locks and continues (`after_credential`, ADR-2431): each attempt,
-its session, first transition, audit and the routing of its prompts, took about 5.5 ms on a 1-core work VM, so 20 took
-about 120 ms even with every placement after the answer; the write marks the rest (`hub.model_retry_due`), signals it
-(`core.RETRY_SIGNAL`) and the scheduler's worker creates them right after the answer (`continue_later`)."""
+its session, first transition, audit and the routing of its prompts, is created in the request, so the write's cost
+grew with the owner's failed tasks even with every placement after the answer; the write marks the rest
+(`hub.model_retry_due`), signals it (`core.RETRY_SIGNAL`) and the scheduler's worker creates them right after the
+answer (`continue_later`)."""
 
 MARK_SQL = (
     "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s) ON CONFLICT (owner_id) DO UPDATE"
@@ -138,7 +139,7 @@ def _continue(connection: Connection, owner: UUID, now: datetime, effects: Effec
         if due is None:
             continue
         # ADR-2431: created waiting and placed by the scheduler's worker right after the answer, so a write that
-        # continues many tasks makes no placement inside its request (20 attempts took about 250 ms there)
+        # continues many tasks makes no placement inside its request (20 attempts took about 250 ms there, #2397)
         retry.start(connection, task, due, effects, REASON, later=True)
         started += 1
     return started, len(found) > bound

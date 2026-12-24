@@ -113,7 +113,7 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         # the record goes out again with the changed task (`attention.store.announce`)
         attention.announce(connection, task.id, now, effects)
         # ADR-2431: the waiting sessions of the workgroup are placed by the scheduler's worker right after the answer
-        # (each placement a whole decision: 20 of them took about 270 ms inside the request), not here
+        # (each placement a whole decision: 20 of them took about 270 ms inside the request, #2397 on develop), not here
         after_answer(effects, task.wg_id)
         answer: dict[str, Any] = {"task": rows.task_json(connection, task_id)}
     effects.flush()

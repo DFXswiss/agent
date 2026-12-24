@@ -41,7 +41,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   lock of such a task before any other lock, then a key share of the reported links' rows, then the audit lock, before
   any other row, and never waits for a task row (`_lock`, `_task_free`), so a person's follow-up written at the same
   moment is received after the new session, and starts sessions only for the tasks it locked so (a session that ended
-  later, or a task row another writer holds, waits for the next report); the report creates the session waiting and
+  later, or a task row another writer holds, waits for the next report); it locks at most `STARTS_PER_REPORT` tasks,
+  the first in the order of the items among those the conditions above admit, decided before its locks and again
+  under the task's lock (`_startable`, `_wake`), so a refused task never takes the place of a later one (ADR-2431);
+  the report creates the session waiting and
   the scheduler's worker places it right after the answer (ADR-2431, `_start` with `later`); the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
@@ -207,7 +210,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import ROUNDS_FROM_HUB, Switches
 from agent_hub.pulls.device_pull import FRESH_S
-from agent_hub.scheduler import load
+from agent_hub.scheduler import health, load
 from agent_hub.scheduler.core import AFTER_ANSWER, Decision, after_answer
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.derive import ENDING, STOPPING
@@ -231,10 +234,12 @@ ITEMS_MAX = 100
 """The items of one report."""
 STARTS_PER_REPORT = 5
 """The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
-transition, its audit and the routing of its prompts, about 6 ms on a 1-core work VM, so a report of `ITEMS_MAX` starts
-took about 600 ms even with every placement after the answer; the notice of a task beyond the bound is kept, answered
-`waits` and started by one of the device's next reports, which name the conflict again while it is untold (as
-`automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
+transition, its audit and the routing of its prompts inside the request, so the report's cost grew with its starts up
+to `ITEMS_MAX`, also with every placement after the answer. Only a task the conditions of a start admit counts
+(`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never keep a later one from its
+start. The notice of a task beyond the bound is kept, answered `waits` and started by one of the device's next
+reports, which name the conflict again while it is untold (as `automerge.store.HAND_OVERS_PER_REPORT` bounds the
+hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
 """A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
@@ -1024,6 +1029,73 @@ _RESTART_FACTS = (
 whether the task was closed after the session started - read through the partial index `audit_task_rare` (migration
 `20261219184500_audit_task_rare`, the action a literal), so a task with a long history is not walked row by row
 (production 2026-12-19: 37 executions over 100 ms, at most 989.6 ms, while it walked `audit_task`)."""
+_WATCH_STARTED = (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON)
+"""The reasons of the first transition of a session this watch, auto-fix or the guard of open pull requests started:
+such a session is never followed by a start of this watch (`_may_restart`)."""
+_START_FACTS = (
+    "SELECT s.id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.state, s.state_reason,"
+    " (SELECT r.reason FROM hub.session_transition r WHERE r.session_id = s.id AND r.seq = 1),"
+    " EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = s.task_id AND a.action = 'task.close'"
+    " AND a.at >= s.created_at), (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id"
+    " AND a.action = 'session.control' AND a.detail->>'action' = 'stop' LIMIT 1) IS NOT NULL"
+    " FROM unnest(%s::uuid[]) k(id) JOIN hub.session s ON s.id = k.id JOIN hub.task t ON t.id = s.task_id"
+)
+"""The facts `_startable` decides on, of every candidate session of a report in one statement: its task (the columns of
+`taskstate.TaskRow`), the session's state and reason, `_RESTART_FACTS` (the first transition's reason, and the
+task's closing after the session started through `audit_task_rare`) and a person's stop of the session
+(`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session); each session by its primary key. The
+stop is a scalar subquery with `LIMIT 1`, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality alone
+into a hashed subplan that reads every `session.control` row of the index once per statement (its generic plan did)."""
+
+
+RestartFacts = tuple[str, str | None, str | None, bool]
+"""`(state, state_reason, first reason, closed)` of a session, the facts of `_RESTART_FACTS`."""
+
+
+def _restarts(connection: Connection, task: TaskRow, session: UUID, facts: RestartFacts) -> bool:
+    """`_may_restart` on the facts of `_RESTART_FACTS` of the session (`state, state_reason, first reason, closed`): a
+    failure reads no more than HOT-51 reads for it, and one whose reason HOT-51 never answers reads nothing
+    (`recovery._applies` refuses a reason outside `recovery.CAUSES` and `health.ACCESS_CAUSES` before any of its own
+    reads decides anything)."""
+    from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+
+    state, cause, first, closed = facts
+    if first in _WATCH_STARTED or closed:
+        # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
+        return False
+    if state != "failed":
+        return True
+    if cause not in recovery.CAUSES and cause not in health.ACCESS_CAUSES:
+        return False
+    applies = recovery._applies(connection, task, session, cause)
+    return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
+
+
+def _startable(connection: Connection, candidates: dict[UUID, UUID]) -> list[UUID]:
+    """The tasks of `candidates` (each task with its newest main session that ended, in the order of the report's
+    items) the report may start, at most `STARTS_PER_REPORT`, the first in that order: the conditions of `_wake` that do
+    not need the task's lock - an open task, a session not `stopping`, no person's stop of it (`failover.held`) and
+    `_may_restart` - decided before any lock of the report, so a task they refuse never takes a place of the bound
+    (ADR-2431 decision 7). One statement for every candidate (`_START_FACTS`); only a failure HOT-51 itself would answer
+    reads more, the statements of HOT-51's own decision (`recovery._applies`, `recovery.attempt_number`), so the reads
+    stay bounded by the report's items (`ITEMS_MAX`). Read without a lock, as `_watched` reads the scope: `_wake`
+    decides every condition again under the task's lock, and a task whose facts changed in between waits for the next
+    report."""
+    if not candidates:
+        return []
+    rows = connection.execute(_START_FACTS, (list(candidates.values()),)).fetchall()
+    facts = {cast(UUID, row[0]): row for row in rows}
+    chosen: list[UUID] = []
+    for task_id, session in candidates.items():
+        row = facts.get(session)
+        if row is None or row[5] == "closed" or row[7] == STOPPING or row[11]:
+            continue
+        task = TaskRow(row[1], row[2], row[3], row[4], row[5], row[6])
+        if _restarts(connection, task, session, (row[7], row[8], row[9], bool(row[10]))):
+            chosen.append(task_id)
+            if len(chosen) == STARTS_PER_REPORT:
+                break
+    return chosen
 
 
 def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
@@ -1038,16 +1110,8 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     change of its status, ADR-108); and a session this watch started itself is never followed by another start (at
     most one start per stop of a person-caused session; the notice then waits for the next session a person or HOT-51
     starts)."""
-    from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
-
     row = connection.execute(_RESTART_FACTS, (session,)).fetchone()
-    if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON) or row[3]:
-        # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
-        return False
-    if row[0] != "failed":
-        return True
-    applies = recovery._applies(connection, task, session, row[1])
-    return applies and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
+    return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])))
 
 
 def _start(
@@ -1068,7 +1132,8 @@ def _start(
     sweep of auto-fix takes the audit lock there (`autofix.wake`), so the placement's reads run without it; it may
     raise to give the start up. `later` (a report, `_wake`): the session is created waiting and placed by the
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
-    session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request)."""
+    session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
+    V17)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -1559,11 +1624,13 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
     _prompt_time` takes the prompt lock, then the audit lock, then rows):
 
-    - the prompt lock of every task the report may start a main session for (an item with a notice of a task whose
-      newest main session ended), at most the first `STARTS_PER_REPORT` such tasks in the order of the items, locked in
-      the order of the task IDs, so a person's follow-up of that task waits for the start and is received after the new
-      session (never before it); these tasks are returned - no other task gets a start: the notice of a task beyond
-      the bound is kept and waits for the device's next report (ADR-2431);
+    - the prompt lock of every task the report may start a main session for (an item with a notice of an open task
+      whose newest main session ended, and which the conditions of a start decided without the task's lock admit,
+      `_startable`), at most the first `STARTS_PER_REPORT` such tasks in the order of the items, locked in the order of
+      the task IDs, so a person's follow-up of that task waits for the start and is received after the new session
+      (never before it); these tasks are returned - no other task gets a start: the notice of a task the conditions
+      refuse waits for the task's next session and takes no place of the bound, and the notice of a task beyond the
+      bound is kept and waits for the device's next report (ADR-2431);
     - a key share of every reported link's row (`hub.pr_link`, in the order of the links), in every report: the lock
       the report's inserts take for their foreign key, taken before any watch row - `contexts.store.link_pr` and
       `pr unlink` lock the link's row, then audit, then touch its watch row, so the report never holds a watch row
@@ -1577,14 +1644,15 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
-    startable = dict.fromkeys(
-        scope.task_id
-        for item in items
-        if item.notice is not None
-        and (scope := _watched(connection, view, device, item)) is not None
-        and scope.session_state in ENDING
-    )
-    tasks = frozenset(list(startable)[:STARTS_PER_REPORT])
+    noticed = [item for item in items if item.notice is not None and view.reads_wg(item.wg_id)]
+    # the scopes of the items with a notice in one statement (`_links_all`), as `_watched` reads them one by one
+    rows = _links_all(connection, list(dict.fromkeys((item.wg_id, item.epoch, item.tag) for item in noticed)))
+    candidates: dict[UUID, UUID] = {}
+    for item in noticed:
+        scope = _scope_of(device, item, rows.get((item.wg_id, item.epoch, item.tag)))
+        if scope is not None and scope.task_open and scope.session_state in ENDING:
+            candidates.setdefault(scope.task_id, scope.session_id)
+    tasks = frozenset(_startable(connection, candidates))
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     # one statement for every link (a report holds at least one item, `WatchRequest`), locked in the order of the keys

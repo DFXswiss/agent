@@ -464,6 +464,53 @@ def test_a_report_starts_a_bounded_number_and_the_next_report_the_rest(checkpoin
     assert placed == [(count,)]
 
 
+def test_refused_tasks_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:
+    """Defect 1 of Review 1 at 03edd84 (ADR-2431 decision 7): `STARTS_PER_REPORT` tasks the conditions of a start
+    refuse, ahead of a task that may start in the order of the items - a session a person stopped, failures a person
+    must change, a session the closing of its task ended - take no place of the bound: the startable task starts in the
+    same report, and the refused tasks' notices wait for their next session in this report and the next one."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    checkpoints_wg[0] = str(desk.wg)
+    # the new session lands on the reporting device, whose next report names it
+    desk.offline(desk.scene.other_device)
+    key = context.pr_link_key(WK)
+    linked = []
+    for number in range(600, 601 + hub_watch.STARTS_PER_REPORT):
+        task, session = checkpoints.outbox.session()
+        tag = context.pr_link_tag(key, "example-org/example-repo", number)
+        assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+        linked.append((task, session, tag))
+    refused, (task, session, tag) = linked[:-1], linked[-1]
+    stopped = refused[0][1]
+    response = scene_.writer.browser.post(f"/v1/sessions/{stopped}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    state(checkpoints, stopped, "stopped")
+    # `model_access_unavailable` counts only while the owner holds a model credential (HOT-51), and the scene has none
+    for (_task, failing, _tag), reason in zip(
+        refused[1:4], ("credit_exhausted", "budget_exceeded", "model_access_unavailable"), strict=True
+    ):
+        failed(checkpoints, failing, reason)
+    closed_task, closed_session, _tag = refused[4]
+    closed = scene_.writer.browser.post(f"/v1/tasks/{closed_task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    state(checkpoints, closed_session, "stopped")
+    reopened = scene_.writer.browser.put(f"/v1/tasks/{closed_task}/fields", json={"status": "todo"})
+    assert reopened.status_code == 200, reopened.text
+    state(checkpoints, session, "stopped")
+    items = [item(tag=entry[2], notice=NOTICE) for entry in linked]
+    waiting = [answer("waits", tag=entry[2]) for entry in refused]
+    assert report(checkpoints, *items) == (200, {"items": [*waiting, answer("started", tag=tag)]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(len(linked),)]
+    # the next report: the started session lives and takes its notice, the refused ones wait again
+    assert report(checkpoints, *items) == (200, {"items": [*waiting, answer("live", tag=tag)]})
+    counted = desk.rows(
+        "SELECT task_id::text, count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+        " GROUP BY task_id",
+        [entry[0] for entry in linked],
+    )
+    assert sorted(counted) == sorted([(entry[0], 1) for entry in refused] + [(task, 2)])
+
+
 def test_a_resting_session_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
     """Addendum of 2026-12-14 to ADR-076: the task's idle main session failed `agent_exited` after a device restart, so
     the task waits `idle`; a conflict of its pull request starts the task's next main session for the notice, so the
@@ -857,7 +904,8 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     failed(checkpoints, session, "guest_unreachable")
-    real = watch._watched
+    # the scope `_lock` reads first (`_scope_of` of its one read of the links) still sees the session live
+    real = watch._scope_of
     calls: list[int] = []
 
     def live_at_the_locks(*args: Any) -> Any:
@@ -865,10 +913,10 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
         calls.append(1)
         return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
 
-    monkeypatch.setattr(watch, "_watched", live_at_the_locks)
+    monkeypatch.setattr(watch, "_scope_of", live_at_the_locks)
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    monkeypatch.setattr(watch, "_watched", real)
+    monkeypatch.setattr(watch, "_scope_of", real)
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
 
 
