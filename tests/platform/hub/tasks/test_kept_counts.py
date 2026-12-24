@@ -733,6 +733,40 @@ def test_a_failed_step_is_rolled_back_counted_and_resumed(
         assert kept.status(connection, [UUID(scene.wg)])["job"]["attempts"] == 0
 
 
+def test_a_count_that_would_fall_below_zero_starts_the_counts_again(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A kept count lower than the tasks counted under it (written here by hand): the fold of one of those tasks would
+    take it below zero, which its table refuses, so the step fails. Review 1 of #2239 (a note): the job does not fail
+    the same step for good - it counts the failure and starts the counts again, and they are exact once ready."""
+    _settle(scene)
+    task, person = scene.rows(
+        "SELECT task_id, assignee_id FROM hub.task_count_key WHERE wg_id = %s AND assignee_id IS NOT NULL"
+        " ORDER BY task_id LIMIT 1",
+        scene.wg,
+    )[0]
+    scene.execute(
+        "UPDATE hub.task_count_by SET tasks = 0 WHERE wg_id = %s AND dim = 'assignee' AND value = %s",
+        scene.wg,
+        str(person),
+    )
+    scene.execute("UPDATE hub.task SET assignee_id = NULL WHERE id = %s", task)
+    context = _context(scene)
+    before = scene.rows("SELECT generation FROM hub.task_count_wg WHERE wg_id = %s", scene.wg)[0][0]
+    kept.run(context)
+    with context.pool.connection() as connection:
+        assert kept.status(connection, [UUID(scene.wg)])["job"]["error"] == "CheckViolation"
+    assert "tasks.counts_negative" in caplog.text
+    assert scene.rows("SELECT state, generation FROM hub.task_count_wg WHERE wg_id = %s", scene.wg) == [
+        ("building", before + 1)
+    ]
+    _same(scene, monkeypatch, used, kept_used=False)
+    scene.execute("UPDATE hub.task_count_job SET failed_at = failed_at - interval '1 hour'")
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_drift_is_found_logged_and_counted_again(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], caplog: pytest.LogCaptureFixture
 ) -> None:
