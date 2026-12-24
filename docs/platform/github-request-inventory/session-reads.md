@@ -52,7 +52,7 @@ The common answer: `{kept, reason?, projected_at?, as_of?, ...}`, where `reason`
 | `scope` | the repository is outside the anchor's scope (plan section 5.4) | the anchor is widened |
 | `not_current` | the owner is not healthy, or the object has an open reason (plan section 5.1) | the signals hold again |
 | `incomplete` | the table is not complete for the repository (`gh_table_scope`, S3c) | S3c's import ended |
-| `written` | the session's own write of the object is not in the mirror yet (section 3) | its delivery is projected |
+| `written` | a write of the session's task is not proven to be in the mirror yet (section 3) | the mirror holds the written version; open for an answer without `as_of` (section 3) |
 | `text` | the operation needs a text no table holds (O-7) | the owner decides O-7 |
 
 A miss in a complete table is an answer, not a reason: `kept` true with the object null ("does not exist", plan section 4.6).
