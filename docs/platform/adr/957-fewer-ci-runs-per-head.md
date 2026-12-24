@@ -242,6 +242,7 @@ What else puts a canceller run on a commit (observed on GitHub in the runs named
 - The close trigger gets `branches-ignore: [staging, main]`, so the close of a pull request into a release base starts no run.
   Every pull request into `staging` or `main` so far was a release pull request of the bot (heads `develop` or `staging`).
   Its close keyed its own `refs/pull/<n>/merge`, and no light workflow or heavy suite runs in such a group (they run on `push` of the long-lived branches, `workflow_dispatch`, `merge_group` and, for a heavy suite, `workflow_call` of the release suites on the push to `staging` only), so that close cancelled nothing.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `release suites` is removed, and `heavy-results.yml` calls the suites instead, also in no such group.
   The close of every other pull request, feature, fork or back-merge, cancels as before.
 
 ### What a push without a changed file no longer does

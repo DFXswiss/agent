@@ -1094,7 +1094,8 @@ def test_a_newer_epoch_from_an_admin_who_stays_is_a_concurrent_change_not_a_miss
 
 def test_the_hint_of_a_missing_organization_key_holds_with_the_switch_on_and_off() -> None:
     """`org_key_missing` comes from every record of the organization (`Account.org_cred_key`, `orgsubs.ensure_key`,
-    `org_rotate`), also its subscriptions while `org_kas` is off: its hint names no KAS login and no switch."""
+    `org_rotate`), also its subscriptions while `org_kas` or `org_subscriptions` is off: its hint names no KAS login
+    and no switch."""
     hint = str(PlatformError("hub_refused", reason="org_key_missing").to_json()["next"])
     assert hint != str(PlatformError("hub_refused", reason="another_reason").to_json()["next"])
     assert "kas" not in hint.lower()

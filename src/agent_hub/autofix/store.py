@@ -24,8 +24,10 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
-  - while the hub leads every pull request (`hub_leads_pulls`), one its coordinator drives for the responsible task: no
-    order here, since the coordinator orders the base merge at once (`_led`);
+  - while the hub leads every pull request (`hub_leads_pulls`), one whose conflict its coordinator orders for the
+    responsible task: no order here, since the coordinator orders the base merge at once (`_led`); one the coordinator
+    drives but gives no conflict job (its label `waits-for:<login>`, a head without a change, or a question to the
+    person that a conflict does not end) is ordered here as before;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)

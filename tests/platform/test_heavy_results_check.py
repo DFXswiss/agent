@@ -67,7 +67,7 @@ FILES = {
     "tests/test_light.py": "def test_quick(): ...\n",
     "web/tests/unit.test.ts": "it('adds', () => {});\n",
     "web/e2e/page.spec.ts": "test.describe('page', () => {\n  test(`opens in ${lang}`, async () => {});\n});\n",
-    "light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
+    "tests/light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
 }
 
 
@@ -80,7 +80,6 @@ def definition() -> dict[str, Any]:
     return {
         "schema": "heavy-suites/v1",
         "max_age_hours": 72,
-        "margin_minutes": 60,
         "suites": [
             suite("unit", "pytest", "tests/"),
             suite("web", "vitest", "web/tests/", "unit"),
@@ -91,7 +90,7 @@ def definition() -> dict[str, Any]:
             "vitest": {"root": "web/tests/", "files": ["*.test.ts"]},
             "playwright": {"root": "web/e2e/", "files": ["*.spec.ts"]},
         },
-        "light": {"rows": ["launcher/"], "list": "light.json"},
+        "light": {"rows": ["launcher/"], "list": "tests/light.json"},
         "outside": [{"rows": ["other/"], "reason": "of another repository"}],
         "skipped": [{"tests": [SKIPPED], "reason": "needs a device"}],
     }
@@ -113,11 +112,27 @@ class Repository:
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).write_text(text, encoding="utf-8")
 
-    def check(self, *options: str) -> int:
+    def save(self) -> None:
         self.write("tests/platform/heavy-suites.json", json.dumps(self.definition))
         lines = [",".join(results.HEADER), *(f"{name},{run}" for name, run in sorted(self.rows.items()))]
         self.write(RESULTS, "\n".join(lines) + "\n")
+
+    def check(self, *options: str) -> int:
+        self.save()
         return int(check.main(options, self.root, NOW))
+
+    def git(self, *args: str) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        done = subprocess.run(["git", "-C", str(self.root), *who, *args], check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self) -> str:
+        """The SHA of a new commit of everything, which a check fetches from this directory."""
+        self.save()
+        self.git("init", "--quiet")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--message", "state")
+        return self.git("rev-parse", "HEAD")
 
     def verdict(self, code: int) -> dict[str, Any]:
         assert self.check("--json", str(self.out / "verdict.json")) == code
@@ -146,6 +161,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
     }
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
+    assert "every heavy test needs a pass younger than 72 hours.\n" in out
     assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
     assert f"## 1 listed skips, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
@@ -160,10 +176,9 @@ RUN = "1.000,4,pass"
     [
         (f"{FRESH},1.000,4,fail", "failed", "1 failed"),
         (f",{RUN[:-4]}fail", "failed", "1 failed"),
+        # exactly 72 hours old is no longer younger than 72 hours
         (f"2026-12-21T12:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"2026-12-20T12:00:00Z,{RUN}", "too_old", "1 too old"),
-        # fresh now, but too old within the margin until the merge
-        (f"2026-12-21T13:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"{FRESH},0.000,4,", "no_result", "1 without a result"),
         (",,,", "never_ran", "1 never ran"),
         (f"2026-12-24T12:00:01Z,{RUN}", "future", "1 run in the future"),
@@ -186,9 +201,10 @@ def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, re
     assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [A]}}
 
 
-def test_a_run_just_outside_of_the_margin_is_green(repository: Repository) -> None:
-    repository.rows[A] = f"2026-12-21T13:00:01Z,{RUN}"
-    assert repository.verdict(0)["valid_until"] == "2026-12-24T13:00:01Z"
+def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
+    """The owner's limit is judged exactly, without a reserve (ADR-2559 point 10)."""
+    repository.rows[A] = f"2026-12-21T12:00:01Z,{RUN}"
+    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
 
 
 @pytest.mark.parametrize("row", [A, UNIT, PAGE, JOB])
@@ -662,7 +678,7 @@ def files_of(root: Path) -> dict[str, bytes]:
     ("name", "what"),
     [
         ("tests/platform/heavy-suites.json", "a file the check reads"),
-        ("light.json", "a file the check reads"),
+        ("tests/light.json", "a file the check reads"),
         ("tests/test_a.py", "a file the check reads"),
         ("web/tests/unit.test.ts", "a file the check reads"),
         ("notes/any.txt", "a file of the repository"),
@@ -695,8 +711,8 @@ def test_no_file_of_the_repository_is_deleted_or_written_over(
 
 def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repository: Repository) -> None:
     light, definition = repository.out / "light.json", repository.root / "tests/platform/heavy-suites.json"
-    (repository.root / "light.json").rename(light)
-    (repository.root / "light.json").symlink_to(light)
+    (repository.root / "tests/light.json").rename(light)
+    (repository.root / "tests/light.json").symlink_to(light)
     text = light.read_bytes()
     assert repository.check("--json", str(light)) == 2
     assert light.read_bytes() == text
@@ -711,6 +727,21 @@ def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repo
 def test_a_new_file_in_the_repository_is_written(repository: Repository) -> None:
     assert repository.check("--json", str(repository.root / "new.json")) == 0
     assert json.loads((repository.root / "new.json").read_text(encoding="utf-8"))["verdict"] == "passed"
+
+
+def test_the_options_are_held_against_the_own_repository_also_with_a_commit(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--commit` judges other files, and the result file of the checkout is still never written over."""
+    options, table = ["--commit", repository.commit(), "--url", repository.root.as_uri()], repository.root / RESULTS
+    text, target = table.read_bytes(), repository.out / "verdict.json"
+    for option in ("--json", "--list"):
+        assert check.main([*options, option, str(table)], repository.root, NOW) == 2
+        assert capsys.readouterr().out.startswith("Not judged: --json and --list never write the result file itself: ")
+        assert table.read_bytes() == text
+    target.write_text("of an earlier run", encoding="utf-8")
+    assert check.main([*options, "--json", str(target)], repository.root, NOW) == 0
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "passed"
 
 
 @pytest.mark.parametrize("form", ["x", "../out/x", "link"])
@@ -734,6 +765,73 @@ def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
     assert check.main([], repository.root) == 2
 
 
+def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The gate and the manual check judge the head they name, whatever their own checkout holds."""
+    passed = repository.commit()
+    repository.rows[A] = f"{FRESH},{RUN[:-4]}fail"
+    failed = repository.commit()
+    elsewhere, url = tmp_path_factory.mktemp("elsewhere"), repository.root.as_uri()
+    for commit, code in ((passed, 0), (failed, 1)):
+        assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_link_in_a_commit_is_read_as_its_text(repository: Repository) -> None:
+    """A commit cannot point the check at a file of the machine that judges it."""
+    outside = repository.root.parent / f"{repository.root.name}-results.csv"
+    repository.save()
+    outside.write_text((repository.root / RESULTS).read_text(encoding="utf-8"), encoding="utf-8")
+    repository.commit()
+    (repository.root / RESULTS).unlink()
+    (repository.root / RESULTS).symlink_to(outside)
+    repository.git("add", "--all")
+    repository.git("commit", "--quiet", "--message", "link")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+
+
+@pytest.mark.parametrize(
+    ("commit", "text"),
+    [
+        ("HEAD", "the commit is no full lower-case SHA"),
+        ("A" * 40, "the commit is no full lower-case SHA"),
+        ("a" * 39, "the commit is no full lower-case SHA"),
+        ("--upload-pack=touch x", "the commit is no full lower-case SHA"),
+        ("0" * 40, "commit 00000000 could not be fetched (CalledProcessError)"),
+    ],
+)
+def test_a_commit_that_cannot_be_read_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], commit: str, text: str
+) -> None:
+    repository.commit()
+    target = repository.root.parent / f"{repository.root.name}.json"
+    options = [f"--commit={commit}", "--url", repository.root.as_uri(), "--json", str(target)]
+    assert check.main(options, repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: {text}\n"
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
+def test_a_fetch_without_an_end_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = repository.commit()
+    monkeypatch.setattr(check, "GIT_SECONDS", 0)
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: commit {commit[:8]} could not be fetched (TimeoutExpired)\n"
+
+
+def test_a_commit_without_the_definition_is_not_judged_and_names_no_directory(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("rm", "--quiet", "tests/platform/heavy-suites.json")
+    repository.git("commit", "--quiet", "--message", "no definition")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    out = capsys.readouterr().out
+    assert out.endswith("No such file or directory: 'tests/platform/heavy-suites.json'\n")
+
+
 Change = Callable[[dict[str, Any]], object]
 
 
@@ -749,8 +847,10 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["suites"][0].update(rows="tests/"), "rows of unit is no non-empty list"),
         (lambda data: data["suites"][0].update(jobs="merge"), "jobs of unit is no non-empty list"),
         (lambda data: data["suites"][0].pop("jobs"), "KeyError: 'jobs'"),
-        (lambda data: data.update(margin_minutes=72 * 60), "margin_minutes"),
-        (lambda data: data.update(margin_minutes=-1), "margin_minutes"),
+        # a reserve would shorten the owner's limit
+        (lambda data: data.update(margin_minutes=720), "the definition has the unknown key 'margin_minutes'"),
+        (lambda data: data.update(max_age_hours=0), "max_age_hours is more than 8784 or less than 1"),
+        (lambda data: data.update(max_age_hours=-1), "max_age_hours is more than 8784 or less than 1"),
         (lambda data: data.update(suites=[]), "no names of their own"),
         (lambda data: data["suites"].append(data["suites"][0]), "no names of their own"),
         (lambda data: data["suites"][0].update(name="light"), "no names of their own"),
@@ -767,7 +867,7 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["skipped"][0].update(why=""), "skipped has the unknown key 'why'"),
         (lambda data: data.update(max_age_hours=10**9), "max_age_hours is more than 8784"),
         (lambda data: data.update(max_age_hours=1e9), "max_age_hours is no whole number"),
-        (lambda data: data.update(margin_minutes="60"), "margin_minutes is no whole number"),
+        (lambda data: data.update(max_age_hours="72"), "max_age_hours is no whole number"),
     ],
 )
 def test_a_definition_out_of_its_form_is_refused(repository: Repository, change: Change, text: str) -> None:
@@ -784,14 +884,14 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
         ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
         ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
         ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
-        ("light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
+        ("tests/light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
     ],
 )
 def test_a_key_written_twice_is_not_judged(
     repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, old: str, new: str, key: str
 ) -> None:
     assert repository.check() == 0
-    path = repository.root / (name if name == "light.json" else f"tests/platform/{name}")
+    path = repository.root / (name if name == "tests/light.json" else f"tests/platform/{name}")
     text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -808,7 +908,7 @@ def test_a_definition_nested_too_deep_is_not_judged(repository: Repository) -> N
 
 def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: Repository) -> None:
     repository.definition["suites"][1]["rows"] = ["tests/deep/", "tests/test_a.py"]
-    repository.write("light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
+    repository.write("tests/light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
     repository.check()
     loaded = heavy.load(repository.root)
     rows = {
@@ -960,7 +1060,7 @@ def test_a_title_the_source_does_not_spell_is_a_pattern() -> None:
 
 def test_the_definition_asks_for_a_run_of_the_last_72_hours(committed: Any) -> None:
     """The age is the owner's decision; another one is no edit of a file by the way."""
-    assert (committed.max_age_hours, committed.margin_minutes) == (72, 60)
+    assert committed.max_age_hours == 72
 
 
 @pytest.fixture(scope="module")
@@ -1025,20 +1125,20 @@ def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
     assert [name for name in lost if holds_a_test.search((ROOT / name).read_text(encoding="utf-8"))] == []
 
 
-NOT_ON_THE_RELEASE_HEAD = {"platform-hub-volume.yml"}
-"""Heavy suites that no release head needs today (ADR-1191 section 7: a hosted runner is no place for it)."""
-
-
 def workflow(name: str) -> dict[Any, Any]:
     loaded: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     return loaded
 
 
+WITHOUT_A_STATUS = {"platform-hub-volume.yml"}
+"""Heavy suites whose dispatched run posts no commit status (ADR-2111) and that no newer commit cancels."""
+
+
 def literal(text: str, name: str) -> Any:
-    """The value of the constant `name` in Python source, also inside of a workflow."""
-    found = re.search(rf"^( *){name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
+    """The value of the constant `name` in Python source."""
+    found = re.search(rf"^{name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
     assert found is not None, name
-    return ast.literal_eval(found.group(2))
+    return ast.literal_eval(found.group(1))
 
 
 def test_the_workflows_of_the_definition(committed: Any) -> None:
@@ -1071,26 +1171,22 @@ def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> N
 
 
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
-    started = {suite.workflow: suite.name for suite in committed.suites if not suite.called_by}
-    released = {file: name for file, name in started.items() if file not in NOT_ON_THE_RELEASE_HEAD}
-    assert released.keys() | NOT_ON_THE_RELEASE_HEAD == started.keys()
-    gate = (WORKFLOWS / "platform-release-gate.yml").read_text(encoding="utf-8")
-    assert literal(gate, "HEAVY") == released
-    calls = {job["uses"] for job in workflow("platform-release-suites.yml")["jobs"].values() if "uses" in job}
-    assert calls == {f"./.github/workflows/{file}" for file in released}
-    tests = ROOT / "tests" / "platform"
-    rule, release, hold, parity = (
-        (tests / f"test_{name}.py").read_text(encoding="utf-8")
-        for name in ("ci_start_rule", "release_gate", "review_hold", "staging_ci_parity")
-    )
-    assert literal(rule, "HEAVY_SUITES") == released.keys()
-    assert literal(release, "HEAVY") == released
-    assert sorted(literal(hold, "HEAVY")) == sorted(released)
-    by_hand = re.search(r'"name", (\[[^\]]*\])\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
-    assert by_hand is not None
-    assert sorted(ast.literal_eval(by_hand.group(1))) == sorted(released)
+    """The run a person orders calls every suite that no other suite calls, so each required row can get a result."""
+    started = {suite.workflow for suite in committed.suites if not suite.called_by}
+    calls = [job["uses"] for job in workflow("heavy-results.yml")["jobs"].values() if "uses" in job]
+    assert sorted(calls) == sorted(f"./.github/workflows/{file}" for file in started)
     files = {suite.workflow for suite in committed.suites}
-    assert dispatch_status.HEAVY_STEPS.keys() == files - NOT_ON_THE_RELEASE_HEAD
+    tests = ROOT / "tests" / "platform"
+    rule, hold, parity = (
+        (tests / f"test_{name}.py").read_text(encoding="utf-8")
+        for name in ("ci_start_rule", "review_hold", "staging_ci_parity")
+    )
+    assert literal(rule, "HEAVY_SUITES") == started - WITHOUT_A_STATUS
+    assert set(literal(hold, "HEAVY")) == started - WITHOUT_A_STATUS
+    by_hand = re.search(r'"name",\s*(\[[^\]]*\]),?\s*\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
+    assert by_hand is not None
+    assert files <= set(ast.literal_eval(by_hand.group(1)))
+    assert dispatch_status.HEAVY_STEPS.keys() == files - WITHOUT_A_STATUS
     for file in files:
         cells = ci_workflows.WORKFLOWS[file]
         assert {cells[branch] for branch in ci_workflows.BRANCHES} == {ci_workflows.NONE}, file
@@ -1104,25 +1200,19 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
 
 
 def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None:
-    names = [suite.name for suite in committed.suites]
+    names = sorted(suite.name for suite in committed.suites)
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
+    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == names
     assert "missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`)" in contributing
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
-    listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
-    assert listed is not None
-    assert sorted(re.findall(r"`([^`]+)`", listed.group(1))) == sorted(names)
     spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
-    released = [suite.name for suite in committed.suites if suite.workflow not in NOT_ON_THE_RELEASE_HEAD]
-    started = [suite.name for suite in committed.suites if suite.name in released and not suite.called_by]
-    for text, form, expected in (
-        (protocol, r"mandatory in stage 3\): ([^;]*);", released),
-        (protocol, r"itself the heavy suites on GitHub Actions \(([^)]*)\)", started),
-        (spec, r"heavy\s+suites \(([^)]*)\) run only", released),
+    for text, form in (
+        (protocol, r"The repository's heavy suites on GitHub Actions \(([^)]*)\)"),
+        (spec, r"The heavy\s+suites \(([^)]*)\) run only"),
     ):
         found = re.search(form, text)
         assert found is not None, form
-        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(expected)
+        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == names
 
 
 def test_the_check_runs_without_the_dependencies_of_the_project() -> None:

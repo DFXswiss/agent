@@ -12,7 +12,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
   version; its login is `agent-platform program login --org <org>`), `rotation_due`, and - only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
-  also while the switch `org_kas` is off, when no command shows it); without one the answer is that of before.
+  also while `org_kas` or `org_subscriptions` is off, when no command shows it); without one the answer is that of
+  before.
 - `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
   members - of the caller's own records, or with `--org` of the organization's records for an admin
   (`subaddresses.store`).
@@ -52,7 +53,8 @@ caller then, which is a real concurrent change and keeps its answer), and if it 
 holds no epoch at all. A record counts so also when its author left and is no reader now, checked with the key the
 author had (`above_held`): the admin who made the epoch sealed every record again under it.
 
-The changes of the answers of existing commands whatever the switch `org_kas` says (everything else is as before):
+The changes of the answers of existing commands whatever the switches `org_kas` and `org_subscriptions` say ("the
+switch" below means both; everything else is as before):
 
 1. The key case: `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale` or
    `author_not_writer` (a record it opens) or `version_conflict` (the hub's current epoch), and an organization's
@@ -380,8 +382,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         shown.append(entry)
     # the organization's KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records as its
     # subscription of the second agent program (`_program_list`, which takes only that kind), is no subscription: only
-    # its ID and version; no command is named, since `credentials show-kas` is refused while the switch `org_kas` is
-    # off, and a record stored while it was on stays listed for the rotation
+    # its ID and version; no command is named, since `credentials show-kas` is refused while `org_kas` or
+    # `org_subscriptions` is off, and a record stored while both were on stays listed for the rotation
     kas: dict[str, Any] | None = None
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
         if item.get("kind") != KAS:
