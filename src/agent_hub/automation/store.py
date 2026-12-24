@@ -52,6 +52,9 @@ STORED_MAX = 2000
 """Rules of an organization in all, the archived ones included (invariant 8)."""
 LIST_DEFAULT, LIST_MAX = 50, 200
 RUNS_DEFAULT, RUNS_MAX = 50, 200
+RUNS_TOTAL_MAX = 10_000
+"""The most runs the total of a rule's runs in one workgroup counts exactly: the count reads at most one run more, so a
+total of `RUNS_TOTAL_MAX` + 1 says "more than `RUNS_TOTAL_MAX`" (the contract's `maximum`)."""
 OFFERS_DEFAULT, OFFERS_MAX = 20, 200
 OPEN, TAKEN, DISMISSED = "open", "taken", "dismissed"
 ANSWERS = (TAKEN, DISMISSED)
@@ -173,23 +176,69 @@ def list_rules(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/rules?topic&archived&before&limit`: the rules of the organization, newest ID first - those
     of one topic and those of the whole organization when `topic` is named -, the archived ones only with `archived`;
-    at most `limit`, with the cursor of the next page."""
+    at most `limit`, with the cursor of the next page.
+
+    Every page names the figures of its scope (`figures`: the rules switched on, switched off and archived - the
+    organization's, or the topic's with the organization's -, and `live`, those of the scope not archived) and
+    whether the organization holds as many rules as it may (`full`: a new rule is refused, as `_quota` counts), and
+    which bound refuses it (`full_reason`: `live`, the `LIVE_MAX` rules not archived, which archiving one frees;
+    `stored`, the `STORED_MAX` rules in all, which archiving cannot free - also when both are reached; null while
+    neither is). The figures and the rows are one statement, so they count the same state of the rules (ADR-906
+    invariant 7); the count reads at most `STORED_MAX` + 1 rows of the organization, which the bound of a new rule keeps
+    it below (invariant 8)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
-    values: dict[str, Any] = {"org": org, "limit": limit + 1}
+    values: dict[str, Any] = {"org": org, "limit": limit + 1, "bound": STORED_MAX + 1}
+    scoped = "true"
     if topic is not None:
         clauses.append("(topic_id = %(topic)s OR topic_id IS NULL)")
+        scoped = "(topic_id = %(topic)s OR topic_id IS NULL)"
         values["topic"] = topic
     if before is not None:
         clauses.append("id < %(before)s")
         values["before"] = before
+    columns = ", ".join(f"r.{name.strip()}" for name in _RULE.split(","))
     rows = connection.execute(
-        f"SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT %(limit)s",
+        "SELECT f.enabled, f.disabled, f.archived, f.scope_live, f.live, f.stored, "
+        + columns
+        + " FROM (SELECT count(*) FILTER (WHERE state = 'enabled' AND "
+        + scoped
+        + ") AS enabled, count(*) FILTER (WHERE state = 'disabled' AND "
+        + scoped
+        + ") AS disabled, count(*) FILTER (WHERE state = 'archived' AND "
+        + scoped
+        + ") AS archived, count(*) FILTER (WHERE state <> 'archived' AND "
+        + scoped
+        + ") AS scope_live, count(*) FILTER (WHERE state <> 'archived') AS live, count(*) AS stored"
+        " FROM (SELECT state, topic_id FROM hub.automation_rule WHERE org_id = %(org)s LIMIT %(bound)s) AS s) AS f"
+        f" LEFT JOIN LATERAL (SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)}"
+        " ORDER BY id DESC LIMIT %(limit)s) AS r ON true ORDER BY r.id DESC",
         values,
     ).fetchall()
-    page = rows[:limit]
-    more = len(rows) > limit
-    return {"rules": [rule_json(row) for row in page], "next_before": str(page[-1][0]) if more else None}
+    enabled, disabled, archived_count, scope_live, live, stored = (int(value) for value in rows[0][:6])
+    found = [row[6:] for row in rows if row[6] is not None]
+    page = found[:limit]
+    more = len(found) > limit
+    bound = _bound(live, stored)
+    return {
+        "rules": [rule_json(row) for row in page],
+        "next_before": str(page[-1][0]) if more else None,
+        # `live`: the scope's rules that are not archived, the total of its list of live rules - counted here, so a
+        # reader never adds the two figures up (ADR-906 invariant 7)
+        "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count, "live": scope_live},
+        "full": bound is not None,
+        "full_reason": bound[0] if bound is not None else None,
+    }
+
+
+def _bound(live: int, stored: int) -> tuple[str, int, int] | None:
+    """The bound that refuses a new rule, as its name, limit and usage - the one decision of `full_reason` and of
+    `_quota`: `stored` before `live`, since archiving a rule frees no place among all; null while neither is reached."""
+    if stored >= STORED_MAX:
+        return "stored", STORED_MAX, stored
+    if live >= LIVE_MAX:
+        return "live", LIVE_MAX, live
+    return None
 
 
 def get_rule(connection: Connection, user: UUID, org: UUID, rule: UUID) -> dict[str, Any]:
@@ -211,7 +260,8 @@ def _check_names(connection: Connection, org: UUID, topic: UUID | None, spec: ca
 
 
 def _quota(connection: Connection, org: UUID) -> None:
-    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring)."""
+    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring): refused with the bound `_bound` names, the same
+    the list names as `full_reason`."""
     live, stored = cast(
         tuple[int, int],
         connection.execute(
@@ -220,9 +270,10 @@ def _quota(connection: Connection, org: UUID) -> None:
             (org, STORED_MAX + 1),
         ).fetchone(),
     )
-    for scope_used, limit in ((live, LIVE_MAX), (stored, STORED_MAX)):
-        if scope_used >= limit:
-            raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": scope_used}})
+    bound = _bound(live, stored)
+    if bound is not None:
+        _reason, limit, used = bound
+        raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": used}})
 
 
 def put_rule(
@@ -339,21 +390,67 @@ def rule_runs(
     `id` DESC), the workgroup's ID a value the planner sees (never prepared: with a workgroup as a parameter the planner
     took the primary key backwards and read every run of the rule for a workgroup that had none, 307,000 buffers). A
     list over every workgroup the caller reads cost one probe per workgroup (400 workgroups: up to 135.9 ms), a cost
-    that grew with the data (ADR-1191)."""
+    that grew with the data (ADR-1191).
+
+    Every page names the total of the rule's runs in the workgroup (`total`), the same on every page: counted in the
+    same statement as the rows, so both count the same runs, and bounded - the count reads at most `RUNS_TOTAL_MAX` + 1
+    entries of the same index range, so `RUNS_TOTAL_MAX` + 1 says "more than `RUNS_TOTAL_MAX`" (ADR-906 invariant 7:
+    a reader names the hub's figure and counts nothing of its own)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if find(connection, org, rule) is None:
         raise HubError("not_found")
     if rights.wg_org(connection, workgroup) != org or rights.wg_access(connection, workgroup, user) is None:
         raise HubError("not_found")
     page, values = _before(before)
-    rows = connection.execute(
-        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
-        " ORDER BY id DESC LIMIT %(limit)s",
-        {"rule": rule, "wg": workgroup, "limit": limit + 1, **values},
-        prepare=False,
-    ).fetchall()
-    runs, after = _page(rows, limit, run_json)
-    return {"runs": runs, "next_before": after}
+    # in a savepoint of its own, so the setting ends with the statement (`RUNS_PINNED`; the pattern of
+    # `agent_hub.subscriptions.shared.pinned`)
+    with connection.transaction():
+        connection.execute(RUNS_PINNED)
+        rows = connection.execute(
+            rule_runs_sql(page),
+            {"rule": rule, "wg": workgroup, "limit": limit + 1, "bound": RUNS_TOTAL_MAX + 1, **values},
+            prepare=False,
+        ).fetchall()
+        connection.execute("SET LOCAL enable_sort TO DEFAULT")
+    total = int(rows[0][0])
+    # the page's rows in their order (newest first), whatever order the join hands them on in
+    found = sorted((row[1:] for row in rows if row[1] is not None), key=lambda row: row[0], reverse=True)
+    runs, after = _page(found, limit, run_json)
+    return {"runs": runs, "next_before": after, "total": total}
+
+
+RUNS_PINNED = "SET LOCAL enable_sort = off"
+"""The setting `rule_runs_sql` runs with: the plan held to the range of `automation_run_rule`, the one path that gives
+its order without a sort. The page's `LIMIT` of at most 201 rows makes that range the cheapest plan anyway; the count's
+`LIMIT` of `RUNS_TOTAL_MAX` + 1 does not: priced as up to 10,001 reads of the table, a scan of the whole table with a
+sort of its matches looks cheaper, which reads every run of every rule (the planner's choice in
+`tests/platform/hub/automation/test_store.py`, `test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range`;
+REVIEW.md E-87: every read of a call by an index)."""
+
+
+def rule_runs_sql(page: str) -> str:
+    """The statement of `rule_runs`: the bounded total of the rule's runs in the workgroup and one page of them, both
+    one range of the index `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC) - the count a single row the page's
+    rows are joined to laterally, so an empty page still answers its total.
+
+    Ordered by `id DESC` with `rule_id = ` and `wg_id = `, the planner took the primary key backwards and filtered,
+    which reads every newer run of the table for a workgroup whose runs are older than most (hub-call inventory
+    V-PR2285: 204.5 ms at 500,000 runs). Naming the index's columns in the order is not enough: a column bound to one
+    value by `=` leaves the order, which then is `id DESC` again. Bound by `= ANY` of a one-element array the rule stays
+    in the order (the same rows, the same order), and an order by the rule, then `id DESC`, is one only that index
+    gives - its first column an array condition, which keeps a btree's order - so the primary key would need a sort of
+    every match. The workgroup stays bound by `=`: an array condition on the second column would end the index's
+    order. The count binds them alike, in the same order, and reads at most `%(bound)s` entries of that range: without
+    the order the planner may take a scan of the table that stops after `%(bound)s` matches, which reads every other
+    run before them when the rule's runs in the workgroup lie at its end - the same trap as the page's."""
+    where = "rule_id = ANY(ARRAY[%(rule)s]::uuid[]) AND wg_id = %(wg)s"
+    order = "ORDER BY rule_id, wg_id, id DESC"
+    columns = ", ".join(f"r.{name.strip()}" for name in _RUN.split(","))
+    return (
+        f"SELECT t.total, {columns} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.automation_run"
+        f" WHERE {where} {order} LIMIT %(bound)s) AS c) AS t LEFT JOIN LATERAL (SELECT {_RUN} FROM hub.automation_run"
+        f" WHERE {where}{page} {order} LIMIT %(limit)s) AS r ON true"
+    )
 
 
 def task_runs(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:

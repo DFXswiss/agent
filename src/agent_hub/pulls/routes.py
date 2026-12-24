@@ -194,7 +194,14 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, row: ignores.
 
 @router.get("/v1/orgs/{org}/pulls/summary", auth="browser", right="org:member", read_resource="org.pulls_summary")
 async def get_summary(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    return await _read(context, principal, org, "summary", read.summary)
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "summary",
+        lambda connection, org_id, user: read.summary(connection, org_id, user, records=decides),
+    )
 
 
 @router.get("/v1/orgs/{org}/pulls", auth="browser", right="org:member", read_resource="org.pulls")
@@ -226,8 +233,13 @@ async def get_pulls(
         ignored=_flag("ignored", ignored) is True,
         after=_id("after", after),
     )
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
-        context, principal, org, "pulls", lambda connection, org_id, user: read.pulls(connection, org_id, user, found)
+        context,
+        principal,
+        org,
+        "pulls",
+        lambda connection, org_id, user: read.pulls(connection, org_id, user, found, records=decides),
     )
 
 
@@ -407,13 +419,13 @@ async def get_open_all(
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
     )
-    now = context.clock()
+    now, decides = context.clock(), context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "open_all",
-        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now),
+        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now, records=decides),
     )
 
 
@@ -499,9 +511,10 @@ async def get_pull(
     switches = context.config.features
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
     records = switches.enabled(features.PULL_RECORDS)
+    decides = switches.enabled(features.RECORDS_DECIDE)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        found = read.pull(connection, org_id, user, full_name, wanted, decision=decision)
+        found = read.pull(connection, org_id, user, full_name, wanted, decision=decision, records=decides)
         if not records:
             return found
         # pull request records, only while the switch is on: the counts and the records at exactly the head this read

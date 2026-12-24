@@ -7,6 +7,7 @@ Review 2 or its model, and a task whose start for the head had ended got `gave_u
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,8 +39,8 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _pull,
     _session,
     _steps,
-    _sweep,
 )
+from tests.platform.hub.openpulls.test_openpulls import _sweep as _sweep_with
 from tests.platform.hub.operations.support import Ops
 
 SERVED = "dfxswiss/invented-core"
@@ -86,22 +87,39 @@ def _review2(
     head: str = HEAD,
     author: str = "dev-one",
     blocks: bool | str | None = "default",
+    record: bool = False,
 ) -> int:
     """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947, and whether it
     blocks the merge, `pulls.store.blocks_merge_of`); by default of the pull request's author (`dev-one`, `_pull`), a
-    record with defects blocking, one without clearing, an invalid one without a flag. Its comment ID."""
+    record with defects blocking, one without clearing, an invalid one without a flag. Its comment ID; with `record`
+    the row of a review record instead (`record_id`, no comment: 0)."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     flag = {"no_defect": False, "defects": True, "invalid": None}[result] if blocks == "default" else blocks
-    comment = int(at.timestamp() * 1000) % 2_000_000_000 + 1
+    comment = None if record else int(at.timestamp() * 1000) % 2_000_000_000 + 1
+    record_id = str(uuid7()) if record else None
+    if record_id is not None:
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, gen_random_uuid(), %s, %s, 'review', %s,"
+            " gen_random_uuid(), gen_random_uuid(), %s, 2, 1, ARRAY['model-one'], %s, 0, 0)",
+            record_id,
+            ops.desk.org,
+            repo,
+            NUMBER,
+            head,
+            at,
+            defects or 0,
+        )
     ops.desk.execute(
-        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at, model, model_read, blocks_merge)"
-        " VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
+        " defects, author, at, read_at, model, model_read, blocks_merge)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         comment,
+        record_id,
         head,
         result,
         defects,
@@ -112,7 +130,14 @@ def _review2(
         read,
         flag,
     )
-    return comment
+    return comment or 0
+
+
+def _sweep(ops: Ops, now: datetime) -> dict[str, int]:
+    """One pass of the guard with the test hub's switches without `records_decide`: the Review 2 rows of these cases are
+    review comments, which count only while it is off (`agent_hub.pulls.review_source`)."""
+    every = ops.hub.app.state.hub.config.features
+    return _sweep_with(ops, now, features.Switches(every.environment, every.on - {features.RECORDS_DECIDE}))
 
 
 def _orders(ops: Ops, repo: str) -> list[tuple[Any, ...]]:
@@ -124,11 +149,31 @@ def _orders(ops: Ops, repo: str) -> list[tuple[Any, ...]]:
     return found
 
 
-def _due(ops: Ops, repo: str) -> str | None:
+def _due(ops: Ops, repo: str, *, decides: bool = False) -> str | None:
+    """The model a new Review 2 of the head must run with (`store.review2_due`), with `decides` the switch
+    `records_decide` (`store.Pull.decides`)."""
     with ops.hub.pool.connection() as connection:
         found = store.read_pull(connection, UUID(repo), NUMBER)
         assert found is not None
-        return store.review2_due(connection, found)
+        return store.review2_due(connection, replace(found, decides=decides))
+
+
+def test_the_review2_the_guard_counts_is_of_the_source_the_switch_counts(ops: Ops) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding": while `records_decide` is on only a review
+    record's Review 2 row counts (`review_source.row`) - a comment parsed before the activation is history and orders
+    nothing - and after the way back only a comment's row counts, the records' rows are history."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    _review2(ops, repo, now, model=OTHER)  # a comment of another model, parsed before the activation
+    assert (_due(ops, repo), _due(ops, repo, decides=True)) == (PREFERRED, None)
+    _review2(ops, repo, now + timedelta(seconds=1), model=OTHER, record=True)
+    assert _due(ops, repo, decides=True) == PREFERRED  # the record of another model: the gate refuses it
+    _review2(ops, repo, now + timedelta(seconds=2), model=PREFERRED)  # a newer comment of the decided model
+    assert (_due(ops, repo), _due(ops, repo, decides=True)) == (None, PREFERRED)  # the comment counts only off
+    _review2(ops, repo, now + timedelta(seconds=3), model=PREFERRED, record=True)
+    _review2(ops, repo, now + timedelta(seconds=4), model=OTHER)  # after the way back the comments decide again
+    assert (_due(ops, repo), _due(ops, repo, decides=True)) == (PREFERRED, None)
 
 
 def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -> None:
@@ -141,17 +186,20 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"notice": 1}
     [first] = _notices(ops)
-    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD)
+    assert first["text"] == pull.text("notice", SERVED, NUMBER, HEAD, recorded=True)  # the test hub: records decide
     assert _post(ops, first["id"], session).json() == {"state": "delivered"}
     _review2(ops, repo, now, model=OTHER)
     assert _due(ops, repo) == PREFERRED
     assert _sweep(ops, now + LATER) == {"notice": 1}  # at once, not an hour after the first notice
     assert _orders(ops, repo) == [("notice", session, HEAD, None), ("notice", session, HEAD, PREFERRED)]
     [told] = _notices(ops)
-    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment
-    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    # the test hub runs with `records_decide` on: the new Review 2 is a record, no comment, and with the notice record
+    # on the session gives its notice record
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
     assert pull.RECORD_GIVEN in told["text"]
     assert pull.COMMENT_POSTED not in told["text"]
+    codes = ops.desk.rows("SELECT codes FROM hub.pull_record WHERE kind = 'notice'")
+    assert sorted(row[0] for row in codes) == [["told"], ["told", "review2_model"]]  # both at the fixed clock
     assert f"model_id `{PREFERRED}`" in told["text"]
     assert "new Review 2" in told["text"]
     assert told["text"].endswith(pull.RULE)
@@ -184,7 +232,7 @@ def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, third[0])
     _session(ops, third[0], "idle", later)
     [notice] = _notices(ops)
-    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True)
+    assert notice["text"] == pull.text("start", SERVED, NUMBER, HEAD, PREFERRED, records=True, recorded=True)
     assert "started this session" in notice["text"]
     _session(ops, third[0], "failed", later)
     assert _sweep(ops, later + LATER) == {"gave_up": 1}  # told once: the guard's own rule goes on

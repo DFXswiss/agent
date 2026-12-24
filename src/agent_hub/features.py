@@ -417,10 +417,17 @@ those of before and every device reads as before."""
 PULL_RECORDS = "pull_records"
 """Records of a pull request in the Agent database (docs/platform/pull-request-records.md, "Records in addition"): the
 extended `review.verdict` stores a review record beside the comment and the page shows the reviews. On, check H3f of
-the registration takes `review_record` (`agent_hub.operations.review_records`), the reader compares each new review
-comment with the record of its head, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and
-`head_records`, and the routes of `agent_hub.records.routes` exist; off, the field is ignored, the routes answer as
-unknown ones and nothing reads or writes the records."""
+the registration takes `review_record` (`agent_hub.operations.review_records`), check H3g takes `local_ci_record` of a
+local CI report's comment (`agent_hub.operations.local_ci_records`), `GET
+/v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds `counts` and `head_records`, and the routes of
+`agent_hub.records.routes` exist; nothing compares a review comment with a record. Off, the field is ignored, the routes
+answer as unknown ones and nothing reads or writes the records."""
+PULL_RECORDS_LOCAL_CI = "pull_records_local_ci"
+"""The record of kind `local_ci` (docs/platform/pull-request-records.md, "The local CI record"), the switch of its kind:
+check H3g stores the local CI record of a report only while `pull_records` and this switch are on
+(`agent_hub.operations.local_ci_records.taken`), and the record alone counts - the report's comment is not posted and
+its readers read the record (`agent_hub.records.device_local_ci`) - only while `records_decide` is on as well. With
+this switch off the local CI report is exactly as before, whatever the other switches say."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
 `hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
@@ -434,8 +441,9 @@ FINDING_CLASSES = "finding_classes"
 classes of finding"; ADR-2294): the review prompts of the coordinator's jobs and the record the hub posts
 (`agent_hub.coordinator.texts.CLASSES_PROMPT`), the to-dos of a review record for the task responsible for the pull
 request (`agent_hub.records.review.store_review`), and the merge condition of the executor's assessment and of the
-stored decision (rule `merge_blockers`: the pull request's count of open merge blockers is zero); `REVIEW.md` states
-both states. Off, the merge condition, the prompts and the records are as before."""
+stored decision (rule `merge_blockers`: the merge blockers of the review records at exactly the assessed head sum to
+zero, `agent_hub.mergepolicy.engine.HEAD_BLOCKERS`, and are unknown while that head has no review record, which holds
+the merge); `REVIEW.md` states both states. Off, the merge condition, the prompts and the records are as before."""
 RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
 switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
@@ -445,19 +453,46 @@ comments. On, the review facts of such a pull request (the rows of `hub.core_rev
 `hub.core_pull`) come from review records only: the reader parses no review comment into them
 (`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
 (`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
-head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while `hub_pr_orchestration` is
-on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
-facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
-(`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
-anyway), the merge executor's assessor (`mergepolicy.engine`) and auto-merge's decision of a task link
-(`automerge.store` through `hubfacts.facts_of`); only a review of exactly the head counts, and only while a review
-record of that head carries it (a comment without a record counts for nothing, rows of comments parsed before stay as
-history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one review comment of a head
-(ADR-1145) is not written for a pull request of such a repository: the uniqueness of the review record takes its place
-(`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays. Never turn it on before the
-registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
-record is written, while the reader already stops parsing review comments and the claim stops, so no review would
-count. Off, every path is as before: the comments decide."""
+head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.plan_record` and `record_planned`, called
+by `decide_review`, while `hub_pr_orchestration` is on). Every assessment by the kept facts takes Review 1 and Review 2
+from the review columns, not from the comments the facts were built from (`agent_hub.automerge.review_columns`): the
+flow's passes (`prflow.facts`), the stored decision (`evaluation.decide`, recomputed by the job's next cycle, which
+assesses every open pull request of such a repository anyway), the merge executor's assessor (`mergepolicy.engine`)
+and auto-merge's decision of a task link (`automerge.store` through `hubfacts.facts_of`); only a review of exactly the
+head counts, and only while a review record of that head carries it (a comment without a record counts for nothing,
+rows of comments parsed before stay as history), and no Review 2 is waived for a merge (ADR-1153). The claim of the
+one review comment of a head (ADR-1145) is not written for a pull request of such a repository: the uniqueness of the
+review record takes its place (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays.
+Never turn it on before the registration of review records (the operation that stores them and calls `decide_review`)
+is merged: until then no record is written, while the reader already stops parsing review comments and the claim
+stops, so no review would count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_CLOSING = "pull_records_closing"
+"""The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
+before, whatever the other switches say."""
+PULL_RECORDS_NOTICE = "pull_records_notice"
+"""The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice
+record with each order and person-wait count, and check H3h takes a session's `notice_record`
+(`agent_hub.operations.notice_records`); with `records_decide` on too the guard's notice asks for the parameter `notice`
+instead of a comment (`agent_hub.notices.pull`). Off, no notice record is stored, H3h ignores the field, and every
+notice is as before, whatever the other switches say."""
+PULL_RECORDS_RELEASE = "pull_records_release"
+"""The release record of a pull request (docs/platform/pull-request-records.md, "How a release is recorded"), the switch
+of its kind beside `pull_records`: while both are on, check H3f (release) of the registration of a `github.comment`
+takes `release_record` (`agent_hub.operations.release_records`) and the device state names `limits.release_record`
+true; while `records_decide` is on as well, the record alone counts and the comment is not posted. Either off, the field
+is ignored and the comment is posted exactly as before."""
+PULL_RECORDS_VISUAL_REVIEW = "pull_records_visual_review"
+"""The kind of record `visual_review` (docs/platform/pull-request-records.md, "The visual review as a record"), the
+visual review of screenshot baselines of ADR-1525: while it and `pull_records` are on, check H3f stores the record
+of a `review.verdict` with `visual_record` (`agent_hub.operations.review_records`); while it and `records_decide` are
+on, the record alone counts - the answer says `decides`, a visual review comment of a listed coordinated core
+repository is refused (`visual_recorded`), and the facts build adds the carry of the records (`visual_carry.on`). With
+it off, or with the other switch off, that part is exactly as before: the facts are ignored, the comment is posted and
+the carry reads the comments."""
 PULL_RECORDS_ALL_REPOSITORIES = "pull_records_all_repositories"
 """The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
 work", last step; `agent_hub.records.outside`). It acts only while `pull_records` is on as well. On, the hub names
@@ -486,7 +521,8 @@ CI_START_ACTION = "ci_start_action"
 local agent and of the hosted orchestrator), and the CI controller takes each start once through
 `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}`. Off, the routes do not exist (`404`), the CLI
 refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> [<check> ...]`
-is the only way, as before; the comment command works the same in both states."""
+is the only way, as before. On, the CI controller ends the comment command: the device's read of the starts tells it
+that the hub offers them (`action`), and a new command is handled and starts nothing (`Controller.comments_end`)."""
 GUEST_HUB_LINK = "guest_hub_link"
 """The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
 ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
@@ -563,9 +599,14 @@ FEATURES = (
     HUB_PULL_FACTS,
     ROUNDS_FROM_HUB,
     PULL_RECORDS,
+    PULL_RECORDS_LOCAL_CI,
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_CLOSING,
+    PULL_RECORDS_NOTICE,
+    PULL_RECORDS_RELEASE,
+    PULL_RECORDS_VISUAL_REVIEW,
     PULL_RECORDS_ALL_REPOSITORIES,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,

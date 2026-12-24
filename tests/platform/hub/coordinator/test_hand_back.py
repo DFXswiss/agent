@@ -280,7 +280,8 @@ def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
     _sweep(ops, now + LATER)
     [job] = _hand_backs(ops)
     assert f"({reason}: {texts.HAND_BACK_REASON[reason]})" in job["text"]
-    assert texts.HAND_BACK_STEPS[1] in job["text"]
+    # every switch on, so the hub keeps pull requests outside the core: step 2 of that state (#2434)
+    assert texts.HAND_BACK_STEP_OUTSIDE in job["text"]
     kept = _driver(ops, task)[store.OTHERS][KEY]
     assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", reason)
     assert role in [entry[1] for entry in kept["order"]["involved"]]
@@ -925,3 +926,30 @@ def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> No
         *texts.HAND_BACK_STEPS[1:],
         texts.HAND_BACK_END,
     ]
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_requests_outside(outside: bool) -> None:
+    """While `agent_hub.records.outside.on` holds, the process step asks for no review comment, Ready or merge outside
+    the core repositories (`texts.HAND_BACK_STEP_OUTSIDE`, #2434) and the step of the records follows it
+    (`texts.HAND_BACK_OUTSIDE`: `not_core` stays a comment, `stale_head` at most twice in all, the merge a person's);
+    with the switch off its text is that of before, word for word."""
+    order = machine.Order(
+        id=UUID(int=8),
+        kind=machine.HAND_BACK,
+        head="",
+        at=datetime(2026, 12, 24, 12, 0, tzinfo=UTC),
+        reason="not_tied",
+        involved=(("0193002d-0000-7000-8000-000000000043", "created"),),
+    )
+    lines = texts.text(order, None, None, outside=outside).splitlines()
+    before = texts.text(order, None, None).splitlines()
+    if not outside:
+        assert lines == before
+        return
+    assert lines[:2] == before[:2]
+    assert lines[2:4] == [texts.HAND_BACK_STEP_OUTSIDE, texts.HAND_BACK_OUTSIDE]
+    assert lines[4:] == before[3:]
+    assert "step 2a holds instead, without a review comment, Ready or merge of yours" in lines[2]
+    for said in ("review_record not_core", "at most twice in all", "github.merge is refused there"):
+        assert said in lines[3], said

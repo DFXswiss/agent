@@ -87,6 +87,7 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
+from agent_hub.records import contained
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -284,8 +285,11 @@ class Reader:
         guard = now.timestamp() - self.guard_read.get(repo.id, float("-inf")) >= GUARD_SECONDS
         # a newer reconciliation replaces the one still waiting for its reads (module docstring)
         self.reconciling.pop(repo.id, None)
+        # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
+        # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
+        records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
-            stored = store.stored_pulls(connection, repo)
+            stored = store.stored_pulls(connection, repo, records=records)
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         seen: set[int] = set()
         queued: set[Key] = set()
@@ -294,8 +298,6 @@ class Reader:
         changed = False
         waiver: tuple[str, ...] = ()
         known: dict[str, str | None] = {}
-        # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal
-        records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
 
         def models(base: str) -> str | None:
             """The policy's Review 2 model of a base, read once per base and reconciliation."""
@@ -444,6 +446,8 @@ class Reader:
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
             # repository the hub reads only for the overview has no records and keeps its comments
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
+            # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
+            count_contained=contained.on(context.config.features),
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(
@@ -491,12 +495,14 @@ def _differs(
     With `records` (the switch `records_decide` for a coordinated repository) `unmodelled` and `unflagged` order no
     read: only a row of a comment lacks them (a record's row has both), and such a row counts for nothing then, while
     a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
-    is compared only for a Review 2 record of the current head (`_review2_of_model`)."""
+    is compared only for a Review 2 record of the current head (`_review2_of_model`). In both states review columns
+    that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
     healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
-    if stored is None or stored.state != "open" or healing:
+    # review columns of the source the switch does not count (the activation, the way back): read and count again
+    if stored is None or stored.state != "open" or healing or stored.stale_source:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
     remodelled = _review2_of_model(stored, records) and stored.review2_model != model_of(stored.base)

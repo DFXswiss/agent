@@ -14,6 +14,7 @@ blocker let the head pass."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.features import (
@@ -60,6 +62,18 @@ def _prepared(scene: Scene) -> tuple[UUID, str]:
     return UUID(str(scene.repo.id)), _request(scene)
 
 
+def _rebuilt(scene: Scene) -> None:
+    """The facts of the head anew (the review rows moved the pull request's time of change), as a hub of the switch
+    `records_decide` keeps them (`review_columns.BUILT`): its decision takes no facts a build without it made."""
+    scene.run(built())
+    scene.desk.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE repo_id = %s AND number = %s",
+        json.dumps({review_columns.BUILT: True}),
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+
+
 def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> None:
     """A review record of `run` at `HEAD` with `found`, stored by the records storage in its own transaction; `decided`:
     with its review row and the review columns of the pull request, as the record's path writes them while the switch
@@ -86,7 +100,9 @@ def _store(scene: Scene, run: int, *found: Finding, decided: bool = False) -> No
         stored = store.insert_record(connection, new)
         if decided:
             switches = Switches("dev", frozenset({RECORDS_DECIDE}))
-            assert store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock()).written
+            store.decide_review(connection, stored, switches=switches, now=scene.desk.hub.clock())
+            written = connection.execute("SELECT 1 FROM hub.core_review WHERE record_id = %s", (stored.record.id,))
+            assert written.fetchone() is not None  # the record's review row
 
 
 class _Asked:
@@ -279,7 +295,7 @@ def test_in_each_state_of_the_two_switches_the_one_path_reads_its_statement_and_
     assert _assessed(scene, request, classes=False).passes is True
     _store(scene, 1, Finding("hint"), decided=True)
     _store(scene, 2, Finding("merge_blocker", harm="data"), decided=True)
-    scene.run(built())  # the review rows moved the pull request's time of change: the facts of the head anew
+    _rebuilt(scene)
     assert _open_blockers(scene) == 1
     found = _in_each_state(scene, repo, request)
     _statements_are_those_of_the_states(found)
@@ -306,7 +322,7 @@ def test_in_each_state_of_the_two_switches_clean_records_decide_as_the_clean_com
     before, _kept, blockers_before = _decided(scene, repo, _switches(False, False))
     _store(scene, 1, Finding("hint"), decided=True)
     _store(scene, 2, Finding("task_todo"), decided=True)
-    scene.run(built())
+    _rebuilt(scene)
     assert _open_blockers(scene) == 0
     found = _in_each_state(scene, repo, request)
     _statements_are_those_of_the_states(found)

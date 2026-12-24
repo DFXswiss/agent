@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-22); the decision of step 2 of rule [E-94](../KONZEPT.md#e-94) and the inventory that rule [E-93](../KONZEPT.md#e-93) asks for.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the work packages of section 9.
 Amended on 2026-12-23: the open decisions O-2 and O-3 of section 10 are decided, both yes as recommended; the other open decisions stay open.
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md), without a comparison phase (sections 3.7 and 9).
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -108,6 +109,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - The mirror's answer is used for nothing before its comparison passed.
 - A read is switched to the mirror after seven consecutive days without an unexplained difference, and its code is removed one release later.
 - The comparison is a new capability and stands behind the feature switch of its package; a defect it finds in today's code is fixed without a switch.
+- Amended on 2026-12-24 (#2403): no package has a comparison phase or a comparison week.
+  A package replaces a read directly behind its own switch, or it is deferred; the rules above bind no package any more.
 
 ### 3.8 Texts stay in the delivery; the model points at them
 
@@ -251,6 +254,39 @@ The read of the commit before it (R-084, R-095 and the first request of R-103) i
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
+No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; other pull requests (#2345, #2347) convert those places, and no package changes their files.
+In S7 to S12 the review facts come only from the records and the review columns of the hub; comments people write by hand, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver stay GitHub facts.
+A row ends with the records only where the code on develop proves it or the concept names its replacement; such rows stand in the section "Rows that end with the records" of [hub.md](../github-request-inventory/hub.md), [runner-operations.md](../github-request-inventory/runner-operations.md) and [runner-background.md](../github-request-inventory/runner-background.md), and every other row stays.
+No package has a comparison phase (section 3.7); the comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are, and S3b-2 (#2258) is finished as it is and not extended.
+
+Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan's section 8 ("Order and dependencies") is replaced by the order below, which follows the counts measured there.
+A package is built only where it relieves `core`, the quota resource that runs out; one that saves only `graphql` requests is not built for now.
+Each figure is derived from the measured counts as the most `core` requests an hour it removes; the plan's section 8 gives the arithmetic.
+
+The review facts of merged pull requests (B-035, R-061) end with the records, about 390, in no package of this plan.
+
+1. The conflict watch reads the title and text the hub asks for from the round's query (#2442, merged): `core`, at most about 498, an upper bound until the split by caller is measured.
+2. The outcome rounds' state from the hub (switch `rounds_from_hub`): `core`, about 144; the code caps it at 240 per device.
+3. The first read of `github.update_pull_request` from the hub's facts (switch `hub_pull_facts`): `core`, at most about 128; it requires first the correction of the hub's hand-off after a push to a base branch, which marked the rows of the pull requests on that base as read without reading them (#2427).
+4. S11, the remaining device rounds: `core` and `graphql`, about 115 after step 1, plus the reads of B-032 that step 2 leaves (a close, a link the hub does not serve); it needs the whole mirror.
+
+The ref read of `github.commit` (R-083) stays a read at GitHub, as every read of a writing operation ([session-reads.md](../github-request-inventory/session-reads.md), section 1).
+S5 is a prerequisite before every S9 route; S6 is a prerequisite of S8 to S11 and removes nothing by itself; S8 and S10 are not built for now, and B-056 and B-057 stay with S10; S12 is not built, since it removes nothing at once.
+
+Not built:
+
+- The batched read of the merge state (#2385, closed without merge): it saves only `graphql` requests, and the full read H-11 it replaced makes only GraphQL requests.
+- S7 for now: the pull reader and its reconciliation read only with GraphQL.
+- The installation scope from deliveries (#2251): deferred with the comparison drafts; of its rows, H-03, H-09 and R-025 count against the installation's `core`.
+- A round of the conflict watch that reads only the repositories its events named (`keeper_event_scope`): a covered link is read nowhere already, and which uncovered links a round reads the hub cannot prescribe while they stay sealed to it.
+- `github.update_pull_request` without its first read R-062: it saves at most one request per update, and the meter cannot show how many.
+- `github.push` without the comparison R-090 and `github.commit` without the parent's tree listing R-085: neither saves a request, and the comparison is one per push and also gives the verification of every pushed commit.
+
+Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170.
+
+Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and B-057 stay in S10; of S11 the move of B-035 is dropped; S12 has no row of the plan's parts.
 
 ## 10. Open decisions of the owner
 

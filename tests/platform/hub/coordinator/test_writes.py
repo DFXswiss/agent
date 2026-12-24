@@ -16,7 +16,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg.types.json import Jsonb
 
-from agent_hub import github_access
+from agent_hub import features, github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -130,7 +130,35 @@ def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
     return task, session, repo
 
 
-def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops, writer: Writer) -> None:
+RECORDS_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+"""Every feature on but the records: the closing as before the closing record."""
+RECORDS_STORED = Switches("local", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
+"""`pull_records` on, `records_decide` off: the closing record beside the closing comment."""
+CLOSING_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS_CLOSING})
+"""Every feature on but the kind's own `pull_records_closing`: the closing as before the closing record."""
+
+
+def _closings(ops: Ops) -> list[tuple[Any, ...]]:
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows("SELECT kind, head_sha, session_id, codes, login FROM hub.pull_record WHERE kind = 'closing'"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("switches", "recorded"),
+    [(RECORDS_OFF, False), (CLOSING_OFF, False), (RECORDS_STORED, True)],
+    ids=["records-off", "closing-off", "records-stored"],
+)
+def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
+    ops: Ops, writer: Writer, recorded: bool
+) -> None:
+    """The states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice
+    records") in which the hub writes the label and the closing comment: off the closing is a comment alone; with
+    `pull_records` the hub's closing record is stored beside the comment. With `records_decide` on as well the hub
+    writes no label and the record alone counts; that state is tested by
+    `test_coordinator.py::test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records` and
+    `test_machine.py`, since this suite's hub writes are those of `records_decide` off (`_comments`)."""
     now = _now(ops)
     task, session, repo = _labelled(ops, now)
     state = _state(ops, task)
@@ -152,7 +180,8 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     state = _state(ops, task)
     assert state.order is not None
-    assert (state.order.kind, state.order.hub) == ("closing", True)
+    assert (state.order.kind, state.order.hub, state.order.recorded) == ("closing", True, False)
+    assert _closings(ops) == ([("closing", HEAD, None, ["finished"], None)] if recorded else [])
     closing = state.write_of(machine.CLOSING_COMMENT)
     assert closing is not None
     assert closing.comments == (501, 502)
