@@ -27,30 +27,39 @@ a new price starts inside is split by length), so consumption keeps the price of
 and costs nothing.
 
 Every row added to `reservation_counter` is also added to `hub.cost_hour` in the same transaction, split over the UTC
-hours of the part of the interval its price was in force (ADR-1010 section 4, `agent_hub.costs.record.reserved`).
+hours of the part of the interval its price was in force (ADR-1010 section 4, `agent_hub.costs.record.hour_parts`).
+
+The rows of all `runtime` items of a push are written together at its end, one statement per table (`write`), and what
+the items read is read once per push (`agent_hub.outbox.runtime`, ADR-1191): the push holds the scope head of its
+workgroup and the audit lock while its items run.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
-from typing import cast
 
 from agent_hub import vm_size
 from agent_hub.consumption import prices, unheld
 from agent_hub.costs import record
 from agent_hub.crypto.encoding import parse_time
-from agent_hub.outbox.base import Handler, ItemContext
+from agent_hub.outbox import runtime
+from agent_hub.outbox.base import Handler, ItemContext, PushContext
 from agent_hub.outbox.bodies import RuntimeBody
 
 SIZE_CAPACITY: Mapping[str, tuple[int, int, int]] = vm_size.HISTORY_CAPACITY
 """Cores, MiB and disk GiB of each old work VM size (`workvm_size`, history), for an item of an older runner that
 names only its size; a runner of the VM packages names the capacity of every item."""
 UPSERT = (
-    "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, vm_id, resource, price_id)"
+    "INSERT INTO hub.reservation_counter (session_id, vm_id, resource, price_id, vm_kind, quantity)"
+    " SELECT * FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::bigint[], %s::text[], %s::bigint[])"
+    " AS r (session_id, vm_id, resource, price_id, vm_kind, quantity) ORDER BY session_id, vm_id, resource, price_id"
+    " ON CONFLICT (session_id, vm_id, resource, price_id)"
     " DO UPDATE SET quantity = hub.reservation_counter.quantity + EXCLUDED.quantity"
 )
+"""Add what a push reserved to its counter rows in one statement, in the order of their key: two transactions that write
+the same rows lock them in the same order (ADR-1191)."""
 
 
 SESSION_CAPACITY = (vm_size.DEFAULT_SESSION_CPUS, 8192, 20)
@@ -82,53 +91,65 @@ def capacity(body: RuntimeBody, vm_class: str | None = vm_size.SOLD) -> dict[str
     return {"vcpu": cpus, "memory": memory, "disk": disk}
 
 
-def device_class(item: ItemContext) -> str | None:
-    """The stored class of the pushing device (`agent_hub.vm_size.class_sql`; its row exists: the signature gate
-    admitted it), None for a device without a class. Such a device gets no new VM, but a VM it still runs is computed
-    all the same and recorded with an unknown class (NULL) - never with a fallback class and never with the class its
-    runner reports (E-76: a device decides nothing); the market prices are the same in every class."""
-    query = f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s"
-    return cast(tuple[str | None], item.connection.execute(query, (item.device,)).fetchone())[0]
+@dataclass(frozen=True)
+class Reservation:
+    """What an item reserved of one resource at one price: the quantity over `[start, end)`, the part of the item's
+    interval the price was in force."""
+
+    body: RuntimeBody
+    resource: str
+    price_id: int
+    quantity: int
+    start: datetime
+    end: datetime
 
 
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
-    """Add the item's share and reserved capacity to `reservation_counter` and, in the same transaction, to the hours of
-    the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
-    part of `[from, to)` its price was in force."""
+    """Leave the item's share and reserved capacity for the end of the push (`write`): each quantity over the part of
+    `[from, to)` its price was in force, by the prices and the device's class read once per push
+    (`agent_hub.outbox.runtime`); the market prices are the same in every class."""
     start, end = parse_time(body.from_), parse_time(body.to)
-    vm_class = device_class(item)
-    rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
-    for resource, amount in capacity(body, vm_class).items():
-        periods = prices.in_force(item.connection, resource, start, end)
+    rows = [Reservation(body, "held", 0, body.runtime_ms, start, end)]
+    for resource, amount in capacity(body, runtime.device_class(item.push)).items():
+        periods = prices.in_force(item.push.market, resource, start, end)
         # one share per period, also for a part shorter than a millisecond (a price starts at any microsecond)
         for (price_id, share), (_id, begin, until) in zip(
             prices.shares(body.runtime_ms, periods), periods, strict=True
         ):
-            rows.append((resource, price_id, amount * share, begin, until))
-    if body.bearer_kind != "session":
-        # a VM no session held: its consumption by bearer (`agent_hub.consumption.unheld`), never a session's
-        for resource, price_id, quantity, begin, until in rows:
-            unheld.record(
-                item.connection,
-                device=str(item.device),
-                kind=body.bearer_kind,
-                bearer=body.bearer_id,
-                wg=None if body.wg_id is None else str(body.wg_id),
-                vm=(body.vm_id, body.vm_kind, vm_class),
-                source=resource,
-                price_id=price_id,
-                quantity=quantity,
-                start=begin,
-                end=until,
-            )
-        return
-    session = body.bearer_id
-    for resource, price_id, quantity, begin, until in rows:
-        if quantity > 0:
-            item.connection.execute(UPSERT, (session, body.vm_id, body.vm_kind, resource, price_id, quantity))
-            record.reserved(
-                item.connection, session, resource, price_id=price_id, quantity=quantity, start=begin, end=until
-            )
+            rows.append(Reservation(body, resource, price_id, amount * share, begin, until))
+    item.together(write, [row for row in rows if row.quantity > 0])
+
+
+def write(push: PushContext, rows: list[Reservation]) -> None:
+    """Add what the items of the push reserved to `reservation_counter` and, in the same transaction, to the hours of
+    their intervals in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.add_reserved`); a VM no session held
+    to `hub.unheld_cost_hour` by its bearer (`agent_hub.consumption.unheld`), never to a session's counters. One
+    statement per table, always in this order; rows of one key are summed, and the first names the VM's kind, as the
+    first of several statements would."""
+    counters: dict[tuple[str, str, str, int], tuple[str, int]] = {}
+    hours: dict[record.Reserved, int] = {}
+    idle: dict[unheld.Row, tuple[str, int]] = {}
+    for row in rows:
+        body, bearer = row.body, row.body.bearer_id
+        parts = record.hour_parts(row.quantity, row.start, row.end)
+        if body.bearer_kind != "session":
+            for hour, part in parts:
+                key = unheld.Row(hour, body.bearer_kind, bearer, body.vm_id, row.resource, row.price_id)
+                kind, sum_ = idle.get(key, (body.vm_kind, 0))
+                idle[key] = (kind, sum_ + part)
+            continue
+        counter = (bearer, body.vm_id, row.resource, row.price_id)
+        kind, sum_ = counters.get(counter, (body.vm_kind, 0))
+        counters[counter] = (kind, sum_ + row.quantity)
+        org, wg, task, session = push.sessions[bearer]
+        for hour, part in parts:
+            reserved = record.Reserved(hour, session, (org, wg, task), row.resource, row.price_id)
+            hours[reserved] = hours.get(reserved, 0) + part
+    if counters:
+        columns = [(*counter, kind, sum_) for counter, (kind, sum_) in counters.items()]
+        push.connection.execute(UPSERT, [list(column) for column in zip(*columns, strict=True)])
+    record.add_reserved(push.connection, hours)
+    unheld.add(push.connection, push.device, runtime.device_class(push), idle)
 
 
 HANDLERS: Mapping[str, Handler] = {"runtime": record_reservation}
