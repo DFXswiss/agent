@@ -8,7 +8,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 - Summary: `docs/platform/test-results.csv` shows the heavy test runs, each with a fixed name, in place of 46 640 test functions.
   A run is what can be started alone and gives one result.
   `tests/platform/heavy-suites.json` defines name, paths and start command of each run, and every heavy test belongs to exactly one.
-  A row with the time 0 stands for a run that never ran; it holds both releases back and nothing else.
+  A row with the time 0 stands for a run that never ran; it holds the release into `main` back and nothing else.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -35,13 +35,13 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    It also fails for a run without a row, a row without a run, a heavy test in no run and a test file it cannot read.
 6. No row of the old file is converted, because none stands for a whole run of the new definition; every row starts as one that never ran.
 7. Three runs are a job of `platform-web`, because they hold checks without a test: the build with lint and types, the unit tests with their coverage thresholds, and the static checks of the end-to-end tests.
-   Their rows come from the list of jobs of a run of `heavy-results`.
+   Their rows come from their own commands, or from the list of jobs of a run of `heavy-results`.
 8. The jobs `pytest`, `combine` and `e2e merge` have no row any more.
    They judge the coverage and the inventory of a whole suite, which no single run has; they still run and fail with their suite.
 
 ## Consequences
 
-- Both releases stay red until each run has a pass, as before with a missing row; no check of a pull request into `develop` reads the results.
+- The release into `main` stays red until each run has a pass, as before with a missing row; no check of a pull request into `develop` reads the results.
 - A release no longer needs a pass of the coverage gates of the pytest and browser suites (point 8).
 - A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until its limit ends.
 - A test that is renamed or removed changes no row.

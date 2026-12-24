@@ -160,6 +160,41 @@ def test_a_finished_draft_nobody_works_on_is_taken_out_of_draft(checkpoints: Che
     assert hub_pass(checkpoints) == 1
 
 
+@pytest.mark.parametrize(
+    ("ended", "attempts", "again"),
+    [("failed", 1, True), ("stale", 2, True), ("failed", readying.MAX_ATTEMPTS, False), (None, 1, False)],
+)
+def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
+    checkpoints: Checkpoints,
+    recorded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ended: str | None,
+    attempts: int,
+    again: bool,
+) -> None:
+    """The hub's own pass wants the Ready again up to the bound and keeps it, with the code of the attempt before in
+    the audit; one that still waits is left alone (red on the old state: every pass rolled its decision back, so the
+    draft of a task without a reporting device stayed a draft)."""
+    switched(checkpoints, facts(**UNCLASSED, draft=True))
+    hub_pass(checkpoints)
+    assert len(recorded) == 1
+    before = state_of(checkpoints)[4]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_options: ended)
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_options: attempts)
+    hubdecide.TRIED.clear()
+    hub_pass(checkpoints)
+    assert len(recorded) == (2 if again else 1)
+    assert state_of(checkpoints)[4] == before  # still marked: the next look finds the new attempt
+    events = checkpoints.outbox.desk.rows(
+        "SELECT detail ->> 'code' FROM hub.audit WHERE action = %s AND detail ->> 'event' = %s ORDER BY seq",
+        store.AUDIT,
+        store.READIED,
+    )
+    code = {"stale": "merge_outdated"}.get(str(ended), "upstream_error")
+    assert events == ([(None,), (code,)] if again else [(None,)])
+
+
 @pytest.mark.parametrize("state", selfmerge.BUSY)
 def test_a_draft_somebody_works_on_stays_a_draft(checkpoints: Checkpoints, recorded: list[str], state: str) -> None:
     """Both reviews are recorded, but a session of the task still works: the pull request is not finished. Once the

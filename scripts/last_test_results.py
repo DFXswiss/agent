@@ -33,8 +33,9 @@ next real run fills it. The clocks of two machines may lie five minutes apart; a
 gives way to every real run, also an earlier one, unless it failed. A Vitest file that failed without a failed test, or
 with an error of its own (a hook, an import), has no passed test: they are entered as failed. A report that names no
 test, or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
-refusing the call. `vitest list` reads the source, so it names the cases of `it.each` by their template (`reads %s`): a
-name of a report that only a template of the same file fits is a case of that test. No value is guessed.
+refusing the call, also one with a run of the future, and a test whose list is missing passes nothing. `vitest list`
+reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
+template of the same file fits is a case of that test. No value is guessed.
 
 Some runs are a job of a workflow (`job` of their kind). GitHub names the job of a called workflow `<caller> / <job>`,
 and the calling job has the name of the suite it calls. What binds such a result to its run: the jobs come from one run
@@ -51,9 +52,11 @@ from __future__ import annotations
 
 import argparse
 import csv
+import fcntl
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -405,8 +408,9 @@ def placed(reports: Sequence[Cases], listed: set[str]) -> Iterator[tuple[str, st
     yield from (entry for entry in empty if entry[0] not in filled)
 
 
-def rows_of(reports: Sequence[Cases]) -> Rows:
-    """The row of every test the reports and lists name; it passes only when every case ran (module docstring)."""
+def rows_of(reports: Sequence[Cases], leave_out: bool = False) -> Rows:
+    """The row of every test the reports and lists name; it passes only when every case ran (module docstring). A test
+    with cases and no list is refused; with `leave_out` it is named, and only its failure counts."""
     tests: dict[str, dict[str, Run]] = {}
     listed = {row for report in reports for (row, _), run in report.items() if run == NEVER}
     for row, case, run in placed(reports, listed):
@@ -416,7 +420,11 @@ def rows_of(reports: Sequence[Cases]) -> Rows:
     for row, cases in tests.items():
         # Vitest runs a file as a whole, so its report holds every test of one name (`#2`)
         if row not in listed and any(case and not case.startswith("#") for case in cases):
-            raise ReportError(f"{row}: has cases, so the report needs the list that names all of them")
+            why = f"{row}: has cases, so the report needs the list that names all of them"
+            if not leave_out:
+                raise ReportError(why)
+            print(f"left out {why}")
+            cases[""] = NEVER  # a case that did not run, so the row is no pass
         rows[row] = folded(list(cases.values()))
     return rows
 
@@ -429,14 +437,14 @@ def of_both(first: Run, second: Run) -> Run:
 
 
 def folded(cases: Sequence[Run]) -> Run:
-    """The row of these cases; one that did not run is `NEVER`, whose result is no pass."""
+    """The row of these cases, as old as its oldest one; a case that did not run is `NEVER`, whose result is no pass."""
     runs = [run for run in cases if run != NEVER]
     if not runs:
         return NEVER
-    last = max(runs)
     results = {run.result for run in cases}
     result = "fail" if "fail" in results else "pass" if results == {"pass"} else ""
-    return Run(last.last_run, f"{sum(float(run.seconds) for run in runs):.3f}", last.cores, result)
+    seconds = sum(float(run.seconds) for run in runs)
+    return Run(min(run.last_run for run in runs), f"{seconds:.3f}", max(runs).cores, result)
 
 
 def future(run: Run, now: datetime) -> bool:
@@ -480,6 +488,10 @@ def runs_of(rows: Rows, definition: Any, inventory: Any) -> tuple[Rows, dict[str
         if test not in definition.skipped and (not own or any(rows[row].result == "" for row in own)):
             missing.setdefault(name, test)
     unread = {definition.run_of(file): file for file in inventory.unreadable}
+    for run in definition.runs:  # a run may have a part of the file
+        for file in map(heavy_tests.file_of, run.paths):
+            if file in inventory.unreadable:
+                unread[run.name] = file
     found: Rows = {}
     held_back: dict[str, str] = {}
     for name, runs in ran_tests.items():
@@ -508,20 +520,21 @@ def merged(old: Rows, found: Rows, names: Iterable[str], now: datetime) -> Rows:
     return rows
 
 
-def in_time(rows: Rows, now: datetime) -> Rows:
-    """`rows`, when none of them starts in the future."""
-    for name, run in rows.items():
+def in_time(cases: Cases, now: datetime) -> Cases:
+    """`cases`, when none of them starts in the future."""
+    for (name, _case), run in cases.items():
         if future(run, now):
             raise ReportError(f"{name}: ran at {run.last_run}, in the future: the clock of the test machine was wrong")
-    return rows
+    return cases
 
 
-def readable(files: Iterable[Path], args: argparse.Namespace, root: Path) -> list[Cases]:
+def readable(files: Iterable[Path], args: argparse.Namespace, root: Path, now: datetime) -> list[Cases]:
     """The cases of every list and report; a refused one ends the call, or is left out with `--leave-out`."""
     found: list[Cases] = []
     for path in files:
         try:
-            found.append(read(path.read_text(encoding="utf-8"), args.cores, root, args.commit, args.repository))
+            text = path.read_text(encoding="utf-8")
+            found.append(in_time(read(text, args.cores, root, args.commit, args.repository), now))
         except (OSError, ValueError) as error:
             if not args.leave_out:
                 raise ReportError(f"{path}: {error}") from error
@@ -537,6 +550,20 @@ def text_of(rows: Rows) -> str:
     return out.getvalue()
 
 
+def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
+    """Write the file with these runs in it, one row per run of the definition. The lock is held from reading to
+    writing, so of two calls at the same time neither loses the row of the other."""
+    in_time({(name, ""): run for name, run in found.items()}, now)
+    directory = os.open(file.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        old = refillable(held(file), now) if file.exists() else {}
+        new = merged(old, found, [run.name for run in definition.runs], now)
+        file.write_text(text_of(new), encoding="utf-8")
+    finally:
+        os.close(directory)
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Enter test reports in the file with the last result of every run.")
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
@@ -549,12 +576,10 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     now = now or datetime.now(UTC)
     try:
         definition = heavy_tests.load(root)
-        rows = in_time(rows_of(readable(args.reports, args, root)), now)
+        rows = rows_of(readable(args.reports, args, root, now), args.leave_out)
         inventory = heavy_tests.tests_of(root, definition) if rows else None
         found, held_back = runs_of(rows, definition, inventory) if rows else ({}, {})
-        old = refillable(held(args.file), now) if args.file.exists() else {}
-        new = merged(old, found, [run.name for run in definition.runs], now)
-        args.file.write_text(text_of(new), encoding="utf-8")
+        enter(args.file, found, definition, now)
     except (OSError, ValueError, TypeError, csv.Error) as error:
         print(error, file=sys.stderr)
         return 1
