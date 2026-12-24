@@ -209,7 +209,8 @@ jobs:
       # and its toolchain and Go's caches are in the home directory. It runs before the web part, never beside it:
       # in a lane of its own it took the processor from the web and UI tests, and a hook of tests/ui/setup.ts ran
       # into its 10 s (run 51547383463, where the launcher check took 120 s and the platform tests 357 s). First in
-      # the lane it also ends early, so the guard below gets its result well within its wait. One guard of tests/platform/launcher reads
+      # the lane it also ends early, so the guard below gets its result well within its wait.
+      # One guard of tests/platform/launcher reads
       # that build: the step names it the build of the copy (`LAUNCHER_BINARY`) and the result of this part
       # (`LAUNCHER_CHECK_RESULT`), which the guard waits for (tests/platform/launcher/source.py), so it never reads
       # a build that is still being written. A push runs no launcher check (ADR-1998, amendment of 2026-12-24;
