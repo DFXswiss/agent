@@ -9,6 +9,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { receive } from '../../../src/core/store/slices/notifications';
+import { putSession } from '../../../src/core/store/slices/tasks';
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import type { WorkRow } from '../../../src/core/work/naming';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -19,14 +21,29 @@ import { putSealed, sealed } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK } from './kit';
 
-// the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test
-const starts = vi.hoisted(() => ({ calls: [] as string[], fail: null as unknown, order: [] as string[] }));
+// the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test; `posted`
+// says whether its request went out before it failed (`onPosting`, the moment `POST /v1/tasks/{task}/prompts` goes)
+const starts = vi.hoisted(() => ({
+  calls: [] as string[],
+  fail: null as unknown,
+  order: [] as string[],
+  posted: true,
+  then: null as (() => void) | null,
+}));
 vi.mock('../../../src/core/tasks/tickets', async (original) => {
   const module = await original<typeof import('../../../src/core/tasks/tickets')>();
   return {
     ...module,
-    startAgent: async (_context: unknown, _row: unknown, text: string) => {
+    startAgent: async (
+      _context: unknown,
+      _row: unknown,
+      text: string,
+      _onAssigning?: () => void,
+      onPosting?: () => void,
+    ) => {
       starts.calls.push(text);
+      if (starts.posted) onPosting?.();
+      starts.then?.();
       if (starts.fail !== null) throw starts.fail;
       starts.order.push('start');
       return 'session-1';
@@ -40,6 +57,8 @@ afterEach(() => {
   starts.calls = [];
   starts.fail = null;
   starts.order = [];
+  starts.posted = true;
+  starts.then = null;
 });
 
 const RULE = '0190f000-0000-7000-8000-0000000e0001';
@@ -81,8 +100,47 @@ async function world(fields: Record<string, unknown> = {}) {
   const row = stored(t, { actions: ['start_agent'], ...fields }) as WorkRow;
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
-  return { t, row };
+  // the task as the hub holds it (`GET /v1/tasks/{task}`): its actions and its sessions, as the test sets them
+  const task = { row: { ...row } as Record<string, unknown>, sessions: [] as unknown[] };
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: task.row, sessions: task.sessions }));
+  return { t, row, task };
 }
+
+const MAIN = '0190f000-0000-7000-8000-0000000c0001';
+const LATER = '2026-12-23T09:00:00.000Z';
+const EARLIER = '2026-12-23T07:00:00.000Z';
+
+/** The task's main session as the hub names it, created at `created`. */
+const mainSession = (t: WorkWorld, created: string) => ({
+  session: {
+    session_id: MAIN,
+    task_id: TASK,
+    org_id: t.org,
+    wg_id: t.wg,
+    device_id: null,
+    state: 'requested',
+    state_reason: null,
+    estimate_ms: null,
+    created_at: created,
+    first_working_at: null,
+    agent_path: null,
+  },
+  transitions: [],
+});
+
+/** A live `notification` frame of the task (`task.agent_offer` or `automation.notice`) for the reader. */
+const frame = (t: WorkWorld, kind: string, n: number) => ({
+  notification_id: `0190f000-0000-7000-8000-0000000d${String(n).padStart(4, '0')}`,
+  kind,
+  org_id: t.org,
+  wg_id: t.wg,
+  task_id: TASK,
+  ref: null,
+  detail: { rule_id: RULE, offer_id: OFFER },
+  target: { kind: 'task', org: t.org, task: TASK },
+  created_at: LATER,
+  read_at: null,
+});
 
 /** The hub's offer and runs of the task, as the test sets them. */
 function hub(t: WorkWorld, state: { offer: Record<string, unknown> | null; runs: unknown[]; next?: string | null }) {
@@ -185,10 +243,14 @@ describe('the automation of a task on its page', () => {
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   });
 
-  it('leaves the offer open when the agent could not be started, and answers nothing', async () => {
+  it.each([
+    ['refused by the hub', new HubError('forbidden', 403), true],
+    ['failed before its request went out', new HubError('unavailable', 503), false],
+  ])('leaves the offer open when the start was %s, and answers nothing', async (_name, failure, posted) => {
     const { t, row } = await world();
     hub(t, { offer: offer(), runs: [run(0)] });
-    starts.fail = new HubError('unavailable', 503);
+    starts.fail = failure;
+    starts.posted = posted;
     mount(t, row);
     fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
     fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
@@ -240,7 +302,12 @@ describe('the automation of a task on its page', () => {
     await act(async () => answer.resolve());
     const refused = await screen.findByTestId('task.automation.offer.refused');
     expect(refused).toHaveAttribute('data-reason', 'answered');
-    expect(refused).toHaveTextContent('The offer was answered or lapsed meanwhile; the section shows it as it is now.');
+    // what the offer now shows, read again after the refusal (finding 5 of the reviews of #2577)
+    await waitFor(() =>
+      expect(refused).toHaveTextContent(
+        /The offer was answered or lapsed meanwhile\. It now reads: The offer of the rule "Offer an agent" was taken by .+\./,
+      ),
+    );
     await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'taken'));
     expect(starts.calls).toEqual([]);
   });
@@ -340,6 +407,223 @@ describe('the automation of a task on its page', () => {
     expect(screen.queryByTestId('task.automation')).toBeNull();
     expect(t.client.of(`GET /v1/tasks/${TASK}/offers`)).toEqual([]);
     expect(t.client.of(`GET /v1/tasks/${TASK}/rule-runs`)).toEqual([]);
+  });
+});
+
+// the findings of the reviews of #2577: the start form never sends a prompt twice, the section stays as the hub holds it
+describe('the start of an agent from an offer, and the section kept fresh', () => {
+  it('reads the offer and the task right before the start, and sends nothing when the offer was answered meanwhile', async () => {
+    const { t, row } = await world();
+    const state = { offer: offer() as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    const before = t.client.of(`GET /v1/tasks/${TASK}/offers`).length;
+    // another person took the offer (and started an agent) while the form stood open
+    state.offer = offer({ state: 'taken', answered_by: SOMEONE, answered_at: LATER });
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    const refused = await screen.findByTestId('task.automation.offer.refused');
+    expect(refused).toHaveAttribute('data-reason', 'changed');
+    expect(refused).toHaveTextContent(
+      'The offer or the task changed meanwhile, so nothing was sent; the section shows it as it is now.',
+    );
+    expect(starts.calls).toEqual([]);
+    expect(t.client.of(`GET /v1/tasks/${TASK}/offers`).length).toBeGreaterThan(before);
+    expect(t.client.of(`GET /v1/tasks/${TASK}`).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'taken'));
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+  });
+
+  it('sends nothing when the hub no longer offers the start of an agent on the task', async () => {
+    const { t, row, task } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    // an agent was started on the task meanwhile: the hub offers `start_agent` no more
+    task.row = { ...task.row, actions: [], main_session_id: MAIN };
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    expect(await screen.findByTestId('task.automation.offer.refused')).toHaveAttribute('data-reason', 'changed');
+    expect(starts.calls).toEqual([]);
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+  });
+
+  it('sends nothing when the check before the start cannot be read, and says so', async () => {
+    const { t, row } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    const refused = await screen.findByTestId('task.automation.offer.refused');
+    expect(refused).toHaveTextContent(/Whether the offer is still open could not be read: .+\. Nothing was sent\./);
+    expect(starts.calls).toEqual([]);
+    // the form stays with the text typed for another try
+    expect(screen.getByTestId('task.automation.offer.prompt')).toHaveValue('Fix the login');
+  });
+
+  it('closes the form once the section reads that the offer is no longer open', async () => {
+    const { t, row } = await world();
+    const state = { offer: offer() as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    expect(screen.getByTestId('task.automation.offer.form')).toBeInTheDocument();
+    state.offer = offer({ state: 'dismissed', answered_by: SOMEONE, answered_at: LATER });
+    // the reader's notification of the offer arrives (a live frame): the section reads again
+    act(() => receive(t.store, frame(t, 'task.agent_offer', 1)));
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'dismissed'));
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer.submit')).toBeNull();
+  });
+
+  it('never says that a start failed whose answer was lost: it reads again, and the offer is answered as taken from what the hub tells', async () => {
+    const { t, row, task } = await world();
+    const state = { offer: offer() as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, (body) => {
+      expect(body).toEqual({ answer: 'taken' });
+      state.offer = offer({ state: 'taken', answered_by: t.me.id, answered_at: LATER });
+      return { offer: state.offer };
+    });
+    // the start reached the hub (the task has its main session now), but its answer was lost
+    starts.fail = new HubError('unavailable', 0);
+    starts.then = () => {
+      task.row = { ...task.row, actions: [], main_session_id: MAIN };
+      task.sessions = [mainSession(t, LATER)];
+    };
+    const view = mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    const doubt = await screen.findByTestId('task.automation.offer.refused');
+    expect(doubt).toHaveAttribute('data-reason', 'doubt');
+    expect(doubt).toHaveTextContent(
+      'The answer to the start was lost, so the agent may have been started. Nothing is sent again; the section and the task are read again.',
+    );
+    expect(doubt).not.toHaveTextContent('could not be started');
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+    // the page shows the task as the hub read it again: an agent was started after the offer
+    view.update(
+      <AutomationSection
+        row={{ ...row, actions: [], main_session_id: MAIN } as WorkRow}
+        writer
+        directory={EMPTY_DIRECTORY}
+      />,
+    );
+    expect(await screen.findByTestId('task.automation.offer.started-after')).toHaveTextContent(
+      'An agent was started on this task after the offer was made.',
+    );
+    expect(screen.queryByTestId('task.automation.offer.start')).toBeNull();
+    fireEvent.click(screen.getByTestId('task.automation.offer.answer-taken'));
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'taken'));
+    expect(starts.calls).toHaveLength(1);
+  });
+
+  it('offers the answer "taken" after a reload where an agent was started after the offer, and not for an earlier one', async () => {
+    const { t, row } = await world({ actions: [], main_session_id: MAIN });
+    const state = { offer: offer({ offered_to: t.me.id }) as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    putSession(t.store, mainSession(t, LATER).session as never, [], Date.now());
+    mount(t, row);
+    expect(await screen.findByTestId('task.automation.offer.started-after')).toBeInTheDocument();
+    expect(screen.getByTestId('task.automation.offer.answer-taken')).toHaveTextContent('Answer as taken');
+    expect(screen.getByTestId('task.automation.offer.dismiss')).toBeInTheDocument();
+    cleanup();
+    putSession(t.store, mainSession(t, EARLIER).session as never, [], Date.now());
+    mount(t, row);
+    await screen.findByTestId('task.automation.offer.dismiss');
+    expect(screen.queryByTestId('task.automation.offer.started-after')).toBeNull();
+    expect(screen.queryByTestId('task.automation.offer.answer-taken')).toBeNull();
+    expect(screen.getByTestId('task.automation.offer.has-agent')).toBeInTheDocument();
+  });
+
+  it('says what the offer now shows when the answer "taken" meets an offer answered meanwhile', async () => {
+    const { t, row } = await world();
+    const state = { offer: offer() as Record<string, unknown> | null, runs: [run(0)] };
+    hub(t, state);
+    let calls = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`, () => {
+      calls += 1;
+      // the first answer reached the hub, but its answer was lost; the retry meets the offer answered
+      state.offer = offer({ state: 'taken', answered_by: t.me.id, answered_at: LATER });
+      if (calls === 1) throw new HubError('unavailable', 503);
+      throw new HubError('conflict', 409);
+    });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    fireEvent.click(await screen.findByTestId('task.automation.offer.answer-retry'));
+    const refused = await screen.findByTestId('task.automation.offer.refused');
+    await waitFor(() =>
+      expect(refused).toHaveTextContent(
+        /It now reads: The offer of the rule "Offer an agent" was taken by .+\./,
+      ),
+    );
+    expect(starts.calls).toHaveLength(1);
+  });
+
+  it('reads again on a notification of the task, and not on one of another task', async () => {
+    const { t, row } = await world();
+    const state = { offer: null as Record<string, unknown> | null, runs: [] as unknown[] };
+    hub(t, state);
+    mount(t, row);
+    await screen.findByTestId('task.automation.none');
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/offers`).length;
+    const first = reads();
+    act(() => receive(t.store, { ...frame(t, 'task.agent_offer', 2), task_id: '0190f000-0000-7000-8000-0000000000aa' }));
+    await act(async () => undefined);
+    expect(reads()).toBe(first);
+    // a rule offered an agent and ran: neither touches the task's row, the reader's notification brings it
+    state.offer = offer();
+    state.runs = [run(0)];
+    act(() => receive(t.store, frame(t, 'automation.notice', 3)));
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'open'));
+    expect(screen.getAllByTestId('task.automation.run')).toHaveLength(1);
+  });
+
+  it('reads again when the reader comes back to the page', async () => {
+    const { t, row } = await world();
+    const state = { offer: null as Record<string, unknown> | null, runs: [] as unknown[] };
+    hub(t, state);
+    mount(t, row);
+    await screen.findByTestId('task.automation.none');
+    state.offer = offer({ offered_to: SOMEONE });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(screen.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'open'));
+  });
+
+  it('runs at most one read at a time: live changes meanwhile ask for one more read after it', async () => {
+    const { t, row } = await world();
+    const answers: { resolve: (value: unknown) => void }[] = [];
+    t.client.on(`GET /v1/tasks/${TASK}/offers`, () => {
+      const answer = held<unknown>();
+      answers.push(answer);
+      return answer.promise;
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, () => ({ runs: [], next_before: null }));
+    const view = mount(t, row);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // three live changes of the task while the first read runs
+    for (const n of [1, 2, 3]) {
+      view.update(
+        <AutomationSection
+          row={{ ...row, last_activity_at: `2026-12-23T10:00:0${n}.000Z` } as WorkRow}
+          writer
+          directory={EMPTY_DIRECTORY}
+        />,
+      );
+    }
+    await act(async () => undefined);
+    expect(answers).toHaveLength(1);
+    await act(async () => answers[0]!.resolve({ offers: [], next_before: null }));
+    // one more read for all three, and no other
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]!.resolve({ offers: [], next_before: null }));
+    await waitFor(() => expect(screen.getByTestId('task.automation.none')).toBeInTheDocument());
+    expect(answers).toHaveLength(2);
   });
 });
 

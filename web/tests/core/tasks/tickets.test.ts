@@ -3,7 +3,7 @@
 // answer checks, the field changes (`PUT …/fields`), a new `task.meta` with the full set, "Start agent", the people of
 // the org and the topics (`topic.profile`: read, pulled, created).
 import { queuedKeys } from '../../../src/core/tasks/queue';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
@@ -571,6 +571,28 @@ describe('edit', () => {
     t.client.on(`GET /v1/tasks/${TASK}`, () => 'broken');
     expect(await startAgent(t.context, task, 'again')).toBe('s1');
     expect(await rejects(startAgent(t.context, task, '   '))).toBe('request_invalid');
+  });
+
+  it('says the moment the start request goes out, and not for a start that fails before it', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    const order: string[] = [];
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}`, () => {
+        order.push('device');
+        return { devices: [{}] };
+      })
+      .on(`POST /v1/tasks/${TASK}/prompts`, () => {
+        order.push('post');
+        return { session_id: 's1', scope_seq: 4 };
+      })
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task: { ...task, main_session_id: 's1' }, sessions: [] }));
+    await startAgent(t.context, task, 'Title', undefined, () => order.push('posting'));
+    expect(order).toEqual(['device', 'posting', 'post']);
+    // a prompt the hub would refuse fails before any request: nothing went out
+    const posting = vi.fn();
+    expect(await rejects(startAgent(t.context, task, '   ', undefined, posting))).toBe('request_invalid');
+    expect(posting).not.toHaveBeenCalled();
   });
 });
 

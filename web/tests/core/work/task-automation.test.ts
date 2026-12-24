@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  agentStartedAfter,
   answerOffer,
+  automationSignal,
   mayAnswer,
   type Offer,
   OFFER_STATES,
@@ -207,6 +209,47 @@ describe('who answers an offer', () => {
     const nobody: Offer = { ...open, offeredTo: null };
     expect(mayAnswer(nobody, OTHER, true)).toBe(true);
     expect(mayAnswer(nobody, OTHER, false)).toBe(false);
+  });
+});
+
+describe('what makes the section read again, and an agent started after an offer', () => {
+  const note = (id: string, kind: string, task: string | null, created: string) => ({
+    notification_id: id,
+    kind,
+    org_id: OTHER,
+    wg_id: null,
+    task_id: task,
+    ref: null,
+    detail: null,
+    target: { kind: 'task', org: OTHER, task: task ?? TASK },
+    created_at: created,
+    read_at: null,
+  });
+
+  it('is the newest notification of an offer or a rule notice of the task, and nothing else', () => {
+    const rows = {
+      a: note('a', 'task.agent_offer', TASK, '2026-12-19T10:00:01.000Z'),
+      b: note('b', 'automation.notice', TASK, '2026-12-19T10:00:03.000Z'),
+      c: note('c', 'automation.notice', OTHER, '2026-12-19T10:00:09.000Z'),
+      d: note('d', 'task.status', TASK, '2026-12-19T10:00:09.000Z'),
+    };
+    expect(automationSignal(rows, TASK)).toBe('b');
+    expect(automationSignal({ c: rows.c, d: rows.d }, TASK)).toBe('');
+    expect(automationSignal({}, TASK)).toBe('');
+  });
+
+  it('is a main session of the task created after the offer, as the hub names it', () => {
+    const open = parseOffer(offer()) as Offer;
+    const LATE = '2026-12-19T10:05:00.000Z';
+    const sessions = (created: string, extra: Record<string, unknown> = { agent_path: null }) =>
+      ({ [RUN]: { row: { session_id: RUN, created_at: created, ...extra }, transitions: [], estimatedAt: null } }) as never;
+    expect(agentStartedAfter(open, { main_session_id: RUN }, sessions(LATE))).toBe(true);
+    // a session from before the offer, none, one the store does not hold, a subagent, or an older hub's row
+    expect(agentStartedAfter(open, { main_session_id: RUN }, sessions('2026-12-19T09:00:00.000Z'))).toBe(false);
+    expect(agentStartedAfter(open, { main_session_id: null }, sessions(LATE))).toBe(false);
+    expect(agentStartedAfter(open, { main_session_id: OTHER }, sessions(LATE))).toBe(false);
+    expect(agentStartedAfter(open, { main_session_id: RUN }, sessions(LATE, { agent_path: '1' }))).toBe(false);
+    expect(agentStartedAfter(open, { main_session_id: RUN }, sessions(LATE, {}))).toBe(false);
   });
 });
 
