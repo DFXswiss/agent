@@ -209,7 +209,9 @@ def test_a_session_never_drops_a_todo(ops: Ops) -> None:
 def _queued_again(ops: Ops, repo: str) -> bool:
     """Whether the repository's row of the queue of the release count (`hub.release_todos_due`) is open; then marks it
     counted, as the job does, for the next write."""
-    found = ops.desk.rows("SELECT counted_at IS NULL FROM hub.release_todos_due WHERE repo_id = %s", repo)
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT counted_at IS NULL FROM hub.release_todos_due WHERE repo_id = %s", repo
+    )
     ops.desk.execute("UPDATE hub.release_todos_due SET counted_at = %s WHERE repo_id = %s", ops.hub.clock(), repo)
     return found == [(True,)]
 
