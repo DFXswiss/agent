@@ -2158,9 +2158,9 @@ A change of the steps changes the file in the same pull request.
   extra skips the module instead of failing.
   With `AGENT_CORE_E2E_REQUIRED=1` a missing Chromium
   also fails the run instead of skipping it.
-- The job runs like `pytest`: on a manual run (`workflow_dispatch`, ADR-863) and, on the newest staging head, in the
-  run of `release suites` on the push to `staging` or the release gate's fallback (ADR-1065 sections 9 and 8); no
-  pull request event, no label and no push to another branch starts it.
+- The job runs like `pytest`: on a manual run (`workflow_dispatch`, ADR-863) and in the run of `heavy-results.yml` a
+  person orders on a commit of `develop`, whose results the releases need (ADR-2559); no
+  pull request event, no label and no push starts it.
 
 ## 15. Dependencies and configuration
 

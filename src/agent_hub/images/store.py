@@ -272,8 +272,8 @@ PLACE_LIMIT = 2
 placement reads the scheduler's candidates of each build's workgroup before it takes the audit lock and holds that lock
 only for the ranking of the plans on what is promised now, the claims and the writes (`place_pass`), so the bound keeps
 that span to two such rankings. The timing tests of `tests/platform/hub/images/` run only in the job `timing` of the
-heavy suite platform-runner, on a manual start or in the release suites; their figures of a test VM with 1 core are no
-measurement at the hub. The waiting builds that do not fit wait for the next passes, every 30 s."""
+heavy suite platform-runner, on a manual start or in an ordered run of all heavy suites; their figures of a test VM
+with 1 core are no measurement at the hub. The waiting builds that do not fit wait for the next passes, every 30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"
