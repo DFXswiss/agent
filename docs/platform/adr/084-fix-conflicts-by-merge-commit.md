@@ -202,7 +202,7 @@ anew).
 **`github.commit` with `merge: true`** creates the merge commit with **two parents** `[head, base_sha]`.
 - It needs the session's preparation of the repository in state `pending` for that branch whose `head_sha` is still
   the branch head at GitHub, else `merge_outdated` (prepare again).
-  The message says which of the two it is (#2596, 2026-12-24): this session has no prepared merge of the branch to commit, with the reason, or the branch moved, with the prepared head, the repository the commit goes to and the branch's head there.
+  The message says which of the two it is (#2596, 2026-12-24): this session has no prepared merge of the branch to commit, with the reason, or the branch is not at the prepared head where the commit goes, with the prepared head, that repository and the branch's head there: the branch moved, or the commit acts with an account whose writes go to a fork.
   The preparation, the merge commit and its push act with one identity that writes the pull request's branch ([ADR-078](078-github-identities.md), addendum of 2026-12-24).
   `paths` together with `merge` is refused by the
   formal checks (a partial snapshot would revert the base outside the listed paths).

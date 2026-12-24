@@ -769,7 +769,8 @@ async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeede
 async def _prepared(request: PrecheckRequest, book: OrgBook, user: str) -> Resolved | None:
     """The identity the session's preparation was made with, for its merge commit and the push of that commit (module
     docstring, "One identity per prepared merge"); None for every other operation, without such a preparation, or when
-    H may no longer use the record or it does not open (the order goes on, and the operation answers for itself)."""
+    H may no longer use the record or it does not open (the order goes on: a merge commit that then goes to a fork is
+    `merge_outdated`, and a push names the fork it wrote to)."""
     context, operation, params = request.context, request.operation, request.params
     merging = operation.type == "github.commit" and params.get("merge") is True
     if not merging and operation.type != "github.push":

@@ -13,7 +13,7 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
    its preparation's head, and the commit acts with the preparation's identity (`identity.resolve`, #2596):
    `merge_outdated` with `MERGE_NOT_PREPARED` when the session has no pending preparation for the branch, with
-   `MERGE_MOVED` when the branch is no longer at the preparation's head.
+   `MERGE_MOVED` when the branch is not at the preparation's head where the commit goes.
    `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the one the listed entries make, every subtree as
    listed, `gitobj.listing_root`; GitHub names the commit in the answer's `sha`, and one that is neither the commit nor
    that tree is `upstream_error`) and the parent's files (a truncated listing is `size_exceeded`); the
@@ -219,11 +219,14 @@ MERGE_NOT_PREPARED = "This session has no prepared merge of branch {branch} to c
 """`merge_outdated` of a merge commit without a pending preparation (`_not_prepared`); the branch at GitHub was not
 read."""
 MERGE_MOVED = (
-    "The branch of the prepared merge moved: the merge was prepared with {branch} at {prepared}, and in {source}, where"
-    " this commit goes, the branch {state} now. Next step: call github.merge_base again, resolve the conflicts anew and"
-    " commit with merge: true; name the same github_identity in all calls, or none."
+    "The branch is not at the head this merge was prepared with: the merge was prepared with {branch} at {prepared},"
+    " but in {source}, where this commit goes, the branch {state} now. Next step: when that is the repository of the"
+    " pull request's branch, the branch moved: call github.merge_base again, resolve the conflicts anew and commit with"
+    " merge: true. When it is another one, the commit acts with another GitHub account than github.merge_base did: name"
+    " the same github_identity in both calls."
 )
-"""`merge_outdated` of a merge commit whose branch is not at the preparation's head (`on_base`)."""
+"""`merge_outdated` of a merge commit whose branch is not at the preparation's head where the commit goes (`on_base`):
+the branch moved, or the commit goes to another repository than the prepared branch (a fork)."""
 MOVED = (
     "The branch {branch} is at {head} at GitHub, but the workspace directory {directory} stands on {base}: a commit"
     " would be built against a head the workspace does not hold, so nothing was written. Next step: copy your changes"

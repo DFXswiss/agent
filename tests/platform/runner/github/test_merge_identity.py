@@ -132,7 +132,7 @@ def test_the_pair_works_for_a_branch_of_the_repository_the_own_account_may_only_
             (root_of(r, main) / APP_FILE).write_text("x = 5\n")
             op = await r.run(main, "github.commit", MERGE)
             assert refused(op) == "merge_outdated"
-            assert message(op).startswith("The branch of the prepared merge moved")
+            assert message(op).startswith("The branch is not at the head this merge was prepared with")
 
     run10(store_dsn, github, tmp_path, body, token=READER)
 

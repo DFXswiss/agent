@@ -240,8 +240,8 @@ def test_merge_commit_needs_a_current_preparation(store_dsn: str, start_github: 
         assert "nothing is prepared here" in await outdated(await r.session(2), params)  # another session's
         late = advance(github, "feature", {"late.txt": "late\n"})
         moved = await outdated(sid, params)
-        assert moved.startswith("The branch of the prepared merge moved")
-        assert f"with feature at {head}, and in {REPO}, where this commit goes, the branch is at {late} now" in moved
+        assert moved.startswith("The branch is not at the head this merge was prepared with")
+        assert f"with feature at {head}, but in {REPO}, where this commit goes, the branch is at {late} now" in moved
 
     run10(store_dsn, github, tmp_path, body)
 
