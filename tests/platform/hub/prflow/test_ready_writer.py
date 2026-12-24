@@ -204,6 +204,7 @@ def test_the_hubs_start_registers_it_for_its_own_merge_as_well() -> None:
     ready_writer.unregister()
 
 
+@pytest.mark.usefixtures("empty")
 def test_a_writer_that_can_write_stays_and_the_stop_leaves_it() -> None:
     other = live.OrgWriters({ORG: live.GitHubWriter(lambda *_: (200, {}), {})})
     live.WRITER[0] = other

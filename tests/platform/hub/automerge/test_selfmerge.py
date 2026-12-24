@@ -100,9 +100,10 @@ def test_the_working_roles_are_those_of_a_merge_request() -> None:
 def test_the_class_is_the_only_condition_the_switch_lifts() -> None:
     names = [name for name, _test in conditions.CHECKS]
     lifted = conditions.Conditions(self_merge=True)
+    unclassed = SimpleNamespace(change_class="none")
     assert "not_eligible" in names
-    assert not conditions._unclassed(SimpleNamespace(change_class="none"), lifted)  # type: ignore[arg-type]
-    assert conditions._unclassed(SimpleNamespace(change_class="none"), conditions.Conditions())  # type: ignore[arg-type]
+    assert not conditions._unclassed(unclassed, lifted)  # type: ignore[arg-type]
+    assert conditions._unclassed(unclassed, conditions.Conditions())  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(("on", "handed"), [(True, 1), (False, 0)])

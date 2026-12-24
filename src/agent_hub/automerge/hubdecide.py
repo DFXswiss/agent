@@ -32,8 +32,11 @@ Now the hub also decides a link whose pull request may be finished by its own re
   and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
   (`_readied_only`), so a finished draft needs no device's report. A link decided
   without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
-- **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
-  task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
+- **Bounds**: each statement of the pull requests reads at most `SCAN_LIMIT` of them - one while the switch
+  `hub_self_merge` is off, three while it is on (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`), so at most
+  three times `SCAN_LIMIT` rows, among them a pull request the first and the third both name -, then at most
+  `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
+  decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
   without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
@@ -63,8 +66,9 @@ Key = store.Key
 SWEEP_SECONDS = 5.0
 """The period of the job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
 SCAN_LIMIT = 40
-"""The most pull requests one pass reads (`_FINISHED_PULLS`), the newest build first, and the most links it reads of
-them (`_LINKS_OF`)."""
+"""The most pull requests one statement of a pass reads (`_FINISHED_PULLS`, and while the switch `hub_self_merge` is on
+`_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, so up to three times this many rows), the newest build first, and the
+most links it reads of them (`_LINKS_OF`)."""
 ROWS_PER_PULL = 10
 """The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
 sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
@@ -129,9 +133,11 @@ _LINKS_OF = (
     " WHERE t.wg = i.wg_id AND t.epoch = i.epoch AND t.tag = i.tag AND t.built = d.built)"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY built DESC, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
-"""The links of the pull requests of `_FINISHED_PULLS` without an outcome and without a live attempt, by their
-`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
-open pull requests or of a pull request's task links (a second statement, so each stays within 100 ms). A link the hub
+"""The links of the pull requests of `_FINISHED_PULLS` (and, while the switch `hub_self_merge` is on, of
+`_FINISHED_DRAFTS` and `_REVIEWED_ONCE`) without an outcome and without a live attempt, by their `ROWS_PER_PULL` newest
+task links each: at most three times `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull
+requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). A pull request two of
+those statements name is read twice; the grouping by link names each link once, with its newest build. A link the hub
 leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before the limit, so it takes no place of
 another."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
@@ -158,7 +164,9 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     request whose review columns name both reviews of the head clean, in a listed coordinated repository. The decision
     checks every condition again, the reviews only while a review record of the head carries them
     (`review_columns.COLUMNS` through `hubfacts.kept_many`). While the switch `hub_self_merge` is on a draft is
-    selected as well (`_FINISHED_DRAFTS`)."""
+    selected as well (`_FINISHED_DRAFTS`). Without `records` a pull request whose Review 2 follows the merge
+    (`selfmerge.REVIEW2_AFTER`) is not decided right after its build on a clean Review 1 alone: the next sweep takes it
+    (`_REVIEWED_ONCE`, within `SWEEP_SECONDS`)."""
     facts = built.facts
     draft = facts.get("draft")
     taken = draft is False or (draft is True and selfmerge.on())
