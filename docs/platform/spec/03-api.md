@@ -4796,6 +4796,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Since ADR-2032 S4 the ties also name S4's three tables and the reasons its three kinds.
     Since ADR-2032 S3b (#2243) the totals hold at most 329 rows, and an open reason may have the cause `moved`: another owner's hook named the repository with a newer fact, so the row of this owner is no longer current until its own newer fact or a read (`agent_hub.ghmirror.store`, "The binding"); `reasons` holds at most 48 entries.
     A `moved` reason without an owner holds for every owner's row of a repository ID that more owners hold than one delivery's step decides (`store.MOVED_MAX`), until a read.
+    Since ADR-2032 S3b-2 (#2258) the totals hold at most 342 rows: the ties also name the table `gh_review` (at most 8 entries), and the reasons the kinds `pull_review` and `review_thread` (`reasons` at most 60 entries).
 - Method and path: `PUT /v1/orgs/{org}/github-owners/{owner}` **(new, ADR-2032 S3b; feature `github_owner_map`)**
   - Auth, right: browser, `org:admin`; body `{}`
   - Answer: `{id, owner, org_id, confirmed}`: an active admin of the organization asks for the mapping of the GitHub owner `{owner}` (its login, taken in lower case) to the organization (`hub.gh_owner_map`, `agent_hub.ghmirror.owners`), audited `github_owner.request`;

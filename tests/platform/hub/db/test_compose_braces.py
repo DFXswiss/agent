@@ -84,6 +84,8 @@ OTHER_BRACES = {
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
     "20261223224127_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    # the quantifiers of the owner, the state and the commit of a pull request's review in the mirror (ADR-2032 S3b)
+    "20261223234000_github_mirror_reviews": "'^[A-Z_]{1,32}$'",
     # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
     # (ML-06, first part), keeping the launcher's routes
     "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
