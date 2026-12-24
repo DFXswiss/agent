@@ -16,7 +16,9 @@
       "DFXswiss/front-api",
       "DFXswiss/wallet-api",
       "DFXswiss/packages",
-      "DFXswiss/docs"
+      "DFXswiss/docs",
+      "DFXswiss/wdk-protocol-fiat-dfx",
+      "DFXswiss/agent-core"
     ],
     "guard_removed": [
       "DFXswiss/agent",
@@ -25,7 +27,9 @@
       "DFXswiss/front-api",
       "DFXswiss/wallet-api",
       "DFXswiss/packages",
-      "DFXswiss/docs"
+      "DFXswiss/docs",
+      "DFXswiss/wdk-protocol-fiat-dfx",
+      "DFXswiss/agent-core"
     ],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },

@@ -263,7 +263,7 @@ every pull request a person set `off`.
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
-  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` (ADR-871, addendum of 2026-12-18); no `A38 / report` status is waited for there any more
+  - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `backend`, `front-api`, `wallet-api`, `packages` and `docs` (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx` and `agent-core` (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - In any other repository `guard` means the guard's status `A38 / report (<base>)` is missing, pending or red; a repository whose guard was retired belongs into `a38.inline` and `a38.guard_removed` of the approval policy (a person's change of a protected path)
 - Shown: `review1`
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect

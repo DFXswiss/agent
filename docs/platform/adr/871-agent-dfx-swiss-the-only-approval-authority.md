@@ -973,3 +973,14 @@ The owner's clarification of the same day: features keep working in every enviro
 - The hub's copy of the policy (`agent_hub.automerge.rules.policy`) leaves `environments` out and reads no switch, so it does not change.
 - Every other path that can reach a repository from DEV or STG acts through the records and credentials of that environment's hub; pull request #1781 lists them, and their configuration, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
 - Rollback: revert #1792; the switch line alone changes no access.
+
+## Addendum (2026-12-24): phase 3 for DFXswiss/wdk-protocol-fiat-dfx and DFXswiss/agent-core
+
+The hub takes over the function of the A38 guard, and no guard workflow runs for it any more.
+`DFXswiss/wdk-protocol-fiat-dfx` and `DFXswiss/agent-core` still carried `a38-guard.yml`; their own pull requests remove it.
+
+- Policy: `a38.inline` and `a38.guard_removed` name both repositories, in the runner's `approval-policy.json` and in the hub's copy (`agent_hub.automerge.rules.policy.SHIPPED`), as for the six adopters of the addendum of 2026-12-18.
+  Without the entry, auto-merge reads the guard's status `A38 / report (<base>)` there (`guard_of`, `guard_source` `status`), which no workflow posts once the guard is removed, and a missing status holds the merge (`conditions._guard`); only a missing `agent/approval` of source `approval` holds nothing.
+- Inline assessment: both repositories carry `.github/a38.json` and `.github/pr-guard.json` on their default branch, which the gate reads wherever its environment switch is on.
+- Held runs: their `.github/pr-guard.json` still sets `workflow_approval.enabled` true; no guard workflow approves held runs there any more, so the gate is no second approver beside a guard.
+- Rollback (section 9): take a repository out of both lists once its guard workflows are back.
