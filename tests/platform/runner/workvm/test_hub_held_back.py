@@ -82,6 +82,24 @@ def test_the_waiter_keeps_what_the_hub_said_last() -> None:
     assert waiter.reason == "busy"
 
 
+@pytest.mark.parametrize("answer", ["moving", "grant", {"state": "grant_yield"}, "closed"])
+def test_an_answer_other_than_a_wait_drops_the_hubs_sentence_and_keeps_its_reason(answer: Any) -> None:
+    """Review 2 of #2233: the sentence of a wait that is over stayed, so a moving or granted start still showed the
+    figures of its last wait; the reason stays, as the `start_phases` line names what held the start back last."""
+    waiter = Waiter("0" * 16)
+    manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD})
+    manager_module._hub_held(waiter, answer)
+    assert waiter.hub_message is None
+    assert waiter.reason == "disk"
+
+
+def test_a_poll_the_hub_did_not_answer_keeps_the_hubs_sentence() -> None:
+    waiter = Waiter("0" * 16)
+    manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD})
+    assert manager_module._hub_held(waiter, manager_module.NO_ANSWER) == manager_module.NO_ANSWER
+    assert waiter.hub_message == DISK_MESSAGE
+
+
 def test_an_old_answer_leaves_the_waiter_as_before() -> None:
     waiter = Waiter("0" * 16)
     assert manager_module._hub_held(waiter, "waiting") == "waiting"
@@ -149,3 +167,16 @@ def test_the_session_reads_the_hubs_sentence_while_its_start_waits(world: World)
     before, after = world.run(body)
     assert before == STARTING + " Waiting for central VM assignment."  # a hub before ML-16 names nothing
     assert after == f"{STARTING} {DISK_MESSAGE}"
+
+
+def test_the_session_no_longer_reads_the_sentence_of_a_wait_once_its_start_is_granted(world: World) -> None:
+    async def body(vms: WorkVms) -> str:
+        local = session()
+        start = Starting(vm=vms._starting(local, "task", "wvm-0000000b", 4), ticket="b" * 16)
+        waiter = Waiter("b" * 16)
+        vms.hub_calls[waiter.ticket] = waiter
+        manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD})
+        manager_module._hub_held(waiter, "grant")
+        return str((await vms._starting_answer(local, start))["message"])
+
+    assert world.run(body) == STARTING + " Waiting for central VM assignment."

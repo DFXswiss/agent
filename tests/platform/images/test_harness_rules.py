@@ -1043,9 +1043,15 @@ SWITCHED = {
     "hub_self_merge": [
         "Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class:",
         "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
-        "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
+        "Into `develop` of DFXswiss/agent, where records decide, the hub merges on a clean Review 1 record and green"
+        " checks alone",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
         " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
+        "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
+        " condition holds on exactly its current head:",
+        "While the hub merges by itself, every finished pull request into `develop` is one the platform merges by"
+        " itself.",
+        "While the hub merges by itself, a pull request into `develop` needs no such request:",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1098,6 +1104,11 @@ for the comments of cases (b) and (c), while `records_decide` takes the class of
 REPLACED = {
     "records_decide": [
         "Until records decide, the review comment stays the review that counts",
+    ],
+    "hub_self_merge": [
+        "the platform does not merge it by itself and does not tell your session of it.",
+        "When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge`",
+        "The platform - not you and not a model - merges a pull request of this task into an allowed base",
     ],
 }
 """Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
@@ -1195,8 +1206,45 @@ def test_every_switch_on_states_every_new_rule() -> None:
     for switch, sentences in SWITCHED.items():
         for sentence in sentences:
             assert (sentence in flat) == (sentence not in BOTH), (switch, sentence)
-    for sentence in REPLACED["records_decide"]:
-        assert sentence not in flat, sentence
+    for switch, replaced in REPLACED.items():
+        for sentence in replaced:
+            assert sentence not in flat, (switch, sentence)
+
+
+def test_every_replaced_sentence_stands_in_the_rules_while_its_switch_is_off() -> None:
+    """A sentence a switch replaces is read while every other switch is on and that one is off, so a sentence of
+    `REPLACED` that the rules do not hold tests nothing."""
+    for switch, replaced in REPLACED.items():
+        flat = flat_of(harness.RULE_SWITCHES - {switch})
+        for sentence in replaced:
+            assert sentence in flat, (switch, sentence)
+
+
+SELF_MERGE_REVIEWS = (
+    "Into `develop` of DFXswiss/agent the hub's merge and Ready need Review 1 alone without an open merge blocker"
+)
+"""The finding classes' exception for the hub's own merge: it holds where the records decide and the hub merges by
+itself, beside the general sentence of `finding_classes` on merge and Ready."""
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [
+        frozenset({"finding_classes"}),
+        frozenset({"hub_self_merge"}),
+        frozenset({"finding_classes", "hub_self_merge"}),
+        frozenset({"finding_classes", "hub_self_merge", "records_decide"}),
+        harness.RULE_SWITCHES,
+    ],
+    ids=["finding_classes", "hub_self_merge", "without-records", "together", "all"],
+)
+def test_the_finding_classes_name_review_2_after_the_merge_only_with_the_hub_s_own_merge(
+    switches: frozenset[str],
+) -> None:
+    """Review 2 of #2662: the sentence on merge and Ready of the finding classes names the exception of `develop` of
+    DFXswiss/agent exactly while the classes, the hub's own merge and the records are on."""
+    on = {"finding_classes", "hub_self_merge", "records_decide"} <= switches
+    assert (SELF_MERGE_REVIEWS in flat_of(switches)) is on
 
 
 STATES = [frozenset(), *(frozenset({name}) for name in sorted(harness.RULE_SWITCHES)), harness.RULE_SWITCHES]
