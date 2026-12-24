@@ -795,6 +795,9 @@
    "DEVICE_POOL_MAX": "rate",
    "GENERAL_POOL_MAX": "rate"
   },
+  "src/agent_hub/db/arrays.py": {
+   "ENTITY_TEXT_MAX": "size"
+  },
   "src/agent_hub/invites/orgs.py": {
    "MAX_LISTED": "page"
   },
@@ -1344,6 +1347,9 @@
    "MAX_BROUGHT": "answer",
    "MAX_COMPARE_FILES": "external",
    "MAX_PULL_COMMITS": "external"
+  },
+  "src/agent_runner/github/review_records.py": {
+   "NUMBER_MAX": "integer"
   },
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
@@ -5566,6 +5572,10 @@
   "contracts/api/device-core-pull.response.json": {
    "/$defs/facts/properties/number/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/device-core-reviews.response.json": {
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/review/anyOf/0/properties/defects/maximum": "integer"
   },
   "contracts/api/workgroup-pr-links-same-post.request.json": {
    "/properties/places/maxItems": "answer"

@@ -174,6 +174,7 @@ from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
+from agent_hub.device import row as device_row
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import WARM_VM_POOL
@@ -461,25 +462,21 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         )
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
-    # the requesting device's row exists: the signature gate admitted it
-    device_class = cast(
-        tuple[str | None, Any],
-        request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
-        ).fetchone(),
-    )
+    # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
+    # `vm_class`) and capacity from the row the device state keeps (`agent_hub.device.row`)
+    device = cast(device_row.DeviceRow, device_row.of(request.connection, request.device_id))
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
     # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
+    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
     # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
     # that cannot start the preferred model at all - one statement for both, only while the device has a session
     fell_back, task_models = (
         review2.fallbacks_and_task_models(request.connection, [row[1] for row in listed]) if listed else ({}, {})
     )
     return {
-        "vm_class": device_class[0],
+        "vm_class": device.vm_class,
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
-        "default_cpus": vm_size.default_cpus(device_class[0]),
+        "default_cpus": vm_size.default_cpus(device.vm_class),
         density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),

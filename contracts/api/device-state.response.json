@@ -1510,7 +1510,7 @@
             },
             "records_decide": {
               "type": "boolean",
-              "description": "docs/platform/pull-request-records.md: the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true. Absent (an older hub): off, the rules as before"
+              "description": "docs/platform/pull-request-records.md (contracts/changes/PULL-RECORDS-DEVICES.md): the hub's switch records_decide; the session rules name the review records in place of the review comments only while it is true, and a place of the device that waits for Review 1 or Review 2 reads the review facts from GET /v1/device/core-reviews/{owner}/{name}/{head} while it is true and, before the device read its first state since its start, as well. Absent (an older hub): off, the rules as before and the comments decide as before"
             }
           },
           "required": [

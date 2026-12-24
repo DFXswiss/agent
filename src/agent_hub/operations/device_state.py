@@ -10,7 +10,10 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
   which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`);
   `pull_records`, `task_todos` and `records_decide` are the hub's switches of those names, which with `finding_classes`
-  state the session rules (`agent_runner.rules.switches.take`, `agent_guest.harness.switched`). A runner that gets no
+  state the session rules (`agent_runner.rules.switches.take`, `agent_guest.harness.switched`). While `records_decide`
+  is true, and before the device read its first state since its start, a place of the device that waits for a review
+  also reads the review facts from the hub (`agent_runner.github.review_records.publish`,
+  `agent_hub.pulls.device_reviews`). A runner that gets no
   section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
@@ -73,7 +76,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             # ADR-2294: the hub's switch of the finding classes, which the guard's code on the device takes
             # (`review_once.take`)
             "finding_classes": request.config.features.enabled(FINDING_CLASSES),
-            # pull-request-records.md: the other switches the session rules are stated by (`rule_switches.take`)
+            # pull-request-records.md: the other switches the session rules are stated by (`rule_switches.take`);
+            # `records_decide` also says whether the device reads the reviews from the hub (`review_records.publish`)
             "pull_records": request.config.features.enabled(PULL_RECORDS),
             "task_todos": request.config.features.enabled(TASK_TODOS),
             "records_decide": request.config.features.enabled(RECORDS_DECIDE),
