@@ -3701,6 +3701,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_conditions": {"properties": {}, "required": []},
     "read.workgroup.merge_constraints": {"properties": {}, "required": []},
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},

@@ -3915,6 +3915,28 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions",
+      "name": "workgroup-merge-conditions",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-conditions.request.json",
+      "response": "api/workgroup-merge-conditions.response.json",
+      "read_resource": "workgroup.merge_conditions",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/merge-freeze",
       "name": "org-merge-freeze",
       "section": "4.5",

@@ -717,6 +717,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → `{managers:[merge_manager], cut, can_manage}` / `{person_id}` → `merge_manager` / → `merge_manager`: the dedicated right to set merge grants and freeze merges (`hub.merge_manager`); every live manager (at most 100) and the newest 100 ended ones, newest first.
     Only an admin appoints and ends one, never a session (`403 mode_needs_instruction`); the person is an active member (`400 request_invalid` at `/person_id`); the same live manager again and ending an ended one change nothing.
     Ending one takes the right at once and ends no grant the manager set; audit `org.merge_manager` and `org.merge_manager_end {person_id}`; read audit `read.org.merge_managers`
+- Endpoint: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` **(contracts/changes/HUB-MERGE-REQUESTS.md, only while the switch `merge_requests` is on)**
+  - Right: wg:read
+  - Request → Response: → `{repo, number, head_sha, base, state, stage, judged, assessed_at, done, points}`: every condition of the hub's merge of the pull request at its current head as a tree of at most three levels with at most ten entries each.
+    An entry is `{key, kind, state, name, found: {code, values}, read_at, link, children}` with the `state` `met`, `open`, `running`, `unknown` or `not_needed`; the state of a rule is the outcome the hub's stored decision kept (`hub.core_pull_decision.rules`).
+    `judged` is false while that decision does not judge exactly this head; a pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-constraints` / `PUT …/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
   - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
@@ -952,6 +957,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `PUT /v1/tasks/{task}/placement`
   - Right: task:write
   - Request → Response: `{device_id:uuid|null,vm_id:string|null}` → task: changes the chosen device/VM (`null` = automatic) for the waiting and later main sessions; same checks as `POST /v1/tasks`; audit `task.placement` (ADR-075 §6; a `POST /v1/tasks` with a device writes the same row, and the hub honours a stored choice only while that row's actor holds the role `operator`, rule E-78)
+  - Effect: the waiting sessions of the workgroup are placed right after the answer (§4.6.2, ADR-2431), so the answered task is the committed one, before that placement
 - Endpoint: `PUT /v1/tasks/{task}/fields` **(new, KOR-77)**
   - Right: task:write
   - Request → Response: `{status?,urgency?,assignee_id?:uuid|null,topic_id?:uuid|null}` (at least one) → `{task}`: the ticket fields of ADR-107 §5; `completed` closes the task as `POST /v1/tasks/{task}/close` (audit `task.close`), `todo`/`inProgress` on a closed task reopen it without an agent (state `idle`);
@@ -1679,6 +1685,12 @@ A new VM also needs, when the device reports
 The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past).
 The hub re-runs the scheduler also after a placement change.
+**Placements after the answer (ADR-2431):** no request places a number of sessions itself.
+`PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (ADR-079 §4) and the sessions `POST /v1/device/pr-watch` starts for conflict notices create their new sessions waiting, or leave the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling above.
+Until then a new session waits without a device and its task is `scheduling` with `state_reason` null (the situation view's `working/queued`); the answer of such a request shows that state, and the `task` and `session` frames of the placement follow it.
+The same audit rows, frames and hints are written as when the request placed them; only their time moves after the answer, and the job of the re-scheduling places them within 15 s when the worker did not.
+This holds whether the hub switch `child_anywhere` (rule E-92) is on or off; the worker's queue keeps one pending pass per workgroup, shared with the presence, capacity and assignment signals (`agent_hub.scheduler.signals.on_workgroup`).
+Creating a session costs time too, so a credential write creates at most five attempts itself (the worker creates the others right after the answer) and a conflict report starts at most five tasks (the device's next reports start the others).
 Tasks waiting
 with `platform_access_required`, or with `no_device` while no device could be assigned, are listed for the operator
 (`GET /v1/platform/waiting`).
@@ -1793,7 +1805,7 @@ It waits only while another device of the workgroup could ever start it (one the
 It also waits only while its task has fewer sessions that have not ended than the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2); else the request is denied `limit_exceeded`.
 It also waits only while fewer first children of the sessions of its parent's device wait without a device than the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000, ADR-088 section 2), so that device's listing of them stays bounded; else the request is denied `limit_exceeded`.
 A waiting subagent is placed by the 15 s job once a device has room, or ended `stopped` with the reason `capacity_exhausted` after 12 hours (`child_retry.OVERDUE`) by the first pass of the scheduler or the 15 s job that holds its rows, never placed after that time, so its parent's request fails.
-While the switch is on, `PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself: it hands its workgroup to the scheduler's signal thread (`agent_hub.scheduler.signals.on_workgroup`).
+`PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself, with the switch on or off (ADR-2431, "Placements after the answer" in §4.6.2): after its commit its workgroup goes to the scheduler's signal thread (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
 While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
 A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
 Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
@@ -3424,7 +3436,10 @@ the same reason is unread); while a task waits `no_device`, every admin of the o
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
-over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`).
+over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
+attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most five
+itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
+when its process ended before (the job `scheduler.reschedule`).
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
 a record that shows an open question or approval (`needs_decision/question`, `needs_decision/approval`) does not hold back `task.failed` (ADR-076 addendum 2026-12-14);
@@ -5719,6 +5734,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else the notice is kept for the task (`pr_link_notice`, one per link, a new key replaces it) and `wake` is `live` (the newest main session lives:
     it gets the notice through `notices`), `started` (the newest main session ended `failed` or `stopped`, no person stopped it, for a failure HOT-51 would start an attempt itself and has not given up on the task, the closing of the task did not end it (ADR-608 §3), that session was not itself started for a notice, and the task is open:
     a new main session is created like a follow-up, its first transition `requested` with the reason `platform_branch`, no `triggered_by`; like HOT-51's attempt it takes over the prompts its predecessor did not deliver, §4.6.3, and HOT-51's count of attempts goes on across it) or `waits` (it waits for the next main session of the task).
+    One report starts at most 5 tasks (ADR-2431), the first in the order of the items among the tasks the conditions of `started` above allow: the report decides them for every item with a notice before it takes any lock, and again under the task's lock before the start; a task they refuse takes no place, so its notice waits for the task's next session and never keeps a later task from its start.
+    The notice of a further allowed task is kept, answered `waits` and started by one of the device's next reports, which name the untold conflict again; a started session is placed right after the answer (§4.6.2, ADR-2431).
     A closed task answers `found:false` (its conflict stays visible from the last report; it is never reopened) - except a link whose auto-merge outcome is pending (assigned above):
     only its `auto_merge` is decided and its place in the assignment order is renewed (`polled_at`) - no other merge state is stored, no notice kept, no session started and no `pr.conflict` audited, so a conflict it reported counts as new (`detected`) once the task is reopened.
     A closed task's conflict stays visible only until the hub stores its reader's state of the pull request over it, which clears the conflict (job `contexts.pr_watch_outcomes`, ADR-608 amendment of 2026-12-22).
@@ -7121,7 +7138,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
     `hub.pull_record_pull` is decided from that row, its review records and the hub's own read instead of
     `not_coordinated` (`agent_hub.records.outside_ready`, reasons also `guard_sets_ready`, `merge_blockers`,
-    `checks_not_green`, `conflict`, `mergeability_unknown`), and an accepted one marks the row, which the job
+    `no_checks` - a head without any check run or status, never green, so a person marks Ready and merges -,
+    `checks_not_green`, `conflict`, `mergeability_unknown`), only while the hub's installation acts for the row's
+    organization and reaches its repository (else `not_coordinated`), and an accepted one marks the row, which the job
     `records.outside_write` carries out;
     a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head

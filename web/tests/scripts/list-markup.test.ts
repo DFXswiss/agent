@@ -34,7 +34,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
-      '"Merge through the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -724,6 +724,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
+  },
+  'src/ui/merges/ConditionTree.tsx': {
+    count: 2,
+    reason:
+      'the points of the merge as the segments of one bar and the entries of one level of the tree (each at most ten, ' +
+      'the bound of workgroup-merge-conditions.response.json)',
   },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {

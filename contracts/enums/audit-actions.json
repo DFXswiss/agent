@@ -1526,6 +1526,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.merge_conditions",
+      "group": "read"
+    },
+    {
       "action": "mac_booking.book",
       "group": "settings"
     },

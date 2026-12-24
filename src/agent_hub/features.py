@@ -339,9 +339,9 @@ other with no preference and no fallback, and with none it waits without a devic
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
 `workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
 that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
-sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
-runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
-(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows. `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself, with the switch on or off (ADR-2431): it queues it on the scheduler's signal
+thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`) and does not wait for it.
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
@@ -547,10 +547,12 @@ hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agen
 only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
 such a pull request from that read and its review records instead of `not_coordinated`, the job
-`records.outside_write` marks an accepted one ready, and the hub's start registers the Ready-only writer of the
-installation's organization (`agent_hub.prflow.ready_writer`, not while `hub_pr_live` is on), which also lets the hub
-write Ready in the core repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull
-request, H3e answers `not_coordinated` and no writer is registered."""
+`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
+its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
+start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
+before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
+writer is registered."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,

@@ -481,6 +481,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.workgroup.device_candidates',
   'read.workgroup.logs',
   'read.workgroup.mac_booking',
+  'read.workgroup.merge_conditions',
   'read.workgroup.merge_constraints',
   'read.workgroup.merge_grants',
   'read.workgroup.merge_orders',

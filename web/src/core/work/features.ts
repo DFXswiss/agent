@@ -67,8 +67,8 @@ export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(s
 /** The `handle` of every route of the task handling. */
 export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
 
-/** Merge requests to the hub, merge grants and the merge freeze (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md):
- *  the section "Merge through the hub" of a pull request's page and the section "Merge grants" of a workgroup's
+/** The merges of the hub, merge grants and the merge freeze (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md):
+ *  the section "Merge by the hub" of a pull request's page and the section "Merge grants" of a workgroup's
  *  settings; both are hidden while the hub has the switch off, and no new route is behind it. */
 export const MERGE_REQUESTS = 'merge_requests';
 

@@ -593,13 +593,17 @@ class Estate:
             (
                 # a pull request outside the core repositories a session of the task pushed to and its review record
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
-                # accepted and wrote, every column filled (migration 20261224101011_pull_record_pull_hub)
+                # accepted and wrote and the start of its light checks, every column filled (migrations
+                # 20261224101011_pull_record_pull_hub and 20261224111500_pull_record_pull_light)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
-                " ready_operation, ready_actor, ready_at, ready_outcome)"
-                " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open', '{\"draft\": false}',"
-                " %s, %s, %s, 7, %s, 'done')",
-                (outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
+                " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
+                " read_due_at) VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
+                " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s)",
+                (
+                    *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
+                    *("d" * 40, now, now),
+                ),
             ),
             (
                 "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
@@ -619,9 +623,16 @@ class Estate:
                 # revision of the organization's freeze below and the first revision of its repository (ADR-2363
                 # point 5)
                 "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
-                " blockers, rule_version, assessed_at, freeze_revision, repo_revision)"
-                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1)",
-                (core_repo, org, "b" * 40, "b" * 40, now),
+                " blockers, rule_version, assessed_at, freeze_revision, repo_revision, rules)"
+                " VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s, 1, 1, %s)",
+                (
+                    core_repo,
+                    org,
+                    "b" * 40,
+                    "b" * 40,
+                    now,
+                    json.dumps({"head": "b" * 40, "stage": "feature", "rules": [["review2", "fail", "missing"]]}),
+                ),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
@@ -1209,6 +1220,11 @@ class Estate:
                 "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
                 " VALUES (%s, %s, 'github', %s)",
                 (device.id, writer.id, now),
+            ),
+            (
+                # the open mark of a model credential write that left tasks for after its answer (ADR-2431)
+                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes) VALUES (%s, %s, 1)",
+                (writer.id, now),
             ),
             (
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"

@@ -67,6 +67,8 @@ from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.records import contained, device_local_ci, outside
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 from agent_hub.workgroups.routes import path_id
@@ -504,6 +506,10 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
         if item.reason is not None and item.state not in ("conflict", "checking"):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reason"]})
+    # the sessions the report starts are placed by the scheduler's worker right after the answer (`watch._start` with
+    # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
     answer = await _device_work(
         context,
         principal,
