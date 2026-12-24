@@ -179,6 +179,17 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
     assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
 
 
+def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
+    """The writer `live._one` is given (`Dispatcher.bound`) answers the coordination's availability, and the light list
+    names a repository in any case."""
+    dispatcher = _dispatcher(Provider())
+    assert dispatcher.available()
+    assert dispatcher.bound(()).available()
+    assert not _dispatcher(Provider(), Coordinating(ready=False)).bound(("ci.yml",)).available()
+    assert dispatcher.lists(APP.upper())
+    assert not dispatcher.lists("invented-org/no-light")
+
+
 @pytest.mark.parametrize(
     ("write", "provider", "code"),
     [
@@ -382,6 +393,30 @@ def test_a_start_takes_the_light_workflows_kept_with_the_facts_of_exactly_its_he
     dispatcher = Dispatching()
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
     assert dispatcher.trusted == [("ci.yml",)]
+
+
+def test_an_intent_whose_repository_is_gone_has_no_trusted_workflows(hub_pool: Pool) -> None:
+    assert dispatch.trusted_of(hub_pool, (ORG, UUID(int=1), 7, HEAD)) == ("", ())
+
+
+def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run_pass` reads pages of `LIMIT` after the last one it read: a page that brought `LIMIT` outcomes ends the
+    pass and leaves the rest to the next one, held starts are no outcome and let it read on, at most `PAGES` pages."""
+    repo = _seed(owner)
+    starts = [_start(owner, repo, clock() - timedelta(seconds=10 - n)) for n in range(3)]
+    monkeypatch.setattr(dispatch, "LIMIT", 2)
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 2}
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert set(_runs(owner)) == set(starts)
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # nothing pending
+    for n in range(3):
+        _start(owner, repo, clock() - timedelta(seconds=5 - n))
+    monkeypatch.setattr(dispatch, "LIMIT", 1)
+    monkeypatch.setattr(dispatch, "PAGES", 2)
+    assert dispatch.run_pass(hub_pool, clock(), Dispatching("no_provider"), Assessing()) == {"held:no_provider": 2}
 
 
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(
