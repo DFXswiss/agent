@@ -75,6 +75,8 @@ class Device:
     kem: X25519PrivateKey = field(default_factory=X25519PrivateKey.generate)
     signing: Ed25519PrivateKey = field(default_factory=Ed25519PrivateKey.generate)
     vms: WorkVms | None = None
+    files: Callable[[WorkVms], Any] | None = None
+    """The result files the device keeps (`resultfiles.Kept`, ADR-2488); None: none."""
 
     def keys(self) -> Keys:
         return Keys(kem=self.kem.public_key().public_bytes_raw(), sig=self.signing.public_key().public_bytes_raw())
@@ -306,6 +308,7 @@ def runs_of(device: Device, placed: Callable[[Any], Any] | None = None) -> Runs:
         store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
         poll_seconds=0.0,
         placed=placed,
+        files=None if device.files is None else device.files(vms),
     )
 
 

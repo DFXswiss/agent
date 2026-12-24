@@ -80,7 +80,7 @@ from agent_runner.model import access, ordered, orders, provision, relay, select
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
 from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -744,6 +744,8 @@ class Starter:
             # limits replace these (`subagents.controller`)
             "limits": await lifetime.limits(env, desired.session_id, desired.depth, session.vm_id),
             **program_fields(desired),
+            # the task's open pull requests the hub knows, so a new VM's guest knows them (`pull_repos`)
+            **await pull_repos.fields(env, desired.session_id, desired.depth, session.vm_id),
         }
         if prompt is not None:
             request["initial_prompt"] = prompt.body()

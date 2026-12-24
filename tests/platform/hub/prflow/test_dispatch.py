@@ -44,6 +44,14 @@ from tests.platform.hub.prflow.test_live import (
 
 APP = "DFXswiss/app"
 AGENT = "DFXswiss/agent"
+BACKEND = "DFXswiss/backend"
+BACKEND_LIGHT = [
+    ".github/workflows/api-pr.yaml",
+    ".github/workflows/api-migration-check.yaml",
+    ".github/workflows/db-change-notice.yaml",
+]
+"""The `lifecycle.light_workflows` of DFXswiss/backend's trusted `.github/pr-guard.json` (develop 9b63591f): the
+workflows `ci_dispatch` sent for #7172 at 07:48:04 UTC on 2026-12-24, whose runs no runner takes."""
 
 
 @pytest.fixture(autouse=True)
@@ -208,12 +216,14 @@ def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
         (_write(), Provider(refuse=DfxAppError("cross_tenant")), "cross_tenant"),
         (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # its retries are a person's
         (_write(repo="invented-org/no-light"), Provider(), "no_light_workflows"),
+        (_write(repo=BACKEND), Provider(), "platform_ci"),  # the platform runs its light checks: no workflow
+        (_write("ci_recover", repo=BACKEND.upper()), Provider(), "platform_ci"),
     ],
 )
 def test_a_start_the_hub_may_not_send_is_refused_before_any_request(
     write: Write, provider: Provider | None, code: str
 ) -> None:
-    dispatcher = _dispatcher(provider, Coordinating(repos=("invented-org/no-light",)))
+    dispatcher = _dispatcher(provider, Coordinating(repos=("invented-org/no-light", BACKEND)))
     with pytest.raises(WriteRefused, match=f"^{code}$"):
         dispatcher.write(write)
     assert provider is None or provider.calls == []
@@ -352,6 +362,23 @@ def test_a_start_without_any_light_workflows_is_held_not_spent(
     _kept(owner, repo, HEAD, [".github/workflows/ci.yml"])
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
     assert (_runs(owner), dispatcher.trusted) == ({started: "done"}, [("ci.yml",)])
+
+
+def test_a_start_of_a_repository_whose_light_checks_the_platform_runs_sends_no_workflow(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """#7172 of DFXswiss/backend: the hub's `ci_dispatch` sent the three light workflows of its trusted file, whose runs
+    no runner takes, while the CI controller started `agent/format`, `agent/checks` and `agent/ci` on the record. A
+    start recorded for such a repository (`light.PLATFORM`) is held without a claim, a record or a write, also with its
+    trusted list kept, and is never carried out."""
+    repo = _seed(owner, name=BACKEND.lower())
+    _kept(owner, repo, HEAD, BACKEND_LIGHT)
+    _start(owner, repo, clock())
+    _start(owner, repo, clock(), kind="ci_recover")
+    dispatcher = Dispatching()
+    for _ in range(2):
+        assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:platform_ci": 2}
+    assert (_claims(owner), _runs(owner), dispatcher.writes, dispatcher.trusted) == (set(), {}, [], [])
 
 
 def test_a_held_start_gets_no_record_and_is_tried_again(

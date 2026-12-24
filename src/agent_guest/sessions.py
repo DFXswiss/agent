@@ -1072,7 +1072,12 @@ class SessionManager:
     def _ready(self, session: Session, start: _Start, data: Mapping[str, Any]) -> None:
         """The accepted start: the session saved and journaled `sandbox_ready`. For a main session the record names the
         question rule this very start handed (`question_rule`, null for none; guest change `WORK-THROUGH-ACCEPTED`),
-        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310)."""
+        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310).
+        The repositories with an open pull request of the task the start names (`pull_repos`, guest change
+        `PULL-REPOS`) become known pull requests of the task in the same transaction (`draftpr.seed`)."""
+        from agent_guest import draftpr  # noqa: PLC0415 - draftpr imports this module
+
+        repos = list(data.get("pull_repos") or ())
         with self.context.journal.transaction() as db:
             self.context.state.save_session(session, db)
             body: dict[str, Any] = {
@@ -1087,6 +1092,10 @@ class SessionManager:
             if type(data.get(prompts.TURNS)) is int:
                 prompts.started(db, session.id, data[prompts.TURNS])
             self.context.journal.insert(db, "session.state", body, session.id)
+            if repos:
+                draftpr.seed(db, data["task_id"], repos)
+        if repos:
+            draftpr.known(self.context, data["task_id"], repos)
         self._starts[session.id] = start
         self._emit("sandbox_ready", session.id)
 
