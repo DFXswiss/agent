@@ -1188,8 +1188,8 @@ covers that.
   - Verdict: moves
   - Kind: retry-policy, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `_prompt` (401), `_not_ready` (420), `_hand_over` (464), `_refused` (483), `_hold` (497); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245); `src/agent_runner/telegram/store.py` `mark` (285)
-  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
-    since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
+  - Decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s, after 60 times every 30 s with a word to its chat, until it is 23 hours old (`KEPT_MAX_S`, since 2026-12-24), which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
+    since 2026-12-11 also which state of the orchestrator's connection gets a fixed text at once instead of a silent wait (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
   - Package: WP-34
 - ID: TG-11
   - Risk: high
@@ -1868,7 +1868,7 @@ covers that.
   - Kind: retry-policy, schedule, threshold, fallback, local-state
   - Where: `src/agent_runner/telegram/inbound.py` `VOICE_HOLD_S` (206), `VOICE_HOLD_MAX_S` (212), `MAX_VOICE_HOLDS` (219), `MAX_UNAVAILABLE_HOLDS` (225), `_VoiceWait` (276), `voice_wait` (340), `_voice_audio` (737), `_audio` (756), `_voice_busy` (784), `_hold_voice` (824), `_unavailable` (893), `_count_pass` (929), `_voice_prompt` (1001);
     `src/agent_runner/telegram/bridge.py` `_settle_updates` (287, 326); `src/agent_runner/telegram/store.py` `count_pass` (331)
-  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it is kept for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07; that five `transcriber_unavailable` answers in a row end it with "not delivered";
+  - Decides: that a voice message is downloaded and handed over again at most every 30 s; that while the guest still transcribes it or another one it waits without a word for up to `VOICE_TIMEOUT_S` + 30 s, outside the 60 passes of TG-07, and is then kept as TG-07 says; that five `transcriber_unavailable` answers in a row end it with "not delivered";
     that 81 stored passes end it whatever the memory says, a pass being counted before the download; that a `400`, a `404` or a missing `file_path` is "could not be fetched" or "too large", an unreachable Telegram kept and spaced; and that a fixed text held back for the bot's pause is owed and sent alone at the next pass.
   - Package: WP-34
 - ID: EE-04
@@ -3838,7 +3838,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, retry-policy, policy-check
   - Where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status`; `src/agent_runner/telegram/texts.py` `ALL` (52)
-  - Decides: which of the fixed texts (23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit,
+  - Decides: which of the fixed texts (`texts.ALL`, with `/help` and the `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever ends with "may not have arrived", that a kept message is told each reason once, that a failed fixed text is never sent again except after a rate limit,
     that the end-to-end notice goes once per account, and the wording.
   - Package: WP-34
 - ID: TG-10
