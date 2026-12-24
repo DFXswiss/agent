@@ -3,9 +3,9 @@
 // status and urgency summed over the organizations (a click filters, a second click clears), the order, the counters
 // loaded again after a changed row or a reconnect, and a failed counter request. The Playwright spec runs the same
 // screen against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openEvent } from '../../src/core/crypto/event';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
@@ -15,6 +15,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { COUNTING_RETRY_MS } from '../../src/core/tasks/counts';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -179,6 +180,12 @@ const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => no
 const chips = () => screen.queryAllByTestId('tasks.filter.active').map((node) => [node.dataset.key, node.textContent]);
 const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAttribute('data-count');
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
+
+/** Sets what `document.visibilityState` answers and tells the page (`visibilitychange`). */
+function showPage(state: 'visible' | 'hidden'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 describe('task dashboard', () => {
   it('lists the tasks of every organization with their place and shows the hub counters over them', async () => {
@@ -483,6 +490,74 @@ describe('task dashboard', () => {
     );
     expect(screen.queryByTestId('dashboard.counts.error')).toBeNull();
     expect(screen.getByTestId('dashboard.count.status.todo')).toHaveTextContent('–');
+  });
+
+  it('asks again every 5 s while the hub counts, shows the figures once it has them, and stops with the screen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { t } = await world();
+      let counting = true;
+      t.client.on('GET /v1/me/tasks/counts', () => (counting ? { counting: { reason: 'marked' } } : counts(2, 1, 1)));
+      const wait = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      mount(t);
+      await screen.findByTestId('dashboard.counts.counting');
+      await waitFor(() => expect(titles()).toHaveLength(3));
+      // `counting` again and again: asked after each `COUNTING_RETRY_MS`, calm, never a failure or a figure
+      for (let round = 0; round < 2; round += 1) {
+        const before = countCalls(t).length;
+        await wait(COUNTING_RETRY_MS - 100);
+        expect(countCalls(t)).toHaveLength(before);
+        await wait(100);
+        await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(before));
+        expect(screen.getByTestId('dashboard.counts.counting')).toBeInTheDocument();
+        expect(screen.queryByTestId('dashboard.counts.error')).toBeNull();
+      }
+      // the hub has the figures: shown, and no further read by the timer
+      counting = false;
+      await wait(COUNTING_RETRY_MS);
+      await waitFor(() => expect(count('status.todo')).toBe('2'));
+      expect(screen.queryByTestId('dashboard.counts.counting')).toBeNull();
+      let before = countCalls(t).length;
+      await wait(COUNTING_RETRY_MS * 3);
+      expect(countCalls(t)).toHaveLength(before);
+      // counting again (a reconnect reads them), and the screen goes: nothing more is asked
+      counting = true;
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+      await screen.findByTestId('dashboard.counts.counting');
+      before = countCalls(t).length;
+      cleanup();
+      await wait(COUNTING_RETRY_MS * 3);
+      expect(countCalls(t)).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks nothing while the tab is hidden and once when it is shown again, also while the hub counts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { t } = await world();
+      let counting = true;
+      t.client.on('GET /v1/me/tasks/counts', () => (counting ? { counting: { reason: 'building' } } : counts(2, 1, 1)));
+      mount(t);
+      await screen.findByTestId('dashboard.counts.counting');
+      act(() => showPage('hidden'));
+      const before = countCalls(t).length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COUNTING_RETRY_MS * 4);
+      });
+      expect(countCalls(t)).toHaveLength(before);
+      counting = false;
+      act(() => showPage('visible'));
+      await waitFor(() => expect(count('status.todo')).toBe('2'));
+      expect(countCalls(t)).toHaveLength(before + 1);
+    } finally {
+      vi.useRealTimers();
+      showPage('visible');
+    }
   });
 
   it('loads the counters again when a task changes its situation only in its attention record', async () => {

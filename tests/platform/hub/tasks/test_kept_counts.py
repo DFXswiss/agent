@@ -990,6 +990,44 @@ def test_a_request_over_many_tasks_answers_counting_while_the_kept_counts_cannot
         assert answer == _present(scene, monkeypatch, query, route), (route, query)
 
 
+GROUPED = ("group=status&people=1", "group=status&people=1&status=todo")
+"""Counter requests with a grouping and `people`: the present read answers their counters and groups."""
+
+
+def _grouped_answers(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> dict[tuple[str, str], dict[str, Any]]:
+    """The answers of `GROUPED` on both routes by the present read of every task, without the bound of
+    `kept.PRESENT_MAX`."""
+    with monkeypatch.context() as patched:
+        patched.setattr(kept, "PRESENT_MAX", 10**9, raising=False)
+        return {(route, query): _present(desk, patched, query, route) for route in ("org", "me") for query in GROUPED}
+
+
+def test_a_grouped_request_with_people_keeps_its_groups_while_the_kept_counts_cannot_answer(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at 3168418, finding 2: a request with a grouping reads every task for its counters and groups
+    (`read.count_tasks`); its `people` took the branch of a request without a grouping and replaced the whole answer -
+    counters and groups - by `counting` while the kept counts could not answer. On both routes, while the workgroup's
+    counts are being built and while more tasks are marked than a request corrects, `group=status&people=1` answers its
+    groups, counters and `people` as the present read does."""
+    monkeypatch.setattr(kept, "PRESENT_MAX", 100, raising=False)
+    expected = _grouped_answers(scene, monkeypatch)
+    for (route, query), answer in expected.items():
+        assert {"groups", "people"} <= set(answer), (route, query, answer)
+        assert _counts(scene, query, route) == answer, (route, query)
+    _settle(scene)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 5)
+    scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 19 = 2")
+    expected = _grouped_answers(scene, monkeypatch)
+    for (route, query), answer in expected.items():
+        assert _counts(scene, query, route) == answer, (route, query)
+    _settle(scene)
+    monkeypatch.setattr(kept, "READ_PENDING_MAX", 1000)
+    expected = _grouped_answers(scene, monkeypatch)
+    for (route, query), answer in expected.items():
+        assert _counts(scene, query, route) == answer, (route, query)
+
+
 MANY_AGENTS = 1000
 """The agents of a caller with many (`11-agent-access.md`: a user may have any number of agents)."""
 MINE = ("mine=1", "mine=1&situation=todo", "mine=1&tz=America/St_Johns", "mine=1&state=closed", "people=1&mine=1")
@@ -1287,6 +1325,96 @@ def test_people_with_more_marked_tasks_than_the_bound_take_the_present_read(
     _settle(scene)
     _exact(scene)
     _same(scene, monkeypatch, used, kept_used=True)
+
+
+FOREIGN_MARKS = 3000
+"""Tasks marked since the watermark in a workgroup the reader does not read: more than two request-side reads of the
+marks take (`2 * (READ_PENDING_MAX + 1)`)."""
+_FOREIGN_TASKS = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status,"
+    " urgency, assignee_id, topic_id, closed_at, model_consent) SELECT n.id, %s, %s, t.owner_id, t.state,"
+    " t.created_at, t.state_at, t.last_activity_at, n.number, t.status, t.urgency, NULL, NULL,"
+    " t.closed_at, t.model_consent FROM unnest(%s::uuid[], %s::bigint[]) AS n(id, number) CROSS JOIN LATERAL"
+    " (SELECT * FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT 1) t"
+)
+"""New tasks of another organization's workgroup, each a copy of the scene's task with the lowest ID."""
+
+
+def _mark_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """The statements over the marks (`count_xid`) the hub's connections run, with their parameters (spied)."""
+    found: list[tuple[str, Any]] = []
+    original = psycopg.Connection.execute
+
+    def spy(self: Any, query: Any, params: Any = None, **options: Any) -> Any:
+        if isinstance(query, str) and "count_xid" in query:
+            found.append((query, params))
+        return original(self, query, params, **options)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", spy)
+    return found
+
+
+def _rows_of_marks(plan: dict[str, Any]) -> int:
+    """The rows a plan read from `hub.task` and `hub.task_attention` by their marks: every row a scan of either table
+    with a condition on `count_xid` returned or removed, over all its loops."""
+    read = 0
+    conditions = " ".join(str(plan.get(name, "")) for name in ("Index Cond", "Filter", "Recheck Cond"))
+    if plan.get("Relation Name") in ("task", "task_attention") and "count_xid" in conditions:
+        loops = int(plan.get("Actual Loops", 1))
+        removed = int(plan.get("Rows Removed by Filter", 0)) + int(plan.get("Rows Removed by Index Recheck", 0))
+        read += (int(plan.get("Actual Rows", 0)) + removed) * loops
+    for child in plan.get("Plans", ()):
+        read += _rows_of_marks(child)
+    return read
+
+
+def test_a_request_reads_no_marks_of_workgroups_the_reader_does_not_read(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at 3168418, finding 1: the reads of a request took every task marked since the watermark in
+    the whole database, de-duplicated them, and only then kept the reader's workgroups and applied `READ_PENDING_MAX`
+    - a backlog of other tenants' writes was read by every counter request. Here `FOREIGN_MARKS` tasks are marked in
+    another organization's workgroup and ten in the reader's: the counters, `people=1`, a person, `mine=1` and the state
+    route each read at most `READ_PENDING_MAX + 1` marks per table (the plan's rows of every scan by the marks), answer
+    from the kept counts, and stay exact."""
+    _settle(scene)
+    other = scene.scene.world.public_org()
+    (foreign_wg,) = scene.rows("SELECT id FROM hub.wg WHERE org_id = %s ORDER BY id LIMIT 1", other.id)[0]
+    ids = [new_id() for _ in range(FOREIGN_MARKS)]
+    with statement_budget.fixture_setup("foreign marks"):
+        scene.execute(_FOREIGN_TASKS, other.id, foreign_wg, ids, [900000 + n for n in range(FOREIGN_MARKS)], scene.wg)
+        scene.execute("ANALYZE hub.task")
+        scene.execute("ANALYZE hub.task_attention")
+    scene.execute(
+        "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'normal' WHEN 'normal' THEN 'high'"
+        " WHEN 'high' THEN 'urgent' ELSE 'low' END"
+        " WHERE id IN (SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT 10)",
+        scene.wg,
+    )
+    statements = _mark_reads(monkeypatch)
+    queries = ("", "people=1", "assignee=none", f"topic={TOPIC}", "mine=1")
+    for route in ("org", "me"):
+        for query in queries:
+            used.clear()
+            _counts(scene, query, route)
+            assert used == _expected(query, True), (route, query, used)
+    status = scene.scene.reader.browser.get(f"/v1/orgs/{scene.org}/tasks/counts/status")
+    assert status.status_code == 200, status.text
+    assert status.json()["job"]["marked"] == 10
+    made = list(statements)
+    assert made
+    bound = 2 * (kept.READ_PENDING_MAX + 1)
+    with _context(scene).pool.connection() as connection:
+        for query, params in made:
+            cursor = psycopg.ClientCursor(connection)
+            cursor.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + query, params)
+            found = cursor.fetchone()
+            assert found is not None
+            read_rows = _rows_of_marks(found[0][0]["Plan"])
+            assert read_rows <= bound, (query, read_rows)
+    for route in ("org", "me"):
+        for query in queries:
+            assert _counts(scene, query, route) == _present(scene, monkeypatch, query, route), (route, query)
 
 
 FAR = 100_000_000
