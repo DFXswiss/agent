@@ -659,6 +659,25 @@ Notes on the verdicts:
 - B-085 and B-086: facts of the central builds, not transfers, so they take the mirror with the build heads of S8.
 - B-090: the branch tip alone would be `a`, but the read also proves that the task owner's own connection reads the commit, so it stays as an identity read, `c-token`.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
+A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
+
+- B-028, B-029: end with the records; the start of the CI gate the hub orders, which checks the Review 1 comment; the hub's job `ci_dispatch` starts the light checks on the record.
+- B-033: ends with the records; the merged head of an obligation exists only for the review comment reads of B-035.
+- B-035: ends with the records; the review comments of a merged pull request for `POST /v1/device/pr-outcomes`, replaced by the review records read from the hub.
+- B-060 to B-062: end with the records; the CI controller reads the Review 1 comment of a head and the guard's check of it, replaced by the Review 1 record read from the hub.
+- B-063 to B-066: end with the records; the CI controller's start of the CI gate after the label `ci`, which ends with the CI gate workflow.
+- B-067 to B-071: end with the records; the CI controller's dispatch of `lifecycle.light_workflows` after the Review 1 comment moves to the hub's job `ci_dispatch`.
+
+Rows where only a part ends, so they carry no note:
+
+- B-034: whether the base asks A38 reviews stays for the approval gate; the review facts behind it come from the records.
+- B-043: the review threads and the owner's Review 2 waiver stay GitHub facts; only the review comments of the review rule end.
+- B-044: the guard's live assessment keeps its other facts; only its selection of the review comments and of the local CI report ends.
+- B-056, B-057: the command `/agent-ci run` is what a person writes; it is replaced by a platform action in the one activation, not by a record.
+
 ### Counts
 
 - `a`: 21 rows.

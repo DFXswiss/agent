@@ -650,6 +650,13 @@ The steps only the owner can take at GitHub, each with its check:
 Each package is one pull request; the order keeps production working after each, and each can be released and rolled back alone.
 A new capability stands behind the feature switch named with it (`src/agent_hub/features.json`); a fix of a defect stands behind none.
 "Compared" means section 3.7 of the ADR: the old read still goes out, its answer is compared with the mirror's, and the differences are counted by cause.
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](pull-request-records.md) and are planned for the state with the switch `records_decide` on; while it is off, everything works as today.
+No package has a comparison phase or a comparison week: a package replaces a read directly behind its own switch, or it is deferred (ADR section 3.7, amendment of 2026-12-24).
+The lines "Compared" of the packages below, every removal "after its comparison" and every "after seven clean days" bind no package any more.
+What ends with the comments is no longer optimized: no package adds a mirror, a comparison, a cache or batching for reading or writing A38 review comments, local CI reports, visual reviews, closing comments and notices (ADR section 9, amendment of 2026-12-24).
+In S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment; hand-written comments, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver stay GitHub facts.
+A row of the parts whose request ends with the records carries the note "ends with the records" in the part's section "Rows that end with the records", and no package plans work for it.
+The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; the batched read of the merge state (#2385) replaces S6a; S3b-2 (#2258) is finished as it is and not extended.
 
 ### S0: measure the baseline per call site
 
@@ -937,6 +944,32 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - The largest savings (the background rounds in S11, the CI poll in S10) come last, because they need every part of the mirror; the order does not take the largest saving first.
 - Every package from S1 on has a switch of its own, so each is rolled back alone by one line; a package that only adds a table is rolled back by its switch too, and its table stays (E-66).
 - S0 is a measurement without a switch and is rolled back by a revert.
+- Amended on 2026-12-24 (#2403): the order above is replaced by the order below (ADR section 9, amendment of 2026-12-24).
+  The load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
+
+  0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub` (`src/agent_runner/contexts/outcomes.py:228` to `:236`).
+     This step needs no new change; only its review facts B-033 to B-035 end with the records ([runner-background.md](github-request-inventory/runner-background.md)).
+  1. The keeper's conflict watch: a round woken by a `push` or `pull_request` event reads only the links of the repositories the events named.
+     The tick of 120 seconds still reads every uncovered link (`src/agent_runner/github/events.py:133` to `:144`, `:255` to `:257`, `:341` to `:347`; `src/agent_runner/github/tasks.py:33` to `:39`; `src/agent_runner/github/watch.py:1860` to `:1906`).
+     Planned switch: `keeper_event_scope`; this is the largest remaining load.
+  2. `github.push` skips the comparison R-090 when the head read R-089 equals the parent that the task's own `github.commit` recorded.
+     R-089 and the write R-091 with `force` false stay; planned switch: `push_own_child`.
+  3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`; planned switch: `pull_update_no_first_read`.
+     It follows only after the change that moves the review comments to records has merged, because both change the same file.
+  4. `github.commit` takes the parent's tree listing R-085 from the task's own previous commit; planned switch: `commit_own_listing`.
+     R-083 stays as the check before the write.
+  5. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+  6. The installation scope from deliveries (#2251), after S5b.
+  7. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+
+  - The package S7, the A38 review comments from the mirror, is dropped, because its rows end with the records.
+  - The review-fact parts of S10 and S11 are dropped, because their rows end with the records.
+  - The moves of B-060 to B-065 in S12 are dropped, because those rows end with the records.
+  - A package that is only a comparison is not built.
+  - The reads of `github.merge_base` stay, because they prepare a write.
+  - The concept adds one `PATCH` of the link line per created pull request (`src/agent_runner/github/pulls.py:523` to `:539`) and none on an update of the text (`src/agent_runner/github/pull_update.py:112` to `:115`).
+  - The concept adds one dispatch per light workflow and head (`src/agent_hub/prflow/plan.py:279`).
+  - The comment requests of one pull request from its creation to its merge are about 65 today and about 5 with `records_decide` on, an estimate counted from the code paths, not a measurement.
 
 What the packages add before anything is removed:
 

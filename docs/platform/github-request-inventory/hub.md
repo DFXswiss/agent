@@ -614,6 +614,26 @@ Notes to the verdicts:
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
+A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
+
+- H-32: ends with the records; auto-merge reads the comments for the counted Review 1 and Review 2 and the confirmed class (`automerge/rules/guard.py`).
+- H-33: ends with the records; the files feed only the Markdown-only and carry rules of the review comments; the read of H-16 stays.
+- H-35: ends with the records; the committer time tells whether a review comment is newer than its head.
+- H-36, H-37: end with the records; `REVIEW.md` at the base decides only how the review comments count.
+- H-38: ends with the records; the comparison tells whether a review comment of an older head still covers the head.
+- H-39 to H-42: end with the records; the carry of a visual review comment over a baseline-only commit, replaced by the record `visual_review`.
+- H-59: ends with the records; the text of the older Review 2 comment of a carry, replaced by the review record of the older head.
+
+Rows where only a part ends, so they carry no note:
+
+- H-11: the comment bodies stay for what people write; only the review rows the reader parses from new comments end, because the record writes them.
+- H-34: the timeline stays for a person's draft hold; only its release by a newer first-run review comment ends, replaced by the time of the Review 1 record.
+- H-57, H-58, H-60: the carry and the scope of a later Review 1 keep their tree and comparison reads; only the naming of review comments by ID ends.
+- H-49 to H-51: the feature files of a declared class stay; only the confirmation line read from the review comments ends, with H-32.
+
 ### Counts
 
 | Verdict | Rows |

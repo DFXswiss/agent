@@ -848,6 +848,26 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): the rows below end with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md), section "What ends when the comments end"; while it is off they work as today.
+A row that ends gets no new work in any package (ADR-2032 section 9, amendment of 2026-12-24): no mirror, comparison, cache or batching; its verdict and package above stay as the record of what held.
+
+- R-040, R-041: end with the records; the duplicate rule of a review comment, replaced by the uniqueness of the record (`review_once`).
+- R-042 to R-047: end with the records; the guard's check of a review or report comment before `github.comment` posts it.
+- R-048: ends with the records; the review and report comments of a head, for the report gate and the review facts of a merged pull request.
+- R-049: ends with the records; the job set a local CI report comment is verified against, replaced by the record `local_ci`.
+- R-050 to R-052: end with the records; the label `ci` set right before a Review 1 comment and taken back after a failed comment, replaced by nothing.
+- R-055, R-056: end with the records; the defect-free Review 1 comment and its poster's permission before the label `ci`, replaced by the Review 1 record.
+- R-059 to R-061: end with the records; the review rule and the review comments of a merged pull request, replaced by the review records read from the hub.
+- R-067: ends with the records; the start of `ci-after-review-1.yml`, which ends with the CI gate workflow.
+
+Rows where only a part ends, so they carry no note:
+
+- R-053: the write of `github.comment` stays for every comment that is no record; only the post of a review or report comment ends.
+- R-054: the labels and the head stay for the rule of the label `ci`, also its refusal on an issue; only the comment read of R-055 behind it ends.
+- R-029, R-070: `github.get_pull_request` and `github.get_issue` keep giving a session the comments.
+
 ### Counts
 
 | Verdict | Rows |

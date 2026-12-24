@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-22); the decision of step 2 of rule [E-94](../KONZEPT.md#e-94) and the inventory that rule [E-93](../KONZEPT.md#e-93) asks for.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the work packages of section 9.
 Amended on 2026-12-23: the open decisions O-2 and O-3 of section 10 are decided, both yes as recommended; the other open decisions stay open.
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md), without a comparison phase (sections 3.7 and 9).
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -108,6 +109,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - The mirror's answer is used for nothing before its comparison passed.
 - A read is switched to the mirror after seven consecutive days without an unexplained difference, and its code is removed one release later.
 - The comparison is a new capability and stands behind the feature switch of its package; a defect it finds in today's code is fixed without a switch.
+- Amended on 2026-12-24 (#2403): no package has a comparison phase or a comparison week.
+  A package replaces a read directly behind its own switch, or it is deferred; the rules above bind no package any more.
 
 ### 3.8 Texts stay in the delivery; the model points at them
 
@@ -251,6 +254,42 @@ The read of the commit before it (R-084, R-095 and the first request of R-103) i
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+
+Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md).
+Each is planned and written for the state with the switch `records_decide` on; while it is off, everything works as today.
+What ends with the comments is no longer optimized: no package adds a mirror, a comparison, a cache or batching for reading or writing A38 review comments, local CI reports, visual reviews, closing comments and notices.
+Among those places are `review_once`, `label_ci`, `review_rule`, `approval_gate`, `a38_report`, the first review of the CI controller, the review facts of the obligations (`POST /v1/device/pr-outcomes`, the concept's step "The record decides") and `gh_a38_review`.
+Other pull requests (#2345, #2347) convert those places as the concept says; no package changes their files.
+In every package from S7 to S12 the review facts come only from the records and the review columns of the hub, never from a mirrored comment.
+These stay GitHub facts: the comments people write by hand, review threads, ordinary GitHub reviews, the release evidence and the owner's Review 2 waiver.
+The rows of the plan whose requests end with the records carry the note "ends with the records" in the plan's parts ([hub.md](../github-request-inventory/hub.md), [runner-operations.md](../github-request-inventory/runner-operations.md) and [runner-background.md](../github-request-inventory/runner-background.md), each in its section "Rows that end with the records").
+No package has a comparison phase (section 3.7, amendment of 2026-12-24).
+The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are.
+The batched read of the merge state (#2385) replaces S6a.
+S3b-2 (#2258) is finished as it is and not extended: ordinary reviews and review threads stay facts of GitHub.
+
+Amended on 2026-12-24 (#2403), the order of the packages: the order of the plan's section 8 ("Order and dependencies") is replaced by the order below.
+
+The plan's section 8 names the code of each step; the load named below is an estimate derived from a six-hour count of the requests per type, not a measurement.
+
+0. The pull request state of the outcome rounds comes from the hub through the existing switch `rounds_from_hub`; no new change, only its review facts (B-033 to B-035) end with the records.
+1. A round of the keeper's conflict watch woken by a `push` or `pull_request` event reads only the links of the repositories the events named, while the tick of 120 seconds still reads every uncovered link.
+   Planned switch: `keeper_event_scope`; this is the largest remaining load.
+2. `github.push` skips the comparison R-090 when the head read R-089 equals the parent that the task's own `github.commit` recorded; R-089 and the write R-091 with `force` false stay.
+   Planned switch: `push_own_child`.
+3. `github.update_pull_request` drops the first read R-062 of an update that names neither `draft` nor `labels`.
+   Planned switch: `pull_update_no_first_read`; it follows only after the change that moves the review comments to records has merged, because both change the same file.
+4. `github.commit` takes the parent's tree listing R-085 from the task's own previous commit; R-083 stays as the check before the write.
+   Planned switch: `commit_own_listing`.
+5. The batched read of the merge state (switch `pull_merge_state_batched`, #2385).
+6. The installation scope from deliveries (#2251), after S5b.
+7. The session reads from the mirror, S9b to S9e, on the routes of #2255.
+
+The package S7, the A38 review comments from the mirror, is dropped, because its rows end with the records.
+The review-fact parts of S10 and S11 are dropped, because their rows end with the records.
+The moves of B-060 to B-065 in S12 are dropped, because those rows end with the records.
+A package that is only a comparison is not built.
+The reads of `github.merge_base` stay, because they prepare a write.
 
 ## 10. Open decisions of the owner
 
