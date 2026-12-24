@@ -1466,7 +1466,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
-  The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
+    The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
 
@@ -1587,6 +1587,13 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   failed send repeats the same request only while the model is unchanged.
   While the list is not read (or a hub of an
   older release has none) the field is not shown and the task takes the default.
+- **To-dos** (`ui/composer/OrderTodos.tsx`, `core/tasks/orderTodos.ts`, [pull request records](../pull-request-records.md) "How the to-do list is built"; only while `features.task_todos` of `GET /v1/config` is true, off the composer shows nothing of it and sends no `todos`): the field "To-dos" below the prompt, for "To-do only" (§8.6) and for a start alike.
+  A text is added with "Add" or with Enter in its field (Enter there never sends the task) and removed with "Remove"; an empty text is not added, and a text has at most 300 characters ("A to-do has at most 300 characters.").
+  At 20 to-dos the field gives way to the sentence "A new task takes at most 20 to-dos.
+  Add more on the task's page once it is created." / "Ein neuer Task nimmt höchstens 20 To-dos mit.
+  Weitere fügst du auf der Seite des Tasks hinzu, sobald er angelegt ist.".
+  On send each text is sealed in the browser as the event `task.todo` of the new task under a new UUIDv7 `ref`, the to-do's ID, and the events go as `todos` in the same `POST /v1/tasks`; the answer's `todos` give their positions, with which they enter the event reader.
+  A request repeated after a lost answer keeps its list; another list makes a new request.
 
 While the feature `start_net_free` is on, the start page has no composer (§4.0, ADR-1189 §5): the composer of each workgroup page (§5.1, "New task") shows the suggestion chips, and the empty state of "Tasks" (§5.1a) and `/o/:org?new=1` lead to "New task" of a workgroup page (`/o/:org/w/<wg>?new=1`, §4.0 "Start page of net free").
 
@@ -2612,9 +2619,11 @@ The task list links here
   `session_id`, whose operation is the to-do; of that writer's events the earliest counts, and when they carry
   different words the to-do has none; one that is not found or does not open reads "This to-do cannot be opened
   here.".
-  A session's to-do is named by its operation, so the event found is its text; a person's to-do names no event, so its
-  text opens only after the walk over the task's events reached their start (bounded; at the bound or on a failure it
-  stays unopened).
+  A to-do of origin `order` is read only from the event its creation stored, the `text_event_id` of its row (added to the answer by DFXswiss/agent#2412): a `task.todo` whose `ref` is the to-do and whose author is its `created_by` (the person, or the person's agent with its own identity).
+  When that event does not open, or the row names no `text_event_id`, the to-do has no text; a later event of the same author never takes its place.
+  A session's to-do is named by its operation and an order's by its event, so the event found is its text; a person's
+  to-do names no event, so its text opens only after the walk over the task's events reached their start (bounded; at
+  the bound or on a failure it stays unopened).
   The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
   {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
   (`todos.overview.remainder`) - to the task's full list.
