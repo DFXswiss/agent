@@ -142,6 +142,8 @@ class Reader:
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
     was_held: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+    outside: GitHubApp | None = None
+    """The client of the read outside the core repositories (`_outside`), None until a pass needs it."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -183,6 +185,11 @@ class Reader:
             await carry.judge_due(context, self.app)
             # then the scope of a later Review 1 (ADR-1476), after the carry-over, which may spare the review
             await scope.judge_due(context, self.app)
+            # last the pull requests outside the core repositories, while the hub acts for them (switch
+            # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
+            from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+
+            await outside_read.read_due(context, self._outside(context), self.scope)
         except Held:
             self.was_held = True
             self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete
@@ -192,6 +199,15 @@ class Reader:
             self.was_held = True
             self.reconciling.clear()
         return changed
+
+    def _outside(self, context: Any) -> GitHubApp | None:
+        """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
+        the first pass that needs it while the hub acts for them; None while it is off or without a client."""
+        from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
+
+        if self.outside is None and outside_read.acting_in(context):
+            self.outside = github_access.client_for(context.config, outside=True)
+        return self.outside
 
     def _permitted(self, repo: store.Repo) -> bool:
         """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
