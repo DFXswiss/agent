@@ -182,10 +182,9 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
                 elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
     for row in left:
-        if definition.suite_of(row) is None:
-            problems["unclaimed"].add(row)
-        elif definition.suite_of(row) != heavy.LIGHT:
-            problems["no_test"].add(row)
+        suite = definition.suite_of(row)
+        if suite != heavy.LIGHT:
+            problems["unclaimed" if suite is None else "no_test"].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
     problems["empty_suite"].update(counts.keys() - tested)
