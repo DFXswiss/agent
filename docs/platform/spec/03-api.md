@@ -1099,6 +1099,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     while `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all does a to-do through its row of `hub.pull_record_pull` (one row by key);
     the row's task is the to-do's task (otherwise `404 not_found` `pull`, also without a row) and the named head is the row's head (otherwise `409 conflict` `head`);
     the to-do names the row (`done_pull_id`) and `done.repo` its `owner/name`; the session's `task.todo_done` decides alike
+- Endpoint: `POST /v1/tasks/{task}/todos/{todo}/reopen` **(new, #2411, pull-request-records.md; feature `task_todos`)**
+  - Right: task:write, and a member of the task's organization (`404 not_found` otherwise), as done and drop
+  - Request → Response: `{}` → `{todo,open_todos}`: a done or dropped to-do of the task open again (state `open`, `done` and `dropped_by` null; the row stays), only by a person (no operation type of a session);
+    the audit lock, then the task's row (its count, within 200 open to-dos: `413 quota_exceeded` `open_todos_limit`), then the to-do; an open to-do `409 conflict` `todo_state` (on a task at its limit the count refuses first, `413`), one of another task or none `404 not_found`; audit `task.todo_reopen` naming the person;
+    while `task_todos` is off the route does not exist (`404 not_found`, as an unknown path)
 - Endpoint: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` **(new, pull-request-records.md; feature `task_todos`)**
   - Right: org:member
   - Request → Response: → `{todos:[task_todo],next_before}`: the to-dos the pull request left, newest first, 50 a page (`before` the ID of the last to-do of the page before), one range of `task_todo_item_pull`; members only, also for a public repository; read log `read.org.pull_todos`;
@@ -2963,7 +2968,10 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: → `{catalog}`: the triggers, the fields of `field_changed`, the actions, the fields of an action `field`, the recipients of `notify`, the values of the condition `actor`, the most actions of a rule and the three rules the order names, ready to save (`templates`)
 - Endpoint: `GET /v1/orgs/{org}/rules`
   - Right: org:member
-  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50)
+  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before, figures {enabled, disabled, archived, live}, full, full_reason}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50).
+    `figures {enabled, disabled, archived, live}` counts the rules of the scope (the organization, or the topic with the organization) by state, and `live` those of the scope not archived, the total of the list of live rules, on every page of the scope alike, in the same statement as the rows (ADR-906 invariant 7); a reader never adds `enabled` and `disabled` up.
+    `full_reason` names the bound: `live` (200 not archived; archiving one frees a place), `stored` (2000 in all, archived ones included; archiving frees none, also when both are reached), null while `full` is false.
+    `full` is true while the organization holds 200 rules not archived or 2000 in all, counted over the whole organization also with `topic`: a new rule is then refused `413 quota_exceeded`
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
   - Right: org:member
   - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
@@ -2972,7 +2980,7 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
-    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`, with the limit and usage of the bound the list names as `full_reason`: the stored bound when both are reached); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing

@@ -5586,6 +5586,10 @@
    "/properties/runs/maxItems": "page"
   },
   "contracts/api/org-rules.response.json": {
+   "/properties/figures/properties/archived/maximum": "integer",
+   "/properties/figures/properties/disabled/maximum": "integer",
+   "/properties/figures/properties/enabled/maximum": "integer",
+   "/properties/figures/properties/live/maximum": "integer",
    "/properties/rules/maxItems": "page"
   },
   "contracts/api/task-offers.response.json": {
@@ -5609,6 +5613,9 @@
    "/properties/position/maximum": "integer"
   },
   "contracts/audit/task.todo_drop.json": {
+   "/properties/position/maximum": "integer"
+  },
+  "contracts/audit/task.todo_reopen.json": {
    "/properties/position/maximum": "integer"
   },
   "contracts/api/org-device-operator-root.response.json": {
@@ -5670,6 +5677,9 @@
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-drop.response.json": {
+   "/properties/open_todos/maximum": "open"
+  },
+  "contracts/api/task-todo-reopen.response.json": {
    "/properties/open_todos/maximum": "open"
   },
   "contracts/api/task-todo-post.response.json": {

@@ -473,6 +473,7 @@ A checklist item ([milestones](adr/1049-milestones.md)) belongs to a milestone, 
 - Origins: `order` (written when the task was ordered or planned), `review` (a finding of the class `task_todo`), `person`, `session`.
 - States: `open`, `done`, `dropped`.
   `done` names the pull request and head that did it; `dropped` is given only by a person and names that person.
+  A done or dropped to-do is open again when a review finds it not done, or when a person reopens it; it then names no pull request and no person who dropped it, and its audit row names the person who reopened it.
   A row is never deleted.
 - The task row keeps the count of open to-dos, changed in the same transaction as the to-do, so no read counts.
 - A task without a pull request has the same list: the list belongs to the task, not to the pull request.
@@ -510,7 +511,10 @@ The details this concept left open, decided in its sense when the list was built
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
 - A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
   Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
-- A person's add, done and drop take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
+  It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
+  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person undoes what was done or dropped.
 - A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
@@ -527,6 +531,8 @@ The details this concept left open, decided in its sense when the list was built
   Every answer of a to-do carries `text_event_id`, a column of the row the answer already reads, null for every other origin (no further statement).
   An event that does not open, or a hub that does not send the field, gives no text; a later event of the same writer never replaces it.
 - Built: the hub part of the to-dos of an order, behind `task_todos` (pull request #2402; its statements in the inventory entry of the call, [V7](hub-call-inventory/V7.md)); the new-task form of the web client and `agent-platform task create` follow in their own pull requests.
+- Built: the web part of the to-dos of an order, behind `task_todos` (pull request #2410): the field "To-dos" of the form "New task" seals each text in the browser as the `task.todo` of the new task under a new UUIDv7 `ref` and sends them as `todos`, at most 20 with a sentence at the limit ([06-web](spec/06-web.md) §4.1).
+  The web reader reads the text of an order's to-do only from the event `text_event_id` names.
 - Built: `agent-platform task create --todo` and `task capture --todo` (pull request #2412, `agent_platform.ordertodos`), only while the hub reports `task_todos` on, and `text_event_id` in every answer of a to-do (a column of `TODO_COLUMNS`, contract `task_todo`); `todo list` reads a to-do of an order only from the event `text_event_id` names.
 
 ### What a review does with the list
@@ -630,6 +636,7 @@ Clear columns only; every text is a sealed event.
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
 | `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, its repository and organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |
+| `POST /v1/tasks/{task}/todos/{todo}/reopen` | a done or dropped to-do open again, and the task's count | the task, its count and the to-do, each by key |
 
 - The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
@@ -684,6 +691,7 @@ What the web client decides for the page and for the list of a task (behind `pul
   Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
   A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
   A to-do of an order is read only from the event its creation stored, which the answer names (`text_event_id`): its `ref` the to-do, its author the to-do's `created_by` (the signing author of the creation, also the person's own agent); when that event does not open, or the answer has no `text_event_id`, the to-do has no text, never the text of another event.
+  The web reader binds it in `core/records/sealed.ts` (`boundText`).
 - A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
 - The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
 - The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.
