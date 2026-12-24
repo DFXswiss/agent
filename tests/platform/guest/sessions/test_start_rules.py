@@ -125,9 +125,11 @@ def test_the_accepted_start_names_its_attempt_and_takes_the_count(
 
 
 def test_a_subagents_accepted_start_names_no_question_rule(
-    context: ControlContext, control_client: ControlClient
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
-    """A subagent gets no rule and its record names none: the runner never records one for it."""
+    """A subagent gets no rule and its record names none: the runner never records one for it. The start goes through
+    the manager of the test (`manager`), as every start of this file, never the golden image's defaults."""
     child = request(depth=1, parent_session_id="0193000b-0000-7000-8000-000000000009")
     assert created(control_client, child)[0] == 200
     assert accepted_rules(context) == ["absent"]
+    assert applied(manager) == (False, None)
