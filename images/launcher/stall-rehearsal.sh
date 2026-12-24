@@ -77,13 +77,15 @@ bounded() {
 	"$@" &
 	pid=$!
 	# the watcher writes nowhere, so a command substitution around `bounded` ends with the command, not the watcher;
-	# it ends with 0 only after its kill -9 reached the command
-	( sleep "$limit"; kill -9 "$pid" ) > /dev/null 2>&1 &
+	# it ends with 0 only after its kill -9 reached the command. Once its bound passed it ignores USR1, so the end below
+	# can no longer turn a kill it sent into no bound: a watcher that has fired still ends with 0, however late it runs
+	( sleep "$limit"; trap '' USR1; kill -9 "$pid" ) > /dev/null 2>&1 &
 	watcher=$!
 	wait "$pid"
 	status=$?
-	# kill -9: an ignored INT or TERM (resume) must not keep the watcher, which would then kill an ID that is free again
-	kill -9 "$watcher" 2>/dev/null
+	# USR1 ends a watcher that is still waiting for its bound, which would then kill an ID that is free again; not INT or
+	# TERM, which the resume ignores and the watcher would inherit
+	kill -USR1 "$watcher" 2>/dev/null
 	wait "$watcher"
 	fired=$?
 	if [ "$fired" = 0 ] && [ "$status" = 137 ]; then

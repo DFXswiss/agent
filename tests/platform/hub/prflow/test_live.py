@@ -134,6 +134,19 @@ def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
     assert _posts(fake) == [f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"]
 
 
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
+def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
+    """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
+    GitHub jobs, so the writer starts or re-runs none of its workflows, also with a list of them and for an intent
+    recorded before; it sends nothing."""
+    fake = Fake()
+    repo = "DFXswiss/Backend"
+    writer = GitHubWriter(fake, {repo: ["api-pr.yaml"]})
+    with pytest.raises(WriteRefused, match=f"^{live.PLATFORM_CI}$"):
+        writer.write(dataclasses.replace(_write(kind), repo=repo))
+    assert not fake.calls
+
+
 def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
     runs = {
         "workflow_runs": [
