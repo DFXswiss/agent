@@ -81,9 +81,7 @@ REASONS = ("switch", "not_core")
 _FACTS = (
     "SELECT r.id, r.full_name, p.number, p.head_sha, p.base, v.run, v.head_sha, v.result, v.defects, v.model, v.at"
     " FROM hub.core_repo r {pull}"
-    " LEFT JOIN LATERAL (SELECT w.run, w.head_sha, w.result, w.defects, w.model, w.at FROM hub.pull_record x"
-    " JOIN hub.core_review w ON w.record_id = x.id WHERE x.repo_id = r.id AND x.number = p.number"
-    " AND x.head_sha = %(head)s AND x.kind = 'review') v ON true"
+    f" LEFT JOIN LATERAL ({store.HEAD_REVIEWS_OF_ROW}) v ON true"
     " WHERE r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
 BY_NUMBER = _FACTS.format(pull="LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s")
