@@ -551,6 +551,11 @@ Operation types and parameter examples:
   Where records decide (section "Where records decide", case (a)), Review 1 and Review 2 name the current head by
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
+<!-- switch: hub_self_merge -->
+  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs no such
+  request: the hub merges it once its conditions hold (section "Working mode: auto_merge"), and a request changes
+  nothing for it; a release pull request, one from a fork and one that changes the merge rules keep their own route.
+<!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
   A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
@@ -840,6 +845,8 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   Never ask a person for logs.
   In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
   Fix the cause or report an unrelated failure and leave the retry to a person.
+  While the switch `hub_leads_pulls` is on, the hub itself starts a light run that only its time limit ended once more;
+  you still start none.
   In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the
   failure and the repository permits a retry.
   Never re-run a run held for Review 1:
@@ -1108,6 +1115,10 @@ Records decide only together with the switch `pull_records`, which the activatio
   changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
+<!-- switch: hub_self_merge records_decide -->
+- Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well: its Review
+  1 record decides them (section "Working mode: auto_merge").
+<!-- switch end -->
 <!-- switch: finding_classes -->
 
 ## Three classes of finding
@@ -1142,6 +1153,10 @@ Every finding of a review has exactly one class.
 - Review 1 runs until it finds no merge blocker; the limit of five complete passes stays.
 - Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
   names that count as `merge_blockers` in place of `blocks_merge`.
+<!-- switch end -->
+<!-- switch: finding_classes hub_self_merge -->
+- Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without an open merge blocker, and where
+  records decide its merge as well; Review 2 of the same head follows (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: task_todos -->
 
@@ -1252,7 +1267,8 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4).
+mode (section "Working mode: coordinator", point 4); so it is while every open pull request the hub drives for your task
+has no change yet, or the hub drives it for another task (point 2 there).
 
 ## Migrations and references in parallel branches
 
@@ -1392,7 +1408,7 @@ When it finds one, the platform continues the session with an instruction of the
 That never applies to:
 
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
-- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task;
+- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task, and so they are while each of its open pull requests has no change yet or is driven for another task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
@@ -1462,7 +1478,7 @@ The instruction comes as your next prompt; it may change or stop your work.
 
 A task may have working modes: ways of working a person chose for it (for example "halte dich an A38", "nutze den
 Orchestrator", "mit Merge-Spur").
-None is on unless a person chose it; without a mode you work as these rules say.
+None is on unless a person chose it, or the hub switched on `coordinator` as said below; without a mode you work as these rules say.
 While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
 While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request in a core repository; a person may switch it off.
 The context
@@ -1509,7 +1525,7 @@ A pull request a person's merge order covers (ADR-1433) needs no class: the plat
 <!-- switch: hub_self_merge -->
 Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
 The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
-Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1520,8 +1536,10 @@ The platform judges no kind of change: Review 1 and Review 2 of the head each co
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with `automerge_class` in their record in section "Where records decide", case (a); a wrong class is a review defect, and the platform checks only mechanical facts.
 A pull request that keeps its review comments confirms the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
 When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
+<!-- switch end -->
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
@@ -1529,10 +1547,20 @@ say.
 <!-- switch: records_decide -->
 Where records decide (section "Where records decide", case (a)), the reviews are records in place of the review comments.
 <!-- switch end -->
+<!-- switch: !hub_self_merge -->
 The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
+<!-- switch end -->
+<!-- switch: hub_self_merge -->
+The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every condition holds
+on exactly its current head: the guard's status `success` (in a repository without the guard, the approval gate's
+`agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent, where records
+decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
+protected path changed.
+While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
+<!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
 and never switch auto-merge on for another task or pull request (only the hosted orchestrator does so for its user,
@@ -1601,6 +1629,8 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
    your turn ends and wakes you on those ends again, as for a task without this mode.
+   It does the same while each open pull request of this task has no change yet - no job comes before your first push -
+   or is driven for another task: the hub gives the jobs of a pull request to one task alone.
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example
