@@ -27,7 +27,7 @@ from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
 from agent_hub.models import limits
 from agent_hub.subscriptions import jobs
-from agent_hub.subscriptions.orgowned import MAX_PART
+from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -35,7 +35,7 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.subscriptions.test_org_owned import _online
+from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     AtHub,
     _header_text,
@@ -345,6 +345,21 @@ def _rotations(studio: Studio, routes: Routes) -> None:
         assert studio.org_epoch() == epoch
 
 
+def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
+    """`ROTATIONS` rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds
+    once those of the first program are gone."""
+    owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
+    readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
+    for epoch in range(2 + ROTATIONS, 2 + 2 * ROTATIONS):
+        held = studio.rows("SELECT id::text, version, kind FROM hub.credential WHERE owner_id = %s", studio.org)
+        assert len(held) == MAX_ROTATED
+        sealed_again = [_record(studio, kind, record_id, version + 1, epoch) for record_id, version, kind in held]
+        routes.once(
+            f"POST /v1/orgs/{{org}}/credentials/rotate ({MAX_ROTATED} records)",
+            lambda e=epoch, r=sealed_again: status(_key_epoch(studio, e, readers, r), 200),
+        )
+
+
 def _transfers(studio: Studio, routes: Routes, first: list[str]) -> None:
     """A transfer to the organization while the second program is full: refused at the first program's limit, started
     and moved with one place left; a move takes that place, so the next one needs a removal."""
@@ -385,6 +400,7 @@ def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
     _changes(studio, routes, second, first)
     _rotations(studio, routes)
     _transfers(studio, routes, first)
+    _rotations_at_once(studio, routes, owner)
     routes.once(
         "DELETE /v1/subscriptions/{id} (primary)",
         lambda: status(studio.scene.admin.browser.delete(f"/v1/subscriptions/{primary}"), 200),

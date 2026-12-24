@@ -121,7 +121,7 @@ def test_an_incomplete_or_stale_upload_changes_nothing(desk: Any) -> None:
     refused()  # one removed since
 
 
-def test_an_upload_belongs_to_its_rotation_its_writer_and_the_writers_key(desk: Any) -> None:
+def test_an_upload_belongs_to_its_rotation_its_writer_and_the_writers_key(desk: Any, owner: Any) -> None:
     """Records of another rotation or of another admin, and records signed under a key the writer lost, never count."""
     studio = _studio(desk)
     scene, other = studio.scene, studio.promote(studio.scene.writer)
@@ -135,7 +135,10 @@ def test_an_upload_belongs_to_its_rotation_its_writer_and_the_writers_key(desk: 
     theirs = [_again(studio, record_id, by=other) for record_id in held]
     assert _upload(studio, rotation, theirs, by=other).status_code == 200
     assert _uploaded(studio) == 6
-    studio.execute("UPDATE hub.org_rotation_record SET author_key = %s WHERE author_id = %s", bytes(32), scene.admin.id)
+    # the hub's own role may not change an uploaded row
+    owner.execute(
+        "UPDATE hub.org_rotation_record SET author_key = %s WHERE author_id = %s", (bytes(32), scene.admin.id)
+    )
     _refused(_finish(studio, rotation, readers=readers), 409, "version_conflict")
     assert studio.org_epoch() == 1
     assert _finish(studio, rotation, by=other, readers=readers).json() == {"epoch": 2, "records": 3}
@@ -201,14 +204,14 @@ def test_one_request_takes_222_records_and_names_the_way_for_more(desk: Any) -> 
     assert _key_epoch(studio, 2, readers, [record]).json() == {"epoch": 2, "records": 1}
 
 
-def test_an_unfinished_upload_is_removed_after_an_hour(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unfinished_upload_is_removed_after_an_hour(desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     studio = _studio(desk)
     held, rotation = _held(studio), str(uuid7())
     assert _upload(studio, rotation, [_again(studio, record_id) for record_id in held]).status_code == 200
     context = desk.hub.app.state.hub
     assert (jobs.prune_rotations(context), _uploaded(studio)) == (0, 3)
     age = orgowned.UPLOAD_KEPT + timedelta(seconds=1)
-    studio.execute("UPDATE hub.org_rotation_record SET created_at = created_at - %s", age)
+    owner.execute("UPDATE hub.org_rotation_record SET created_at = created_at - %s", (age,))
     monkeypatch.setattr(orgowned, "PRUNE_ROWS", 2)  # more than one statement
     assert (jobs.prune_rotations(context), _uploaded(studio)) == (3, 0)
     _refused(_finish(studio, rotation), 409, "version_conflict")
