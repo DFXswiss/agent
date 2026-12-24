@@ -168,7 +168,8 @@ def test_a_confirm_without_a_request_and_a_malformed_owner(watch: Watch) -> None
     missing = operator.browser.post(confirm_path(), json=confirming(NO_REQUEST))
     assert (missing.status_code, missing.json()["error"]) == (404, "not_found")
     for body in ({}, {"request_id": "not-a-request"}, {"request_id": NO_REQUEST, "org": "x"}):  # its body's form
-        assert operator.browser.post(confirm_path(), json=body).status_code in (400, 422), body
+        refused = operator.browser.post(confirm_path(), json=body, extensions={"contract": False})
+        assert refused.status_code in (400, 422), body
     assert watch.admin.browser.put(path(watch.mine.id, "-not-a-login"), json={}).status_code in (400, 422)
     assert watch.admin.browser.put(path(watch.mine.id, "a" * 40), json={}).status_code in (400, 422)
     assert rows(watch) == []

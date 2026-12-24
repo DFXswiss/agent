@@ -1010,6 +1010,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "deploy_attention": (
+            "3c",
+            "derived from a deploy target, its mailbox and the workgroup's access (ADR-849 section 7, job"
+            " deploy.attention)",
+        ),
         "org_access_totals": (
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
@@ -1177,6 +1182,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_check_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_status": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
         "gh_workflow_run": ("projection", f"{_MIRROR} (ghmirror/checkstore.py)"),
+        "gh_review": ("projection", f"{_MIRROR} (ghmirror/reviewstore.py)"),
+        "gh_review_thread": ("projection", f"{_MIRROR} (ghmirror/reviewstore.py)"),
         "gh_compare": (
             "3c",
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"

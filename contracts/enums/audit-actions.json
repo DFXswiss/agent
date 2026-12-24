@@ -2492,6 +2492,10 @@
     {
       "action": "read.org.pull_todos",
       "group": "read"
+    },
+    {
+      "action": "read.org.deploy_attention",
+      "group": "read"
     }
   ]
 }

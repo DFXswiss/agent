@@ -73,7 +73,7 @@ def tree(root: Path) -> Path:
         "src/agent_hub/unused/x.py": "# not imported",
         "src/agent_hub/top.py": "# a top-level module",
         "src/agent_hub/vm_packages.json": '{"sold": "one"}',
-        "src/agent_hub/features.json": '{"not": "named"}',
+        "src/agent_hub/unnamed.json": '{"not": "named"}',
     }.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
@@ -91,7 +91,7 @@ def test_the_key_follows_migrations_suite_scripts_and_the_packages_of_the_seed(
     (root / "scripts/other.py").write_text("# changed")
     (root / "src/agent_hub/unused/x.py").write_text("# changed")
     (root / "src/agent_hub/orgs/notes.md").write_text("# changed")
-    (root / "src/agent_hub/features.json").write_text('{"changed": true}')
+    (root / "src/agent_hub/unnamed.json").write_text('{"changed": true}')
     assert cache_module.key(root, modules) == first
     for changed in (
         "src/agent_hub/db/migrations/0001_a.sql",
@@ -117,9 +117,10 @@ def test_the_key_of_the_repository_covers_the_seed_and_the_device_double(cache_m
     found = cache_module.inputs()
     assert cache_module.ROOT / "src/agent_hub/pulls/core_repos.json" in found
     # the seed writes the sold work VM size of `agent_hub/vm_size.py`, a top-level module that loads it from
-    # `vm_packages.json` (Review 1 of #2146); the feature switches the seed does not depend on stay out
-    assert cache_module.ROOT / "src/agent_hub/vm_packages.json" in found
-    assert cache_module.ROOT / "src/agent_hub/features.json" not in found
+    # `vm_packages.json` (Review 1 of #2146); every other data file there, such as the feature switches the seed does
+    # not depend on, stays out
+    top = cache_module.ROOT / "src/agent_hub"
+    assert [path for path in found if path.parent == top and path.suffix == ".json"] == [top / "vm_packages.json"]
 
 
 def test_the_postgres_tools_match_the_server(

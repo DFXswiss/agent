@@ -59,7 +59,7 @@ knows - it reports its measured disk (`disk.CONTAINER_FREE`, DISK-MEASURED.md) a
 `several` - holds several open grants at once, each within its room: a further start there needs its disk to fit now
 with every grant counted (`disk.judge` with the reservations of `diskroom.RESERVED_SQL`, which hold every grant made
 since the device measured, read after the placement lock) and its reported RAM to cover it and everything booked there
-(`room.booked_mib`: the open grants, the moves to it and the children placed there; with the switch `central_images` on
+(`room.booked_many`: the open grants, the moves to it and the children placed there; with the switch `central_images` on
 also the RAM of the live image builds placed there that its report does not show yet, `Reserved.image_memory_mib`), by
 the RAM test of every other device's room (`room.covers`, which `room.has_room` applies). The placement lock
 serializes the judgements, so the second of two starts judged at once reads the first one's grant and never takes the
@@ -84,7 +84,7 @@ grant records on the ticket whether another eligible device of the task passed t
 (`_room_elsewhere`): it offers the size and may take a grant beside its open ones (`_offering`), is eligible and not
 strained by the scheduler's judgement, its disk fits now with what the hub granted there since it measured
 (`disk.judge` with the candidate's reservations), and its RAM covers the start with everything booked there
-(`room.has_room` with `room.booked_mib`, at most `WEIGHED` devices read per judgement, shared with the move). A
+(`room.has_room` with `room.booked_many`, at most `WEIGHED` devices read per judgement, shared with the move). A
 judgement that asks a move
 records true (its target passed the same tests). `hub.work_start.room_elsewhere` keeps true once it was true
 (migration `20261222190010_work_start_room_elsewhere`): it is the measure of the binding that ML-18 ends - a ticket of
@@ -265,8 +265,8 @@ def _admit(
         return disk.judge(source.capacity, disk_need, reserved=local_reserved())
 
     free = caller in _offering(db, [caller], req.cpus, now)
-    # the bookings of the devices weighed in this judgement (`room.booked_mib`), shared by the move and the record of
-    # room elsewhere: at most `WEIGHED` devices are read, however both use them (ADR-1191)
+    # the bookings of the devices weighed in this judgement (`room.booked_many`, `_weigh`), shared by the move and the
+    # record of room elsewhere: at most `WEIGHED` devices are read, however both use them (ADR-1191)
     bookings: dict[str, int] = {}
 
     def judged(verdict: Verdict, eligible: Eligible | None = None) -> Judgement:
@@ -390,17 +390,28 @@ def _room_elsewhere(
     elsewhere"): its reported RAM covers the start (a test in memory), then with everything booked there. The bookings
     are read for at most `WEIGHED` devices per judgement, together with those the move read (`bookings`, filled in
     here); once that many are read, a device not yet read is passed and the devices read already are still judged, and
-    when none of them has room the answer is false (ADR-1191: a bounded number of statements)."""
-    for _, item, _fit in eligible:
-        if item.device_id == caller or not room.has_room(item, need, 0):
-            continue
+    when none of them has room the answer is false (ADR-1191: a bounded number of statements). The devices it may read
+    are read together first (`_weigh`), so the number of statements depends neither on the devices nor on the moves
+    booked there."""
+    roomy = [item for _, item, _fit in eligible if item.device_id != caller and room.has_room(item, need, 0)]
+    fetched = _weigh(db, [item.device_id for item in roomy], bookings, now)
+    for item in roomy:
         if item.device_id not in bookings:
             if len(bookings) >= WEIGHED:
                 continue
-            bookings[item.device_id] = room.booked_mib(db, item.device_id, now)
+            bookings[item.device_id] = fetched[item.device_id]
         if room.has_room(item, need, bookings[item.device_id]):
             return True
     return False
+
+
+def _weigh(db: room.Connection, devices: list[str], bookings: dict[str, int], now: datetime) -> dict[str, int]:
+    """The bookings (`room.booked_many`) of the first devices of `devices` this judgement did not read yet (not in
+    `bookings`), as many as `WEIGHED` leaves: exactly those its callers weigh in turn, read in one batch - a fixed
+    number of statements, where `room.booked_mib` per device read each moving task's need on its own (ADR-1191). No
+    device left: no statement."""
+    fresh = [device for device in dict.fromkeys(devices) if device not in bookings][: max(WEIGHED - len(bookings), 0)]
+    return room.booked_many(db, fresh, now) if fresh else {}
 
 
 def _move(
@@ -428,27 +439,30 @@ def _move(
     A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
     weighed as the target of a move, for at most `WEIGHED` devices (ADR-1191: a bounded number of statements, never
     one per candidate of the workgroup); without any target of a move, or once that many targets had no room after
-    their bookings, the search ends and the start stays where it is."""
-    plan = None
-    for _, item, _fit in eligible:
-        if item.device_id == source.device_id:
-            if stays:
-                return False  # the caller's own device comes first: the start stays there
-            continue  # its disk does not fit there now: the devices after it are weighed as targets as well
-        if plan is None:
-            plan = room.for_moves(db, room.plan(db, task, source, now, online, read=read, reads=reads))
-        if not plan.candidates:
-            return False  # no device may take a move of this task (`capacity.move`, room): it starts where it is
-        matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]
-        if not matches:
-            continue
-        placement, candidate = matches[0]
-        if not room.has_room(item, need, 0) or not room.has_room(candidate, plan.need_mib + need, 0):
-            continue  # no room even before its bookings (a test in memory, no statement): the next target
+    their bookings, the search ends and the start stays where it is. The targets it may weigh are read together first
+    (`_weigh`: a fixed number of statements, whatever the devices and the moves booked there)."""
+    found = _targets(
+        db,
+        task,
+        source=source,
+        eligible=eligible,
+        stays=stays,
+        need=need,
+        now=now,
+        online=online,
+        read=read,
+        reads=reads,
+    )
+    if found is None:
+        return False
+    plan, targets = found
+    fetched = _weigh(db, [item.device_id for item, _placement, _candidate in targets], bookings, now)
+    for item, placement, candidate in targets:
         if len(bookings) >= WEIGHED:
             return False  # that many targets had room only before their bookings: the start stays here, and the
             # next judgement of this ticket (it waits again after a `refuse`) or the rebalance job weighs again
-        booked = bookings[item.device_id] = room.booked_mib(db, item.device_id, now)
+        booked = fetched[item.device_id] if item.device_id in fetched else bookings[item.device_id]
+        bookings[item.device_id] = booked
         if not room.has_room(item, need, booked) or not room.has_room(candidate, plan.need_mib + need, booked):
             continue
         chosen = replace(plan, candidates=(placement,), judged=(candidate,), need_mib=plan.need_mib + need)
@@ -457,6 +471,45 @@ def _move(
             db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
         )
     return False
+
+
+def _targets(
+    db: room.Connection,
+    task: TaskRow,
+    *,
+    source: room.Device,
+    eligible: tuple[tuple[int, Candidate, Any], ...],
+    stays: bool,
+    need: int,
+    now: datetime,
+    online: int,
+    read: list[Candidate],
+    reads: disk.Reads,
+) -> tuple[room.Plan, list[tuple[Candidate, Any, Candidate]]] | None:
+    """The plan of a move (`room.plan`, read once the first device other than the caller comes up, `room.for_moves`)
+    and, in the order of `eligible`, the targets `_move` weighs with their bookings: `(item, placement, candidate)` of
+    every device of the plan that has room by its reported RAM before its bookings (a test in memory, no statement),
+    up to the caller where it `stays` (the start stays there, so no device after it is weighed). None when no device
+    other than the caller came up before it, or the plan has no candidate (no device may take a move of this task:
+    `capacity.move`, room)."""
+    plan: room.Plan | None = None
+    targets: list[tuple[Candidate, Any, Candidate]] = []
+    for _, item, _fit in eligible:
+        if item.device_id == source.device_id:
+            if stays:
+                break  # the caller's own device comes first: the start stays there
+            continue  # its disk does not fit there now: the devices after it are weighed as targets as well
+        if plan is None:
+            plan = room.for_moves(db, room.plan(db, task, source, now, online, read=read, reads=reads))
+        if not plan.candidates:
+            return None
+        matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]
+        if not matches:
+            continue
+        placement, candidate = matches[0]
+        if room.has_room(item, need, 0) and room.has_room(candidate, plan.need_mib + need, 0):
+            targets.append((item, placement, candidate))
+    return None if plan is None else (plan, targets)
 
 
 def _admit_run(
@@ -806,17 +859,19 @@ def _beside(
     """Whether the caller's own device takes this start beside the grants open there now (module docstring, "Several
     grants per device"): always without an open grant - its runner's physical check decides, as before -, and beside
     one only where the disk fits now with every grant counted (`local`, judged with the reservations) and the reported
-    RAM covers the start, everything booked there (`room.booked_mib`, which holds the open grants) and the RAM of the
+    RAM covers the start, everything booked there (`room.booked_many`, which holds the open grants) and the RAM of the
     live image builds placed there that the report does not show yet (`reserved`, the caller's reservations this
     judgement read after the placement lock), by the RAM test of every other device (`room.covers`, `room.has_room`).
     A device that may not hold several grants never comes here with one open (`_offering`). Its statements only on a
-    device that may hold several: one probe, and the bookings only when a grant is open; the reservations are those
-    the disk was judged with, read no second time."""
+    device that may hold several: one probe, and only when a grant is open the bookings in a fixed number of
+    statements however many moves book the device (`room.booked_many`: the moves, their tasks' needs in one batch, the
+    open grants, the unstarted children; `room.booked_mib` reads each moving task's need on its own, ADR-1191); the
+    reservations are those the disk was judged with, read no second time."""
     if not several(capacity) or db.execute(OPEN_GRANT_SQL, (device, now)).fetchone() is None:
         return True
     if local != disk.FITS:
         return False  # the ready agent pool's disk is given back for one start at a time (`GRANT_YIELD`)
-    return room.covers(capacity, reserved, need, room.booked_mib(db, device, now))
+    return room.covers(capacity, reserved, need, room.booked_many(db, [device], now)[device])
 
 
 LIVE = ("working", "idle", "prompt_delivering", "resuming")

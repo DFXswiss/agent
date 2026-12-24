@@ -46,6 +46,7 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 - A pull request is left alone while it waits for a named person: one of its labels is `waits-for:<GitHub login>`, set by a person or by the task's session, and the reason is a comment on it.
 - It is left alone while the task is in the working mode `coordinator` (its hub drives it), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
 - Amended by the ADR-1417 addendum "The hand-back": a task in the working mode `coordinator` that handed this pull request back counts as a task without the mode for it.
+  The same holds while its head adds nothing to its base (addendum "A draft without a change stands still for nobody"), here and in section 3.
 - These rules hold for an open and a closed task alike.
 - Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`); since section 6 a notice and a start follow again an hour after the last one:
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.

@@ -237,6 +237,9 @@ RULES: tuple[TableRule, ...] = (
     # 20261219165955_deploy_mailbox)
     TableRule("deploy_target", WG_ROWS),
     TableRule("deploy_entry", WG_ROWS, append_only=True),
+    # the attention records of open deploy requests (ADR-849 section 7): a projection the job `deploy.attention` derives
+    # again; exported like `task_attention`, so an import shows the open requests at once
+    TableRule("deploy_attention", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -846,6 +849,8 @@ EXCLUDED: Mapping[str, str] = {
     "gh_check_run": _MIRROR_EXCLUDED,
     "gh_status": _MIRROR_EXCLUDED,
     "gh_workflow_run": _MIRROR_EXCLUDED,
+    "gh_review": _MIRROR_EXCLUDED,
+    "gh_review_thread": _MIRROR_EXCLUDED,
     "gh_sync_reason": (
         "the projector's reasons for the mirror's objects (ADR-2032 S3a): no org's data; a restored hub's projector"
         " records them again"

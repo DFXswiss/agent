@@ -32,11 +32,13 @@ from .support import (
     connection,
     guest,
     message,
+    page,
     refusal,
     run,
 )
 
 USERNAME = "fake_test_bot"
+LINKED = page(texts.NOT_CONNECTED)
 
 
 def backoff() -> Backoff:
@@ -132,6 +134,10 @@ def test_a_command_for_a_bot_without_a_username_in_the_record() -> None:
             {"reply_to_message": {"message_id": 3, "text": texts.HELP, "from": {"id": BOT_ID, "is_bot": True}}},
             "[Reply to the bridge: " + " ".join(texts.HELP.split()) + "]\n\nWeiter so",
         ),
+        (  # a fixed text sent with the page's link is the bridge's as well
+            {"reply_to_message": {"message_id": 3, "text": LINKED, "from": {"id": BOT_ID, "is_bot": True}}},
+            "[Reply to the bridge: " + " ".join(LINKED.split()) + "]\n\nWeiter so",
+        ),
     ],
 )
 def test_the_message_a_prompt_replies_to_goes_with_it(extra: dict[str, Any], expected: str) -> None:
@@ -163,7 +169,7 @@ def test_the_help_text_and_the_status_of_every_state(store_dsn: str, monkeypatch
             await rig.state(MAIN, state)
             rig.bot.updates = [message(index, f"/status@{USERNAME}")]
             await poll(rig)
-        assert rig.bot.sent == [(CHAT, texts.HELP), *((CHAT, text) for _state, text in cases)]
+        assert rig.bot.sent == [(CHAT, texts.HELP), *((CHAT, page(text)) for _state, text in cases)]
         assert delivery.env.handed == []
         # its orchestrator has a row here: `/status` never asks the hub about the connection
         assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
@@ -181,7 +187,7 @@ def test_status_of_a_session_starting_unknown_or_revoked(store_dsn: str, monkeyp
         await rig.state(MAIN, "idle")
         await rig.rows("UPDATE runner.orchestrator SET state = 'ended' WHERE session_id = %s RETURNING 1", MAIN)
         rig.bot.updates = [message(2, "/status")]
-        await poll(rig)  # its orchestrator revoked while the session goes on: not running
+        await poll(rig)  # its orchestrator revoked while the session goes on: not connected
         await rig.rows("DELETE FROM runner.orchestrator RETURNING 1")
         rig.hub.orchestrator_views[MAIN] = connection(requested=True)
         rig.bot.updates = [message(3, "/status")]
@@ -192,9 +198,9 @@ def test_status_of_a_session_starting_unknown_or_revoked(store_dsn: str, monkeyp
         await poll(rig)  # a session this device does not know
         assert [text for _chat, text in rig.bot.sent] == [
             texts.STATUS_STARTING,
-            texts.NOT_RUNNING,
+            page(texts.NOT_CONNECTED),
             texts.STATUS_STARTING,
-            texts.NOT_RUNNING,
+            page(texts.NOT_RUNNING),
         ]
 
     run(store_dsn, monkeypatch, body)

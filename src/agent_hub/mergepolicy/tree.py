@@ -15,6 +15,9 @@ Nothing is judged here a second time:
 - The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands
   beside them as an entry of its own, so a group is never met while the decision's rule is not.
 
+One entry is no condition: `driver` says what the hub does or waits for to bring the pull request to its merge, and
+needs nothing once every other entry holds (`Tree.driver`).
+
 A group is met only when every entry below it is met or not needed. `PLACES` names the entry of every code the
 assessment, auto-merge, the kept constraints and the executor know; `tests/platform/hub/mergepolicy/test_tree.py` fails
 when a code has no place or its entry is missing in a tree.
@@ -233,6 +236,17 @@ class Attempt:
 
 
 @dataclass(frozen=True)
+class Driver:
+    """What the hub does now to bring the pull request to its merge: the state of the coordinator that leads it at the
+    current head (`agent_hub.coordinator.machine.State`)."""
+
+    job: str | None = None
+    """The kind of the job the session has or gets next (`machine.Order.kind`)."""
+    reason: str | None = None
+    """Why it waits (`machine.State.wait_reason`)."""
+
+
+@dataclass(frozen=True)
 class Source:
     """What the hub keeps of one pull request and its workgroup (`agent_hub.merging.conditions`)."""
 
@@ -240,6 +254,8 @@ class Source:
     base: str
     state: str
     mergeable: str | None
+    """GitHub's answer on a conflict of this head with the base as it is now; None while the hub has none: after a move
+    of the head or of the base until GitHub answered again."""
     now: datetime
     pull_read_at: datetime
     rules: Mapping[str, Any] | None = None
@@ -248,8 +264,9 @@ class Source:
     decision_blockers: tuple[str, ...] = ()
     policy_current: bool = False
     outdated: bool = False
-    """The pull request or its checks changed after the stored decision read them: what it says of the checks may be
-    old, so nothing that rests on it is met until the hub decided again."""
+    """The pull request or a check of its head or of GitHub's merge commit changed after the stored decision read them.
+    What it says of the checks and of the conflict may be old, so no entry that rests on them is met by it alone until
+    the hub decided again (`Tree.awaited`)."""
     executor_ready: bool = True
     """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
@@ -281,6 +298,8 @@ class Source:
     frozen: bool = False
     base_busy: bool = False
     attempt: Attempt | None = None
+    driver: Driver | None = None
+    """None while the hub does not lead the pull request at its current head for a task of the workgroup."""
 
 
 # ---------------------------------------------------------------------------------------------- the stored outcomes
@@ -340,8 +359,25 @@ STILL_RUNNING = frozenset({"pending"})
 
 # ---------------------------------------------------------------------------------------------- the entries
 
+DRIVER_JOBS = (
+    "quick_checks", "review_1", "review_2", "fix_review", "fix_checks", "rerun", "conflict", "closing", "ask",
+    "write_back",
+)  # fmt: skip
+"""The jobs of the coordinator (`machine.KINDS` but the hand-back, whose pull request it leads no more)."""
+DRIVER_WAITS = (
+    "checks_pending", "checks_held", "light_missing", "auto_fix", "conflict_list", "rerun_pending", "turn_open",
+    "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running", "other_job",
+    "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
+    "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
+)  # fmt: skip
+"""The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
+DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
+"""What only a person ends."""
+
 FOUND: frozenset[str] = frozenset(
     {
+        "driver_none", "driver_idle", "driver_waits",
+        *(f"driver_job_{job}" for job in DRIVER_JOBS), *(f"driver_waits_{reason}" for reason in DRIVER_WAITS),
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
         "own_branch", "fork", "base_allowed", "base_not_allowed", "no_release", "release", "on_path", "off_path",
@@ -436,6 +472,13 @@ class Tree:
             kind or PLACES[code], state, found, values=values or {}, read_at=self.source.facts_at, link=link
         )  # fmt: skip
 
+    def awaited(self, node: Node) -> Node:
+        """`node`, an entry of a rule that rests on checks or on GitHub's answer; not met while the decision is
+        outdated: the hub reads again what it rests on."""
+        if self.source.outdated and node.state == MET:
+            return replace(node, state=RUNNING, found="facts_waiting")
+        return node
+
     # ---- the points
 
     def ready(self) -> Node:
@@ -467,6 +510,11 @@ class Tree:
         clean = self.rule("not_mergeable", "no_conflict", "conflict", values=base, link=PULL)
         if clean.state == OPEN and self.source.mergeable != "conflict":
             clean = Node(clean.kind, UNKNOWN, "conflict_unjudged", values=base, read_at=clean.read_at, link=PULL)
+        elif self.source.outdated and clean.state == MET and self.source.mergeable == "conflict":
+            # the row of the pull request is newer than the decision and names the conflict itself
+            clean = replace(clean, state=OPEN, found="conflict", read_at=self.source.pull_read_at)
+        elif self.source.mergeable != "clean":
+            clean = self.awaited(clean)
         methods = {method: f"method_{method}" for method in METHODS}
         return group("conflict", [clean, self.rule("merge_method", "method_merge", "no_method", words=methods)])
 
@@ -527,7 +575,7 @@ class Tree:
         }
         found = self.rule("guard", "verdict_ok", "verdict_failed", words=words, link=PULL)
         if found.found != "verdict_by_reviews":
-            return found
+            return self.awaited(found)
         # the repository has no guard of its own: the hub counts both reviews itself
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=PULL)
 
@@ -607,7 +655,8 @@ class Tree:
 
     def gate(self) -> Node:
         words = {"none": "gate_none", "pending": "gate_pending", "missing": "gate_missing", "failure": "gate_failed"}
-        return self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        found = self.rule("release_gate", "gate_passed", "gate_failed", words=words, link=CHECKS_TAB)
+        return found if found.found == "gate_none" else self.awaited(found)
 
     def migrations(self) -> Node:
         words = {
@@ -618,7 +667,7 @@ class Tree:
         }
         found = self.rule("migrations", "migrations_ok", "migrations_failed", words=words, link=FILES)
         if found.found != "migrations_untouched":
-            return found
+            return self.awaited(found)
         return Node(found.kind, NOT_NEEDED, found.found, read_at=found.read_at, link=FILES)
 
     def files(self) -> Node:
@@ -736,27 +785,42 @@ class Tree:
             kind, MET if holds else open_state, met if holds else missing, read_at=self.source.now, link=link
         )  # fmt: skip
 
-    def hub(self) -> Node:
+    def hub(self, others: Sequence[Node]) -> Node:
+        """The point of the hub itself; `others` are the points before it (`driver`)."""
         source = self.source
         fresh = self.current and "facts" not in self.rules and bool(self.rules) and not source.outdated
-        return group(
-            "hub",
-            [
-                self.flag("no_freeze", not source.frozen, "not_frozen", "frozen"),
-                self.flag("fresh_facts", fresh, "facts_fresh", "facts_waiting", open_state=RUNNING),
-                self.flag(
-                    "same_commit",
-                    source.decided_head == source.head_sha,
-                    "same_commit",
-                    "new_commit",
-                    open_state=RUNNING,
-                ),
-                self.flag("same_policy", source.policy_current, "policy_current", "policy_changed", open_state=RUNNING),
-                self.assessor(),
-                self.flag("base_idle", not source.base_busy, "base_idle", "base_busy", open_state=RUNNING),
-                self.last_attempt(),
-            ],
-        )
+        found = [
+            self.flag("no_freeze", not source.frozen, "not_frozen", "frozen"),
+            self.flag("fresh_facts", fresh, "facts_fresh", "facts_waiting", open_state=RUNNING),
+            self.flag(
+                "same_commit",
+                source.decided_head == source.head_sha,
+                "same_commit",
+                "new_commit",
+                open_state=RUNNING,
+            ),
+            self.flag("same_policy", source.policy_current, "policy_current", "policy_changed", open_state=RUNNING),
+            self.assessor(),
+            self.flag("base_idle", not source.base_busy, "base_idle", "base_busy", open_state=RUNNING),
+            self.last_attempt(),
+        ]
+        finished = all(node.state in DONE for node in (*others, *found))
+        return group("hub", [*found, self.driver(finished=finished)])
+
+    def driver(self, *, finished: bool) -> Node:
+        """What the hub does or waits for to bring the pull request to its merge (`Driver`). It is no condition of the
+        merge: once every other one holds (`finished`) it needs nothing, so it never holds a pull request."""
+        driver = self.source.driver
+        if driver is None:
+            return Node("driver", NOT_NEEDED, "driver_none", read_at=self.source.now)
+        if driver.reason is not None:
+            found = f"driver_waits_{driver.reason}" if driver.reason in DRIVER_WAITS else "driver_waits"
+        else:
+            found = f"driver_job_{driver.job}" if driver.job in DRIVER_JOBS else "driver_idle"
+        state = OPEN if found in DRIVER_PERSON else RUNNING
+        if finished or found == "driver_idle":
+            state = NOT_NEEDED
+        return Node("driver", state, found, read_at=self.source.now)
 
     def assessor(self) -> Node:
         source = self.source
@@ -803,7 +867,6 @@ class Tree:
                 self.checks(),
                 self.files(),
                 self.workgroup(),
-                self.hub(),
             ]
         elif self.stage == DIRECT:
             points = [
@@ -814,8 +877,6 @@ class Tree:
                 group("reviews", [self.changes()]),
                 self.checks(),
                 self.workgroup(),
-                self.hub(),
-                self.approval(),
             ]
         else:
             points = [
@@ -827,10 +888,10 @@ class Tree:
                 self.gate(),
                 self.files(),
                 self.workgroup(),
-                self.hub(),
             ]
-            if self.stage == MAIN:
-                points.append(self.approval())
+        points.append(self.hub(points))
+        if self.stage in (DIRECT, MAIN):
+            points.append(self.approval())
         return tuple(points)
 
 

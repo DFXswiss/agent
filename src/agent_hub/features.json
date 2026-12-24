@@ -643,10 +643,10 @@
     },
     "hub_self_merge": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "pr_outcomes_book": {
@@ -666,6 +666,14 @@
       }
     },
     "org_kas": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "org_program_subscriptions": {
       "environments": {
         "dev": true,
         "stg": false,

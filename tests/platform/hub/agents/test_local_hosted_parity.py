@@ -97,8 +97,8 @@ The organization's KAS login never reaches a session (ADR-418 as amended on 2026
 show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
 (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
-`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while the switch `org_kas` is on, and
-`subscriptions org-rotate` of an organization that holds its KAS login."""
+`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
+`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -183,6 +183,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "cistart/routes.py": (
+        1,
+        "a session rule (E-72): a session never starts heavy checks, only a person's own action does; the hosted "
+        "orchestrator is its user, like a local agent",
+    ),
     "mergepolicy/routes.py": (
         1,
         "a session rule (E-72): a session never publishes the merge constraints (ADR-1316 D-7); the hosted "

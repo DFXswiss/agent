@@ -360,6 +360,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222182519_session_active_order)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "deploy_attention": (
+            "latest",
+            "one row per deploy target and person asked while it has an open request: its attention record (ADR-849)",
+        ),
         "org_access_totals": (
             "latest",
             "one row per organization whose access page an admin opened: its newest counted totals and the count that"
@@ -937,6 +941,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_workflow_run": (
             "latest",
             "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_review": (
+            "latest",
+            "one row per GitHub pull request review and bound owner, replaced by its newer fact (ADR-2032 S3b)",
+        ),
+        "gh_review_thread": (
+            "latest",
+            "one row per GitHub review thread and bound owner, each delivery's fact merged into it (ADR-2032 S3b)",
         ),
         "gh_pull_event": (
             "record",
