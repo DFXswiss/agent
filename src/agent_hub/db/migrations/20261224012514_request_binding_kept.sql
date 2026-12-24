@@ -12,9 +12,11 @@
 -- The trigger `device_request_binding_kept` therefore refuses a statement that sets the column of a request bound in
 -- `hub.request_binding` to another record (`BEFORE UPDATE OF credential_id`), by the constraint name
 -- `device_request_binding_kept` (`check_violation`): the previous code's write fails as a whole and rolls back with its
--- record, so the deleted login is not recreated. That code maps no database error, so its answer is `500`; the runner
--- repeats the write until the request has expired (`403`). The same record, or a request without a binding in the
--- table, passes as before. No deletion changes.
+-- record, so the request keeps the first record ID it bound. That code maps no database error, so its answer is `500`;
+-- the runner does not repeat it (`credentials.cache._transient` repeats only `hub_unreachable`, after 1, 2 and 4 s),
+-- so the login ends as failed and the person logs in again. The same record, or a request without a binding in the
+-- table, passes as before: a repeat of the same sealed write after a deletion can store that record again under the
+-- previous code, as before this change. No deletion changes.
 --
 -- Locks: the trigger runs inside that `UPDATE`, which already holds the request's row; it reads `hub.request_binding`
 -- by its primary key with a plain read, which takes no row lock and waits for nothing. The hub of this change never

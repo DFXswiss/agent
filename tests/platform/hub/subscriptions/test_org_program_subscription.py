@@ -1541,6 +1541,67 @@ def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk:
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(0,)]
 
 
+def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2401 at 4f20202b, finding 2: two writes of the organization's record both pass the preliminary
+    writer check before either takes the organization's row `FOR UPDATE` (`records.lock_owner`, held at a barrier
+    until both arrived). The preliminary check reads the organization without a lock, so neither holds its row shared
+    and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored, the other one
+    waits for it on the organization's row (`_lock_wait`), checks the writer and the request again under the lock and
+    is refused as a stale version."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    arrived, release = threading.Barrier(2, timeout=10), threading.Event()
+    calls, deadlocks, answers = [0], [], []
+    winner: list[int] = []
+    guard, lock_owner = threading.Lock(), records.lock_owner
+
+    def at_barrier(connection: Any, owner: UUID, owner_kind: str = records.USER) -> None:
+        with guard:
+            calls[0] += 1
+            first = calls[0] <= 2
+        if first:
+            arrived.wait()  # both writes passed the preliminary check, holding what it took
+        try:
+            lock_owner(connection, owner, owner_kind)
+        except psycopg.errors.DeadlockDetected:
+            deadlocks.append(owner)
+            raise
+        with guard:
+            wins = first and not winner
+            if wins:
+                winner.append(connection.info.backend_pid)
+        if wins:
+            release.wait(10)  # held until the other write is seen waiting
+
+    def write() -> None:
+        answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
+
+    monkeypatch.setattr(records, "lock_owner", at_barrier)
+    writers = [threading.Thread(target=write) for _ in range(2)]
+    for writer in writers:
+        writer.start()
+    deadline = time.monotonic() + 10
+    while not winner:
+        assert time.monotonic() < deadline, "no write took the organization's row"
+        time.sleep(0.005)
+    held = _lock_wait(studio, _waiting_backend(studio, winner[0]))
+    release.set()
+    for writer in writers:
+        writer.join(20)
+    assert "hub.org" in held, held
+    assert deadlocks == []
+    assert sorted(answer.status_code for answer in answers) == [200, 409]
+    [refused] = [answer.json() for answer in answers if answer.status_code == 409]
+    assert refused["error"] == "version_conflict"
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
 def test_a_login_write_never_waits_for_a_transition_of_its_request(desk: Any) -> None:
     """Review 2 of #2325 at edf46f23, finding 1: a device's response, the expiry, a new request and the job
     `requests.expire` lock request rows and then take the audit lock, while the login's write takes the audit lock
