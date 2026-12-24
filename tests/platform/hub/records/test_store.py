@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import psycopg
@@ -136,7 +136,7 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
         ("task_todo_item_origin_check", lists.TODO_ORIGINS),
-        ("task_todo_item_state_check", lists.TODO_STATES),
+        ("task_todo_item_state_check", get_args(lists.TodoState)),
     ],
 )
 def test_the_closed_lists_equal_the_checks(owner: psycopg.Connection[Any], constraint: str, values: tuple[str]) -> None:
