@@ -7136,7 +7136,7 @@ WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/wo
 the step itself."""
 BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
 """The one line of a release build part that runs no check."""
-UNCHANGED = (
+MERGE_BASE = (
     "local depth=()\n"
     'if [ "$EVENT" != "workflow_dispatch" ] || [ "$REF" = "refs/heads/develop" ] \\\n'
     '  || [ "$REF" = "refs/heads/staging" ] || [ "$REF" = "refs/heads/main" ]; then\n'
@@ -7145,14 +7145,21 @@ UNCHANGED = (
     'if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=(--unshallow); fi\n'
     'timeout 60 git fetch --quiet "${depth[@]}" --no-tags --filter=blob:none \\\n'
     "  origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
-    '  && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "$@"\n'
+    "  && git merge-base refs/remotes/origin/develop HEAD\n"
 )
-"""How the web, the launcher and the release build part decide (ADR-2546): only a dispatch on a branch that is not
-develop, staging or main compares, with the merge base (`...`) and not with the tip of develop: develop moves in the
+"""What the web, the launcher and the release build part compare with (ADR-2546): only a dispatch on a branch that is
+not develop, staging or main compares, with the merge base and not with the tip of develop: develop moves in the
 listed paths all the time, and what it changed there was checked with the pull request that brought it. It names
 develop by the full ref, which no branch or tag of a head can stand for
-(`test_no_name_of_a_branch_or_tag_stands_for_develop`). A fetch that fails or takes over 60 s and a comparison that
-fails are no "unchanged"."""
+(`test_no_name_of_a_branch_or_tag_stands_for_develop`). A fetch that fails or takes over 60 s names no merge base."""
+BASE = 'base=$(merge_base) || base=""'
+"""The command of the lane before its first part: one fetch for the three parts, and an empty base where there is
+none."""
+UNCHANGED = '[ -n "$base" ] && git diff --quiet --no-renames "$base" HEAD -- "$@"\n'
+"""How each of the three parts decides over its own paths: without a base, and when the comparison fails, nothing is
+"unchanged"."""
+LANE_PARTS = f"{BASE}; part web_static; part launcher; part web_build"
+"""What the lane beside the platform tests runs, one after the other (`LAUNCHER_START`)."""
 
 
 def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[dict[str, Any]]:
@@ -7175,10 +7182,11 @@ def _part(run: str, name: str) -> str:
 
 
 def _web_build_script(run: str) -> str:
-    """The parts of the step's script and a call of the release build part alone, as `part` calls it in the step."""
+    """The parts of the step's script and a call of the release build part alone, as `part` calls it in the step,
+    after the lane's command for the merge base (`BASE`)."""
     parts, found, _rest = run.partition(PARTS_END)
     assert found, PARTS_END
-    return parts + "web_build\n"
+    return parts + f"{BASE}\nweb_build\n"
 
 
 def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
@@ -7218,7 +7226,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
         assert path in lines[0]
     # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
     runner = step["run"].partition(PARTS_END)[2].split("\n")
-    start = runner.index('  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &')
+    start = runner.index(LAUNCHER_START)
     assert runner[start - 1] == 'if [ "$alone" = no ]; then'
     assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -7405,13 +7413,13 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
         _web_static_step(workflows)
 
 
-LAUNCHER_START = '  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &'
+LAUNCHER_START = f'  ( cd "$tree" && {{ {LANE_PARTS}; }} ) &'
 """The line of the parts step that starts the lane beside the platform tests, in the copy of the checkout: the
-web part, then the launcher check, then the release build part. The launcher check never runs beside the web
-part: in a lane of its own it took the processor from the web and UI tests, whose hook of `web/tests/ui/setup.ts`
-then ran into its 10 s (run 51547383463: the web part red after 68 s, the launcher check 120 s, the release build
-part 111 s, the platform tests 357 s, the job 402 s of its 420 s). It starts after them, so nothing waits for its
-build: the part runs the guard of the build itself (`LAUNCHER_GUARD_RUN`)."""
+merge base (`BASE`), the web part, then the launcher check, then the release build part. The launcher check never runs
+beside the web part: in a lane of its own it took the processor from the web and UI tests, whose hook of
+`web/tests/ui/setup.ts` then ran into its 10 s (run 51547383463: the web part red after 68 s, the launcher check
+120 s, the release build part 111 s, the platform tests 357 s, the job 402 s of its 420 s). It starts after
+them, so nothing waits for its build: the part runs the guard of the build itself (`LAUNCHER_GUARD_RUN`)."""
 LAUNCHER_PART = (
     "launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher\n"
     "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
@@ -7451,10 +7459,13 @@ def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -
     assert part == LAUNCHER_PART
     listed = part.partition("launcher_paths=(")[2].partition(")")[0].split()
     assert tuple(listed) == LAUNCHER_CHECK_PATHS
-    # one decision for the three parts, each over its own paths
+    # one decision for the three parts, each over its own paths, and one fetch before the first of them
+    assert _part(step["run"], "merge_base") == MERGE_BASE
     assert _part(step["run"], "unchanged") == UNCHANGED
     assert step["run"].count("if unchanged ") == 3
     assert step["run"].count("git fetch") == 1
+    assert step["run"].count("$(merge_base)") == 1
+    assert step["run"].count("base=") == 2  # both in `BASE`, so no part changes it
     assert [other for other in steps if "launcher-check" in str(other.get("run"))] == [step]
     assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
     # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
@@ -7641,7 +7652,7 @@ def run_launcher_check(
     parts, found, _rest = run.partition(PARTS_END)
     assert found, PARTS_END
     script = tmp_path / "step.sh"
-    script.write_text(parts + "launcher\n", encoding="utf-8")
+    script.write_text(parts + f"{BASE}\nlauncher\n", encoding="utf-8")
     env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
@@ -7902,12 +7913,26 @@ WEB_STATIC_CALLS = [
 ]
 """The commands of a web part that runs everything, in their order."""
 DEVELOP_REF = "refs/remotes/origin/develop"
-"""Where the parts fetch develop to, and the name they compare with."""
+"""Where the lane fetches develop to, and the name it takes the merge base with."""
+WEB_STATIC_ALONE = f"{BASE}\ncode=0\n( web_static ) || code=$?\nexit $code\n"
+"""The web part alone after the lane's command for the merge base, as `part` calls it in the step."""
 
 
-def run_web_static(
+def run_web_static(tmp_path: Path, run: str, *, fail: str = "", **case: Any) -> tuple[bool, int]:
+    """Runs the part `web_static` alone (`run_in_clone`) and returns whether every web check was called (False: only
+    the Python checks of the E2E harness) and the part's exit code."""
+    calls, code = run_in_clone(tmp_path, run, WEB_STATIC_ALONE, fail=fail, **case)
+    if calls == [WEB_STATIC_E2E_PY]:
+        return False, code
+    assert calls == WEB_STATIC_CALLS[: len(calls)]
+    assert fail or len(calls) == len(WEB_STATIC_CALLS)
+    return True, code
+
+
+def run_in_clone(
     tmp_path: Path,
     run: str,
+    tail: str,
     *,
     event: str = DISPATCH,
     changed: str = "docs/a.md",
@@ -7919,15 +7944,14 @@ def run_web_static(
     moved: str | None = None,
     unrelated: bool = False,
     fail: str = "",
-) -> tuple[bool, int]:
-    """Runs the part `web_static` of the step's `run` text alone, as `part` calls it, in a shallow clone (one commit,
-    as actions/checkout makes it, with a local branch of the same name) of the branch `branch`, whose last two commits
-    change `changed` and then `docs/b.md`, for a run on `ref` (without it, on that branch). `tag` is a tag of the head
-    in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a history
-    without a merge base,
-    `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with exit 128, and a command whose call
-    holds `fail` ends with 7. Returns whether every web check was called (False: only the Python checks of the E2E
-    harness) and the part's exit code. What it printed is left in the file `stdout`."""
+) -> tuple[list[str], int]:
+    """Runs the parts of the step's `run` text and then the script `tail`, which calls them, in a shallow clone (one
+    commit, as actions/checkout makes it, with a local branch of the same name) of the branch `branch`, whose last two
+    commits change `changed` and then `docs/b.md`, for a run on `ref` (without it, on that branch). `tag` is a tag of
+    the head in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a
+    history without a merge base, `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with
+    exit 128, and a command whose call holds `fail` ends with 7. Returns the calls of `make`, `python3` and `npm`
+    (stand-ins record them) and the exit code. What it printed is left in the file `stdout`."""
     source = tmp_path / "source"
     source.mkdir()
     _git(source, "init", "-q", "-b", "develop")
@@ -7968,11 +7992,13 @@ def run_web_static(
     parts, found, _rest = run.partition(PARTS_END)
     assert found, PARTS_END
     script = tmp_path / "step.sh"
-    script.write_text(parts + "code=0\n( web_static ) || code=$?\nexit $code\n", encoding="utf-8")
+    script.write_text(parts + tail, encoding="utf-8")
     env = {
         **os.environ,
         "EVENT": event,
         "REF": ref or f"refs/heads/{branch}",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_REF": ref or f"refs/heads/{branch}",
         "FAIL": fail,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
     }
@@ -7985,12 +8011,8 @@ def run_web_static(
         text=True,
     )
     (tmp_path / "stdout").write_text(result.stdout, encoding="utf-8")
-    calls = called.read_text(encoding="utf-8").splitlines()
-    if calls == [WEB_STATIC_E2E_PY]:
-        return False, result.returncode
-    assert calls == WEB_STATIC_CALLS[: len(calls)], result.stderr
-    assert fail or len(calls) == len(WEB_STATIC_CALLS)
-    return True, result.returncode
+    assert called.exists(), result.stderr
+    return called.read_text(encoding="utf-8").splitlines(), result.returncode
 
 
 @pytest.mark.parametrize(
@@ -8066,44 +8088,41 @@ def test_a_failing_command_fails_the_web_part_on_both_ways(
     assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
 
 
-DECISION_MUTATIONS: list[tuple[str, str, str, dict[str, Any]]] = [
+DECISION_MUTATIONS: list[tuple[str, str, str, str, dict[str, Any]]] = [
     # the fail-closed branch removed: a failed fetch takes the branch as unchanged
-    (
-        "fetch-failure-skips",
-        "origin +refs/heads/develop:refs/remotes/origin/develop \\\n    && git diff",
-        "origin +refs/heads/develop:refs/remotes/origin/develop || return 0\n    git diff",
-        {"origin": False},
-    ),
+    ("fetch-failure-skips", "unchanged", '[ -n "$base" ] &&', '[ -z "$base" ] ||', {"origin": False}),
     # a diff error taken as "unchanged": only exit 0 may skip
     (
         "diff-error-skips",
-        f'&& git diff --quiet --no-renames {DEVELOP_REF}...HEAD -- "$@"',
-        f'&& {{ git diff --quiet --no-renames {DEVELOP_REF}...HEAD -- "$@" || [ $? -gt 1 ]; }}',
+        "unchanged",
+        '&& git diff --quiet --no-renames "$base" HEAD -- "$@"',
+        '&& { git diff --quiet --no-renames "$base" HEAD -- "$@" || [ $? -gt 1 ]; }',
         {"diff_error": True},
     ),
     # the dispatch condition removed: a run of the merge queue would compare and skip
     (
         "queue-compares",
+        "merge_base",
         '[ "$EVENT" != "workflow_dispatch" ]',
         "false",
         {"event": "merge_group", "ref": QUEUE_REF},
     ),
     # the ref conditions removed: a dispatch on develop or main compares and skips
-    ("develop-compares", '|| [ "$REF" = "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
-    ("main-compares", '|| [ "$REF" = "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+    ("develop-compares", "merge_base", '|| [ "$REF" = "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
+    ("main-compares", "merge_base", '|| [ "$REF" = "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
 ]
-"""Changes of `unchanged` that each make a part skip what it has to run."""
+"""Changes of `merge_base` and `unchanged` that each make a part skip what it has to run."""
 
 
-@pytest.mark.parametrize(("label", "old", "new", "case"), DECISION_MUTATIONS)
+@pytest.mark.parametrize(("label", "name", "old", "new", "case"), DECISION_MUTATIONS)
 def test_the_tests_catch_each_mutation_of_the_decision(
-    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+    tmp_path: Path, label: str, name: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
-    """Each mutation of `unchanged` makes one case of the tests of all three parts take the wrong way."""
-    mutated = _in_part(_web_check_step()["run"], "unchanged", old, new)
+    """Each mutation of the decision makes one case of the tests of all three parts take the wrong way."""
+    mutated = _in_part(_web_check_step()["run"], name, old, new)
     base: dict[str, Any] = {"event": DISPATCH, "changed": "docs/a.md"}
-    for name in ("web", "launcher", "build"):
-        (tmp_path / name).mkdir()
+    for part in ("web", "launcher", "build"):
+        (tmp_path / part).mkdir()
     assert run_web_static(tmp_path / "web", mutated, **case)[0] is False, label
     assert run_launcher_check(tmp_path / "launcher", mutated, **{**base, **case}) is False, label
     assert run_web_check(tmp_path / "build", _web_build_script(mutated), **{**base, **case}) is False, label
@@ -8113,16 +8132,16 @@ def test_the_tests_catch_each_mutation_of_the_decision(
     ("label", "old", "new", "case"),
     [
         # only the last commit compared: an earlier change of the branch is not noticed
-        ("last-commit-only", f"{DEVELOP_REF}...HEAD", "HEAD~1 HEAD", {}),
+        ("last-commit-only", f"git merge-base {DEVELOP_REF} HEAD", "git rev-parse HEAD~1", {}),
         # develop by its short name: git takes the branch or the tag of that name, which is the head itself
-        ("short-name-branch", f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"branch": "origin/develop"}),
-        ("short-name-tag", f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"tag": "origin/develop"}),
+        ("short-name-branch", f"merge-base {DEVELOP_REF}", "merge-base origin/develop", {"branch": "origin/develop"}),
+        ("short-name-tag", f"merge-base {DEVELOP_REF}", "merge-base origin/develop", {"tag": "origin/develop"}),
     ],
 )
 def test_the_tests_catch_a_comparison_with_the_wrong_commit(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
-    mutated = _in_part(_web_static_step()["run"], "unchanged", old, new)
+    mutated = _in_part(_web_static_step()["run"], "merge_base", old, new)
     assert run_web_static(tmp_path, mutated, changed="web/src/a.ts", **case)[0] is False, label
 
 
@@ -8140,21 +8159,81 @@ def test_a_fetch_that_takes_too_long_runs_every_check(tmp_path: Path) -> None:
     slow.mkdir()
     (slow / "git").write_text(SLOW_FETCH.replace("{git}", str(shutil.which("git"))), encoding="utf-8")
     (slow / "git").chmod(0o755)
-    run = _in_part(_web_static_step()["run"], "unchanged", "timeout 60 git", f'timeout 1 "{slow}/git"')
+    run = _in_part(_web_static_step()["run"], "merge_base", "timeout 60 git", f'timeout 1 "{slow}/git"')
     assert run_web_static(tmp_path, run) == (True, 0)
 
 
+LANE_ALONE = f'part() {{ ( "$1" ); }}\n{LANE_PARTS}\n'
+"""The lane without the platform tests beside it, each part in a subshell as in the step."""
+
+
 def test_the_three_parts_decide_one_after_the_other_in_one_clone(tmp_path: Path) -> None:
-    """The lane runs the parts in one copy of the checkout. The first fetch unshallows it, and git refuses
-    `--unshallow` for a complete repository, so a part that always asked for it would run its checks for nothing."""
-    chained = _in_part(
-        _web_static_step()["run"],
-        "web_static",
-        "exit\n",
-        "( launcher ) && ( web_build )\n    exit\n",
-    )
-    assert run_web_static(tmp_path, chained) == (False, 0)
+    """The lane runs the parts in one copy of the checkout and with one merge base: a branch that changes nothing they
+    read skips the checks of all three."""
+    calls, code = run_in_clone(tmp_path, _web_check_step()["run"], LANE_ALONE)
+    assert (calls, code) == ([WEB_STATIC_E2E_PY], 0)
     assert (tmp_path / "stdout").read_text(encoding="utf-8") == WEB_STATIC_EQUAL + LAUNCHER_EQUAL + BUILD_EQUAL
+
+
+UI_TESTS_CALL = """import importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("light", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+module.ROOT = Path(sys.argv[2])
+module.ui_tests()
+"""
+"""Runs the real `ui_tests` of scripts/light_consistency.py in the clone given as the second argument."""
+
+
+def _with_the_fetch_of_the_ui_tests(tmp_path: Path, run: str) -> str:
+    """`run` whose web part also runs the real `ui_tests` after the recorded call of the UI tests, and then prints
+    whether the clone is shallow."""
+    script = tmp_path / "ui_tests.py"
+    script.write_text(UI_TESTS_CALL, encoding="utf-8")
+    ui = "python3 -I scripts/light_consistency.py ui"
+    real = f'"{sys.executable}" -I "{script}" "{ROOT}/scripts/light_consistency.py" "$PWD"'
+    return _in_part(run, "web_static", ui, f"{ui} && {real} && git rev-parse --is-shallow-repository")
+
+
+@pytest.mark.parametrize("moved", [None, ".github/workflows/platform-pr-check.yml"])
+@pytest.mark.parametrize(
+    ("changed", "launcher", "build"),
+    [
+        ("contracts/common.json", False, False),
+        ("web/src/a.ts", False, True),
+        ("scripts/light_consistency.py", True, False),
+        ("Makefile", True, True),
+    ],
+)
+def test_the_later_parts_decide_rightly_after_the_web_part_made_the_clone_shallow(
+    tmp_path: Path, changed: str, launcher: bool, build: bool, moved: str | None
+) -> None:
+    """A web part that runs its checks fetches the tip of develop with `--depth=1` for the UI tests (`ui_tests`),
+    which makes the clone shallow again. The launcher and the release build part still run exactly when the branch
+    changes what they read, also when develop moved on in one of their paths."""
+    run = _with_the_fetch_of_the_ui_tests(tmp_path, _web_check_step()["run"])
+    calls, code = run_in_clone(tmp_path, run, LANE_ALONE, changed=changed, moved=moved)
+    assert code == 0
+    assert calls == [
+        *WEB_STATIC_CALLS,
+        *([LAUNCHER_STEP_RUN, LAUNCHER_GUARD_RUN] if launcher else []),
+        *(["make platform-web-check"] if build else []),
+    ]
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == (
+        "true\n" + ("" if launcher else LAUNCHER_EQUAL) + ("" if build else BUILD_EQUAL)
+    )
+
+
+def test_a_part_that_asked_for_the_merge_base_itself_would_run_for_nothing(tmp_path: Path) -> None:
+    """Mutation: parts that take the merge base from the history, after the UI tests cut it off at the tip of
+    develop, find none and run their checks although the branch changes nothing they read."""
+    run = _with_the_fetch_of_the_ui_tests(tmp_path, _web_check_step()["run"])
+    mutated = _in_part(run, "unchanged", '"$base" HEAD', f"{DEVELOP_REF}...HEAD")
+    moved = ".github/workflows/platform-pr-check.yml"
+    calls, _code = run_in_clone(tmp_path, mutated, LANE_ALONE, changed="contracts/common.json", moved=moved)
+    assert calls == [*WEB_STATIC_CALLS, LAUNCHER_STEP_RUN, LAUNCHER_GUARD_RUN, "make platform-web-check"]
 
 
 @pytest.mark.parametrize(
@@ -8185,7 +8264,9 @@ def test_a_comparison_with_the_tip_of_develop_runs_the_checks_for_nothing(tmp_pa
     """Why the parts compare with the merge base: against the tip, a change develop took meanwhile counts as the
     branch's (run 51560514332 of a pull request that changes two Python tests; runs 51579094277 and 51580358544,
     which the launcher check pushed over the limit after develop had changed the workflow)."""
-    mutated = _in_part(_web_static_step()["run"], "unchanged", f"{DEVELOP_REF}...HEAD", f"{DEVELOP_REF} HEAD")
+    mutated = _in_part(
+        _web_static_step()["run"], "merge_base", f"git merge-base {DEVELOP_REF} HEAD", f"git rev-parse {DEVELOP_REF}"
+    )
     workflow = ".github/workflows/platform-pr-check.yml"
     for name in ("web", "launcher", "build"):
         (tmp_path / name).mkdir()

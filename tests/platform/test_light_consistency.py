@@ -233,12 +233,13 @@ PARTS = "The consistency tests, the web checks and the release build checks, at 
 checks, then the launcher check (`make launcher-check` and the guard of its build) and then the checks of a release
 build (`make platform-web-check`, web/scripts/build-check.mjs); a push runs the platform tests alone.
 tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
-LANE = '  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &\n'
-"""The line of the step that starts the lane beside the platform tests: its three parts one after the other, the
-launcher check after the web part. Beside the web part, in a lane of its own, the launcher check took the processor
+LANE = '  ( cd "$tree" && { base=$(merge_base) || base=""; part web_static; part launcher; part web_build; } ) &\n'
+"""The line of the step that starts the lane beside the platform tests: the merge base its parts compare with
+(ADR-2546), then the three parts one after the other, the launcher check after the web part.
+Beside the web part, in a lane of its own, the launcher check took the processor
 from the web and UI tests, and a hook of theirs ran into its limit of 10 s (run 51547383463)."""
 WEB_LANE = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
-"""That line without the launcher check, for the mutations of the tests below."""
+"""That line without the launcher check and the merge base, for the mutations of the tests below."""
 TITLES = {
     "platform": "The fast consistency tests of the platform",
     "launcher": "The check of the launcher (ADR-2020)",
@@ -551,8 +552,8 @@ WEB_EQUAL = (
 """What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
 BUILD_EQUAL = "the branch changes nothing the release build reads: no release build check needed\n"
 """What the release build part of a feature dispatch prints in the same case."""
-GIT_EQUAL = "#!/bin/sh\nexit 0\n"
-"""A `git` whose fetch succeeds and whose `diff --quiet` finds no difference."""
+GIT_EQUAL = '#!/bin/sh\nif [ "$1" = merge-base ]; then echo a1b2c3d; fi\nexit 0\n'
+"""A `git` whose fetch succeeds, that names a merge base and whose `diff --quiet` finds no difference."""
 BUILD_OUTPUT = "nice -n 19\nmake platform-web-check\n"
 """What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
 

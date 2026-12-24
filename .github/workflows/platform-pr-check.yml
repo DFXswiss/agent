@@ -234,7 +234,7 @@ jobs:
       # workspace. `npm ci` installs only into that copy,
       # so the checkout never holds a node_modules: the hygiene scan of the platform tests would walk it, and a
       # tree that `npm ci` is writing would change under the scan. The copy has the head's bytes and a `.git` of
-      # its own, so the fetches of `unchanged` and the fetch of the platform part (the guard of the runner
+      # its own, so the fetches of the lane and the fetch of the platform part (the guard of the runner
       # raises) never meet in one repository. Every part writes its output into a file of its own and its exit
       # code beside it. When all parts ended, the step prints each output in a group of its own, never
       # interleaved, and fails unless every part that had to run left the exit code 0; a part without a result
@@ -271,13 +271,15 @@ jobs:
       # compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked with the
       # pull request that brought it, and the merge result has develop's bytes at every path the branch did not
       # change. Against the tip, a change of this workflow on develop ran the launcher check and the release build in
-      # every open branch (runs 51579094277 and 51580358544, cancelled at the limit). So it fetches develop's history
-      # without file contents, as scripts/runner_raises.py does in the checkout, in at most 60 s; it unshallows only a
-      # shallow copy, since an earlier part may have done so. It names develop by the full ref: git reads the short
+      # every open branch (runs 51579094277 and 51580358544, cancelled at the limit). So the lane asks `merge_base` once
+      # before its first part, and the three parts share the answer. It fetches develop's history without file
+      # contents, as scripts/runner_raises.py does in the checkout, in at most 60 s. A part compares two commits and
+      # needs no history, so the fetch of the UI tests (`ui_tests` of scripts/light_consistency.py), which makes the
+      # copy shallow again, changes no later decision. `merge_base` names develop by the full ref: git reads the short
       # `origin/develop` as a tag or a branch of that name first, and the checkout makes a local branch of the head's
-      # name, so such a head would be compared with itself. It fails closed: a fetch or a comparison that does not
-      # succeed, or a fetch that takes longer, runs everything (`git diff --quiet` skips only on exit 0; 1, differs,
-      # and above 1, an error, run it), and so do the merge queue and a dispatch on develop or main.
+      # name, so such a head would be compared with itself. It fails closed: a fetch that fails or takes longer, no
+      # merge base, or a comparison that does not succeed runs everything (`git diff --quiet` skips only on exit 0;
+      # 1, differs, and above 1, an error, run it), and so do the merge queue and a dispatch on develop or main.
       #
       # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
       # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
@@ -317,8 +319,9 @@ jobs:
           # Lint, types and the build have no limit of their own and step back behind both, so they take from
           # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
           #
-          # Whether this run is a dispatch on a feature branch that changes none of the given paths (ADR-2546).
-          unchanged() {
+          # The merge base of a feature branch with develop (ADR-2546). The lane asks once, before its first part; it
+          # is empty in every other run and when it cannot be told in time.
+          merge_base() {
             local depth=()
             if [ "$EVENT" != "workflow_dispatch" ] || [ "$REF" = "refs/heads/develop" ] \
               || [ "$REF" = "refs/heads/staging" ] || [ "$REF" = "refs/heads/main" ]; then
@@ -327,7 +330,11 @@ jobs:
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then depth=(--unshallow); fi
             timeout 60 git fetch --quiet "${depth[@]}" --no-tags --filter=blob:none \
               origin +refs/heads/develop:refs/remotes/origin/develop \
-              && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "$@"
+              && git merge-base refs/remotes/origin/develop HEAD
+          }
+          # Whether the branch changes none of the given paths since that merge base; without one, never.
+          unchanged() {
+            [ -n "$base" ] && git diff --quiet --no-renames "$base" HEAD -- "$@"
           }
           platform_tests() {
             "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
@@ -425,7 +432,7 @@ jobs:
           trap 'show; exit 1' INT TERM
           part platform_tests &
           if [ "$alone" = no ]; then
-            ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &
+            ( cd "$tree" && { base=$(merge_base) || base=""; part web_static; part launcher; part web_build; } ) &
           fi
           wait
           trap - INT TERM

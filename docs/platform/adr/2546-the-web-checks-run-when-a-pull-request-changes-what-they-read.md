@@ -22,6 +22,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 - The web part runs beside the platform tests on the same four cores, so each slows the other.
 - #2521 and #2528 take work out of the platform tests; from their own figures they save an estimated 40 s on a runner as slow as that one, which leaves a margin of about 40 s.
 - The launcher part and the release build part already run only when the head differs from the tip of develop in what they read.
+  Changed by the amendment of 2026-12-24 (below): both compare with the merge base.
 - Develop moves in `web/` while a branch is open, so the branch then differs from the tip there, whatever it changes itself: the release build part of run 51560514332 ran although its pull request changes nothing that part reads.
 
 ## Decision
@@ -35,6 +36,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 3. A fetch or a comparison that fails, or a branch without a merge base, runs every web check.
    The merge queue and a dispatch on `develop` or `main` always run every web check.
 4. The merge base needs develop's history, so the part fetches it without file contents, as `scripts/runner_raises.py` does for the platform tests.
+   Changed by the amendment of 2026-12-24 (below): one fetch before the first part serves the three parts.
    It names develop by its full ref `refs/remotes/origin/develop`: git reads the short `origin/develop` as a tag or a local branch of that name first, so a head branch named `origin/develop` would be compared with itself and skip every web check.
 5. What a feature run leaves out still runs before the release: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` hold all of it.
    Today the release gate requires the three on the release head; this decision needs only that their results are required before the release, not where they run.
@@ -55,6 +57,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 
 - A higher limit: the budget of 10 runner-minutes has no minute to give, and the work would stay.
 - A comparison with the tip of develop, as the launcher part does: it would have run every web check in run 51560514332.
+  Changed by the amendment of 2026-12-24 (below): the launcher part compares with the merge base as well.
 - To leave the Python checks of the E2E harness out as well: a change in `src/` can break their types.
 - A job of its own for the web part: one more automatic job, for which the budget has no room.
 
@@ -76,7 +79,9 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 
 1. The web part, the launcher part and the release build part decide with one function, `unchanged`: decisions 1, 3 and 4 above hold for each, over its own paths.
    The paths of the launcher check and of the release build stay as they were.
-2. The fetch of develop's history has a limit of 60 s; when it is over, the part runs its checks.
+2. The merge base is determined once, before the first of the three parts, and they share it.
+   The one fetch of develop's history has a limit of 60 s; when it fails or the limit is over, all three parts run their checks.
+   A part then compares two commits and needs no history, so a later fetch that makes the clone shallow again, as the UI tests do, changes no decision.
 3. The web part also compares `.editorconfig` and `e2e/.editorconfig`, which Prettier would read from the parent directories; neither file exists today.
 4. A light test keeps the planned platform tests of `check` below a bound: the seconds of the listed files in `tests/platform/shard_seconds` are 304 today and at most 320.
 5. No limit changes: a feature pull request keeps 1, 7 and 2 minutes.
@@ -94,3 +99,4 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 - 8 minutes for `check` with the minute of the gate: a Review 1 comment would then start an eleventh minute.
   It needs the gate without its comment trigger first, and no way back to comments in this repository.
 - A comparison with the tip for the launcher check and the release build alone: it checks a stale branch for a change that is not its own.
+- A fetch per part: on a network that hangs, three limits of 60 s would take 180 of the 420 s.
