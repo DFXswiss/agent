@@ -26,7 +26,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
-from agent_hub.credentials import eligibility, notices
+from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store as request_store
@@ -1548,8 +1548,6 @@ def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, mo
     and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored, the other one
     waits for it on the organization's row (`_lock_wait`), checks the writer and the request again under the lock and
     is refused as a stale version."""
-    from agent_hub.credentials import records  # noqa: PLC0415
-
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
