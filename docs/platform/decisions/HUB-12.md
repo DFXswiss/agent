@@ -112,6 +112,7 @@ Decisions taken where `03-api.md` sections 4.7, 8.3, 9 and 12, `02-data-model.md
     30 min after `decided_at` → `expired`/`timeout` (the outbox contract allows only these two codes for `expired`).
     Audit actor `hub`, result `failed`.
     The job searches without a lock and takes the audit lock only when an operation is due.
+    It only tries that lock, again every 10 ms for at most 1 s, and leaves the rest to the next pass while another transaction holds it.
     It takes that lock before the operation rows, reads them again under it and skips locked rows, so it cannot deadlock with outbox pushes.
     A later runner `executing` for such an operation is rejected by the outbox state rules.
 

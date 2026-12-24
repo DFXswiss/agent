@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -127,6 +129,42 @@ def test_a_pass_without_an_overdue_operation_takes_no_audit_lock(ops: Ops) -> No
     operation, _answer = ops.decide(session)
     assert _run_beside(ops, "SELECT pg_advisory_xact_lock(%s)", AUDIT_LOCK) == 0
     assert ops.state(operation) == "accepted"
+
+
+def test_a_pass_that_finds_the_audit_lock_held_leaves_the_rest_to_the_next(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-1191: no statement of the job waits for another writer of the audit chain."""
+    _task, session = ops.session()
+    operation, _answer = ops.decide(session)
+    ops.hub.clock.advance(30 * 60)
+    monkeypatch.setattr(jobs, "RETRY_SECONDS", 0.05)
+    caplog.set_level("INFO", logger="agent_hub.operations")
+    assert _run_beside(ops, "SELECT pg_advisory_xact_lock(%s)", AUDIT_LOCK) == 0
+    assert ops.state(operation) == "accepted"
+    assert [record.getMessage() for record in caplog.records if record.name == "agent_hub.operations"] == [
+        "operations.expire_held due=1"
+    ]
+    assert _run(ops) == 1
+    assert ops.state(operation) == "expired"
+
+
+def test_an_audit_lock_given_back_within_the_pass_is_tried_again(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    _task, session = ops.session()
+    operation, _answer = ops.decide(session)
+    ops.hub.clock.advance(30 * 60)
+    pauses: list[float] = []
+    with ops.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+        def give_back(seconds: float) -> None:
+            pauses.append(seconds)
+            holder.commit()
+
+        monkeypatch.setattr(jobs, "time", SimpleNamespace(monotonic=time.monotonic, sleep=give_back))
+        assert _run(ops) == 1
+    assert pauses == [jobs.RETRY_PAUSE_SECONDS]
+    assert ops.state(operation) == "expired"
 
 
 def test_an_operation_that_starts_after_the_search_does_not_expire(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

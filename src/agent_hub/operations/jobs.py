@@ -24,6 +24,12 @@ the operations that wait for their decision or their start, and takes the global
 (ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
 the same limits (`_expire`), since one may have started or ended meanwhile.
 
+It takes that lock only with a try (`audit.chain.try_audit_lock`), so no statement of the job waits for another writer.
+While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
+again after `RETRY_PAUSE_SECONDS`, for at most `RETRY_SECONDS` since the pass began or last expired a batch; the pause
+is no statement and holds no lock or connection. A pass that still finds the lock held leaves the rest to the next pass,
+`INTERVAL_SECONDS` later, and logs `operations.expire_held`.
+
 It takes the audit lock **before** it locks operation rows and skips operation rows another transaction holds
 (`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
 be held by a transaction that holds the audit lock (a registration claiming the slot) or that operation's row (the
@@ -34,6 +40,8 @@ finds again.
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -41,7 +49,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import reviews
@@ -49,7 +57,13 @@ from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transi
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.effects import Effects
 
+LOG = logging.getLogger("agent_hub.operations")
 INTERVAL_SECONDS = 30.0
+RETRY_PAUSE_SECONDS = 0.010
+"""The pause before the job tries again while another transaction holds the audit lock (module docstring)."""
+RETRY_SECONDS = 1.0
+"""How long a pass tries again at most without expiring anything, more than the longest wait for that lock seen in
+production (730 ms, #2705)."""
 RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
@@ -97,10 +111,11 @@ def _due(context: Any, now: datetime, skipped: Collection[UUID]) -> list[UUID]:
 
 def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     """Expire the operations of `due` that are still overdue under the audit lock and that no other transaction holds,
-    in one transaction (module docstring); those it expired."""
+    in one transaction (module docstring); those it expired. `AuditHeld`, with nothing changed, while another
+    transaction holds the audit lock."""
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
-        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        try_audit_lock(connection)
         found = connection.execute(
             "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
             f" FROM hub.operation WHERE id = ANY(%(due)s) AND {OVERDUE_SQL}"
@@ -136,11 +151,20 @@ def expire(context: Any) -> int:
     operations expired."""
     total = 0
     skipped: set[UUID] = set()
+    until = time.monotonic() + RETRY_SECONDS
     while True:
         now = context.clock()
         due = _due(context, now, skipped)
         if due:
-            expired = _expire(context, now, due)
+            try:
+                expired = _expire(context, now, due)
+            except AuditHeld:
+                if time.monotonic() + RETRY_PAUSE_SECONDS > until:
+                    LOG.info("operations.expire_held due=%s", len(due))
+                    break
+                time.sleep(RETRY_PAUSE_SECONDS)
+                continue
+            until = time.monotonic() + RETRY_SECONDS
             total += len(expired)
             skipped.update(set(due) - expired)  # each operation is tried once per pass, so the loop ends
         if len(due) < BATCH:
