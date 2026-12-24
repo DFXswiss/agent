@@ -566,6 +566,45 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert len(verdict["message"]) <= 140
 
 
+@pytest.mark.parametrize("option", ["row", "--list", "--json"])
+def test_a_file_the_system_refuses_is_not_judged_and_leaves_no_earlier_verdict(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    target = repository.root / "verdict.json"
+    assert repository.check("--json", str(target)) == 0
+    options = ["--json", str(target)]
+    if option == "row":
+        repository.rows[f"other/{'a' * 300}.spec.ts > x"] = ",,,"
+    else:
+        (repository.root / "directory").mkdir()
+        options += [option, str(repository.root / "directory")]
+    capsys.readouterr()
+    assert repository.check(*options) == 2
+    shown = capsys.readouterr()
+    assert shown.out.startswith("Not judged: [Errno ")
+    assert shown.out.count("\n") == 1
+    if option == "--json":  # the last one counts, and no verdict can be written there
+        assert "directory not written: " in shown.err
+    else:
+        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
+@pytest.mark.parametrize("option", ["--list", "--json"])
+def test_the_result_file_is_never_written_over(
+    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    target, table = repository.root / "verdict.json", repository.root / RESULTS
+    assert repository.check("--json", str(target)) == 0
+    text = table.read_bytes()
+    capsys.readouterr()
+    other = repository.root / "docs" / ".." / RESULTS
+    assert check.main(["--json", str(target), option, str(other)], repository.root, NOW) == 2
+    assert capsys.readouterr().out.startswith("Not judged: --json and --list never write the result file itself: ")
+    assert table.read_bytes() == text
+    if option == "--list":
+        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
 def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
     repository.check()
     (repository.root / RESULTS).unlink()

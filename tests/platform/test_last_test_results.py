@@ -262,7 +262,7 @@ def test_the_jobs_the_definition_names_have_a_row(head: str) -> None:
     report = results.read(head + json.dumps(jobs) + "}", "4")
     assert report == {
         ("job::platform-web/web", ""): Run(AT, "7.000", "4", "pass"),
-        ("job::platform-web/e2e static", ""): NEVER,
+        ("job::platform-web/e2e static", ""): Run(AT, "0.000", "4", ""),
         ("job::platform-runner/combine", ""): Run(AT, "7.000", "4", "fail"),
         ("job::test/pytest", ""): Run(AT, "7.000", "4", "pass"),
         ("job::test/pytest", "#2"): Run(AT, "7.000", "4", "fail"),
@@ -320,6 +320,21 @@ def test_jobs_that_are_not_all_of_one_run_on_develop_give_no_pass(
     assert not table.exists()
 
 
+@pytest.mark.parametrize("times", [{"completed_at": None}, {"started_at": None, "created_at": AT}])
+def test_a_job_without_an_end_leaves_no_older_pass(root: Path, times: dict[str, object]) -> None:
+    row, table, report = "job::test/pytest", root / "results.csv", root / "jobs.json"
+    table.write_text(results.text_of({row: Run("2026-12-24T08:00:00Z", "2.000", "4", "pass")}), encoding="utf-8")
+    report.write_text(json.dumps({"jobs": [job("pytest", None, workflow_name="test", **times)]}), encoding="utf-8")
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 0
+    assert results.table(table.read_text(encoding="utf-8")) == {row: Run(AT, "0.000", "4", "")}
+
+
+def test_a_job_without_any_time_is_refused() -> None:
+    jobs = [job("pytest", None, workflow_name="test", started_at=None)]
+    with pytest.raises(results.ReportError, match="pytest: names no time"):
+        results.read(json.dumps({"jobs": jobs}), "4")
+
+
 def test_of_several_attempts_of_a_job_the_last_one_counts() -> None:
     again = [job("test / pytest", "failure"), *(job(name, "success", run_attempt=2) for name in CALLED)]
     for jobs in (again, again[::-1]):
@@ -353,6 +368,11 @@ def test_the_list_of_pytest(root: Path) -> None:
         ('{"suites": []}{"suites": []}', "several pages one behind the other"),
         ("[][]", "several pages one behind the other"),
         ('{"message": "Not Found"}', "no report or list"),
+        ('[{"total_count": 1, "jobs": []}]', "the pages of a run are not merged"),
+        (PYTEST[:-30], "cut off or not a whole report"),
+        (events({"Action": "start"}, {"Action": "run", "Test": "TestA", "Time": AT})[:-9], "cut off"),
+        (events({"Action": "pass", "Test": "TestA", "Elapsed": 1}), "cut off or not a whole report"),
+        ('[{"name": "a"}]', "cut off or not a whole report"),
     ],
 )
 def test_what_it_cannot_place_is_refused(root: Path, text: str, message: str) -> None:

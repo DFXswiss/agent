@@ -22,9 +22,9 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
     python3 scripts/last_test_results.py --prune <list>
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
-since the rows of its tests would be dropped; the list of an earlier run is deleted first in every case. Exit code: 0
-passed, 1 not passed, 2 not judged, because the definition, the result file or a test file cannot be opened or has
-another form, or the list was not written.
+since the rows of its tests would be dropped. Both files of an earlier run are deleted first, and neither may be the
+result file itself. Exit code: 0 passed, 1 not passed, 2 not judged, because the definition, the result file or a test
+file cannot be opened or has another form, or one of the two files was not written.
 """
 
 from __future__ import annotations
@@ -311,33 +311,46 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
-    if args.list:
-        args.list.unlink(missing_ok=True)  # one of an earlier run would drop rows
+    held = root / results.RESULTS.relative_to(results.ROOT)
+    for target in filter(None, (args.json, args.list)):
+        if target.resolve() == held.resolve():
+            why = f"--json and --list never write the result file itself: {target}"
+            return not_judged(why, None if target == args.json else args.json)
     try:
+        for target in filter(None, (args.json, args.list)):
+            target.unlink(missing_ok=True)  # an earlier verdict must not stay, and an earlier list would drop rows
         definition = heavy.load(root)
         # the bytes: reading as text would turn other line ends into the ones of the script
-        text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
+        text = held.read_bytes().decode("utf-8")
         rows = results.table(text)
         if results.text_of(rows) != text:
             why = "a row twice, the order or the line ends"
             raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
-    except (OSError, ValueError, TypeError, csv.Error) as error:
-        line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
-        print(line)
+        verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
+        if args.list and not inventory.unreadable:
+            args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
         if args.json:
-            write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
-        return 2
-    verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
+            write(args.json, document(verdict))
+    except (OSError, ValueError, TypeError, csv.Error) as error:
+        return not_judged(str(error), args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
-    if args.json:
-        write(args.json, document(verdict))
     if args.list and inventory.unreadable:
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
         return 2
-    if args.list:
-        args.list.write_text(results.text_of(current(rows, definition, inventory)), encoding="utf-8")
     return 0 if verdict.passed else 1
+
+
+def not_judged(why: str, target: Path | None) -> int:
+    """The exit code for no verdict, after saying why, also in the file `target` for programs."""
+    line = f"Not judged: {why}".replace("\n", " ")[:MESSAGE]
+    print(line)
+    if target:
+        try:
+            write(target, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
+        except OSError as error:
+            print(f"{target} not written: {error}", file=sys.stderr)
+    return 2
 
 
 def write(path: Path, data: Mapping[str, Any]) -> None:

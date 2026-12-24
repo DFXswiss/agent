@@ -222,6 +222,8 @@ def vitest(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
 
 def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
     """The titles come as the source spells them, with the backslashes of its strings."""
+    if any("jobs" in test for test in tests):
+        raise ReportError("the pages of a run are not merged into one `jobs` (see the head of this script)")
     web = root / "web"
     names = ((Path(test["file"]).relative_to(web).as_posix(), test["name"]) for test in tests)
     return numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names)
@@ -302,7 +304,8 @@ def last_attempts(jobs: Iterable[Mapping[str, Any]], required: Sequence[str]) ->
 
 
 def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str = "") -> Cases:
-    """A cancelled or skipped job has no result, also one that a job before it held back."""
+    """A cancelled or skipped job has no result, also one that a job before it held back. One without an end or a start
+    has the time of the run all the same, so that an older pass does not stay."""
     required = heavy_tests.load(root).job_rows()
     jobs = one_run(report, commit)
     named = last_attempts(jobs, required)
@@ -315,7 +318,10 @@ def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str
     found: list[tuple[str, str, Run]] = []
     for row, job in named:
         if not job["started_at"] or not job["completed_at"]:
-            found.append((row, "", NEVER))
+            began = job["started_at"] or job.get("created_at")
+            if not began:
+                raise ReportError(f"{job['name']}: names no time, so an older pass could stay")
+            found.append((row, "", ran(began, 0.0, cores, "")))
             continue
         start, end = (datetime.fromisoformat(job[key]) for key in ("started_at", "completed_at"))
         result = {"success": "pass", "failure": "fail", "timed_out": "fail"}.get(job["conclusion"], "")
@@ -345,7 +351,17 @@ def parsed(text: str) -> Any:
 
 
 def read(text: str, cores: str = "", root: Path = ROOT, commit: str = "") -> Cases:
-    """The cases of one report or list; the content tells the format."""
+    """The cases of one report or list; one that is cut off or lacks a part is refused with a message."""
+    try:
+        return cases_of(text, cores, root, commit)
+    except (ReportError, heavy_tests.DefinitionError):
+        raise
+    except (ET.ParseError, LookupError, TypeError, ValueError, AttributeError) as error:
+        raise ReportError(f"cut off or not a whole report ({type(error).__name__}: {error})") from error
+
+
+def cases_of(text: str, cores: str, root: Path, commit: str) -> Cases:
+    """The content tells the format."""
     if text.lstrip().startswith("<"):
         return junit(text, cores, root)
     if text.lstrip().startswith("["):
