@@ -1,5 +1,5 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the costly case of the question whether a device opens an
-organization's further records of the second program (`shared.TAKES_FURTHER`) answers within 100 ms for every single
+"""U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the costly case of the question whether a device opens
+an organization's further records of the second program (`shared.TAKES_FURTHER`) answers within 100 ms for every single
 call: `DEVICES` devices of the organization that all announced the feature, each assigned to `WORKGROUPS` workgroups of
 other organizations alone, on the organization's records and the volume of `test_org_program_records_timing` (its
 fixture `devices_elsewhere`). Split from that file so each file stays within one part of the job `timing`
