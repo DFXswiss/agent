@@ -27,7 +27,7 @@ template of the same file fits is a case of that row. No value is guessed. Of th
 `<caller> / <job>`, and the calling job has the name of the suite it calls.
 
 `tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
-workflow runs. A test it does not place is refused, so no row is unknown to the heavy results check
+heavy suite runs. A test it does not place is refused, so no row is unknown to the heavy results check
 (`scripts/heavy_results_check.py`), whose `--list` writes the tests of the source as a file for `--prune`.
 """
 

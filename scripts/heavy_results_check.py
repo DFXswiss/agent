@@ -9,7 +9,9 @@ It passes only when every heavy test of the source has a row with the result `pa
 `max_age_hours`, and when no row is left over. Anything it cannot tell for certain does not pass (`REASONS`). A job the
 definition names under `jobs` (a build, a lint, a coverage gate) counts like a test. A test the definition lists under
 `skipped` with a reason passes only without a result, because one that ran is no skip any more, and every report names
-it. Of the row of a test under `outside`, which no workflow runs, only a failure counts.
+it. The row of a test under `outside`, which no heavy suite runs, may stay without a fresh pass: it counts only when it
+failed, when its result has another form or when its test file is gone. The titles in that file are not read, so a
+person deletes the row of a test that was renamed or removed there.
 
 The verdict has to hold when the change is merged, not only now: a run that gets too old within `margin_minutes` from
 now is too old already, and `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever
@@ -122,10 +124,10 @@ def reason_of_skip(run: Any) -> str | None:
     return {"fail": "failed", "pass": "skip_ran"}.get(run.result, "unreadable")
 
 
-def reason_of_leftover(suite: str | None, run: Any) -> str | None:
+def reason_of_leftover(suite: str | None, run: Any, has_file: bool) -> str | None:
     """Why a row without a test of the source does not pass, None when it may stay."""
-    if suite == heavy.OUTSIDE:
-        return "failed" if run.result == "fail" else None
+    if suite == heavy.OUTSIDE and has_file:
+        return {"fail": "failed", "pass": None, "": None}.get(run.result, "unreadable")
     return {None: "unclaimed", heavy.LIGHT: None}.get(suite, "no_test")
 
 
@@ -189,7 +191,7 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
                 elif last := time_of(rows[row].last_run):
                     last_runs.append(last)
     for row in left:
-        if reason := reason_of_leftover(definition.suite_of(row), rows[row]):
+        if reason := reason_of_leftover(definition.suite_of(row), rows[row], inventory.has_file(row)):
             problems[reason].add(row)
     problems["source"].update(inventory.unreadable)
     problems["no_skip"].update(definition.skipped.keys() - owned.keys())
@@ -256,7 +258,7 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
                 lines.append(f"- `{suite.name}` (`{suite.workflow}`{with_it})")
     lines += ["", f"## {len(verdict.skipped)} listed skips, not judged", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
-    lines += ["", "## Tests no workflow runs, not judged", ""]
+    lines += ["", "## Tests no heavy suite runs, no pass needed", ""]
     lines += [f"- `{path}`: {reason}" for path, reason in definition.outside.items()]
     return "\n".join(lines) + "\n"
 
@@ -286,12 +288,15 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 def current(rows: Mapping[str, Any], definition: Any, inventory: Any) -> dict[str, Any]:
     """The tests of the source as rows without a run: `last_test_results.py --prune` keeps exactly these. The rows of a
-    computed title stay as they are; so does a light row and one of a test no workflow runs, because the source of the
-    light Go tests and of the tests under `outside` is not read."""
+    computed title stay as they are; so does a light row and one under `outside` whose file exists, because the source
+    of the light Go tests and of the tests under `outside` is not read."""
     owned, left = rows_by_test(list(rows), inventory)
     names = {test.name for test in inventory.tests if test.pattern is None}
     names.update(row for own in owned.values() for row in own)
-    names.update(row for row in left if definition.suite_of(row) in (heavy.LIGHT, heavy.OUTSIDE))
+    for row in left:
+        suite = definition.suite_of(row)
+        if suite == heavy.LIGHT or (suite == heavy.OUTSIDE and inventory.has_file(row)):
+            names.add(row)
     return dict.fromkeys(names, results.NEVER)
 
 

@@ -7,7 +7,8 @@
 A row of `docs/platform/test-results.csv` belongs to the light tests (`light`: path prefixes, and the tests of
 `tests/platform/light-consistency.json`) or to the heavy suite with the longest path of `rows` that fits. A path that
 ends with `/` is a directory, any other one is exactly that file. The tests below the paths of `outside` are in no
-suite, because no workflow runs them: a person may enter their results, and only a failure of them counts.
+suite, because no heavy suite runs them (`make platform-e2e` runs those of the harness of `e2e/platform`): a person may
+enter their results, and no fresh pass of them is needed.
 
 `tests_of` finds the tests in the source without running or importing anything, so it needs no dependency:
 
@@ -44,7 +45,7 @@ JOB = "job::"
 LIGHT = "light"
 """What `Definition.suite_of` answers for a light test."""
 OUTSIDE = "outside"
-"""What it answers for a test that no workflow runs."""
+"""What it answers for a test below a path of `outside`."""
 
 
 class DefinitionError(ValueError):
@@ -84,7 +85,7 @@ class Definition(NamedTuple):
     light_tests: frozenset[str]
     """Files and pytest node IDs of `tests/platform/light-consistency.json`, relative to the repository."""
     outside: Mapping[str, str]
-    """Directories with tests that no workflow runs, each with its reason."""
+    """Directories with tests that no heavy suite runs, each with its reason."""
     skipped: Mapping[str, str]
     """Tests no suite can run, each with its reason."""
 
@@ -197,8 +198,13 @@ class Found(NamedTuple):
 
 
 class Inventory(NamedTuple):
+    root: Path
     tests: list[Found]
     unreadable: dict[str, str]
+
+    def has_file(self, row: str) -> bool:
+        """Whether the test file of a row still exists."""
+        return (self.root / file_of(row)).is_file()
 
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
@@ -216,7 +222,7 @@ def tests_of(root: Path, definition: Definition) -> Inventory:
             except RecursionError as error:
                 why = "a class that inherits one of its own name, or too deep a nesting"
                 raise SourceError(f"{file}: {why}") from error
-    return Inventory(tests, unreadable)
+    return Inventory(root, tests, unreadable)
 
 
 def functions(nodes: Iterable[ast.AST]) -> Iterator[str]:

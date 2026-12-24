@@ -278,21 +278,47 @@ def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
     assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
 
 
-def test_a_row_of_a_test_no_workflow_runs_is_kept_and_only_its_failure_counts(
+def test_a_row_of_a_test_no_heavy_suite_runs_is_kept_and_needs_no_fresh_pass(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    repository.write("other/a.spec.ts", "")
     for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
         repository.rows[row] = run
         verdict = repository.verdict(0)
         assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
-    assert "## Tests no workflow runs, not judged\n\n- `other/`: of another repository" in capsys.readouterr().out
+    heading = "## Tests no heavy suite runs, no pass needed"
+    assert f"{heading}\n\n- `other/`: of another repository" in capsys.readouterr().out
     assert repository.check("--list", str(listed)) == 0
     assert row in results.table(listed.read_text(encoding="utf-8"))
-    repository.rows[row] = f"{FRESH},1.000,4,fail"
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"), [("fail", "failed"), ("passed", "unreadable"), ("skipped", "unreadable"), (" ", "unreadable")]
+)
+def test_a_failed_or_unreadable_row_no_heavy_suite_runs_is_red_and_kept(
+    repository: Repository, result: str, reason: str
+) -> None:
+    row, listed = "other/a.spec.ts > opens", repository.root / "tests.csv"
+    repository.write("other/a.spec.ts", "")
+    repository.rows[row] = f"{FRESH},1.000,4,{result}"
     verdict = repository.verdict(1)
-    assert verdict["message"] == "Heavy tests: 1 failed: opens"
+    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [row]}
     assert verdict["suites_to_run"] == []
+    assert repository.check("--list", str(listed)) == 1
+    assert row in results.table(listed.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("result", ["fail", "pass", "", "skipped"])
+def test_a_row_no_heavy_suite_runs_is_pruned_once_its_file_is_gone(repository: Repository, result: str) -> None:
+    row = "other/gone.spec.ts > opens"
+    repository.rows[row] = f"{FRESH},1.000,4,{result}"
+    verdict = repository.verdict(1)
+    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {"no_test": [row]}
+    listed, table = repository.root / "tests.csv", repository.root / RESULTS
+    assert repository.check("--list", str(listed)) == 1
+    assert results.main(["--prune", "--file", str(table), str(listed)], repository.root) == 0
+    assert check.main([], repository.root, NOW) == 0
 
 
 def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
@@ -438,7 +464,7 @@ def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
 
 
 def test_many_reasons_become_one_number(repository: Repository) -> None:
-    inventory = heavy.Inventory([], {})
+    inventory = heavy.Inventory(ROOT, [], {})
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["t::x"] for reason in check.REASONS})
     text = check.message(crowded)
