@@ -16,9 +16,14 @@ counted from a comment before the switch. `COLUMNS` therefore reads a run as on 
 exactly that head and run has a review row of the same result (`pull_record_review` and `core_review_record`, two
 unique keys per run): a run without such a record reads as `missing`, whatever the columns say.
 
-Only a review of exactly the head counts, and nothing stands for a missing Review 2: `one_review_authors` waives no
-Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's waiver of a listed author stays
-where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
+The one carry is the visual baseline carry of ADR-1525 by the visual review records (`_CARRIED`,
+`agent_hub.automerge.visual_carry`): a run without defects of a reviewed head counts for the head while the kept facts
+of exactly the head name that reviewed head with the visual record that decided it and that record is still the newest
+of the two heads, so a later rejection withdraws it at once.
+
+Apart from that carry only a review of exactly the head counts, and nothing stands for a missing Review 2:
+`one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's
+waiver of a listed author stays where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
 
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
 in the order `words` takes them; only the statements picked while the switch is on read them, the statements of the
@@ -42,14 +47,40 @@ _RECORD_OF_HEAD = (
 """The start of the test whether a review record of exactly the head of `p` carries a run (module docstring)."""
 _ON_HEAD1 = "(p.review1_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 1 AND v.result = p.review1_result))"
 _ON_HEAD2 = "(p.review2_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 2 AND v.result = p.review2_result))"
-COLUMNS = "p.review1_result, " + _ON_HEAD1 + ", p.review2_result, " + _ON_HEAD2
+_CARRIED = (
+    " EXISTS (SELECT 1 FROM hub.core_pull_facts f CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN"
+    " jsonb_typeof(f.facts -> 'visual_carried') = 'array' THEN f.facts -> 'visual_carried' ELSE '[]'::jsonb END) c"
+    " JOIN hub.pull_record x ON x.repo_id = f.repo_id AND x.number = f.number AND x.head_sha = c ->> 'base'"
+    " AND x.kind = 'review' JOIN hub.core_review v ON v.record_id = x.id WHERE f.repo_id = p.repo_id"
+    " AND f.number = p.number AND f.head_sha = p.head_sha AND f.failure IS NULL AND v.result = 'no_defect'"
+    " AND (SELECT r.id::text FROM hub.pull_record r WHERE r.repo_id = p.repo_id AND r.number = p.number"
+    " AND r.head_sha = p.head_sha AND r.kind = 'visual_review' AND r.visual_base_sha = x.head_sha"
+    " ORDER BY r.at DESC, r.id DESC LIMIT 1) = c ->> 'record'"
+)
+"""The start of the test whether the visual baseline carry by the records keeps a run of a reviewed head for the head
+of `p` (`agent_hub.automerge.visual_carry`): the kept facts of exactly the head name the reviewed head with the visual
+record that decided it, that record is still the newest of the head and the reviewed head, and the review record of
+the reviewed head and run has a review row without defects."""
+_CARRIED1 = "(" + _CARRIED + " AND x.run = 1))"
+_CARRIED2 = "(" + _CARRIED + " AND x.run = 2))"
+_RESULT1 = "CASE WHEN " + _ON_HEAD1 + " THEN p.review1_result WHEN " + _CARRIED1 + " THEN 'no_defect'"
+_RESULT1 = _RESULT1 + " ELSE p.review1_result END"
+_RESULT2 = "CASE WHEN " + _ON_HEAD2 + " THEN p.review2_result WHEN " + _CARRIED2 + " THEN 'no_defect'"
+_RESULT2 = _RESULT2 + " ELSE p.review2_result END"
+_HELD1 = "(" + _ON_HEAD1 + " OR " + _CARRIED1 + ")"
+_HELD2 = "(" + _ON_HEAD2 + " OR " + _CARRIED2 + ")"
+COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2
 """The four values `words` takes, in its order: each run's result, and its `on_head` only while a review record of
-exactly the head and run has a review row of that result."""
+exactly the head and run has a review row of that result, or while the visual baseline carry by the records keeps a
+run without defects of a reviewed head for it (`_CARRIED`, ADR-1525)."""
 NAMED = (
-    "p.review1_result AS review1_result, "
-    + _ON_HEAD1
-    + " AS review1_on_head, p.review2_result AS review2_result, "
-    + _ON_HEAD2
+    _RESULT1
+    + " AS review1_result, "
+    + _HELD1
+    + " AS review1_on_head, "
+    + _RESULT2
+    + " AS review2_result, "
+    + _HELD2
     + " AS review2_on_head"
 )
 """`COLUMNS` with the names of the columns, for a subquery whose caller reads them by name

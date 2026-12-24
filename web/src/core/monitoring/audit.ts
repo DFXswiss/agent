@@ -244,6 +244,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.ci_starts',
   'read.device.context',
   'read.device.context.chunk',
+  'read.device.core_local_ci',
   'read.device.core_pull',
   'read.device.core_repos',
   'read.device.core_reviews',

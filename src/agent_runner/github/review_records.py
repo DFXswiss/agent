@@ -25,6 +25,9 @@ from the hub here instead of reading the comments. The hub decides; the device a
   without a pull request, a time outside its ranges) or that answers another head or another pull request than the
   asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
   an exception.
+- `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
+  one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
+  (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
 """
 
 from __future__ import annotations
@@ -109,6 +112,13 @@ class Reviews:
         """Whether the hub counts a review of run `run` of the head without a merge blocker."""
         found = self.review1 if run == 1 else self.review2
         return self.unread is None and found is not None and found.clean
+
+    def review1_at(self) -> str:
+        """The time of the clean, counting Review 1 record of exactly this head (`at` of `review1`, the time the hub
+        stored it; the head has at most one), '' without one or while unread. While the records decide it takes the
+        place of the first defect-free Review 1 comment's time: a local CI report counts only for a run that started
+        after it (`agent_cli.a38_guard.report_review_order_reason`, `approval_gate.read_facts`)."""
+        return self.review1.at if self.review1 is not None and self.clean(1) else ""
 
 
 COMMENTS = Reviews(records=False)

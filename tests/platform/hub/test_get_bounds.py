@@ -113,6 +113,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device/guest-links": "capped:128",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
+    # pull request records: the local CI records of one head, at most `records.device_local_ci.MAX_RUNS` (20)
+    "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",
     # ADR-1137 section 6 and ADR-1316 D-2: the listed core repositories of the one core organization and the
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",

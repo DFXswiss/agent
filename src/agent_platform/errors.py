@@ -502,6 +502,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "environment by the platform, not by a setting of yours: run the command without `--handling` (every task is "
         "then handled by one session), and again once it is switched on."
     ),
+    ("hub_refused", "task_todos_off"): (
+        "The to-do list of a task is switched off on this hub, or the hub does not have it yet; nothing was sent. "
+        "It is switched per environment by the platform, not by a setting of yours: run `task create` or `task "
+        "capture` without `--todo` meanwhile, and run the command again once it is switched on."
+    ),
+    ("invalid_argument", "todos_limit"): (
+        "A new task takes at most 20 to-dos (`--todo`, `limit`; `given` names how many were given); nothing was sent. "
+        "Give at most 20 with the task and add the others afterwards with `agent-platform todo add --task <task_id>`."
+    ),
+    ("invalid_argument", "todo_text"): (
+        "The text of a to-do holds 1 to 300 characters (`position` names the `--todo` from 1); nothing was sent. "
+        "Shorten it, or split it into several to-dos."
+    ),
     ("invalid_argument", "handling_invalid"): (
         "A task's handling is todo, session or orchestrator (`allowed` names the ones this command takes): "
         "`task capture` takes only todo, `task create` and `task start` take session or orchestrator, and the hub "

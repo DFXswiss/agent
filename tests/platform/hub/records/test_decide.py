@@ -36,7 +36,17 @@ from agent_hub.records.store import Finding, NewRecord
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.mergepolicy.corpus import REPOS, feature_facts
-from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Explaining, Scene, make_scene, review
+from tests.platform.hub.records.test_store import (
+    HEAD,
+    NOW,
+    NUMBER,
+    OTHER,
+    Explaining,
+    Scene,
+    ci_facts,
+    make_scene,
+    review,
+)
 
 ON = features.Switches("local", frozenset({features.RECORDS_DECIDE}))
 OFF = features.Switches("local", frozenset())
@@ -130,6 +140,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
         session=scene.session,
         task=scene.task,
         at=NOW,
+        ci=ci_facts(NOW),
     )
     _stored, decided = decide(writer, new)
     assert decided == store.Decided(False)
