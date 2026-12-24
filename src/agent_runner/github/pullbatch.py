@@ -320,6 +320,15 @@ def want(client: GitHubClient, repo: str, number: int) -> None:
         batch.want_for(client.cache_key, repo, number)
 
 
+def _judgeable(found: Facts, number: int) -> bool:
+    """Whether the entry of `number` holds what `GET /pulls/{n}` gives a reader of the title and text (module
+    docstring, "A reader of the title and text"): GitHub had settled `mergeable` (it had not counted the changed files
+    of the head before), the title, the text and the changed file count are there in their form (`textual`), and
+    `rest` named the author's kind as REST does (`AUTHORS`)."""
+    settled, kind = found.settled[number], found.kinds.get(number)
+    return settled and textual(found.pulls[number]) and kind in AUTHORS
+
+
 async def pull(
     client: GitHubClient,
     repo: str,
@@ -339,12 +348,8 @@ async def pull(
     found = None if batch is None else await batch.facts(client, repo)
     if batch is None or found is None or number not in found.pulls:
         return None
-    if text and not found.settled[number]:
-        return None  # GitHub had not counted the changed files of the head yet: REST, as before
-    if text and not textual(found.pulls[number]):
-        return None  # the title, the text or the changed file count is missing or out of form: REST, as before
-    if text and found.kinds.get(number) not in AUTHORS:
-        return None  # `rest` named the author's kind otherwise than REST does: REST, as before
+    if text and not _judgeable(found, number):
+        return None  # not what `GET /pulls/{n}` gives the judgement of the text: REST, as before
     if settled and found.pulls[number]["state"] == "open" and not found.settled[number] and not found.asked:
         if await batch.settle(client, repo, found, delays) is None:
             return None  # the query failed: REST, which reads it again until GitHub settled it
