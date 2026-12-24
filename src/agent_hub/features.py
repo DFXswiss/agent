@@ -603,6 +603,13 @@ its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows
 true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
+HUB_SELF_MERGE = "hub_self_merge"
+"""The hub merges every finished pull request by itself (KONZEPT E-60, supplement of 2026-12-24;
+docs/pull-request-lifecycle.md, "The hub merges by itself"; `agent_hub.automerge.selfmerge`): on, a pull request into an
+allowed base needs no class of ADR-1276 any more - the class stays recorded information -, and the hub takes a finished
+draft no session works on out of draft by itself. Every other condition holds as before, and nothing here merges into
+`staging` or `main`. It acts only where the hub hands merges to its executor (`agent_hub.merging.policy.hands_over`).
+Off, every decision is as before. No route is behind it."""
 CENTRAL_IMAGES = "central_images"
 """The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
 of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
@@ -709,6 +716,7 @@ FEATURES = (
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
     HUB_LEADS_PULLS,

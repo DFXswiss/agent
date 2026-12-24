@@ -3471,6 +3471,7 @@
    "/oneOf/1/properties/github_enablement/maxItems": "answer",
    "/oneOf/1/properties/limits/properties/release_bases/maxItems": "answer",
    "/oneOf/1/properties/limits/properties/release_heads/maxItems": "answer",
+   "/oneOf/1/properties/limits/properties/review2_after/maxItems": "answer",
    "/oneOf/1/properties/mac_bookings/items/properties/holder_seq/anyOf/0/maximum": "integer",
    "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
    "/oneOf/1/properties/mac_bookings/maxItems": "answer",

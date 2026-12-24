@@ -641,6 +641,14 @@
         "local": true
       }
     },
+    "hub_self_merge": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pr_outcomes_book": {
       "environments": {
         "dev": false,

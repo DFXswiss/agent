@@ -725,3 +725,12 @@ def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix
     _claim_all(owner, record_only, start)
     assert planned(plan.RERUN_WAIT_SECONDS - 1) == []
     assert [kind for kind, _reason, _mode in planned(plan.RERUN_WAIT_SECONDS)] == ["fix_checks"]
+
+
+def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -> None:
+    """ADR-1153, amendment of 2026-12-24: without the flag the same head misses its Review 2."""
+    unreviewed = replace(CLASSED, review2="missing")
+    after = facts.assessment_of(unreviewed, NOW, review2_after=True)
+    assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
+    assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
+    assert not facts.assessment_of(unreviewed, NOW).merge_allowed
