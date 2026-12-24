@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner asks for its own pull where it waits for one and announces wait.self_pull, so the hub leaves out the events hint of a kind no device consumes for it and still sends it to an older runner"}

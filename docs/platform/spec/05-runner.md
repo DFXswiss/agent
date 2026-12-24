@@ -627,7 +627,17 @@ Steps (each idempotent):
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  hint and every 30 s.
+  A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
+  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
+  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
+  had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
+  remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
+  A pull of any caller that raised or left a scope blocked by a failing consumer or begin is tried again after 1 s,
+  then after twice the wait before, at most 30 s, until a pull ends without either; a held key or a stopped org does
+  not count.
+  The hub leaves out the events of a scope sealed with an epoch below the first one the device
   held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
   invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
   always returned.
