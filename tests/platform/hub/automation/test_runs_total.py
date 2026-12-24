@@ -1,8 +1,8 @@
-"""U-HUB-automation-runs-total (ADR-906 section 8 and invariant 7): the answer of `GET /v1/orgs/{org}/rules/{rule}/runs`
-names the total of the rule's runs on the tasks of its workgroup (`total`), on every page alike and bounded - the count
-reads at most `RUNS_TOTAL_MAX` + 1 runs, which then means more than `RUNS_TOTAL_MAX`; the total and the rows come from one
-statement, so a run recorded while the page is read is in both or in neither, and the statement reads one range of the
-index `automation_run_rule` for both."""
+"""U-HUB-automation-runs-total (ADR-906 section 8 and invariant 7): the answer of
+`GET /v1/orgs/{org}/rules/{rule}/runs` names the total of the rule's runs on the tasks of its workgroup (`total`), on
+every page alike and bounded - the count reads at most `RUNS_TOTAL_MAX` + 1 runs, which then means more than
+`RUNS_TOTAL_MAX`; the total and the rows come from one statement, so a run recorded while the page is read is in both
+or in neither, and the statement reads one range of the index `automation_run_rule` for both."""
 
 from __future__ import annotations
 
@@ -23,12 +23,13 @@ _SEED = (
     "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq, event_key,"
     " chain_id, depth, outcome, acted_as, at)"
     " SELECT format('00000000-0000-7000-8000-%%s', lpad(to_hex(n), 12, '0'))::uuid, %(rule)s, 1, %(org)s, %(wg)s,"
-    " gen_random_uuid(), 'task_created', 1, 'seed:' || n, gen_random_uuid(), 0, 'done', %(person)s, now()"
-    " FROM generate_series(%(first)s, %(last)s) AS n"
+    " format('00000001-0000-7000-8000-%%s', lpad(to_hex(n), 12, '0'))::uuid, 'task_created', 1, 'seed:' || n,"
+    " gen_random_uuid(), 0, 'done', %(person)s, now()"
+    " FROM generate_series(%(first)s::int, %(last)s::int) AS n"
 )
 
 
-def _runs(owner: psycopg.Connection[Any], desk: Desk, rule_id: str, wg: str, first: int, last: int) -> None:
+def _runs(owner: psycopg.Connection[Any], desk: Desk, rule_id: str, wg: str, *, first: int, last: int) -> None:
     """The runs `first` to `last` of `rule_id` on tasks of `wg`, their IDs ordered by the numbers."""
     owner.execute(
         _SEED,
@@ -44,10 +45,10 @@ def _page(desk: Desk, rule_id: str, wg: str, **params: str) -> dict[str, Any]:
 def test_the_runs_name_their_total_on_every_page(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     saved, other = rule(desk, spec("task_created", DONE)), rule(desk, spec("task_created", DONE))
     assert _page(desk, saved, desk.wg) == {"runs": [], "next_before": None, "total": 0}
-    _runs(owner, desk, saved, desk.wg, 1, 5)
+    _runs(owner, desk, saved, desk.wg, first=1, last=5)
     # runs of the rule in another workgroup and of another rule in this one count for nothing
-    _runs(owner, desk, saved, str(UUID(int=7)), 6, 9)
-    _runs(owner, desk, other, desk.wg, 10, 12)
+    _runs(owner, desk, saved, str(UUID(int=7)), first=6, last=9)
+    _runs(owner, desk, other, desk.wg, first=10, last=12)
     first = _page(desk, saved, desk.wg, limit="2")
     assert (len(first["runs"]), first["total"]) == (2, 5)
     later = _page(desk, saved, desk.wg, limit="2", before=first["next_before"])
@@ -69,11 +70,11 @@ def test_the_total_counts_at_most_one_run_more_than_its_bound(
     """`RUNS_TOTAL_MAX` exactly, and one more for every count above it: the answer says "more than", never how many."""
     monkeypatch.setattr(store, "RUNS_TOTAL_MAX", 3)
     saved = rule(desk, spec("task_created", DONE))
-    _runs(owner, desk, saved, desk.wg, 1, 3)
+    _runs(owner, desk, saved, desk.wg, first=1, last=3)
     assert _page(desk, saved, desk.wg)["total"] == 3
-    _runs(owner, desk, saved, desk.wg, 4, 4)
+    _runs(owner, desk, saved, desk.wg, first=4, last=4)
     assert _page(desk, saved, desk.wg)["total"] == 4
-    _runs(owner, desk, saved, desk.wg, 5, 9)
+    _runs(owner, desk, saved, desk.wg, first=5, last=9)
     page = _page(desk, saved, desk.wg, limit="2")
     assert (len(page["runs"]), page["total"]) == (2, 4)
 
@@ -99,9 +100,9 @@ class _Interleaved:
 
 def test_the_total_counts_the_runs_the_rows_name(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     saved = rule(desk, spec("task_created", DONE))
-    _runs(owner, desk, saved, desk.wg, 1, 2)
+    _runs(owner, desk, saved, desk.wg, first=1, last=2)
     with desk.hub.pool.connection() as connection:
-        reading = _Interleaved(connection, lambda: _runs(owner, desk, saved, desk.wg, 3, 3))
+        reading = _Interleaved(connection, lambda: _runs(owner, desk, saved, desk.wg, first=3, last=3))
         answer = store.rule_runs(
             cast(Any, reading),
             UUID(desk.scene.reader.id),
@@ -127,21 +128,22 @@ def _scans(node: dict[str, Any], found: list[dict[str, Any]]) -> list[dict[str, 
 def test_the_count_reads_at_most_its_bound_of_the_rule_s_own_range(
     desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The statement the route sends, explained with its values: the total and the page each read the range of the
-    index `automation_run_rule`, never the primary key and never a sort, and the count at most `RUNS_TOTAL_MAX` + 1 of
-    its entries however many runs the rule has in the workgroup."""
+    """The statement the route sends, explained with its values and its setting: the total and the page each read the
+    range of the index `automation_run_rule`, never the primary key and never a sort, and the count at most
+    `RUNS_TOTAL_MAX` + 1 of its entries however many runs the rule has in the workgroup."""
     monkeypatch.setattr(store, "RUNS_TOTAL_MAX", 100)
     saved = rule(desk, spec("task_created", DONE))
-    _runs(owner, desk, saved, desk.wg, 1, 3000)
-    _runs(owner, desk, saved, str(UUID(int=7)), 3001, 9000)
+    _runs(owner, desk, saved, desk.wg, first=1, last=3000)
+    _runs(owner, desk, saved, str(UUID(int=7)), first=3001, last=9000)
     owner.execute("ANALYZE hub.automation_run")
     values = {"rule": saved, "wg": desk.wg, "limit": 11, "bound": store.RUNS_TOTAL_MAX + 1}
     with transaction(desk.hub.pool) as connection:
         connection.execute("SET LOCAL random_page_cost = 50")
+        # the setting the route runs the statement with (`store.rule_runs`)
+        connection.execute(store.RUNS_PINNED)
         statement = store.rule_runs_sql("")
-        (plan,) = connection.execute(
-            "EXPLAIN (ANALYZE, FORMAT JSON) " + statement, values, prepare=False
-        ).fetchone() or (None,)
+        explained = connection.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, values, prepare=False)
+        plan: Any = cast(tuple[Any, ...], explained.fetchone())[0]
         rows = connection.execute(statement, values, prepare=False).fetchall()
     root = (plan if isinstance(plan, list) else json.loads(plan))[0]["Plan"]
     scans = _scans(root, [])
