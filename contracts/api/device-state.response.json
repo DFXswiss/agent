@@ -1647,7 +1647,7 @@
         },
         "orchestrators": {
           "type": "array",
-          "description": "KOR-57 (ADR-082 section 6): the orchestrator work of the device's sessions, the revoked pairings first, then the oldest session first; step keys: draw and register the keys; step handover: fetch the stored handover (GET /v1/device/sessions/{id}/orchestrator); step revoked: the hub revoked a pairing of this device (the newest 200, whatever became of their session), end the orchestrator in the guest, which deletes its keys, and delete the state kept of it; a repeat changes nothing (ADR-940 section 7); step restore: the device reported the active orchestrator's claim missing in the session's VM (outbox item orchestrator_claim), put the state it keeps into the VM (ADR-320 section 4)",
+          "description": "KOR-57 (ADR-082 section 6): the orchestrator work of the device's sessions, the revoked pairings first, then the oldest session first; step keys: draw and register the keys; step handover: fetch the stored handover (GET /v1/device/sessions/{id}/orchestrator); step revoked: the hub revoked a pairing of this device (of the newest 200 those whose session runs or has ended), end the orchestrator in the guest, which deletes its keys, and delete the state kept of it; a repeat changes nothing (ADR-940 section 7); step restore: the device reported the active orchestrator's claim missing in the session's VM (outbox item orchestrator_claim), put the state it keeps into the VM (ADR-320 section 4)",
           "items": {
             "type": "object",
             "properties": {

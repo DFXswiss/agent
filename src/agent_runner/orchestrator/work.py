@@ -35,7 +35,9 @@ revoked by its user) the row ends (`ended`: no relay, still no checkpoint), the 
 guest ends its orchestrator. A parked one (its session ended: revoked by its user, a person's stop, a closed task, a new
 pairing) is forgotten at once with its kept state (`orchestrator_forgotten`), never kept until the end of
 `TAKEOVER_SECONDS`; it is found by the pairing, so also when the hub names a new session that never took it over here.
-The hub lists a revoked pairing again at every step; `due` leaves out those this device holds no more.
+While its session is paused or its VM does not run nothing changes (`not_running`): the guest must be told, else it
+keeps the claim and refuses new keys after the resume. The hub lists a revoked pairing again at every step; `due` leaves
+out those this device holds no more.
 
 `sweep(env)` - at every step: the rows of sessions that ended (or are unknown) are deleted with a checkpoint still due
 for them; the guest of a VM that still runs ends the orchestrator first. A parked row stays `TAKEOVER_SECONDS`: the
@@ -303,7 +305,20 @@ async def _end_in_guest(env: OrchestratorEnv, session: LocalSession | None, pair
     return "ended"
 
 
+async def _waits(env: OrchestratorEnv, session_id: str, pairing_id: str) -> bool:
+    """Whether the session of this pairing goes on, but no guest can be told now (paused, or its VM does not run)."""
+    session, row = await _session(env, session_id)
+    if session is None or row is None or row.pairing_id != pairing_id or session.state in ("stopped", "failed"):
+        return False
+    if _shape(session) == "not_running":
+        return True
+    vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
+    return vm is None or vm.state != "running"
+
+
 async def revoked(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
+    if await _waits(env, session_id, pairing_id):
+        return _skipped(env, session_id, "not_running")
     async with env.sessions.transaction() as conn:
         parked = await store.parked_of(conn, pairing_id)
         if parked is not None:

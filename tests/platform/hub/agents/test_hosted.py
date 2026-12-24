@@ -635,6 +635,26 @@ def test_a_withdrawn_takeover_stays_listed_after_a_new_request(world: World, fle
     ]
 
 
+def test_an_orchestrator_revoked_while_its_session_is_paused_is_listed_once_it_runs(world: World, fleet: Fleet) -> None:
+    """Review 1 of #2583: no guest can be told during a pause. The device hears of the revocation when the session runs
+    again, before the owner's new request, so the guest gives up its claim and takes new keys."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    assert _withdrawn(scene) == []
+    transition(scene, "resuming")
+    assert _withdrawn(scene) == []
+    transition(scene, "working")
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(1)
+    assert scene.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert [item["step"] for item in work] == ["revoked", "keys"]
+
+
 def test_the_list_of_withdrawn_orchestrators_is_bounded(world: World, fleet: Fleet) -> None:
     """The device state names the newest `WITHDRAWN_LISTED` revoked pairings, oldest of them first."""
     scene = hosted_scene(world, fleet)

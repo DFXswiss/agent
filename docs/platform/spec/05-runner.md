@@ -6355,10 +6355,11 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
 1. The hub hints the runner (`session.orchestrator`, content-free); the hint wakes the reconcile run (§2.2), and
    `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked"|"restore",
    pairing_id}]` (`keys` only while the session has no live pairing at the hub: every such item gets fresh keys from
-   the guest; `revoked` with a pairing of this device the hub revoked, its newest 200, first in the list and whatever
-   became of their session: while the session goes on the runner ends its row, so the relay stops, deletes the state
+   the guest; `revoked` with a pairing of this device the hub revoked, of its newest 200 those whose session runs or
+   has ended, first in the list: while the session runs the runner ends its row, so the relay stops, deletes the state
    it keeps of it (§17.7) and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; the
-   row and the state of an ended session it deletes at once; a pairing without a row here is left out (`work.due`);
+   row and the state of an ended session it deletes at once; while the session is paused or its VM does not run it
+   changes nothing, since the guest has to be told; a pairing without a row here is left out (`work.due`);
    `restore` with
    the active pairing whose claim this device reported `missing` while it keeps the orchestrator's state (outbox item
    `orchestrator_claim`): the runner puts the kept state into the session's VM, carried out by `moves.restore_ordered`,

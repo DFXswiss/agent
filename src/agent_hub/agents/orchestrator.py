@@ -50,9 +50,9 @@ agents, none is replaced). The flow at the hub:
    never after its task was closed (`drop_parked_of_tasks_sent`); a parked one nobody takes over within
    `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Every placement of the task's next main session prefers
    the device that keeps the state (`parked_device`, `agent_hub.scheduler.load.preference`). A pairing revoked in any
-   way (by the owner, a person's stop, the task's close, a new pairing) is listed to its device whatever became of its
-   session (`pending`, step `revoked`), so the device deletes the kept state at its next reconcile. Each step is audited
-   `agent.takeover` (`parked`, `taken`, `dropped`).
+   way (by the owner, a person's stop, the task's close, a new pairing) is listed to its device once its session runs
+   or has ended (`pending`, step `revoked`), so the device deletes the kept state at its next reconcile. Each step is
+   audited `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
@@ -511,24 +511,27 @@ device that was away longer than any bound still keeps their state, and the resp
 _WORK = (
     "SELECT id, withdrawn FROM (SELECT id, NULL::uuid AS withdrawn, created_at AS since FROM hub.session"
     " WHERE device_id = %(device)s AND orchestrator_at IS NOT NULL AND depth = 0 AND state IN ('working', 'idle')"
-    " UNION ALL (SELECT session_id, id, revoked_at FROM hub.agent"
+    " UNION ALL SELECT a.session_id, a.id, a.revoked_at FROM (SELECT session_id, id, revoked_at FROM hub.agent"
     " WHERE device_id = %(device)s AND state = 'revoked' AND session_id IS NOT NULL"
-    f" ORDER BY revoked_at DESC, id DESC LIMIT {WITHDRAWN_LISTED})) w"
+    f" ORDER BY revoked_at DESC, id DESC LIMIT {WITHDRAWN_LISTED}) a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE s.state IN ('working', 'idle', 'stopped', 'failed')) w"
     " ORDER BY withdrawn IS NULL, since, id, withdrawn"
 )
 """What `pending` looks at, in one statement: the device's revoked session pairings (`withdrawn`, partial index
-`agent_revoked_device`), then its running main sessions with a request (`withdrawn` NULL)."""
+`agent_revoked_device`) whose session runs or has ended, then its running main sessions with a request (`withdrawn`
+NULL). The bound comes before the state of the session, so the cost never follows the device's history."""
 
 
 def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
     """The orchestrator work of the device's sessions for `GET /v1/device/state` (`orchestrators`, the reconcile of a
-    missed hint). First the pairings the hub revoked on this device, oldest first, whatever became of their session
-    (`step` `revoked`: the guest ends the orchestrator, and the device deletes the sealed state it keeps of it; at most
-    the newest `WITHDRAWN_LISTED`, a repeat changes nothing). Then every running main session, oldest first, whose
-    request waits for keys (`step` `keys`), whose confirmed pairing has a stored handover (`step` `handover`) or whose
-    active orchestrator the device reported `missing` in the session's VM (`step` `restore`: the device puts the state
-    it keeps into the VM; repeated until the device reports it `claimed` again, a repeat of a done restore changes
-    nothing in the guest)."""
+    missed hint). First the pairings the hub revoked on this device, oldest first, whose session runs or has ended
+    (`step` `revoked`: the guest ends the orchestrator, and the device deletes the sealed state it keeps of it; of the
+    newest `WITHDRAWN_LISTED`, a repeat changes nothing). One whose session is paused or starting waits for its next
+    run: its guest could not be told, and would keep the claim and refuse new keys afterwards. Then every running main
+    session, oldest first, whose request waits for keys (`step` `keys`), whose confirmed pairing has a stored handover
+    (`step` `handover`) or whose active orchestrator the device reported `missing` in the session's VM (`step`
+    `restore`: the device puts the state it keeps into the VM; repeated until the device reports it `claimed` again, a
+    repeat of a done restore changes nothing in the guest)."""
     work: list[dict[str, Any]] = []
     for session_id, withdrawn in connection.execute(_WORK, {"device": device}).fetchall():
         if withdrawn is not None:
