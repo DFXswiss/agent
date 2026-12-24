@@ -477,7 +477,7 @@
         },
         "pr_outcomes_book": {
           "type": "boolean",
-          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
