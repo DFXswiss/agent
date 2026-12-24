@@ -48,6 +48,13 @@
 -- by the reconciliation. While both codes run, both jobs move the tasks; each takes a task's row lock and moves only a
 -- task that still holds a status that went, so no task is moved twice. When the previous code is gone, the new job
 -- finishes every move without a manual step.
+--
+-- A move is keyed by the organization and the topic (`20261223193552_topic_per_org`: a topic ref is unique only within
+-- its organization), and its foreign key names the topic's row of `hub.topic_workflow` by both, through that table's
+-- unique index `topic_workflow_org_topic`. In the first stage of that change a topic ref has a row of
+-- `hub.topic_workflow` in one organization only (another organization's change of it is refused `409 in_use`), so
+-- until its second stage only the organization that holds the ref's row has moves of it; the keys already hold for
+-- the second.
 
 CREATE TABLE hub.topic_move (
   topic_id     uuid        NOT NULL,
