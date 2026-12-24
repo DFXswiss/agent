@@ -2,7 +2,7 @@
 
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests`; while the switch
   `release_canary` is on also `canary`, whether a canary task of the caller would have a model access
-  (`canary.access`, section 11), so the page can say so before the approval.
+  (`canary.access`, section 12), so the page can say so before the approval.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
 

@@ -202,6 +202,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
             " and by the rollup pass through the index test_vm_recorded",
         ),
+        "workvm_assignment": (
+            "entity",
+            "one row per work VM and session whose samples named an assignment (20261221090000_workvm_assignment),"
+            " kept by decision (E-66); replaced only by a newer sample of the metrics handler, read by its key for the"
+            " work VMs the fleet lists",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -286,6 +292,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -505,6 +512,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type_list": ("latest", "one row per organization and topic with a stored list: the list's version"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
+        "topic_move": ("entity", "one per topic whose tasks a change of its workflow moved (V-PR2190-b); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
@@ -757,7 +765,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
-        "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 11)"),
+        "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 12)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

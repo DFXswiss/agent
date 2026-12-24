@@ -21,7 +21,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the canary task of a release request on one named device (ADR-1821 section 11, migration",
+      "the canary task of a release request on one named device (ADR-1821 section 12, migration",
       "20261224114757_release_canary)"
     ],
     "primary_key": [

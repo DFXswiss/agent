@@ -717,7 +717,7 @@ def test_an_admin_stores_the_address_of_the_organizations_program_login_only_fro
             raise subscriptions.Unverifiable("author_not_writer")
         return 1, body
 
-    monkeypatch.setattr(orgsubs, "_opened_org_record", open_record)
+    monkeypatch.setattr(orgsubs, "opened_org_record", open_record)
     monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
     monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
     found = subaddresses.store(account, type("Args", (), {"org": ORG})(), None)

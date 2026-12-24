@@ -18,6 +18,7 @@
 //   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
 //   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; a key
 //   the hub refused as not allowlisted gives way to the person's next registered key.
+// - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
@@ -59,6 +60,7 @@ import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys, QUIET } from './ApprovalKeys';
 import { useReleaseGrant } from './ReleaseCard';
+import { RolloutSteps } from './RolloutSteps';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
@@ -394,6 +396,12 @@ function Flow({
         />
       )}
       {notice !== null && <NoticeLine notice={notice} />}
+      <RolloutSteps
+        org={org}
+        wg={wg}
+        number={number}
+        refresh={`${attempt} ${view.kind === 'ready' ? (view.approval?.state ?? '') : ''}`}
+      />
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         // the keys stay in reach once one is registered: a further key replaces a lost one
         <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">

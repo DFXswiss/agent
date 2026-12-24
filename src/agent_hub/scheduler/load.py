@@ -99,7 +99,7 @@ device assigned later holds only the epochs from its assignment on and would end
 after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
 too.
 
-A canary task (ADR-1821 section 11, `agent_hub.scheduler.canary`): until one of its sessions had a device or it ended,
+A canary task (ADR-1821 section 12, `agent_hub.scheduler.canary`): until one of its sessions had a device or it ended,
 every device counts as offline for it except the one its operator command named, and that one, closed for the release,
 counts as online for this task alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 """
@@ -169,7 +169,7 @@ def bind(switches: Switches) -> None:
     workgroup's live booking the preference of `inputs`; whether it places by device class (`class_allows`,
     ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); whether a child is placed by the
     one order of every candidate (`child_anywhere`, ML-17); and whether a canary task may take its device (`held`,
-    ADR-1821 section 11). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs
+    ADR-1821 section 12). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs
     without an app places as a hub with all five off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)

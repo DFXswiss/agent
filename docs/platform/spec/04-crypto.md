@@ -521,9 +521,14 @@ imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110
 prompt?}` (the user's personal harness rules, at most 20 000 characters, no line that starts with `# Level `, loaded
 into every new session of the user; ADR-344 – no secret, but user content the hub must not read; without `wg` the
 general record, with `wg` the user's record for that workgroup, whose text may be empty, ADR-478 §3; `quote` and
-`prompt` only together and only with `wg`), `kas {login, password}` (the login of the user's KAS account at the mail
-provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
-devices cache it like every record of the user, no device request uses it), `telegram_bot {token, bot_id,
+`prompt` only together and only with `wg`), `kas {login, password, takeover?}` (the login of the organization's KAS
+account at the mail provider; `takeover {by, run, until}` only in the organization's record, the reservation of one
+running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: with the switch `org_kas` on an organization holds at
+most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
+device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
+same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
+mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; no device
+request uses it), `telegram_bot {token, bot_id,
 bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
 bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each
@@ -2464,7 +2469,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
   The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target.
-  For the canary task of a release request (ADR-1821 section 11) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt
+  For the canary task of a release request (ADR-1821 section 12) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt
   - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF

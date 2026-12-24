@@ -249,7 +249,7 @@ class Given:
     """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
     none repeats a task whose model came from its workgroup's default as well."""
     release_request: str | None = None
-    """The release request whose canary the task is (ADR-1821 section 11): a repetition names the same."""
+    """The release request whose canary the task is (ADR-1821 section 12): a repetition names the same."""
 
 
 def _same_combination(

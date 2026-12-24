@@ -591,6 +591,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "version"],
     },
+    "credential.reveal": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["kas"]}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "owner_kind": [{"type": "string", "enum": ["org"]}],
+        },
+        "required": ["kind", "version", "owner_kind"],
+    },
     "credential.rotate": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3379,6 +3387,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},
+    "read.org.kas": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
@@ -3421,6 +3430,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
+    "read.org.topic.move": {"properties": {}, "required": []},
     "read.org.topic.timeline": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
@@ -3701,6 +3711,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_conditions": {"properties": {}, "required": []},
     "read.workgroup.merge_constraints": {"properties": {}, "required": []},
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
@@ -5186,6 +5197,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "numbered": [{"type": "integer", "minimum": 0, "maximum": 999999999}],
         },
         "required": ["adopted", "numbered"],
+    },
+    "topic.move_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["attempts_exhausted"]}],
+            "generation": [{"type": "integer", "minimum": 2}],
+        },
+        "required": ["reason", "generation"],
     },
     "topic.types": {
         "properties": {

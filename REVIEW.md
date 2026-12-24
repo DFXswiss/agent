@@ -488,6 +488,7 @@ Each of these is a defect:
 - An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+- A pull request adds a switch that, when on, deactivates a service, a function or a process (an inverted switch such as `disable_x: true` or a feature whose only effect is to stop an existing service, whatever its name), or gives an existing switch such an effect.
 
 ## Every hub call within 100 ms (E-87)
 

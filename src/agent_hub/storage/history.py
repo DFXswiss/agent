@@ -249,6 +249,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # FLEET-ASSIGNMENT: what a work VM carries, kept when it changes (a newer `ts` alone keeps nothing)
+        "workvm_assignment": (
+            Kept(
+                DEVICE,
+                ("vm_id", "session_id"),
+                watched=("role", "image", "executing", "check_id", "check_name", "head_sha"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
         # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
         "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
@@ -577,6 +587,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
         # move, a failed step and the end overwrite it; every overwrite is kept
         "task_follow": (Kept(ORG, ("task_id",)),),
+        # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b,
+        # 20261223205700_topic_move): a change, a step, a failed step, the end and a retry overwrite it; every overwrite
+        # is kept
+        "topic_move": (Kept(ORG, ("topic_id",)),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),
@@ -742,7 +756,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # time alone keeps nothing (`release_approval` is append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
-        # the canary task of a release request (ADR-1821 section 11, 20261224114757_release_canary): bound once and
+        # the canary task of a release request (ADR-1821 section 12, 20261224114757_release_canary): bound once and
         # ended once, never deleted
         "release_canary": (Kept(WG, ("task_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
@@ -1170,6 +1184,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
             " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
+        ),
+        "topic_move_scan": (
+            "cursor",
+            "one row, the place of the round of the job workflows.moves over every topic (V-PR2190-b), written by its"
+            " first pass and moved by its passes; no row: the round starts at the first topic; not exported, so a"
+            " restored hub starts the round again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),

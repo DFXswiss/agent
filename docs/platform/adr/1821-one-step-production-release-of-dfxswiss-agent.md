@@ -166,7 +166,62 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - The device keeps its own independent verification at deployment (section 8); the hub's check only keeps it from merging what the device would refuse.
 - The operators' steps are in the runbook of the release gate that pull request #1830 adds.
 
-### 11. The canary task of a rollout
+### 11. The rollout steps in the device's signed status
+
+After the order the page of the pull request shows every step of the rollout as the receiving device reports it.
+The device writes them into its status of ADR-849 (kind `status`, signed in the namespace `dfx-deploy-status`), so its one signature covers them and the hub learns nothing of them.
+
+**The place.**
+The status text `dfx-deploy-status-v1` begins with five head lines: its version line, `target`, `time`, `deployed` and `request`.
+The result lines of the last run (`approved`, `rejected`, `failed`) follow them.
+The records follow the result lines, up to the end of the text, one record per line; a record line is the JSON object itself and starts with `{`, with nothing before it.
+Nothing else of the status changes: not its version line, its head lines, its `meta` or its size limit of 16384 bytes.
+A reader of version 1 takes only the result lines it knows and skips every other line, so a status with records stays readable to every reader built before this section, and a status without records stays valid.
+
+**The record.**
+Exactly these keys, in any order; the line below shows them in the order the device writes:
+
+```
+{"v":1,"request":"<request ID>","n":2,"step":"backup","device":null,"state":"running","started":"2026-12-19T10:00:00.000Z","ended":null,"cause":null}
+```
+
+- `v` is `1`; `request` is the request ID of section 3 (64 lower-case hex characters); `n` is a whole number from 1 to 99.
+- `n` counts 1, 2, 3 and so on in the order the steps begin, one per step and device, without a gap; several `n` can share a step such as `pause`.
+- `step` is one of `pause`, `backup`, `hub`, `canary`, `device`, `executor`, `reopen` and `done`.
+- `pause`, `device` and `reopen` stand once per device; the first device appears only as `canary` and never again as `device`.
+- When no device was paused there is one `reopen` with `device` null and the state `skipped`; every other `reopen` names its device.
+- `done` is written only at the end, never as `running` or `skipped`.
+- `state` is one of `running`, `done`, `failed`, `not_permitted` and `skipped`.
+- `started` and `ended` are times `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC, and `ended` is never before `started`.
+- `ended` is null for `running` and a time for `done` and `failed`; for `not_permitted` and `skipped` it may be either.
+- `device` is null or the device's label `runner-1`, `runner-2` and so on (up to three digits), never a host name.
+- `cause` is null for `running` and `done`; for every other state it is a text of 1 to 200 characters without control characters.
+- A cause that begins with `State unknown: ` belongs to `failed` only: the step failed because its result is unknown.
+- A cause that begins with `Not available: ` belongs to `not_permitted` only.
+- The text is printable ASCII, so every other character inside a string is written as a JSON escape `\uXXXX`.
+- No key appears twice, and the object holds no further key.
+
+**What the device keeps.**
+Every status carries the whole flow of the newest release request the device began or refused, not only what changed, and later runs repeat it until the next one.
+It holds only the newest line of each `n`, so that the text stays within its size limit.
+A later line with the same `n` replaces the earlier one.
+The step `done` ends the flow, and while it is missing the rollout is running, also after a step that failed.
+
+- `done` in the state `done`: the rollout is finished.
+- `done` in the state `not_permitted` with a cause that begins with `Incomplete: `: the rollout ended and is incomplete, for example because the devices are not updated yet; this is never a success.
+- `done` in the state `failed`, or `not_permitted` with another cause: the rollout stopped.
+- A request refused before the start is a single line: the step `done`, the state `failed`, and the reason as its cause.
+
+**What the page does.**
+It reads only the newest status whose signature verifies with the target's device key and that names the target, for the newest request of the pull request the hub ordered.
+It ignores a record of another request, and it shows a record that is not exactly of this form as not readable and never guesses it.
+While a record is not readable or missing, or the records contradict these rules, it says neither that the rollout runs nor that it finished.
+It says plainly when the flow was refused, stopped or ended incomplete and names the step.
+It never calls a rollout a success in which a step failed or was not permitted.
+Without records it says that the target has not reported a rollout yet.
+The steps are a report for people; neither the hub nor the page decides anything from them.
+
+### 12. The canary task of a rollout
 
 A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
 The proof is one real task on one named device: it makes a commit GitHub reports as verified.

@@ -354,7 +354,7 @@ A rollout waits for `runs` by repeating it: exit 1 is normal until the new runne
 A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
 A device closed for new sessions keeps what runs on it (no drain, §2.2).
 
-`canary` runs the one task the approving person created with the release on the named device ([ADR-1821 section 11](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#11-the-canary-task-of-a-rollout)); it needs the switch `release_canary`, which is off, and a hub that serves.
+`canary` runs the one task the approving person created with the release on the named device ([ADR-1821 section 12](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#12-the-canary-task-of-a-rollout)); it needs the switch `release_canary`, which is off, and a hub that serves.
 
 | Exit code | `canary` |
 |---|---|

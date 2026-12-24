@@ -31,7 +31,7 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
-from agent_hub.mergepolicy import contract, engine
+from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import freeze
@@ -546,8 +546,9 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert found is not None
     assert found.stored is False
     assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
-    assert len(lost.asked[1][1]) == 13
-    assert lost.asked[1][1][11:] == (7, 5)  # the freeze's and the repository's revisions the decision read
+    assert len(lost.asked[1][1]) == 14
+    assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
+    assert lost.asked[1][1][13].obj == found.rules
     won = FakePool([], rows)
     with won.connection() as connection:
         kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
@@ -569,9 +570,31 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert decide._STORED_ORDER.endswith("hub.core_pull_decision.assessed_at)")
 
 
-def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_always_stored() -> None:
-    """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement from before
-    (`decide._WRITE`, without a guard or a freeze revision) and returns the decision as stored whatever the
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_class: str) -> None:
+    """The tree of the merge conditions shows exactly what the decision used (`tree.stored`): every rule of the
+    assessment with its outcome, the class as its own entry and the head they judged; a failed assessment keeps none."""
+    facts = stored(feature_facts(APP, change_class=change_class, checks="pending"))
+    found = decide.decision_of(row(facts), APP.name, "develop", NOW)
+    assert found.rules is not None
+    assert (found.rules["head"], found.rules["stage"]) == (HEAD, "feature")
+    outcomes = {code: (outcome, word) for code, outcome, word in found.rules["rules"]}
+    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible"} - {"merge_blockers"}
+    assert outcomes["checks"] == ("fail", "pending")
+    assert outcomes["not_eligible"] == (("pass", "tests") if change_class == "tests" else ("fail", "no_class"))
+    assert {code for code, (outcome, _word) in outcomes.items() if outcome != "pass"} - {"not_eligible"} == {
+        *found.blockers
+    }
+    unread = decide.decision_of(row(None), APP.name, "develop", NOW)
+    assert unread.rules is not None
+    assert [rule[:2] for rule in unread.rules["rules"]] == [["facts", "unknown"]]
+    failed = decide.decision_of(row({"head_at": "never"}), APP.name, "develop", NOW)
+    assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
+
+
+def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stored() -> None:
+    """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement without guards
+    (`decide._WRITE`, without a freeze revision) and returns the decision as stored whatever the
     `rowcount`, so `decide_switched` answers the verdict as before and never `superseded`."""
     switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
     rows: dict[int, tuple[Any, ...] | None] = {42: row(stored(feature_facts(APP, change_class="tests")))}
@@ -582,8 +605,8 @@ def test_with_records_off_the_write_is_the_one_from_before_and_the_decision_alwa
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
     assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
-    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at")
-    assert " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT" in decide._WRITE
+    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at, rules = EXCLUDED.rules")
+    assert f" VALUES ({', '.join(['%s'] * 12)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE
     assert "freeze_revision" not in decide._WRITE
     assert "repo_revision" not in decide._WRITE  # a write with the switch off leaves both revisions as they are

@@ -14,7 +14,7 @@
     },
     "canary": {
       "type": "object",
-      "description": "ADR-1821 section 11, only while the feature release_canary is on (absent otherwise and from an older hub): whether a canary task the caller creates now has a model access to run on, by the caller's access setting; it says nothing of a limit used up right now or of one device",
+      "description": "ADR-1821 section 12, only while the feature release_canary is on (absent otherwise and from an older hub): whether a canary task the caller creates now has a model access to run on, by the caller's access setting; it says nothing of a limit used up right now or of one device",
       "properties": {
         "model_access": {
           "type": "boolean"

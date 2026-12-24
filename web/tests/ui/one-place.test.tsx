@@ -111,7 +111,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
-  // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
+  // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
   // merge freeze and the merge managers (the owner's decision of 2026-12-18) in the settings of a workgroup only
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // docs/platform/pull-request-records.md, "The comments end": starting checks of one pull request head and its newest
@@ -173,6 +173,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
   // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the KAS login of each organization the user is an active admin of (a row that
+  // opens its card, `OrgKasCard`), only in the section "Credentials", below the list; every organization on the full
+  // list `/subscriptions/access/kas` (`SUB_PAGES`)
+  OrgKasLogins: 'src/ui/settings/sections/credentials/index.tsx',
+  // ADR-418 as amended on 2026-12-23: the notice and the move of the user's own KAS login from before, only in its row
+  // of the credentials list
+  KasMove: 'src/ui/settings/sections/credentials/CredentialList.tsx',
   // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
   // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
   // task list shows at most the chip with the state word
@@ -608,6 +615,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of the full list of the organizations' KAS logins
+    'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
   // the attention action "Connect", and the stored-credentials list's link of the Telegram bot to its one place, the
   // section "Telegram" (through the settings pages' `pagePath` and `sectionAnchor`, resolved by `pageLinks`)
@@ -747,6 +756,12 @@ const SUB_PAGES: Readonly<
   '/subscriptions/manage/all': {
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  },
+  // the KAS login of every organization the user is an active admin of (ADR-418 as amended on 2026-12-23); the section
+  // "Credentials" of the landing page shows the first ten
+  '/subscriptions/access/kas': {
+    landing: '/subscriptions/access',
+    module: 'src/ui/settings/sections/credentials/OrgKas.tsx',
   },
   // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
   // shares its address with the vault's page, the tab "Vault"

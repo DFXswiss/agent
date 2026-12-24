@@ -54,7 +54,7 @@ CATEGORIES: dict[str, str] = {
     "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
     "for new sessions, which operator, and the reason the operator wrote; or for which release request the platform "
     "closed it (addendum 12); the canary task of a release request, its device, the commits before and after it and "
-    "how it ended (ADR-1821 section 11)",
+    "how it ended (ADR-1821 section 12)",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "

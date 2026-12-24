@@ -1,4 +1,4 @@
-"""The scheduler's hold of a canary task (ADR-1821 section 11, `agent_hub.release.canary`).
+"""The scheduler's hold of a canary task (ADR-1821 section 12, `agent_hub.release.canary`).
 
 A canary task proves on one named runner device, closed for a production release, that an ordinary task still works
 there. Until one of its sessions had a device, the scheduler sees for it only that device, and only while everything the

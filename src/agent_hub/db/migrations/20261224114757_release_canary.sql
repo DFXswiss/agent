@@ -1,4 +1,4 @@
--- 20261224114757_release_canary: the canary task of a release request on one named runner device (ADR-1821 section 11)
+-- 20261224114757_release_canary: the canary task of a release request on one named runner device (ADR-1821 section 12)
 -- requires: 20261219170459_release_approvals
 -- requires: 20261224111851_device_release_pause
 --
