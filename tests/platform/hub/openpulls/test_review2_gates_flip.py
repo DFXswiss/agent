@@ -16,7 +16,7 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub.agents import acceptance
+from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.device import runner_version
 from agent_hub.pulls import store as pulls_store
@@ -36,6 +36,9 @@ def test_the_flip_of_the_gates_brings_a_review2_of_the_base_model_to_a_new_revie
     assert (OTHER, PREFERRED) == ("claude-fable-5-2", "gpt-6.3-astra")
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == DEVELOP.review2_program)
     monkeypatch.setattr(runner_version, "MINIMUM", policy.REVIEW2_MODELS_RUNNER - 1)
+    # the task can start the preferred model, as if its owner held a record of the family: only the gates decide here
+    # (the case of a task that cannot is in `test_review2_rerun.py`, whose fixture of the same stand-in is its own)
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _connection, _pulls: {})
     now = _now(ops)
     task, _session = ops.session()
     repo = _pull(ops, task, name=SERVED)
