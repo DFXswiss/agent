@@ -5609,15 +5609,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     It is one conditional update, so a start is taken at most once, also across restarts of the controller and between two controllers; the controller runs a start only after the hub confirmed its `taken`.
     The same end again by the same device answers its state and changes nothing (a lost answer recovers); another end of an ended start is `409 conflict` reason `ended`, of an open start whose pull request closed `not_open`, whose head was pushed over `not_the_head`, older than one hour `expired`; an unknown start or one of another workgroup `404 not_found`.
     Audited `pr.ci_start {event, state, reason, checks}` (actor the device); while the switch is off the route does not exist (`404`).
-- Endpoint: `GET /v1/device/light-starts` **(docs/platform/pull-request-records.md "Light checks, Ready and the prompts outside the core repositories"; feature `pull_records_all_repositories`)**
-  - Right: device:session
-  - Request → Response: → `{starts:[{id,task_id,operation_id,repo,number,head_sha,created_at}], cut}`: the open starts of the light checks a Review 1 record without merge blocker queued for a pull request outside the core repositories, for the device that registered that record, whose head is still the head the hub keeps for the pull request (`hub.pull_record_pull`).
-    They come oldest first, at most 20, none older than one hour, for the device's task `github_light_starts` (`agent_runner.github.light_starts`); read-logged `read.device.light_starts`; while `pull_records` is off the answer names none; while the switch is off the route does not exist (`404`).
-- Endpoint: `POST /v1/device/light-starts/{start}` **(docs/platform/pull-request-records.md "Light checks, Ready and the prompts outside the core repositories"; feature `pull_records_all_repositories`)**
-  - Right: device:session
-  - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `no_light_workflows`, `not_dispatchable` or `workflow_changed`; another body `400`) → `{state}`: the one end of such a start by the device it names, one conditional update, so a start is taken at most once.
-    The same end again by the same device answers its state and changes nothing; another end of an ended start is `409 conflict` reason `ended`, of an open start whose head was pushed over `not_the_head`, older than one hour `expired`; an unknown start or one of another device `404 not_found`.
-    Audited `pr.ci_start {event, state, reason, checks}` (actor the device, `checks` 0); while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
   - Right: device:any
   - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
