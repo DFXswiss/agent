@@ -673,7 +673,12 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
   - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
-    It always ends red (`combine`), posts no commit status, and the release gate does not count it.
+    Of a file with a test marked `timing` only the tests with that mark run; its other tests run in no part.
+    An input of blanks alone fails in the job `plan`.
+    Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
+    There `under 50ms` says that the server logged no such statement.
+    `n/a` says that the two cannot be compared (a savepoint, a wait of a pipeline, a whole `executemany`), so it says nothing about the server.
+    Such a run always ends red (`combine`), posts no commit status, and the release gate does not count it.
     Its red check runs stay on the commit it ran on, and auto-merge counts every check run of a head, so start it on a commit of its own that is no pull request's head.
     It cancels a running `platform-runner` of the same ref, so never start it on `staging`.
 - Suite: `platform-guest-linux`

@@ -81,9 +81,12 @@ def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
 def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
     # by hand, or called by a workflow a person starts (test_no_other_workflow_starts_a_heavy_suite)
     assert set(triggers(name)) == {"workflow_dispatch", "workflow_call"}
-    # without a choice, but for the one of a storage comparison (tests/platform/test_ci_plan.py)
-    inputs = (triggers(name)["workflow_dispatch"] or {}).get("inputs", {})
-    assert set(inputs) == ({"storage_comparison"} if name == "platform-runner.yml" else set())
+    started = triggers(name)["workflow_dispatch"]
+    if name == "platform-runner.yml":  # with one choice, the files of a storage comparison (test_ci_plan.py)
+        assert set(started) == {"inputs"}
+        assert set(started["inputs"]) == {"storage_comparison"}
+    else:
+        assert started is None
     jobs = workflow(name)["jobs"]
     assert not {"scope", "review-1", "docs"} & set(jobs)
     assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")

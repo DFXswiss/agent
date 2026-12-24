@@ -18,8 +18,9 @@
 #
 # The input `storage_comparison` turns a manual run into a measurement: the test files it names run twice on the same
 # commit, once with the test database on the runner's disk `/mnt` as always and once in memory (the runner's tmpfs
-# `/dev/shm`), and nothing else runs. A file with a test marked `timing` runs in the job `timing`, every other one in the
-# job `realhub`, whose command and two workers are those of a shard. Every limit holds in both. Such a run is no result
+# `/dev/shm`), and nothing else runs. Of a file with a test marked `timing` only the tests with that mark run, in the job
+# `timing`; its other tests run in no part. Every other file runs in the job `realhub`, whose command and two workers are
+# those of a shard. An input of blanks alone fails in `plan`. Every limit holds in both. Such a run is no result
 # of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and the release gate
 # does not count it. Its red check runs stay on the commit it ran on, so that commit is never a pull request's head.
 name: platform-runner

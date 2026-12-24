@@ -279,6 +279,13 @@ def test_a_storage_comparison_runs_the_named_files_on_both_storages_and_nothing_
         assert PLAN.main(["platform"], env, tmp_path) == 1
         out, err = capsys.readouterr()
         assert (out, err) == ("", f"{wrong!r}: no test file of tests/platform\n")
+    # blanks alone: the workflow gives the run a comparison's title and no status, so it must not run the whole suite
+    refused = "the storage comparison names no test file, only blanks; leave it empty for the whole suite\n"
+    for blank in (" ", " \t\n "):
+        env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": blank}
+        assert PLAN.main(["platform"], env, tmp_path) == 1
+        out, err = capsys.readouterr()
+        assert (out, err) == ("", refused)
 
 
 def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> None:
@@ -313,12 +320,12 @@ def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> No
     assert printed[1][0]["run"].rstrip().endswith("python scripts/slow_statements.py results.xml postgres.log")
 
 
-def _slow_line(ms: str, sql: str, ended: str | None, gc: str = "0.0ms/0") -> str:
+def _slow_line(ms: str, sql: str, ended: str | None, gc: str = "0.0ms/0", tail: str = "") -> str:
     line = f'hub.statement owner="GET /v1/x" ms={ms} statement=0123456789ab sql={json.dumps(sql)}'
     if ended is None:
         return line
     pressure = "cpu_some_avg10=0.2% io_some_avg10=20.0% io_full_avg10=16.2%"
-    return f"{line} [hub none; test none; machine {pressure} load1=1.00; process gc={gc} ended={ended}]"
+    return f"{line} [hub none; test none; machine {pressure} load1=1.00; process gc={gc} ended={ended}{tail}]"
 
 
 def test_each_slow_statement_of_the_hub_stands_beside_the_server_s_time(
@@ -386,11 +393,41 @@ def test_each_slow_statement_of_the_hub_stands_beside_the_server_s_time(
         "7 hub.statement line(s) over 100 ms; at the server 3 of them over 100 ms, 2 from 50 to 100 ms, 1 under 50 ms,"
         " 1 not comparable"
     )
-    assert lines[-1] == "not counted: 2 statement(s) of 50 ms or more at the server without such a line"
+    assert lines[-1] == "not counted: 2 statement(s) of 50 ms or more at the server beside no such line"
     # a part that ran out of time left no report; a wrong call is no comparison
     assert SLOW.main([str(tmp_path / "none.xml"), str(log)]) == 0
     assert "the tests did not end" in capsys.readouterr().out
     assert SLOW.main([]) == 2
+
+
+def test_what_the_server_log_cannot_name_is_not_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The hub's fixed names that are no text of the server, and an `executemany`, whose rows the server logs one by
+    one: `n/a`, never `under 50ms` and never the time of a single row."""
+    names = ("PIPELINE WAIT", "SAVEPOINT", "RELEASE", "ROLLBACK TO SAVEPOINT", "OTHER COMMAND")
+    assert set(names) < SLOW.NOT_SERVER_TEXT
+    assert not SLOW.NOT_SERVER_TEXT & {"BEGIN", "COMMIT", "ROLLBACK"}
+    lines = [_slow_line("150.0", name, "13:59:10.400") for name in names]
+    lines.append(_slow_line("300.0", "INSERT INTO t VALUES (%s)", "13:59:11.000", tail=" executemany"))
+    lines.append(_slow_line("120.0", "BEGIN", "13:59:12.000"))
+    report = ElementTree.Element("testsuites")
+    ElementTree.SubElement(report, "failure").text = "\n".join(lines)
+    results, log = tmp_path / "results.xml", tmp_path / "postgres.log"
+    ElementTree.ElementTree(report).write(results, encoding="utf-8")
+    log.write_text(
+        '2026-12-23 13:59:10.399 UTC [77] LOG:  duration: 149.000 ms  statement: SAVEPOINT "_pg3_1"\n'
+        "2026-12-23 13:59:10.950 UTC [77] LOG:  duration: 60.000 ms  execute <unnamed>: INSERT INTO t VALUES ($1)\n"
+        "2026-12-23 13:59:11.999 UTC [77] LOG:  duration: 119.000 ms  statement: BEGIN ISOLATION LEVEL SERIALIZABLE\n",
+        encoding="utf-8",
+    )
+    assert SLOW.main([str(results), str(log)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split(" cpu_some", 1)[0] for line in out[:-2]] == [
+        *["hub=150.0ms server=n/a"] * 5,
+        "hub=300.0ms server=n/a",
+        "hub=120.0ms server=119.0ms",
+    ]
+    assert out[-2].endswith("at the server 1 of them over 100 ms, 0 from 50 to 100 ms, 0 under 50 ms, 6 not comparable")
+    assert out[-1] == "not counted: 2 statement(s) of 50 ms or more at the server beside no such line"
 
 
 def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:

@@ -10,10 +10,17 @@ names every statement of 50 ms or more (`scripts/ci_postgres_observe.sql`).
 
 One line per `hub.statement` line: the hub's milliseconds, the server's for the same statement (the same text without
 its values, ended while the hub timed it), the pressure, the collector's time, the end, the owner and the text. The
-server's figure is `under 50` when its log has no such statement, and `n/a` when the line names no end or no text (a hub
-in a process of its own, a text the hub shows only as a hash). A statement the server logged and no `hub.statement` line
-names is SQL of the tests' own connections, or one within the budget: it is counted once at the end and never as a slow
-statement of the hub.
+server's figure is `under 50` when its log has no such statement. It is `n/a` when the two cannot be compared:
+
+- the line names no end or no text (a hub in a process of its own, a text the hub shows only as a hash);
+- the hub counts it under a fixed name that is not the server's text (`NOT_SERVER_TEXT`: a wait of a pipeline, a
+  savepoint and its release, another command of psycopg);
+- it is an `executemany` (the line's `executemany`): the hub times the whole batch, and the server logs each row's
+  statement alone, and only one of 50 ms or more.
+
+A statement the server logged that stands beside no `hub.statement` line is SQL of the tests' own connections, one
+within the budget, or part of a statement that is `n/a`: it is counted once at the end and never as a slow statement of
+the hub.
 
 It only prints. It decides nothing and always ends with 0 for files it can read. A slow statement made after the last
 test stands in the log of the test step alone, since the report has no test to name it with.
@@ -37,7 +44,7 @@ HUB = re.compile(
 )
 """A `hub.statement` line (`agent_hub.http.timing.Timings.statement_done`) with what the statement budget adds."""
 MACHINE = re.compile(r"machine (cpu_some_avg10=\S+ io_some_avg10=\S+ io_full_avg10=\S+)")
-PROCESS = re.compile(r"process gc=(?P<gc>\S+) ended=(?P<ended>\d\d:\d\d:\d\d\.\d{3})")
+PROCESS = re.compile(r"process gc=(?P<gc>\S+) ended=(?P<ended>\d\d:\d\d:\d\d\.\d{3})(?P<batch> executemany)?")
 ENTRY = re.compile(r"^\d{4}-\d\d-\d\d (?P<at>\d\d:\d\d:\d\d\.\d{3}) \S+ \[(?P<pid>\d+)\] (?P<message>.*)$")
 """The first line of an entry of the server's log (the image's `log_line_prefix`); a further line starts with a tab."""
 DURATION = re.compile(
@@ -47,6 +54,10 @@ PARAMETER = re.compile(r"%\(\w+\)[sbt]|%[sbt]|\$\d+")
 """A value's place in the client's text (`%s`, `%(name)s`) or in the server's (`$1`)."""
 CUT_PARAMETER = re.compile(r"(?:%(?:\(\w*\)?)?|\$)$")
 """A value's place the hub's cut of a long text (`SQL_SHOWN`) left incomplete."""
+NOT_SERVER_TEXT = (frozenset(timing._COMMAND_SHAPES) | {timing.PIPELINE_WAIT}) - {"BEGIN", "COMMIT", "ROLLBACK"}
+"""The fixed names of the hub that never are the text the server logs: `SAVEPOINT` stands for a text with the
+savepoint's name, `PIPELINE WAIT` for no statement at all. The three left out are the texts psycopg sends
+(`same_text`)."""
 DAY = 86_400.0
 SLACK = 0.005
 """Seconds the two ends of a statement's time may lie outside each other: both logs cut the time to milliseconds."""
@@ -57,7 +68,7 @@ SERVER_FLOOR = 50
 @dataclass(frozen=True)
 class Slow:
     """One `hub.statement` line; its end as the line names it (`clock`, UTC, `n/a` without one) and in seconds of the
-    day (`ended`, None without one)."""
+    day (`ended`, None without one); `batch`: an `executemany`."""
 
     owner: str
     ms: float
@@ -66,6 +77,11 @@ class Slow:
     gc: str
     clock: str
     ended: float | None
+    batch: bool
+
+    def comparable(self) -> bool:
+        """The server's log can name this statement with its time (module docstring)."""
+        return not (self.ended is None or self.batch or self.sql.startswith("(") or self.sql in NOT_SERVER_TEXT)
 
 
 @dataclass
@@ -112,6 +128,7 @@ def hub_lines(report: Path) -> list[Slow]:
                 gc=process["gc"] if process else "n/a",
                 clock=process["ended"] if process else "n/a",
                 ended=seconds(process["ended"]) if process else None,
+                batch=bool(process and process["batch"]),
             ),
         )
     return list(found.values())
@@ -136,7 +153,10 @@ def server_lines(log: Path) -> list[Logged]:
 
 
 def same_text(hub: str, server: str) -> bool:
-    """The hub shows at most `SQL_SHOWN` characters of a text: a cut one is the start of the server's."""
+    """The hub shows at most `SQL_SHOWN` characters of a text: a cut one is the start of the server's. Its `BEGIN` also
+    stands for one with the transaction's characteristics."""
+    if hub == "BEGIN":
+        return server == hub or server.startswith("BEGIN ")
     known = folded(CUT_PARAMETER.sub("", hub)) if len(hub) >= timing.SQL_SHOWN else folded(hub)
     return server.startswith(known) if len(hub) >= timing.SQL_SHOWN else server == known
 
@@ -163,7 +183,7 @@ def compare(slow: Sequence[Slow], logged: Sequence[Logged]) -> list[str]:
     lines: list[str] = []
     counts = dict.fromkeys(("over", "between", "under", "n/a"), 0)
     for entry in sorted(slow, key=lambda one: (one.ended is None, one.ended or 0.0)):
-        if entry.ended is None or entry.sql.startswith("("):
+        if not entry.comparable():
             kind, server = "n/a", "n/a"
         else:
             ms = server_ms(entry, logged)
@@ -180,7 +200,7 @@ def compare(slow: Sequence[Slow], logged: Sequence[Logged]) -> list[str]:
         f" {SERVER_FLOOR} ms, {counts['n/a']} not comparable"
     )
     rest = sum(not entry.used for entry in logged)
-    lines.append(f"not counted: {rest} statement(s) of {SERVER_FLOOR} ms or more at the server without such a line")
+    lines.append(f"not counted: {rest} statement(s) of {SERVER_FLOOR} ms or more at the server beside no such line")
     return lines
 
 

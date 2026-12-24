@@ -255,7 +255,9 @@ jobs:
           MALFORMED = "malformed record - post a new record comment"
           EVENTS = ("push", "workflow_dispatch")
           # the title (`run-name`) of a manual run of platform-runner.yml that measures the storage of the test database
-          # for a few named files: no run of the suite, so it neither fails nor passes it, and an older run still decides
+          # for a few named files: no run of the suite, so it neither fails nor passes it, and an older run still decides;
+          # a run of any other workflow counts whatever its title (a push run is titled by its commit)
+          COMPARED = "platform-runner.yml"
           COMPARISON = "platform-runner storage comparison"
           NOT_FOUND = re.compile(r"\(HTTP 404\)")
           LIMIT = 140
@@ -471,7 +473,7 @@ jobs:
                   run for run in runs.get("workflow_runs") or []
                   if run.get("head_sha") == head and run.get("event") in EVENTS
                   and (run.get("head_repository") or {}).get("full_name") == repo
-                  and run.get("display_title") != COMPARISON
+                  and not (workflow == COMPARED and run.get("display_title") == COMPARISON)
               ]
 
 

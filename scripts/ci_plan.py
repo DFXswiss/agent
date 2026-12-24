@@ -21,9 +21,11 @@ entry in `tests/platform/shard_seconds/` or a file with a test marked `timing` n
 
 `STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files, separated by spaces: then
 `platform` plans only these, each in two parts, one per storage of the test database (`COMPARED`), and no shard or guest
-test. A file with a test marked `timing` has two parts of the job `timing` of its own; the files of
-`tests/platform/tool/realhub` together have two parts of the job `realhub`, and so have all others together (that job
-runs the command of a shard with as many workers). It fails for a name that is no test file.
+test. A file with a test marked `timing` has two parts of the job `timing` of its own, which run only its tests with
+that mark: its other tests run in no part. The files of `tests/platform/tool/realhub` without such a test together have
+two parts of the job `realhub`, and so have all others together (that job runs the command of a shard with as many
+workers). It fails for a name that is no test file, and for a value of blanks alone: the workflow takes that for a
+comparison (its title, no commit status), so it must not run the whole suite.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
@@ -166,7 +168,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     if args != ["platform"]:
         sys.stderr.write("usage: ci_plan.py platform|measured\n")
         return 2
-    compared = list(dict.fromkeys(env.get("STORAGE_COMPARISON", "").split()))
+    given = env.get("STORAGE_COMPARISON", "")
+    compared = list(dict.fromkeys(given.split()))
+    if given and not compared:
+        sys.stderr.write("the storage comparison names no test file, only blanks; leave it empty for the whole suite\n")
+        return 1
     if compared:
         tests = affected_tests.TESTS
         known = {f"{tests}/{name}" for name in affected_tests._test_files(root, [tests])}

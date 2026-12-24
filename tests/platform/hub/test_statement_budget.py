@@ -27,6 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import psycopg
 import pytest
 
 from agent_hub.http import timing
@@ -509,6 +510,29 @@ def test_every_slow_statement_names_the_collections_that_stopped_its_process(
     with pytest.raises(pytest.fail.Exception, match=r"load1=\S+; process gc=\d+\.\dms/\d+ ended="):
         statement_budget.fail_on(slow_statements)
     slow_statements.take(_is("SELECT collected"))
+
+
+def test_the_line_of_an_executemany_says_so(
+    slow_statements: statement_budget.SlowStatements, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub times the whole batch, the server's log names each row's statement: `scripts/slow_statements.py` must not
+    compare the two."""
+    monkeypatch.setattr(timing, "BUDGET_SECONDS", -1.0)  # every statement is over it
+    cursor = object.__new__(timing.TimedCursor)
+    monkeypatch.setattr(cursor, "_conn", None, raising=False)  # no connection: only the hub's own timing runs
+    with (
+        patch.object(timing, "TIMINGS"),
+        patch.object(psycopg.Cursor, "executemany"),
+        patch.object(psycopg.Cursor, "execute"),
+    ):
+        cursor.executemany("SELECT many", [])
+        cursor.execute("SELECT single")
+    many, single = (getattr(record, statement_budget.ORIGIN).process for record in slow_statements.records)
+    assert re.fullmatch(r"gc=\S+ ended=[\d:.]+ executemany", many), many
+    assert re.fullmatch(r"gc=\S+ ended=[\d:.]+", single), single
+    assert not statement_budget.batched(None)
+    slow_statements.take(_is("SELECT many"))
+    slow_statements.take(_is("SELECT single"))
 
 
 def test_only_the_part_of_a_collection_inside_the_statement_counts(monkeypatch: pytest.MonkeyPatch) -> None:

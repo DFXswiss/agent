@@ -2430,7 +2430,8 @@ MUTATIONS = (
     ("no-head-filter", 'run.get("head_sha") == head and ', ""),
     ("any-event", 'and run.get("event") in EVENTS', ""),
     ("any-repo", 'and (run.get("head_repository") or {}).get("full_name") == repo', ""),
-    ("comparison-counts", 'and run.get("display_title") != COMPARISON', ""),
+    ("comparison-counts", 'and not (workflow == COMPARED and run.get("display_title") == COMPARISON)', ""),
+    ("comparison-title-anywhere", "workflow == COMPARED and run.get", "run.get"),
     ("no-job-check", "for job in jobs:", "for job in []:"),
     ("no-jobs-allowed", "if not jobs:", "if False:"),
     (
@@ -2754,6 +2755,20 @@ def newer_storage_comparison(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
+def failed_push_run_titled_as_a_comparison(tmp_path: Path, script: str) -> bool:
+    """The title of a push run is its commit's: in every workflow but platform-runner it hides no run."""
+    held = []
+    for number, (name, row) in enumerate({**LIGHT, **HEAVY}.items()):
+        if name == "platform-runner.yml":
+            continue
+        runs, jobs = green_runs()
+        runs[name].append({**run_of(2000, "failure", "push"), "display_title": COMPARISON})
+        run = _gate(tmp_path / str(number), script, runs=runs, jobs=jobs)
+        held.append(run.final() == "failure" and run.rows()[row]["state"] == "failure")
+    return all(held)
+
+
+@scenario
 def final_job_skipped(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     jobs[str(runs["platform-static.yml"][0]["id"])][-1]["conclusion"] = "skipped"
@@ -3037,6 +3052,7 @@ MUTATION_SCENARIO = {
     "any-event": "green_pull_request_run",
     "any-repo": "green_fork_run",
     "comparison-counts": "newer_storage_comparison",
+    "comparison-title-anywhere": "failed_push_run_titled_as_a_comparison",
     "no-job-check": "final_job_skipped",
     "no-jobs-allowed": "run_without_jobs",
     "skip-allowed": "final_job_skipped",
