@@ -5,6 +5,9 @@ Amended on 2026-12-21 by the owner's extension of D-1 of [ADR-1316](1316-hub-wor
 A carry-over record is not among these writes: the hub posts only the record of a review run of the head itself, so the follow-up and the alternative below that name D-1 stand for that reason.
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no A38 reviews any more; the hub's merge executor judges them and refuses a carried head with its own reason (`review1`, `review2`).
 The device code `review_rule=review_head_mismatch` of section 6 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
+Amended on 2026-12-24 by the owner's decision on #2429: while the switch `records_decide` is on, the candidates and the judgement come from the review records of the older head and their clear facts, and only a judgement of that source counts ([pull request records](../pull-request-records.md), "With the record deciding").
+A comment from before the activation is never carried, and after the way back a judgement that names a record counts no more.
+The coordinator counts a carried judgement as before, and section 6 is unchanged: auto-merge and `github.merge` count only a review of exactly the head, so the closing comment says that a person merges a carried head.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no

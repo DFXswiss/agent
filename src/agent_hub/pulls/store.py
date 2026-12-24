@@ -14,7 +14,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks.
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
-  the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison.
+  the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison, and whether
+  a run of its review columns rests on the source the switch `records_decide` does not count (`Stored.stale_source`,
+  `agent_hub.pulls.review_source.stale`), so the reconciliation writes such a pull request again.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
   also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
@@ -24,7 +26,7 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
-`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read. Where the
+`merge_ready`, `release` and `on_head` are `derive.derive`, which waives no Review 2 (ADR-1153). Where the
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
 with its model.
@@ -33,7 +35,8 @@ While the switch `records_decide` is on (`Context.records_decide`, docs/platform
 decides"), a review comment decides nothing: `write_pull` parses none, writes no row of `hub.core_review` for it and
 counts the runs from the review records of the current head alone (`recorded_runs`); the rows of comments parsed
 before the switch stay as history and authorize nothing. The review records write their rows and the review columns
-themselves (`agent_hub.pulls.records`).
+themselves (`agent_hub.pulls.records`). After the way back (the switch off) the rows of records stay as history and
+count for nothing. Which rows count is written once, in `agent_hub.pulls.review_source`.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -70,9 +73,6 @@ class Repo:
     reconcile_seconds: int | None
     reader_reset_at: datetime | None
     branches: tuple[str, ...]
-    one_review_authors: tuple[str, ...] | None = None
-    """`one_review_authors` of the repository's `.github/pr-guard.json` as the reader last wrote it; None while it
-    has not read the file."""
 
     @property
     def key(self) -> str:
@@ -86,8 +86,8 @@ def listed(connection: Any) -> list[Repo]:
     (organization, listing, ID) with their listed branches."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.full_name, r.alias, r.default_branch, r.read_error, r.reader, r.reconcile_seconds,"
-        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}'),"
-        " r.one_review_authors FROM hub.core_repo r"
+        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}')"
+        " FROM hub.core_repo r"
         " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
         " WHERE r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
     ).fetchall()
@@ -103,7 +103,6 @@ def listed(connection: Any) -> list[Repo]:
             reconcile_seconds=row[7],
             reader_reset_at=row[8],
             branches=tuple(row[9]),
-            one_review_authors=None if row[10] is None else tuple(row[10]),
         )
         for row in rows
     ]
@@ -311,6 +310,11 @@ class Stored:
     """The open pull request's current head has a valid Review 2 row with defects whose `blocks_merge` is not written
     (a row of a reader before hub migration `20261221221500_core_pull_order_review2`): the reconciliation reads it once
     more (`reader._differs`), which writes the flag (`_write_reviews`, `mark_unlisted`)."""
+    stale_source: bool = False
+    """A run of the review columns with a result at the head rests on the source the switch `records_decide` does not
+    count (`review_source.stale`: columns counted from comments before the activation, or from records before the way
+    back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
+    counted source."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -341,7 +345,9 @@ _UNFLAGGED = (
 and time)."""
 
 
-def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
+def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
+    """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
+    source whose runs the review columns must rest on (`Stored.stale_source`)."""
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -349,6 +355,8 @@ def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
         " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
         " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model, "
         + _UNFLAGGED
+        + ", "
+        + review_source.stale(records)
         + " FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
@@ -364,7 +372,6 @@ class Context:
     """What a pull request's computed state reads of its repository."""
 
     heavy: frozenset[str]
-    one_review_authors: tuple[str, ...]
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
     `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
@@ -702,11 +709,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         review2_result=second.result,
         review2_head_sha=second.head,
     )
-    derived = derive.derive(
-        facts,
-        derive.counting_base(repo.branches, repo.default_branch),
-        one_review=rules.one_review(pull.author, context.one_review_authors),
-    )
+    derived = derive.derive(facts, derive.counting_base(repo.branches, repo.default_branch))
     newest = max(pull.comments, key=lambda comment: (comment.at, comment.comment_id), default=None)
     values: dict[str, Any] = {
         "title": pull.title,

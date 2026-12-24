@@ -129,6 +129,14 @@ def _notices(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
     return [item for item in answer.json()["notices"] if item["kind"] == "pull"]
 
 
+def _records(ops: Ops) -> list[tuple[Any, ...]]:
+    """The hub's notice records (`agent_hub.records.hub_records.notice`): kind, head, session, codes and login."""
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows("SELECT kind, head_sha, session_id, codes, login FROM hub.pull_record ORDER BY at, id"),
+    )
+
+
 def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
     body = {"kind": "pull", "outcome": outcome, "session_id": session, "covers": covers or [key]}
     return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
@@ -173,10 +181,11 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
         "kind": "pull",
         "session_id": session,
         "prompt_id": str(prompt_id(order, UUID(session))),
-        "text": pull.text("notice", REPO, NUMBER, HEAD),
+        "text": pull.text("notice", REPO, NUMBER, HEAD, recorded=True),  # the test hub: every feature on
         "line": pull.LINE,
         "covers": [str(order)],
     }
+    assert _records(ops) == [("notice", HEAD, None, ["told"], None)]
     assert pull.LABEL in notice["text"]
     assert "current labels plus that one" in notice["text"]  # the list replaces every label: `ci` stays
     assert notice["text"].endswith(pull.RULE)
@@ -331,7 +340,7 @@ def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, started[0])
     _session(ops, started[0], "idle", started_at)
     [notice] = _notices(ops)
-    assert (notice["session_id"], notice["text"]) == (started[0], pull.text("start", REPO, NUMBER, HEAD))
+    assert (notice["session_id"], notice["text"]) == (started[0], pull.text("start", REPO, NUMBER, HEAD, recorded=True))
     assert "started this session" in notice["text"]
     assert _sweep(ops, started_at + LATER) == {"told": 1}  # its `start` order carries the notice: no second one
     assert _post(ops, notice["id"], started[0]).json() == {"state": "delivered"}
@@ -449,10 +458,48 @@ def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
     assert _sweep(ops, now + LATER) == {"left": 1}  # also a closed task is not taken over
     assert _orders(ops, repo) == [("waits", None, HEAD, False)]  # counted once per head
     assert _steps(ops, task) == ["waits"]
+    # the count is the hub's notice record of the person-wait, with the login of the label (the test hub: records on)
+    waits = ("notice", HEAD, None, ["waits_for_person"], "owner-login")
+    assert _records(ops) == [waits]
     assert store.person_wait(["waits-for:owner-login"]) == "owner-login"
     assert store.person_wait(["waits-for: ", "ci"]) is None
     ops.desk.execute("UPDATE hub.core_pull SET labels = %s WHERE repo_id = %s", ["waits-for:"], repo)
     assert _sweep(ops, now + LATER) == {"start": 1}
+    started = ("notice", HEAD, None, ["started"], None)
+    assert sorted(_records(ops), key=str) == sorted([waits, started], key=str)  # both at the same clock
+
+
+def test_the_notice_records_and_texts_follow_the_switches(ops: Ops) -> None:
+    """The three states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and
+    notice records"): off - `pull_records` or the kind's `pull_records_notice` - the guard writes no record and its
+    notice asks for comments; with both on it writes the notice record of each order and still asks for comments; with
+    `records_decide` as well its notice asks for the session's notice record instead of each comment."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now)
+    every = frozenset(features.FEATURES)
+    off = features.Switches("dev", every - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+    kind_off = features.Switches("dev", every - {features.PULL_RECORDS_NOTICE})
+    stored = features.Switches("dev", every - {features.RECORDS_DECIDE})
+    decide = features.Switches("dev", every)
+    assert _sweep(ops, now + LATER, kind_off) == {"notice": 1}
+    assert _records(ops) == []
+    device = UUID(str(ops.device.id))
+    with ops.hub.pool.connection() as connection:
+        texts = [
+            pull.listed(connection, device, 10, switches)[0]["text"] for switches in (off, kind_off, stored, decide)
+        ]
+    plain, recorded = pull.text("notice", REPO, NUMBER, HEAD), pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
+    assert texts == [plain, plain, plain, recorded]
+    assert pull.CLOSE in plain
+    assert pull.WAIT in plain
+    assert pull.CLOSE_RECORDED in recorded
+    assert pull.WAIT_RECORDED in recorded
+    assert "comment that says why" not in recorded
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
+    assert _sweep(ops, now + LATER, stored) == {"notice": 1}
+    assert _records(ops) == [("notice", NEXT_HEAD, None, ["told"], None)]
 
 
 def test_a_working_agent_and_the_coordinator_hold_the_guard_back(ops: Ops) -> None:

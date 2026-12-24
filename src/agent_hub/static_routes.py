@@ -78,6 +78,15 @@ SPA_ROUTES = (
     "/o/{org}/settings/issue-types/all",
     "/o/{org}/settings/resolutions",
     "/o/{org}/settings/resolutions/all",
+    # the automation rules (ADR-906 section 8, WM-15a): the organization's page and its full list, the page of a rule
+    # and the full list of its runs, and a topic's view "Automation" - a child route of the topic shell
+    # (`web/src/ui/screens/automation/topic-views.ts`) - with its full list, a route of its own
+    "/o/{org}/settings/automation",
+    "/o/{org}/settings/automation/all",
+    "/o/{org}/settings/automation/rules/{rule}",
+    "/o/{org}/settings/automation/rules/{rule}/runs",
+    "/o/{org}/topics/{topic}/automation",
+    "/o/{org}/topics/{topic}/automation/all",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",

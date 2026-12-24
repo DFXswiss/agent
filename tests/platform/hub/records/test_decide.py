@@ -36,7 +36,17 @@ from agent_hub.records.store import Finding, NewRecord
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.mergepolicy.corpus import REPOS, feature_facts
-from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Explaining, Scene, make_scene, review
+from tests.platform.hub.records.test_store import (
+    HEAD,
+    NOW,
+    NUMBER,
+    OTHER,
+    Explaining,
+    Scene,
+    ci_facts,
+    make_scene,
+    review,
+)
 
 ON = features.Switches("local", frozenset({features.RECORDS_DECIDE}))
 OFF = features.Switches("local", frozenset())
@@ -130,6 +140,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
         session=scene.session,
         task=scene.task,
         at=NOW,
+        ci=ci_facts(NOW),
     )
     _stored, decided = decide(writer, new)
     assert decided == store.Decided(False)
@@ -199,11 +210,11 @@ def test_a_changed_class_is_one_change_row(writer: psycopg.Connection[Any], scen
     assert columns(writer, scene)[8] != "draft"
 
 
-def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
+def test_a_listed_author_is_waived_no_review_2_as_the_hand_off_derives_it(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """With the repository's waiver list the author decides the waiver (`handoff.derived`); without it nothing is
-    waived. Both derive from the same kept rows."""
+    """A record derives as the hand-off does (`handoff.derived`): an author `one_review_authors` lists is waived no
+    Review 2 (ADR-1153), so Review 1 alone is not ready to merge, with the list or without it."""
     waived = make_scene(writer)
     writer.execute("UPDATE hub.core_repo SET one_review_authors = ARRAY['DEV-ONE'] WHERE id = %s", (waived.repo,))
     for each in (scene, waived):
@@ -211,9 +222,7 @@ def test_the_one_review_waiver_is_derived_as_the_hand_off_derives_it(
     merge_ready = "SELECT merge_ready FROM hub.core_pull WHERE repo_id = %s"
     plain = writer.execute(merge_ready, (scene.repo,)).fetchone()
     listed = writer.execute(merge_ready, (waived.repo,)).fetchone()
-    assert plain is not None
-    assert listed is not None
-    assert plain[0] is False
+    assert (plain, listed) == ((False,), (False,))
     assert columns(writer, waived)[:4] == columns(writer, scene)[:4]
 
 
@@ -301,24 +310,29 @@ def chained(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
-    """The intent the planner would plan, with its key, in the record's transaction; `prflow.live` carries it out (in
-    the mode `shadow` while `hub_pr_live` is off). Nothing waits for GitHub."""
+    """The intent the planner would plan, with its key, in the record's transaction: the marked start the hub carries
+    out itself (`plan.hub_starts`), in the mode `live` for `prflow.dispatch` also while `hub_pr_live` is off. Nothing
+    waits for GitHub."""
     facts_of(owner, scene)
     decide(writer, review(scene), FLOW)
-    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch")
-    assert recorded(writer, scene) == [("ci_dispatch", intents.SHADOW, key, HEAD)]
+    key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch", plan.RECORDS)
+    assert recorded(writer, scene) == [("ci_dispatch", intents.LIVE, key, HEAD)]
     with writer.transaction():
         planned = flow.plan_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW)
         assert flow.record_planned(writer, planned, switches=FLOW, now=NOW) == "known"
     assert len(recorded(writer, scene)) == 1
 
 
-def test_the_dispatch_is_live_where_the_organization_has_a_writer(
+def test_the_dispatch_is_live_whether_or_not_the_organization_has_a_writer_of_prflow_live(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     scene: Scene,
     chained: None,
 ) -> None:
+    """Step 1.2 of the activation (pull request #2441): the start the record plans is carried out by `prflow.dispatch`
+    through the coordinator role, so its mode no longer depends on `hub_pr_live` or on the organization's writer of
+    `prflow.live` (`live.WRITER`, which also decides Ready and stays untouched)."""
+
     class Writer:
         def __init__(self, org: UUID | None) -> None:
             self.org = org
@@ -334,11 +348,11 @@ def test_the_dispatch_is_live_where_the_organization_has_a_writer(
     writers: Any = live.WRITER
     shipped = writers[0]
     try:
-        writers[0] = Writer(uuid7())  # another organization's writer: shadow
+        writers[0] = Writer(uuid7())  # another organization's writer: still `live`, for `prflow.dispatch`
         other = make_scene(writer)
         facts_of(owner, other)
         decide(writer, review(other), switches)
-        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.SHADOW]
+        assert [mode for _kind, mode, _key, _head in recorded(writer, other)] == [intents.LIVE]
         writers[0] = Writer(scene.org)
         decide(writer, review(scene), switches)
         assert [mode for _kind, mode, _key, _head in recorded(writer, scene)] == [intents.LIVE]
@@ -435,7 +449,7 @@ def pull_of(*bodies: str) -> graphql.Pull:
 
 def read(writer: psycopg.Connection[Any], scene: Scene, pull: graphql.Pull, *, records: bool) -> None:
     repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
-    context = pulls.Context(frozenset(), (), records_decide=records)
+    context = pulls.Context(frozenset(), records_decide=records)
     with writer.transaction():
         pulls.write_pull(writer, repo, pull, context, cause="read", now=NOW)
 

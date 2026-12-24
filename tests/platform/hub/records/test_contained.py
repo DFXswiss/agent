@@ -5,17 +5,21 @@
 - the definition: the merged pull requests outstanding at the release's base and on its head (merged into the head, or
   reached it), their tasks each once, the sum of the tasks' kept counts; a release that is no longer open keeps its
   count, and the count writes only a changed value;
-- the queue: a request that came while the count ran stays open for the next pass, and the job counts the oldest
+- the queue: a request that came while the count ran stays open for the next pass, also one another connection commits
+  between the count and the mark or still holds the queue's row when the mark comes, and the job counts the oldest
   requests and nothing while the switch `task_todos` is off;
 - every enqueue point with the switch on and off: off, no row of `hub.release_todos_due` and not one statement more;
-  on, exactly one statement more, the last of its transaction.
+  on, exactly one statement more, the last of its transaction; the reader passes the switch of its job to its write.
 """
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -25,11 +29,13 @@ from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.glance import check
 from agent_hub.glance.stages import Outcome
 from agent_hub.pulls import handoff
+from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.graphql import Pull
 from agent_hub.records import contained, jobs, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import FixedClock, uuid7
+from tests.platform.hub.lock_waits import LIMIT, until_waiting
 from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, Scene, make_scene, review
 
 ON = Switches("local", frozenset({TASK_TODOS}))
@@ -133,6 +139,13 @@ def due(writer: psycopg.Connection[Any], repo: UUID) -> tuple[Any, Any] | None:
     return None if row is None else (row[0], row[1])
 
 
+def requests(writer: psycopg.Connection[Any], repo: UUID) -> int:
+    """The counter of the requests of the repository's row (migration `20261224090001_release_todos_due_requests`)."""
+    row = writer.execute("SELECT requests FROM hub.release_todos_due WHERE repo_id = %s", (repo,)).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Scene:
     """`test_store.make_scene`: an open pull request `NUMBER` of a coordinated core repository and a task."""
@@ -183,8 +196,9 @@ def test_the_count_is_the_open_todos_of_the_contained_tasks(
 ) -> None:
     contained.queue_repo(writer, scene.repo, NOW)
     assert due(writer, scene.repo) == (NOW, None)
+    assert requests(writer, scene.repo) == 0  # a new row starts at 0
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, NOW, NOW + timedelta(seconds=1)) is True
+        assert contained.count_one(writer, scene.repo, 0, NOW + timedelta(seconds=1)) is True
     # develop -> staging: #10, #13 and #14 (tasks a and d, a once); staging -> main: the hotfix #12 and #11, which
     # reached staging (tasks c and b); #10 and #13 are not on staging yet, #15 is in main already
     assert (counted(writer, scene, 100), counted(writer, scene, 101)) == (3, 7)
@@ -220,16 +234,102 @@ def test_a_request_during_the_count_stays_open(
 ) -> None:
     contained.queue_repo(writer, scene.repo, NOW)
     later = NOW + timedelta(seconds=1)
-    contained.queue_repo(writer, scene.repo, later)  # came after the pass read `NOW`
+    contained.queue_repo(writer, scene.repo, later)  # came after the pass read the counter 0
+    assert requests(writer, scene.repo) == 1
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, NOW, NOW + timedelta(seconds=2)) is False
+        assert contained.count_one(writer, scene.repo, 0, NOW + timedelta(seconds=2)) is False
     assert due(writer, scene.repo) == (later, None)
     with writer.transaction():
-        assert contained.count_one(writer, scene.repo, later, NOW + timedelta(seconds=3)) is True
+        assert contained.count_one(writer, scene.repo, 1, NOW + timedelta(seconds=3)) is True
     assert due(writer, scene.repo) == (later, NOW + timedelta(seconds=3))
     # a counted row is open again with the next request
     contained.queue_repo(writer, scene.repo, NOW + timedelta(seconds=4))
     assert due(writer, scene.repo) == (NOW + timedelta(seconds=4), None)
+    assert requests(writer, scene.repo) == 2
+
+
+def _queue(writer: psycopg.Connection[Any], scene: Scene, how: str) -> None:
+    """One request of the scene's repository by the statement `how`, always at the same clock `NOW`."""
+    if how == "task":
+        contained.queue_task(writer, scene.task, NOW)
+    elif how == "repo":
+        contained.queue_repo(writer, scene.repo, NOW)
+    else:
+        contained.queue_linked(writer, scene.org, ("DFXswiss/agent", 50), NOW)
+
+
+@pytest.mark.parametrize("how", ["task", "repo", "linked"])
+def test_a_second_request_with_the_same_time_during_the_count_stays_open(
+    writer: psycopg.Connection[Any], how: str
+) -> None:
+    """The equal-time race: a request that comes while the count runs, with the same request time as the one the pass
+    read, raises the counter, so the mark leaves the row open for the next pass - for each of the three statements of
+    the queue (`TASK`, `REPO`, `LINKED`). A comparison of request times would have marked it counted and lost it."""
+    scene = make_scene(writer)
+    link(writer, scene, NUMBER, scene.task)  # the task's link: `TASK` queues the repository
+    pull(writer, scene, 50, state="merged", base="develop")  # a merged pull request: `LINKED` queues it
+    _queue(writer, scene, how)
+    read = requests(writer, scene.repo)  # what the pass read with `DUE`
+    _queue(writer, scene, how)  # during the count, on the same clock
+    assert due(writer, scene.repo) == (NOW, None)
+    with writer.transaction():
+        assert contained.count_one(writer, scene.repo, read, NOW) is False
+    assert due(writer, scene.repo) == (NOW, None)  # open: the second request is not lost
+    with writer.transaction():
+        assert contained.count_one(writer, scene.repo, read + 1, NOW) is True
+    assert due(writer, scene.repo) == (NOW, NOW)
+
+
+class AfterCount:
+    """The job's connection, which runs `then` right after the count (`COUNT`) and before the mark (`DONE`)."""
+
+    def __init__(self, connection: psycopg.Connection[Any], then: Callable[[], object]) -> None:
+        self.connection = connection
+        self.then = then
+
+    def execute(self, query: Any, params: Any = None) -> Any:
+        found = self.connection.execute(query, params)
+        if query == contained.COUNT:
+            self.then()
+        return found
+
+
+def test_a_request_another_connection_commits_between_the_count_and_the_mark_stays_open(
+    migrated_db: Any, writer: psycopg.Connection[Any], scene: Scene, releases: dict[str, UUID]
+) -> None:
+    """Two connections: a writer commits a request of the repository with the same time after the job's count and
+    before its mark; under read committed the mark reads the raised counter and leaves the row open."""
+    contained.queue_repo(writer, scene.repo, NOW)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+        job = AfterCount(writer, lambda: contained.queue_repo(other, scene.repo, NOW))
+        with writer.transaction():
+            assert contained.count_one(job, scene.repo, 0, NOW) is False
+    assert (due(writer, scene.repo), requests(writer, scene.repo)) == ((NOW, None), 1)
+    assert (counted(writer, scene, 100), counted(writer, scene, 101)) == (3, 7)  # the count itself is kept
+
+
+def test_the_mark_waits_for_a_request_still_open_and_leaves_the_row_open(
+    migrated_db: Any, hub_pool: Any, writer: psycopg.Connection[Any], scene: Scene, releases: dict[str, UUID]
+) -> None:
+    """Two connections: a writer's open transaction holds the queue's row with a request of the same time while the job
+    counts; the mark waits for the row (`until_waiting`), and after the writer's commit it reads the raised counter
+    and leaves the row open for the next pass."""
+    contained.queue_repo(writer, scene.repo, NOW)
+    marked: list[bool | None] = []
+
+    def count() -> None:
+        with writer.transaction():
+            marked.append(contained.count_one(writer, scene.repo, 0, NOW))
+
+    job = threading.Thread(target=count)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
+        contained.queue_repo(other, scene.repo, NOW)
+        job.start()
+        until_waiting(hub_pool, what="the job's mark")
+    job.join(LIMIT)
+    assert not job.is_alive()
+    assert marked == [False]
+    assert (due(writer, scene.repo), requests(writer, scene.repo)) == ((NOW, None), 1)
 
 
 def test_a_repository_another_process_counts_is_skipped(
@@ -239,7 +339,7 @@ def test_a_repository_another_process_counts_is_skipped(
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
         assert other.execute(contained.CLAIM, (scene.repo,)).fetchone() == (True,)
         with writer.transaction():
-            assert contained.count_one(writer, scene.repo, NOW, NOW) is None
+            assert contained.count_one(writer, scene.repo, 0, NOW) is None
     assert due(writer, scene.repo) == (NOW, None)
     assert counted(writer, scene, 100) == 0
 
@@ -411,11 +511,11 @@ def test_the_hand_off_queues_a_moved_release_only_while_on(writer: psycopg.Conne
     assert (due(writer, scene.repo) is not None) is on
 
 
-def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, base: str, head: str) -> bool:
-    """The reader writes a pull request in full; whether it queued the repository."""
-    repo = pull_store.Repo(
-        id=scene.repo,
-        org_id=scene.org,
+def _kept_repo(org: UUID, repo: UUID) -> pull_store.Repo:
+    """The reader's row of the repository `dfxswiss/agent`."""
+    return pull_store.Repo(
+        id=repo,
+        org_id=org,
         full_name="dfxswiss/agent",
         alias=None,
         default_branch="develop",
@@ -425,7 +525,11 @@ def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, b
         reader_reset_at=None,
         branches=FLOW,
     )
-    found = Pull(
+
+
+def _github_pull(number: int, *, state: str, base: str, head: str) -> Pull:
+    """A pull request as the reader parses GitHub's answer."""
+    return Pull(
         number=number,
         title="Release",
         author="dev-one",
@@ -450,10 +554,15 @@ def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, b
         checks=(),
         checks_cursor=None,
     )
-    context = pull_store.Context(frozenset(), (), count_contained=on)
+
+
+def _read(connection: Any, scene: Scene, number: int, *, on: bool, state: str, base: str, head: str) -> bool:
+    """The reader writes a pull request in full; whether it queued the repository."""
+    found = _github_pull(number, state=state, base=base, head=head)
+    context = pull_store.Context(frozenset(), count_contained=on)
     connection.statements.clear()
     with connection.transaction():
-        pull_store.write_pull(connection, repo, found, context, cause="read", now=NOW)
+        pull_store.write_pull(connection, _kept_repo(scene.org, scene.repo), found, context, cause="read", now=NOW)
     queued = contained.REPO in connection.statements
     assert not queued or connection.statements[-1] == contained.REPO
     return queued
@@ -468,6 +577,41 @@ def test_the_reader_queues_a_moved_release_only_while_on(writer: psycopg.Connect
     assert _read(connection, scene, 40, on=on, state="open", base="main", head="develop") is on  # its base changed
     assert _read(connection, scene, 41, on=on, state="open", base="develop", head="feature/z") is False
     assert (due(writer, scene.repo) is not None) is on
+
+
+class _ReaderApp:
+    """In place of the GitHub App client: one answer that the doubles of the parse turn into a pull request."""
+
+    async def graphql(self, query: str, variables: object = None) -> dict[str, Any]:
+        return {}
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    """`pulls.reader.Reader.read_pull` reads the switch `task_todos` of its job's features into the context of its write
+    (`store.Context.count_contained`); GitHub's answer and the write are doubles here."""
+    passed: list[bool] = []
+
+    def write_pull(
+        connection: object, repo: object, pull: object, context: pull_store.Context, **kwargs: object
+    ) -> Any:
+        passed.append(context.count_contained)
+        return SimpleNamespace(changed=False, pending=False)
+
+    release = _github_pull(40, state="open", base="staging", head="develop")
+    monkeypatch.setattr(pull_reader, "repository_error", lambda answer: None)
+    monkeypatch.setattr(pull_reader, "pull_of", lambda answer: {})
+    monkeypatch.setattr(pull_reader, "parse_pull", lambda node, **wanted: release)
+    monkeypatch.setattr(pull_store, "write_pull", write_pull)
+    monkeypatch.setattr(pull_reader, "transaction", lambda pool: nullcontext())
+    reader = pull_reader.Reader(cast(Any, _ReaderApp()))
+    context = SimpleNamespace(pool=None, clock=lambda: NOW, config=SimpleNamespace(features=ON if on else OFF))
+    try:
+        changed = reader.loop.run_until_complete(reader.read_pull(context, _kept_repo(uuid7(), uuid7()), 40, False))
+    finally:
+        reader.loop.close()
+    assert changed is False
+    assert passed == [on]
 
 
 def test_a_device_s_link_queues_the_repository_of_a_merged_pull_request(writer: psycopg.Connection[Any]) -> None:

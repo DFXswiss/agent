@@ -81,6 +81,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/composer/OrderTodos.tsx': {
+    count: 1,
+    reason: 'the to-dos of origin order a new task takes (at most MAX_ORDER_TODOS = 20, core/tasks/orderTodos.ts)',
+  },
   'src/ui/vm-queue/VmQueue.tsx': {
     count: 2,
     reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
@@ -517,6 +521,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the closed list of the dialog that adds a type to a topic: native <option>s of the types its list does not ' +
       'name yet (at most the five built-in types and the 50 live own types)',
   },
+  'src/ui/screens/automation/RuleScreen.tsx': {
+    count: 3,
+    reason:
+      'the closed list of the workgroups whose runs of a rule are shown (native <option>s of the workgroups of the ' +
+      "organization the reader reads) and the numbered list of a rule's actions in their order (at most ten)",
+  },
+  'src/ui/screens/automation/parts.tsx': {
+    count: 1,
+    reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
+  },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
@@ -768,6 +782,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
       'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+  },
+  'src/ui/subscriptions/AddressOutcomes.tsx': {
+    count: 1,
+    reason:
+      "the summary of the page's own writes of the members' addresses: one line per kind of outcome, a closed set " +
+      '(unreadable, unwritable, one per reason of a refusal), at most OVERVIEW_LIMIT = 10 with the rest counted on ' +
+      "the last line; each record's outcome stands on its own row (ADR-1892 section 6c)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

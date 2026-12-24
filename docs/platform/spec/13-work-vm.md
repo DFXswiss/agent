@@ -1182,11 +1182,32 @@ machine-id at first boot (cloud-init new instance-id).
   What the link phase did not reach is asked for in the next pass, once per pass.
   A refusal that names a `Retry-After` (the `429` at the device's bound of 128 links) holds every new link of the device until that wait has passed; the VMs are asked as above meanwhile.
   A pass whose read of the hub's state failed or did not answer within the link phase asks for no link, and every VM is asked as above in that pass.
-  A read whose answer holds an entry outside its contract counts as failed, so no VM is left out of it silently.
+  A read whose answer holds an entry outside its contract (a field missing or added, a VM ID, link or state of another form), more than 128 entries or two entries of one VM counts as failed, so no VM is left out of it silently and the device never chooses between two decisions of the hub.
+  An entry `live` whose VM did not sign in (`enrolled` false) fails the read as well, as the hub reads `live` only from the reports of a signed-in guest.
+  An answer of a new link outside its contract is a failed ask for it, so no VM is handed a code or an address of another form.
+  That includes an answer without an `expires_at` that is a real time: the device then hands no code rather than choose a lifetime of its own.
+  A code counts as handed over only when the VM's ask with it answered.
+  Once a waiting ask took a code, the device asks the hub for no further code of that VM until the code's `expires_at` from the hub's answer has passed, whether that ask answered, failed, raised or was cancelled (`code_until`).
+  The device's own wall clock decides that `expires_at` has passed; the hub took the signed request that gave the code only with the device's time within `TIME_WINDOW_SECONDS` of its own (`agent_hub.auth.gate`, 120 s), so the wait differs from the code's lifetime by at most that window either way.
+  The code's end is recorded before anything of that ask is prepared, so an ask that cannot even start binds it as well.
+  A code no waiting ask took binds nothing and is asked for again in the next pass, unless the hub names an enrolled link of the VM.
+  The device asks the hub for a code only for a VM whose ask waits for the link phase's word, so no code is made that no ask could carry; a VM asked at once is asked for one in the next pass.
+  A hub without the route of a new link (`404`) is not asked again for that VM while it runs, whatever the hub's state read names of it (`no_link_route`).
+  The hub's state read decides whether a VM holds its link: a running VM the hub names no enrolled link of gets a new code once no code handed to it is still within its lifetime, also one that keeps a link the hub names no more (the link ended, or no report came for 10 minutes); the device decides nothing by itself.
+  So one VM whose guest cannot sign in costs at most one code per code lifetime (10 minutes, the hub's `ENROLL_TTL`), and the device's bound of 128 codes per 10 minutes stays for its other VMs.
+  A health pass that is cancelled cancels its link phase with it, so no link is asked for after its asks are gone.
+  Once a probe of the pass stopped waiting for its word, the link phase asks the hub for no further code, also when an issuance under way completes before the cancellation reaches the phase.
+  An ask that could not even run is logged and its VM's last own answer no longer spares an ask, also when the switch is turned on later; while the switch is on it also counts as a failed ask, with the switch off nothing else changes.
   A VM that holds a link and has no answer of an own ask since the runner started, or whose last own ask failed, is asked at once, as no state of the hub spares its ask.
   Only a VM the hub's state could spare, or one that is to carry a code, waits for the link phase's word on it, at most until the phase ends; without a word in time it is asked with `list`.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
-  With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
+  With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key once, signs in with the code (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` (restarts it after a sign-in that wrote a link, so its reports use that link) and answers like `list`.
+  A `systemctl` that cannot run, does not end within 2 s or exits with another code than 0 is logged (`unit_failed`); the ask is answered like `list` all the same, and the unit starts at the next boot or ask.
+  A VM that keeps a link signs in with the new code as well: the device hands one only on the hub's word that it names no enrolled link of the VM.
+  The new link replaces the kept one only after its sign-in succeeded, and the hub's sign-in ends the VM's other live links (`_SUPERSEDE`); a failed sign-in leaves the kept link as it was.
+  The ask first checks that the program exists (`jobs.LINK_SCRIPT`); a work image without it answers 127 (`jobs.NO_GUEST_LINK`) before anything runs.
+  The device then logs `runner.workvm guest_link_missing` once, asks the VM with `list` in the same pass and hands it no code while it runs, so the VM's health is asked as on an image of before ML-06.
+  That `list` gets only what the first call left of the ask's 20 s (`HEALTH_TIMEOUT`), so the ask stays within the pass's time.
   The whole sign-in (the key, the signature, every request and every wait) runs in a child process of its own process group, which the program waits for at most 8 s of elapsed time (`ENROLL_DEADLINE_S`).
   A child that has not answered by then is ended whatever it is blocked in: its group gets `SIGTERM`, after 1 s `SIGKILL`, and the child is reaped.
   The message the sign-in signs holds the single-use code and goes to `openssl` in an anonymous memory file (`memfd_create`, `/dev/fd/<n>`), so no file with a name holds the code, also when the child is ended while it signs.
@@ -1195,7 +1216,15 @@ machine-id at first boot (cloud-init new instance-id).
   A sign-in the hub answers `429` with a `Retry-After` (another sign-in or the end of the VM holds the VM's link lock) is sent again after that wait while the deadline leaves time for it.
   Once the deadline passes, the sign-in is given up for this ask, and the device goes on asking the VM itself as before.
   The unit reports every 30 s, the hub's figure, signed with the VM's key: whether the job helper answers, how many of its jobs run and the uptime (`POST /v1/guest/health`); no content of the VM; a unit that fails starts again after 30 s.
-  A report whose answer names no valid `report_s` keeps the hub's figure the guest holds and logs `report_s_unreadable cause=decision_missing`.
+  The contracts allow exactly 30 as `report_s`: a sign-in whose answer names another period, or a link that is no UUIDv7, keeps no link and is logged as failed.
+  A report whose answer names no `report_s` of the contract (none, another value or an added field) keeps the last period the hub named and logs `report_s_unreadable cause=decision_missing`; the guest decides no period.
+  A hub address is taken, in a code's grant and in a kept link alike, only in the contract's form and with at most 256 characters.
+  The unit checks the kept link like a fresh one before its first report: a kept link whose hub, link or `report_s` is outside the contract (an older image took any positive period) or that cannot be read sends no report and sleeps no period.
+  It logs `link_unreadable cause=decision_missing`, removes the kept link and ends without failure, so the unit does not start again; the hub then reads the link `silent` and the device asks the VM itself.
+  An entry in the place of the kept link that cannot be removed (a directory) and a lock file that cannot be taken stay as they are, as nothing is removed recursively: the unit logs `link_kept error=<name>`, sends no report and ends without failure as well, so it does not start again every 30 s.
+  The hub's state read names only links made or heard within 10 minutes and not ended, so about 10 minutes after the last report, or once the link ended, it names no enrolled link of the VM.
+  The device then hands the running VM a new code (at most one per code lifetime, as above), and the VM signs in with it, also while it still keeps a link the hub no longer names.
+  A report the hub answers `429` while another request holds the VM's link lock is one failed report, and the next follows after the period.
   The answer of that read names `own_ask_max_s`, the hub's bound in seconds (`store.OWN_ASK_MAX_S`, 600; 1 to 3600 in the contract) on how long after the VM last answered an ask of the device itself the device may take `live` as its answer (rule E-76: the hub names it, the device applies it).
   A VM the hub reads `live` in a state read in time answered through the hub, and the pass starts no process for it until `own_ask_max_s` of that same answer after the VM last answered an ask of the device itself.
   Then the VM is asked as above; a failed ask counts as before, and the VM is asked at every pass until it answers.
@@ -1203,10 +1232,12 @@ machine-id at first boot (cloud-init new instance-id).
   The device logs each change of that once, as `runner.workvm own_ask_max_s state=missing` or `state=unreadable`, each with `cause=decision_missing`, and `state=named` once the hub names a valid figure again.
   So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most the hub's `own_ask_max_s` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
-  Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
+  Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for while the hub names no enrolled link of a running VM and no code handed to it is within its lifetime, never again for a VM whose image has no program or whose hub has no route for it, and a VM that resumes reports again because the unit starts at its boot.
   The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key.
   The device sends that end in a task of its own beside the deletion, so a deletion never waits for the hub, and only while its device state names `guest_links` when the task sends it.
   A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
+  It then removes the kept link while that still names the ended link (under a lock file in its state, so a link a newer sign-in wrote meanwhile stays), so the VM keeps no ended link and its unit starts at no boot.
+  A kept link that is gone already is logged (`link_gone`), one that cannot be read stays and is logged (`link_kept`) until the unit's next start removes it or logs that it cannot, and the unit stops all the same.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,

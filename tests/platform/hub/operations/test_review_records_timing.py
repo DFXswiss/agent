@@ -9,6 +9,11 @@ record while `records_decide` is on (`store.decide_review`: the repository's sco
 `hub.core_review` `INSERT_REVIEW`, and `agent_hub.pulls.records.write_reviews` - the pull request's row `PULL`, the
 repository `REPO`, the review rows of the head's records `HEAD_REVIEWS`, their counts `RECORD_COUNTS`, the update of
 the review columns `WRITE` and its change rows `CHANGE`); nothing compares it with the review comment of the head.
+With `finding_classes` and `task_todos` on (ADR-2294 point 6, `agent_hub.records.review`) a record with a `task_todo`
+finding also reads the responsible task by keys (`RESPONSIBLE_OF`), holds its row with the session's task in the order
+of their IDs (`taskstate.lock_tasks`, the statement that held the session's task alone before), reads its count of open
+to-dos (`OPEN_TODOS`), counts the done to-dos it names (`DONE`), and stores the to-dos it opens or opens again
+(`store.insert_record`: `COUNT_OPEN`, `TODOS_OWNED`, `REOPEN_DONE`, `NEXT_POSITION`, `INSERT_TODOS`).
 For a Review 1 without a merge blocker, while `hub_pr_orchestration` is on
 and the repository has a release chain, `decide_review` also plans and records the dispatch of the head's light checks
 (`agent_hub.prflow.jobs.plan_record`: the pull request `prflow.store.read_pull` and the assessment of its head
@@ -25,9 +30,11 @@ measured pull request with `BUSY_HEADS` earlier heads of the same, `BUSY_LINKS` 
 session's task.
 
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
-keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
-the same run and head (`review_recorded`), the repetition of that refusal, an accepted clean Review 2 of the head, which
-writes the Review 2 columns (defect 8 of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
+keeps: an accepted record, whose `task_todo` finding opens a to-do of the session's task (the responsible one), its
+repetition, the same verdict under a new operation ID (`duplicate`), a second record of the same run and head
+(`review_recorded`), the repetition of that refusal, an accepted Review 2 of the head without a merge blocker that
+opens the round's to-do again once it is done (marked done, not measured), which writes the Review 2 columns (defect 8
+of Review 2 of #2293), a record of an earlier head (`stale_head`), one of a
 pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review 1 comment of the measured pull
 request, which check H3b refuses while the record decides (`agent_hub.operations.reviews.ended`, one probe
 `RECORDED_PULL`), one of a pull request the workgroup does not watch, accepted and claimed (the probe twice) and, on a
@@ -133,7 +140,7 @@ CASES = (
     "duplicate",
     "review_recorded",
     "review_recorded repeated",
-    "review 2 accepted",
+    "review 2 reopens a to-do",
     "stale_head",
     "not_kept",
     "review comment ended",
@@ -283,6 +290,28 @@ def _comment(ops: Ops, session: str, link: str, head: str) -> dict[str, Any]:
     return ops.request(session, "github.comment", review_once={**comment_facts(link), "head": head})
 
 
+ROUND_TODO = """
+SELECT t.id FROM hub.task_todo_item t JOIN hub.pull_record r ON r.id = t.record_id
+WHERE r.repo_id = %(repo)s AND r.number = 7 AND r.head_sha = %(head)s AND r.kind = 'review' AND r.run = 1
+"""
+"""The to-do the round's accepted Review 1 record opened for its `task_todo` finding."""
+DONE = """
+UPDATE hub.task_todo_item SET state = 'done', state_at = now(), done_repo_id = repo_id, done_number = number,
+  done_head_sha = %(head)s, done_session_id = session_id WHERE id = %(todo)s;
+UPDATE hub.task SET open_todos = open_todos - 1 WHERE id = (SELECT task_id FROM hub.task_todo_item WHERE id = %(todo)s)
+"""
+"""The to-do done by #7 at the round's head and the task's count, as `store.finish_todo` writes them."""
+
+
+def _done(owner: psycopg.Connection[Any], repo: Any, head: str) -> str:
+    """The to-do the round's accepted record opened, marked done (not measured); its ID."""
+    row = owner.execute(ROUND_TODO, {"repo": repo, "head": head}).fetchone()
+    assert row is not None
+    for statement in DONE.split(";"):
+        owner.execute(statement, {"head": head, "todo": row[0]})
+    return str(row[0])
+
+
 def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
     """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms; the clean head of
     the last case is set up after the others, so its kept facts are read after their changes (`_clean`)."""
@@ -295,13 +324,21 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
         ("duplicate", verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
         ("review_recorded", second, refused("review_recorded")),
         ("review_recorded repeated", second, (*refused("review_recorded")[:3], True)),
-        ("review 2 accepted", verdict(ops, session, head_sha=head, run=2, findings=[]), ACCEPTED),
+    ]
+    took: dict[str, float] = {}
+    for case, body, expected in cases:
+        answer, ms = _timed(ops, body)
+        assert answer == expected, case
+        took[case] = ms
+    # the to-do the round's accepted record opened, marked done (not measured), which Review 2 opens again
+    reopens = [{"class": "task_todo", "reopens": _done(owner, repo, head)}]
+    cases = [
+        ("review 2 reopens a to-do", verdict(ops, session, head_sha=head, run=2, findings=reopens), ACCEPTED),
         ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
         ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
         ("review comment ended", _comment(ops, session, ENDED, head), ENDED_ANSWER),
         ("review comment of another pull request", _comment(ops, session, OTHER, head), PLAIN),
     ]
-    took: dict[str, float] = {}
     for case, body, expected in cases:
         answer, ms = _timed(ops, body)
         assert answer == expected, case

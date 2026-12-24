@@ -263,7 +263,88 @@
           "additionalProperties": false
         },
         "review_record": {
-          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept); after not_core the review stays a comment, after not_kept the session rules say what follows",
+          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept); outside the core repositories, while the switch pull_records_all_repositories is on, not_core also answers a pull request without a row and a session of another task than the row's; after not_core the review stays a comment, after not_kept the session rules say what follows. For a visual_record the same; decides true (only while the switches records_decide and pull_records_visual_review are on): the visual review record alone counts, and the session posts no visual review comment",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "decides": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "not_kept"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "local_ci_record": {
+          "description": "github.comment of a local CI report (docs/platform/pull-request-records.md, \"The local CI record\"), only to a registration that named local_ci_record while the hub's switches pull_records and pull_records_local_ci are on, also on a repetition: accepted - the hub stored the local CI record in the transaction that accepted the registration; refused - the comment is accepted as without the field, but the hub stored no record: the repository is no listed core repository of the organization (not_core), the facts break the bounds of the record (ci_facts), the hub keeps no row of the pull request (not_kept), the head is not the one it keeps (stale_head), the session's task has no link of the pull request (not_linked) or a record of the same session and run exists for the head (local_ci_recorded); the report stays a comment. While the hub's switch records_decide is on as well the record alone counts for a core repository: a stored record answers accepted with post false, and the device posts no comment; every reason but not_core rejects the registration with params_invalid and is answered as refused",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "post": {
+                  "type": "boolean",
+                  "const": false,
+                  "description": "records_decide: the record alone counts, the device posts no comment; absent: the comment is posted"
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "ci_facts",
+                    "not_kept",
+                    "stale_head",
+                    "not_linked",
+                    "local_ci_recorded"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "notice_record": {
+          "description": "github.update_issue and github.update_pull_request (docs/platform/pull-request-records.md, \"Closing and notice records\"), only to a registration that named notice_record while the hub's switches pull_records and pull_records_notice are on, also on a repetition: accepted - the hub stored the session's notice record of the head it keeps in the transaction that accepted the registration; refused - the update is accepted, but the hub stored no record, because the repository is no listed coordinated core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
           "oneOf": [
             {
               "type": "object",
@@ -275,6 +356,44 @@
               },
               "required": [
                 "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "not_kept"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "release_record": {
+          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record in the transaction that accepted the registration, and post says whether the device still posts the comment (true while records_decide is off; false while it is on: the record alone counts and the device posts nothing); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "post": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "accepted",
+                "post"
               ],
               "additionalProperties": false
             },
@@ -503,7 +622,7 @@
         },
         "review_record": {
           "type": "object",
-          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits), stale_head (not the head the hub keeps), not_reviewer (the session's task has no link of the pull request), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); nothing was stored",
+          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits, or a to-do a finding names to open again has no responsible task, belongs to another task or is not done), stale_head (not the head the hub keeps; outside the core repositories the session gives the verdict once more after a few minutes, at most twice in all, and then the review stays a comment), not_reviewer (the session's task has no link of the pull request; never outside the core repositories, where such a verdict is accepted with not_core), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); for a visual_record also visual_facts (the reviewed head is the head or no full SHA, an approval names defects or a rejection none, or a count is out of its limits); for a github.comment that named visual_comment visual_recorded (the switches records_decide and pull_records_visual_review are on for a listed coordinated core repository: the visual review record decides, no visual review comment is posted); nothing was stored",
           "properties": {
             "refused": {
               "type": "string",
@@ -512,10 +631,50 @@
                 "findings_limit",
                 "harm_missing",
                 "finding",
+                "visual_facts",
                 "stale_head",
                 "not_reviewer",
                 "review_recorded",
-                "open_todos_limit"
+                "open_todos_limit",
+                "visual_recorded"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
+        "notice_record": {
+          "type": "object",
+          "description": "github.update_issue or github.update_pull_request rejected params_invalid by check H3h while the hub's switches pull_records and pull_records_notice are on (docs/platform/pull-request-records.md), also on a repetition: the reason, so the session reads notice_record=<reason> - notice_facts (the facts name what the update does not carry out: github.update_issue records a close and no person, github.update_pull_request a person to wait for and no close) or not_worker (the session's task has no link of the pull request); nothing was stored",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "notice_facts",
+                "not_worker"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
+        "release_record": {
+          "type": "object",
+          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "release_facts",
+                "not_synced",
+                "not_release",
+                "stale_head",
+                "not_preparer",
+                "release_recorded"
               ]
             }
           },
@@ -539,6 +698,26 @@
           },
           "required": [
             "needs"
+          ],
+          "additionalProperties": false
+        },
+        "local_ci_record": {
+          "type": "object",
+          "description": "github.comment of a local CI report rejected params_invalid by check H3g while the hub's switches pull_records, pull_records_local_ci and records_decide are on and the record alone counts (docs/platform/pull-request-records.md, \"The local CI record\"), also on a repetition: the reason - ci_facts (the report is unreadable or its facts break the closed lists or limits), not_kept (the hub keeps no row of the pull request), stale_head (not the head the hub keeps), not_linked (the session's task has no link of the pull request) or local_ci_recorded (a local CI record of the same run exists for the head); nothing was stored and no comment is posted",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "ci_facts",
+                "not_kept",
+                "stale_head",
+                "not_linked",
+                "local_ci_recorded"
+              ]
+            }
+          },
+          "required": [
+            "refused"
           ],
           "additionalProperties": false
         }

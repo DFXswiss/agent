@@ -3,7 +3,8 @@
     ["repo_id", "uuid"],
     ["org_id", "uuid"],
     ["requested_at", "timestamp with time zone"],
-    ["counted_at", "timestamp with time zone"]
+    ["counted_at", "timestamp with time zone"],
+    ["requests", "bigint"]
   ],
   "indexes": [
     "(requested_at) WHERE (counted_at IS NULL)"
@@ -16,7 +17,8 @@
     "columns": [
       "the open request of the count of the open to-dos a repository's release pull requests contain (switch task_todos,",
       "migration 20261224090000_release_todos_due): one row per core repository, overwritten by every new request and",
-      "marked counted by the job records.contained"
+      "marked counted by the job records.contained; requests counts the requests (migration",
+      "20261224090001_release_todos_due_requests), so the mark leaves a row open that a request during the count raised"
     ],
     "indexes": [
       "the open requests, the oldest first (release_todos_due_open)"

@@ -54,13 +54,15 @@ def fresh_position() -> Iterator[None]:
 
 
 def stored(facts: Any) -> dict[str, Any]:
-    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment."""
+    """The facts as `hub.core_pull_facts.facts` keeps them, with the inputs of the merge assessment, built as a hub of
+    the switch `records_decide` builds them (`review_columns.BUILT`, which only the switch's decision reads)."""
     data = dataclasses.asdict(facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
     data["merge_methods"] = list(facts.merge_methods)
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
+    data[review_columns.BUILT] = True
     return data
 
 
@@ -179,14 +181,14 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
-NO_RECORD = (None, None, None, None, None, 0, 0)
-"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, then the freeze
-column `z.frozen` and the freeze revision (0) of an organization without a freeze row, then the repository's revision
-(0, never changed)."""
-RECORDED = ("no_defect", True, "no_defect", True, None, 0, 0)
-"""The review columns of a clean Review 1 and Review 2 record of the head, then no freeze row and the repository's
-revision."""
-ONLY_REVIEW1 = ("no_defect", True, None, False, None, 0, 0)
+NO_RECORD = (None, None, None, None, None, None, None, None, 0, 0)
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record, the classes their
+records confirm and the time of the Review 1 record of the head (none), then the freeze column `z.frozen` and the
+freeze revision (0) of an organization without a freeze row, then the repository's revision (0, never changed)."""
+RECORDED = ("no_defect", True, "no_defect", True, None, None, NOW, None, 0, 0)
+"""The review columns of a clean Review 1 and Review 2 record of the head that confirm no class, Review 1 given at
+`NOW`, then no freeze row and the repository's revision."""
+ONLY_REVIEW1 = ("no_defect", True, None, False, None, None, NOW, None, 0, 0)
 """The review columns of a clean Review 1 record of the head and no Review 2, then no freeze row and the repository's
 revision."""
 
@@ -220,7 +222,10 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
-    assert "pull_record" not in decide._ROW + decide._ROW_RECORDED
+    # the switch-off statement reads no record; the switched one reads them only through the review columns, which test
+    # a review record of exactly the head (`review_columns._RECORD_OF_HEAD`, the visual carry `_CARRIED`)
+    assert "pull_record" not in decide._ROW
+    assert "pull_record" not in decide._ROW_RECORDED.replace(review_columns.COLUMNS, "")
     assert "merge_freeze" not in decide._ROW + decide._ROW_BLOCKERS
     assert "decision_revision" not in decide._ROW + decide._ROW_BLOCKERS
     assert columns + ", " + review_columns.COLUMNS + FREEZE + " FROM " + frozen(rest) == decide._ROW_RECORDED
