@@ -13,6 +13,9 @@ import {
   boardOf,
   boardProfile,
   boardsOf,
+  changedColumnNames,
+  changedFilters,
+  checkedBoardName,
   checkedFilter,
   checkedWip,
   columnsBody,
@@ -369,6 +372,69 @@ describe('the sealed profile of a board', () => {
     (entry.event as { header: Record<string, unknown> }).header.ref = BOARD;
     putSealed(t.store, t.org, [entry]);
     await expect(writeBoardProfile(t.context, t.org, BOARD, (held) => held!)).rejects.toMatchObject({ code: 'locked' });
+  });
+
+  it('seals nothing when the newest profile read first already is what the change asks', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.org, scope_seq: 9000 }] }));
+    putSealed(t.store, t.org, [sealed(t.org, 1, BOARD_KIND, BOARD, profile)]);
+    expect(await writeBoardProfile(t.context, t.org, BOARD, (held) => (held!.name === 'Team' ? null : held))).toBe(
+      false,
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(await writeBoardProfile(t.context, t.org, BOARD, (held) => ({ ...held!, name: 'Delivery' }))).toBe(true);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('counts the characters of a name as its contract does, not the units of a JavaScript string', () => {
+    const sixty = '\u{1F680}'.repeat(60);
+    expect(parseBoardProfile({ name: sixty })).toMatchObject({ name: sixty });
+    expect(parseBoardProfile({ name: `${sixty}\u{1F680}` })).toBeNull();
+    expect(parseBoardProfile({ name: 'Team', columns: { [COL_A]: sixty } })).not.toBeNull();
+    expect(checkedBoardName(` ${sixty} `)).toBe(sixty);
+    expect(checkedBoardName(`${sixty}x`)).toBeNull();
+    expect(checkedBoardName('a\nb')).toBeNull();
+    expect(checkedFilter({ id: FILTER, name: sixty, query: 'status = todo', pinned: false })).toMatchObject({
+      filter: { name: sixty },
+    });
+  });
+
+  it('changes only the column names the dialog changed and keeps the newest of every other', () => {
+    const opened = new Map([[COL_A, 'Open']]);
+    const newest = new Map([
+      [COL_A, 'Open'],
+      [COL_B, 'Doing'],
+      [COL_OLD, 'Old'],
+    ]);
+    // the first column renamed; the second left empty as it was opened, so another writer's name stays
+    expect(changedColumnNames(newest, opened, new Map([[COL_A, 'Ready']]), [COL_A, COL_B])).toEqual(
+      new Map([
+        [COL_A, 'Ready'],
+        [COL_B, 'Doing'],
+        [COL_OLD, 'Old'],
+      ]),
+    );
+    // a name cleared in the dialog goes
+    expect(changedColumnNames(newest, opened, new Map(), [COL_A, COL_B])).toEqual(
+      new Map([
+        [COL_B, 'Doing'],
+        [COL_OLD, 'Old'],
+      ]),
+    );
+    // nothing changed in the dialog: nothing to write
+    expect(changedColumnNames(newest, opened, opened, [COL_A, COL_B])).toBeNull();
+  });
+
+  it('changes only the quick filters the dialog changed and keeps the newest of every other', () => {
+    const mine = { id: FILTER, name: 'Mine', query: 'assignee = currentUser()', pinned: true };
+    const bugs = { id: '0190f000-0000-7000-8000-0000000e0202', name: 'Bugs', query: 'type = bug', pinned: false };
+    const added = { id: '0190f000-0000-7000-8000-0000000e0203', name: 'Open', query: 'status = todo', pinned: false };
+    const edited = { ...mine, query: 'status = todo' };
+    expect(changedFilters([mine, bugs], [mine], [edited, added])).toEqual([edited, bugs, added]);
+    // a filter removed in the dialog goes; another writer's stays
+    expect(changedFilters([mine, bugs], [mine], [])).toEqual([bugs]);
+    expect(changedFilters([mine, bugs], [mine], [mine])).toBeNull();
   });
 });
 
