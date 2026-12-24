@@ -2183,6 +2183,12 @@ _NEXT_VALUES = {
 }
 HISTORY = 40
 """The ended sessions released by a move of each task in `_history`, each with its ended next session."""
+ELSEWHERE = 20 * HISTORY
+"""The ended sessions released by a move and the live copies with an open mark of the task no read asks for
+(`_elsewhere`). After `_history` the three asked tasks hold `3 * 2 * HISTORY` ended rows of `hub.session`; with only
+`HISTORY` rows of each kind elsewhere the planner may rate a scan of every live session (`session_live`) or of every
+moved session (`session_moved_from`) cheaper than `session_task_live`. Production holds far more live and moved
+sessions of other tasks than sessions of the few tasks a move asks for, so the scene does as well."""
 _OPEN = """
 INSERT INTO hub.session (<columns>)
 SELECT <values> FROM hub.session x, generate_series(1, %(count)s) i WHERE x.id = %(session)s
@@ -2254,13 +2260,15 @@ def _needs_read(moves: Moves, tasks: list[str]) -> tuple[dict[str, int], list[tu
     return needs, read
 
 
-def _history(moves: Moves, owner: psycopg.Connection[Any], sessions: list[str], tasks: list[str]) -> None:
-    """`HISTORY` ended sessions of each task released by a move whose mark was cleared, each with its ended next
+def _history(
+    moves: Moves, owner: psycopg.Connection[Any], sessions: list[str], tasks: list[str], count: int = HISTORY
+) -> None:
+    """`count` ended sessions of each task released by a move whose mark was cleared, each with its ended next
     session without a VM, and fresh queues of three more devices that hold starts of other tasks."""
     released = _copied(owner, _RELEASED, "session", _RELEASED_VALUES)
     following = _copied(owner, _NEXT, "session", _NEXT_VALUES)
     with owner.transaction():
-        owner.execute(released, {"count": HISTORY, "sessions": sessions})
+        owner.execute(released, {"count": count, "sessions": sessions})
         owner.execute(following, {"tasks": tasks})
     for _ in range(3):
         moves.queue(moves.device())
@@ -2269,17 +2277,18 @@ def _history(moves: Moves, owner: psycopg.Connection[Any], sessions: list[str], 
 
 
 def _elsewhere(moves: Moves, owner: psycopg.Connection[Any]) -> None:
-    """Another task, which no read of the test asks for, as production holds many: its `_history`, and `HISTORY` live
-    copies of its session with an open mark and a fresh work VM each. Every index that holds rows of every task and
-    whose partial predicate the statements of `need_many` imply - `session_live`, `session_release_open`,
-    `session_moved_from` and `metric_sample_workvm` read from end to end - then holds at least `HISTORY` rows no asked
-    task has, while the conditions on the asked tasks find their few rows in `session_task_live` and
-    `session_release_open_task`; so the planner's choice does not turn on an index that is still empty."""
+    """Another task, which no read of the test asks for, as production holds many: its `_history` of `ELSEWHERE`
+    sessions, and `ELSEWHERE` live copies of its session with an open mark and a fresh work VM each. Every index that
+    holds rows of every task and whose partial predicate the statements of `need_many` imply - `session_live`,
+    `session_release_open`, `session_moved_from` and `metric_sample_workvm` read from end to end - then holds at least
+    `ELSEWHERE` rows no asked task has, while the conditions on the asked tasks find their few rows in
+    `session_task_live` and `session_release_open_task`; so the planner's choice does not turn on an index that is still
+    empty or on a table the asked tasks' history fills."""
     task, session = moves.task()
-    _history(moves, owner, [session], [task])
+    _history(moves, owner, [session], [task], ELSEWHERE)
     opened = _copied(owner, _OPEN, "session", _OPEN_VALUES)
     with owner.transaction():
-        owner.execute(opened, {"count": HISTORY, "session": session})
+        owner.execute(opened, {"count": ELSEWHERE, "session": session})
         owner.execute(_SAMPLES, {"now": moves.now(), "task": task, "session": session})
     with owner.transaction():
         owner.execute("ANALYZE hub.session, hub.metric_sample, hub.device_vm_queue")
