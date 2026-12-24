@@ -486,7 +486,8 @@ def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.M
     with transaction(context.pool) as connection:
         kept.register(connection, context.clock())
     built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
-    for _ in range(10):  # the scene's other workgroups are counted first (in the order of their IDs) or after
+    # the scene's other workgroups are counted first (in the order of their IDs) or after, each with its catch-up step
+    for _ in range(30):
         with transaction(context.pool) as connection:
             assert kept.build_step(connection, context.clock())
         if scene.rows(built, scene.wg) == [("building", 150)]:
@@ -522,7 +523,7 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
     with transaction(context.pool) as connection:
         kept.register(connection, context.clock())
     built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
-    for _ in range(10):
+    for _ in range(30):  # as in the test above: the other workgroups first, each with its catch-up step
         with transaction(context.pool) as connection:
             assert kept.build_step(connection, context.clock())
         if scene.rows(built, scene.wg) == [("building", 150)]:
