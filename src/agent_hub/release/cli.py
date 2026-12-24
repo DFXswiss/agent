@@ -119,8 +119,8 @@ def _trusted(config: HubConfig, now: datetime) -> None:
 
 def _canary(connection: Any, args: argparse.Namespace, now: datetime, config: HubConfig) -> rollout.Outcome:
     _trusted(config, now)
-    online, switches = config.device_online_seconds, config.features
-    return canary.run(connection, args.device, args.commit, args.request, now=now, online=online, switches=switches)
+    online = config.device_online_seconds
+    return canary.run(connection, args.device, args.commit, args.request, now=now, online=online)
 
 
 def _devices(connection: Any, _args: argparse.Namespace, now: datetime, config: HubConfig) -> list[dict[str, Any]]:

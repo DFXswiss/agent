@@ -1650,7 +1650,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `seen_sha` text NULL, `seen_parents` text[] NULL (at most 3) and `seen_signature` text NULL (all three or none: the branch's head the job read last, its parents and GitHub's state of its signature), `read_at` timestamptz NULL (when that read began), `read_error` text NULL and `error_at` timestamptz NULL (both or neither: a read that failed since),
     `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
     partial index of the waiting ones (`created_at`, `task_id`)
-  - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`, feature `release_canary`).
+  - Notes: the canary task of a release request (ADR-1821 section 13, hub migration `20261224114757_release_canary`, `agent_hub.release.canary`).
     While it is `waiting` and its task had no device yet, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`).
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`

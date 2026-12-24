@@ -483,10 +483,6 @@
           "type": "boolean",
           "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
         },
-        "release_canary": {
-          "type": "boolean",
-          "description": "ADR-1821 section 13: the canary task of a production rollout - POST /v1/tasks takes release_request from a person whose approval of that release request counts, GET /v1/workgroups/{wg}/release-approvals answers canary, and the hub places the task only on the runner device the rollout names; off, the field is refused, canary is absent and every waiting canary ends; absent from a hub older than the feature, which a client reads as off"
-        },
         "hub_self_merge": {
           "type": "boolean",
           "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\" (KONZEPT E-60, supplement of 2026-12-24): the hub merges every finished pull request into an allowed base by itself - no class of ADR-1276 is needed, and a finished draft no session works on is taken out of draft first; off, the hub decides as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"

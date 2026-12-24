@@ -1,6 +1,5 @@
-"""The canary task of a production rollout (ADR-1821 section 13, switch `release_canary`): one ordinary task of an
-approving person proves on one named runner device, closed for the release, that a task still makes a signed commit
-there.
+"""The canary task of a production rollout (ADR-1821 section 13): one ordinary task of an approving person proves on
+one named runner device, closed for the release, that a task still makes a signed commit there.
 
 **Created after the approval.** `POST /v1/tasks` with `release_request` creates the task (`require`, `attach`): only a
 person whose stored approval of this open or ordered request counts now, one canary per request. The release page does
@@ -24,10 +23,15 @@ binding, whose signature GitHub reports as valid. The hub does not see which com
 sealed), so the new head of the fixed branch after the push stands for it.
 
 **The end without a run.** A canary that never had a device ends, and its task is closed, when the request is void, its
-merge was refused, the switch is off, the rollout opened a device of the request again (`stop`, called by `release
-reopen`), its session or task was ended, no rollout named a device within `WAIT_MAX`, or the named device took no
+merge was refused for a reason after which the request takes no approval again (`review.RENEWABLE`), the rollout opened
+a device of the request again (`stop`, called by `release reopen`), its session or task was ended, no rollout named a
+device within the longest validity of a release text (`text.MAX_VALIDITY`, section 3), or the named device took no
 session within `RUN_MAX` of the binding. The same transaction ends the hold, so the task is tied to a device at most
 until then (rule E-78).
+
+**Lock order.** The global audit lock comes before the canary's row at every writer that appends an audit row (`run`,
+`_one`, `release reopen`), as before the task rows (`agent_hub.sessions.taskstate`, module docstring): no transaction
+waits for the audit lock while it holds a canary's row.
 
 Every change writes one `pr.release_approval` audit row (`canary_*`) without the instruction, a text or a key.
 """
@@ -43,14 +47,14 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.billing import credit
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.features import RELEASE_CANARY, Switches
 from agent_hub.merging.policy import TokenSource
-from agent_hub.release import approvals, facts, gate, rollout
+from agent_hub.release import approvals, facts, gate, review, rollout
 from agent_hub.release.rollout import Outcome
+from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
@@ -61,9 +65,6 @@ BRANCH = facts.CANARY_BRANCH
 VALID = "VALID"
 UNCHECKED = frozenset({"GPGVERIFY_ERROR", "GPGVERIFY_UNAVAILABLE", "OCSP_ERROR", "OCSP_PENDING"})
 """GitHub's states of a signature it could not check yet (`facts.Head.signature`)."""
-WAIT_MAX = timedelta(hours=24)
-"""How long a canary waits for its rollout to name a device: as long as a release text may be valid at most (ADR-1821
-section 3)."""
 RUN_MAX = timedelta(hours=1)
 """How long a bound canary may take from the binding to its verified commit."""
 IDLE_GRACE = timedelta(minutes=5)
@@ -85,7 +86,7 @@ _OF_REQUEST = (
 _ROW = (
     "SELECT c.task_id, c.release_id, c.org_id, c.wg_id, c.state, c.reason, c.device_id, c.commit_sha, c.bound_at,"
     " c.base_sha, c.seen_sha, c.seen_parents, c.seen_signature, c.read_at, c.stopped_at, c.created_at, r.request_id,"
-    " r.number, r.state, m.state, m.merge_sha"
+    " r.number, r.state, m.state, m.merge_sha, m.reason"
     " FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
     " LEFT JOIN hub.merge_request m ON m.id = r.merge_request_id WHERE c.task_id = %s FOR UPDATE OF c"
 )
@@ -118,7 +119,6 @@ _STOP = (
 )
 
 SENTENCES = {
-    "switched_off": "The canary is switched off.",
     "release_void": "The release request became void before the canary ran.",
     "merge_refused": "The release was not merged, so the canary did not run.",
     "rollout_stopped": "The rollout opened a device again before the canary ran.",
@@ -166,6 +166,7 @@ class Canary:
     request_state: str
     merge_state: str | None
     merge_sha: str | None
+    merge_reason: str | None
 
 
 def _locked(connection: Connection, task: UUID) -> Canary | None:
@@ -302,16 +303,13 @@ def _state(found: Canary, device: UUID, commit: str) -> Outcome | None:
     return Outcome(False, "The canary has not finished yet.", running=True)
 
 
-def run(
-    connection: Connection, device: UUID, commit: str, request: str, *, now: datetime, online: int, switches: Switches
-) -> Outcome:
+def run(connection: Connection, device: UUID, commit: str, request: str, *, now: datetime, online: int) -> Outcome:
     """`agent-hub release canary` (module docstring): bind the canary to the device, or answer what became of it."""
-    if not switches.enabled(RELEASE_CANARY):
-        return Outcome(False, SENTENCES["switched_off"])
     row = connection.execute(_OF_REQUEST, (request,)).fetchone()
-    found = None if row is None else _locked(connection, row[0])
-    if found is None:
+    if row is None:
         return Outcome(False, "No canary task was created for this release request.")
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))  # before the row (module docstring, lock order)
+    found = cast(Canary, _locked(connection, row[0]))  # no canary is ever deleted (rule E-66)
     known = _state(found, device, commit)
     if known is not None:
         return known
@@ -397,17 +395,18 @@ def _late(found: Canary, now: datetime) -> bool:
     return found.bound_at is not None and now >= found.bound_at + RUN_MAX
 
 
-def _unplaced(found: Canary, newest: str | None, now: datetime, on: bool) -> str | None:
+def _unplaced(found: Canary, newest: str | None, now: datetime) -> str | None:
     """Why a canary that never had a device ends now; None while it may still run."""
     late = _late(found, now)
+    renewable = found.merge_state == "refused" and found.merge_reason in review.RENEWABLE  # may be approved again
     checks = (
-        ("switched_off", not on),
         ("rollout_stopped", found.stopped_at is not None),
         ("release_void", found.request_state == "void"),
-        ("merge_refused", found.merge_state in ("refused", "failed", "cancelled")),
+        ("merge_refused", found.merge_state in ("refused", "failed", "cancelled") and not renewable),
         ("task_ended", newest in (None, "stopping", "stopped", "failed")),
         ("not_placed", late),
-        ("expired", found.bound_at is None and now >= found.created_at + WAIT_MAX),  # a named device has its `RUN_MAX`
+        # a named device has its `RUN_MAX`
+        ("expired", found.bound_at is None and now >= found.created_at + MAX_VALIDITY),
     )
     return next((reason for reason, holds in checks if holds), None)
 
@@ -476,17 +475,17 @@ def _end(connection: Connection, found: Canary, reason: str, now: datetime, effe
     _finish(connection, found, "ended", reason, now)
 
 
-def _one(pool: Any, task: UUID, now: datetime, on: bool) -> None:
+def _one(pool: Any, task: UUID, now: datetime) -> None:
     """One waiting canary in its own transaction."""
     effects = Effects()
     with transaction(pool) as connection:
-        lock_task(connection, task)  # the task row before the canary's, as every writer of the tasks area
+        lock_task(connection, task)  # the audit lock, the task row, then the canary's (module docstring)
         found = _locked(connection, task)
         if found is None or found.state != "waiting":
             return
         ran, newest = _ran(connection, task)
         if ran is None:
-            reason = _unplaced(found, newest, now, on)
+            reason = _unplaced(found, newest, now)
             if reason is not None:
                 _end(connection, found, reason, now, effects)
         else:
@@ -497,11 +496,11 @@ def _one(pool: Any, task: UUID, now: datetime, on: bool) -> None:
     effects.flush()
 
 
-def settle(pool: Any, clock: Callable[[], datetime], *, on: bool) -> int:
+def settle(pool: Any, clock: Callable[[], datetime]) -> int:
     """One pass of the job over the waiting canaries, from the database alone (module docstring); how many it looked at.
     Without a kept head none is bound and none passes, but each still ends."""
     with pool.connection() as connection:
         waiting = connection.execute(_WAITING, (PER_PASS,)).fetchall()
     for (task,) in waiting:
-        _one(pool, task, clock(), on)
+        _one(pool, task, clock())
     return len(waiting)

@@ -31,8 +31,8 @@ or is assigned to, the caller being the authenticated principal of the request (
 While the switch `task_todos` is on, `POST /v1/tasks` also takes `todos`, the sealed texts of the task's first to-dos
 of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`); while it is off the body is the form
 without it, so the field is refused as every unknown field.
-While the switch `release_canary` is on, it takes `release_request`: the task is the canary of that release request
-(ADR-1821 section 13, `agent_hub.release.canary`); while it is off the field is refused.
+It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
+`agent_hub.release.canary`).
 """
 
 from __future__ import annotations
@@ -63,14 +63,7 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
-from agent_hub.features import (
-    PR_OUTCOMES_BOOK,
-    RELEASE_CANARY,
-    TASK_TODOS,
-    URGENCY_QUOTA_PAUSE,
-    WORK_MANAGEMENT,
-    Switches,
-)
+from agent_hub.features import PR_OUTCOMES_BOOK, TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
@@ -136,8 +129,7 @@ class CreateTaskRequest(BaseModel):
     """The task's combination (ADR-1027, `agent_hub.agents.pinning`): all three or none, only while the feature
     `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
     release_request: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
-    """The release request whose canary the task is (ADR-1821 section 13), only while the switch `release_canary` is
-    on. Null is no release request."""
+    """The release request whose canary the task is (ADR-1821 section 13). Null is no release request."""
 
     def combination(self) -> pinning.Requested:
         """The combination fields the request named."""
@@ -283,8 +275,6 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
     for name in ("model_id", "handling", "release_request"):
         if name in body.model_fields_set and getattr(body, name) is None:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
-    if body.release_request is not None and not context.config.features.enabled(RELEASE_CANARY):
-        raise HubError("request_invalid", detail={"pointers": ["/release_request"]})
     combination = body.combination()
     pinning.refused_fields(combination, context.config.features)
     ticket = service.Ticket(

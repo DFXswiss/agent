@@ -104,7 +104,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts` → `read_one`, and → `canary.read_heads` → `read_head`.
-  `read_head` is one GraphQL read of `ref(refs/heads/release-canary){oid signature parents}` per organization with a waiting canary task and pass of 30 s, at most 20 per pass (ADR-1821 section 13, switch `release_canary`, off: no canary waits, so none).
+  `read_head` is one GraphQL read of `ref(refs/heads/release-canary){oid signature parents}` per organization with a waiting canary task and pass of 30 s, at most 20 per pass (ADR-1821 section 13); while no canary waits it reads nothing.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
   Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.

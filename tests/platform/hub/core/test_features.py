@@ -113,7 +113,6 @@ ALL = frozenset(
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
-        "release_canary",
         "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
@@ -250,7 +249,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "ci_start_action",
         "github_owner_map",
         "guest_hub_link",
-        "release_canary",
         "hub_self_merge",
         "pr_outcomes_book",
         "central_images",
@@ -262,8 +260,6 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
     assert features.HUB_LEADS_PULLS == "hub_leads_pulls"
     assert features.HUB_LEADS_PULLS not in features.KIND_FEATURES.values()
-    assert features.RELEASE_CANARY == "release_canary"
-    assert features.RELEASE_CANARY not in features.KIND_FEATURES.values()
     assert features.GITHUB_OWNER_MAP == "github_owner_map"
     assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -532,8 +528,7 @@ def test_switches_of_an_environment() -> None:
             " pull_records_local_ci, pull_records_notice, pull_records_outside_hub, pull_records_release,"
             " pull_records_visual_review,"
             " pull_supervision,"
-            " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral,"
-            " release_canary, repo_overview,"
+            " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
             " test_run_files, tests_in_run_vm,"
@@ -751,7 +746,6 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "ci_start_action",
                 "github_owner_map",
                 "guest_hub_link",
-                "release_canary",
                 "hub_self_merge",
                 "pr_outcomes_book",
                 "central_images",

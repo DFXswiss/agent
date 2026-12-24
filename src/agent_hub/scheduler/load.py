@@ -126,7 +126,6 @@ from agent_hub.features import (
     MAC_BOOKING,
     MULTI_AGENT,
     PLACEMENT_FREE_FIGURE,
-    RELEASE_CANARY,
     VM_CLASSES,
     Switches,
 )
@@ -162,22 +161,19 @@ _bound: dict[str, bool] = {
     "vm_classes": False,
     "placement_free_figure": False,
     "child_anywhere": False,
-    "release_canary": False,
 }
 
 
 def bind(switches: Switches) -> None:
     """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
     workgroup's live booking the preference of `inputs`; whether it places by device class (`class_allows`,
-    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); whether a child is placed by the
-    one order of every candidate (`child_anywhere`, ML-17); and whether a canary task may take its device (`held`,
-    ADR-1821 section 13). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs
-    without an app places as a hub with all five off."""
+    ADR-1085 D15); whether it places by the free figure (`free_placement`, ML-22); and whether a child is placed by the
+    one order of every candidate (`child_anywhere`, ML-17). The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app places as a hub with all four off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
     _bound["placement_free_figure"] = switches.enabled(PLACEMENT_FREE_FIGURE)
     _bound["child_anywhere"] = switches.enabled(CHILD_ANYWHERE)
-    _bound["release_canary"] = switches.enabled(RELEASE_CANARY)
 
 
 def free_placement() -> bool:
@@ -967,9 +963,9 @@ def inputs(
 def held(
     connection: Connection, found: list[Candidate], task: UUID | str | None, now: datetime, online_seconds: int
 ) -> list[Candidate]:
-    """The candidates for a session of `task` under the hold of a canary task (`agent_hub.scheduler.canary`), with the
-    switch the app bound; every other task's candidates are unchanged."""
-    return with_canary(connection, found, task, now=now, online_seconds=online_seconds, on=_bound["release_canary"])
+    """The candidates for a session of `task` under the hold of a canary task (`agent_hub.scheduler.canary`); every
+    other task's candidates are unchanged."""
+    return with_canary(connection, found, task, now=now, online_seconds=online_seconds)
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,7 @@
   off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
   are gone); the sweep runs anyway, so the reader's recorded changes void a request also then. Then, for the waiting
   canaries (section 13), `canary.read_heads` keeps the head of the canary branch (with a provider) and `canary.settle`
-  judges each from the database alone, also while its switch is off, which ends those that have not started.
+  judges each from the database alone.
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
   command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from agent_hub.features import MERGE_REQUESTS, RELEASE_CANARY
+from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
 from agent_hub.release import canary, facts, stale, trust
@@ -44,10 +44,11 @@ def collect(context: Any) -> int:
     voided = stale.sweep(context.pool, context.clock)  # also while the switch is off: nothing collects meanwhile
     if voided:
         LOG.info("release.facts voided=%d", len(voided))
-    # after the sweep, so a request voided in this pass ends its canary in the same pass; also while a switch is off
+    # after the sweep, so a request voided in this pass ends its canary in the same pass; `settle` also while the
+    # feature `merge_requests` is off
     if tokens is not None:
         canary.read_heads(context.pool, context.clock, tokens)
-    canary.settle(context.pool, context.clock, on=context.config.features.enabled(RELEASE_CANARY))
+    canary.settle(context.pool, context.clock)
     return read
 
 

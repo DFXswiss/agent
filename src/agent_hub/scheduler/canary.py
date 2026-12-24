@@ -2,18 +2,17 @@
 
 A canary task proves on one named runner device, closed for a production release, that an ordinary task still works
 there. Until one of its sessions had a device, the scheduler sees for it only that device, and only while everything the
-canary stands for holds now: the feature switch is on, the rollout was not stopped, the release request is ordered, the
-device is closed by exactly this request, connected, and its runner names exactly the release commit. Every other device
-counts as offline for the task, so it waits `device_offline` and is placed nowhere else. The device is closed for every
-other work all the while (`hub.device.placement_paused_at`, ADR-075 addendum 11): this is the one task it takes.
+canary stands for holds now: the rollout was not stopped, the release request is ordered, the device is closed by
+exactly this request, connected, and its runner names exactly the release commit. Every other device counts as offline
+for the task, so it waits `device_offline` and is placed nowhere else. The device is closed for every other work all the
+while (`hub.device.placement_paused_at`, ADR-075 addendum 11): this is the one task it takes.
 
 Once a session of the task had a device the hold is over and the task is one like every other: when the device fails,
 the hub moves it (rule E-78), and the canary counts as failed. A canary that ends without having run ends the hold in
 the same step, which also closes its task (`agent_hub.release.canary`): no task stays tied to a device, and one a person
 opens again is placed like every other.
 
-The hold is read whatever the switch says - switched off it holds the task everywhere until the job ends it -, one
-statement by primary keys for each placement of a stored task.
+The hold is one statement by primary keys for each placement of a stored task.
 """
 
 from __future__ import annotations
@@ -48,14 +47,12 @@ def with_canary(
     *,
     now: datetime,
     online_seconds: int,
-    on: bool,
 ) -> list[Candidate]:
-    """The candidates for a session of `task` (module docstring); unchanged for every task that is not held. `on`: the
-    switch `release_canary` of this hub process."""
+    """The candidates for a session of `task` (module docstring); unchanged for every task that is not held."""
     if task is None or not found:
         return found
     row = connection.execute(HOLD, {"task": task, "after": now - timedelta(seconds=online_seconds)}).fetchone()
     if row is None:
         return found
-    device = row[0] if on and row[1] else None
+    device = row[0] if row[1] else None
     return [replace(item, online=item.device_id == device) for item in found]

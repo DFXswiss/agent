@@ -595,8 +595,8 @@ def create_task(
     in this transaction (`order_todo_ids`, `records.store.add_order_todos`: `created_by` the signing `author`,
     `text_event_id` the text's event); an ID of an existing to-do is
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
-    `todos`. `release_request` (switch `release_canary`; the route refuses the field while it is off): the task is the
-    canary of this release request (`agent_hub.release.canary`, `_canary_of`) and waits without a device."""
+    `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
+    `_canary_of`) and waits without a device."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(

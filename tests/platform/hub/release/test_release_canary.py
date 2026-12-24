@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,13 +23,15 @@ import pytest
 from agent_hub import cli as hub_cli
 from agent_hub.billing import credit
 from agent_hub.deploy import sshsig
-from agent_hub.features import FEATURES, LOCAL, RELEASE_CANARY, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
-from agent_hub.release import approvals, canary, cli, facts, gate, jobs, rollout, trust
+from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review, rollout, trust
+from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load
-from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
+from agent_hub.sessions.taskstate import lock_task
+from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import session_client
 from tests.platform.hub.monitoring.test_release_rollout import issued
 from tests.platform.hub.orgs.support import new_id
@@ -151,13 +154,20 @@ def test_the_canary_is_an_ordinary_task_with_its_prompt_and_no_chosen_device(che
         assert (status, body["error"], body["detail"]["pointers"]) == (400, "request_invalid", [pointer]), extra
 
 
-@switched_off
-def test_switched_off_the_field_is_refused(checkpoints: Checkpoints) -> None:
-    desk, task = checkpoints.outbox.desk, new_id()
+def test_without_an_order_no_canary_exists_and_none_starts(checkpoints: Checkpoints, shell: Shell) -> None:
+    """No switch guards the canary: where nobody approved a release, the field finds no request, the command no canary
+    and the job nothing to do; an ordinary task is held by nothing and starts."""
+    desk, hub, task = checkpoints.outbox.desk, checkpoints.outbox.hub, new_id()
+    desk.online(desk.scene.device)
     body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(desk.scene.writer, task)}
-    status, found = error(desk.scene.writer.browser.post("/v1/tasks", json=body | {"release_request": "a" * 64}))
-    assert (status, found["detail"]["pointers"]) == (400, ["/release_request"])
-    assert error(desk.scene.writer.browser.post("/v1/tasks", json=body))[0] == 200  # every other task as before
+    asked = desk.scene.writer.browser.post("/v1/tasks", json=body | {"release_request": "a" * 64})
+    assert error(asked)[0] == 404
+    none = (1, "No canary task was created for this release request.\n")
+    assert shell("canary", desk.scene.device.id, COMMIT, "a" * 64) == none
+    assert canary.settle(hub.pool, hub.clock) == 0
+    assert desk.rows("SELECT count(*) FROM hub.release_canary") == [(0,)]
+    _task, ordinary = desk.started()
+    assert desk.session(ordinary)["device_id"] is not None
 
 
 # ------------------------------------------------------------------------------------- what the page reads beforehand
@@ -211,12 +221,6 @@ def test_the_page_learns_before_the_click_whether_the_person_has_a_model_access(
     assert says() == {"model_access": False}
     record("claude_subscription")
     assert says() == {"model_access": True}
-    without = Switches(LOCAL, frozenset(FEATURES) - {RELEASE_CANARY})
-    state = hub.app.state
-    monkeypatch.setattr(
-        state, "hub", dataclasses.replace(state.hub, config=dataclasses.replace(state.hub.config, features=without))
-    )
-    assert says() is None
 
 
 # ------------------------------------------------------------------------------------------- the command and the hold
@@ -506,7 +510,7 @@ def _refuse(release: Release) -> None:
 
 
 def _wait(release: Release) -> None:
-    release.hub.clock.advance(canary.WAIT_MAX.total_seconds())
+    release.hub.clock.advance(MAX_VALIDITY.total_seconds())
 
 
 def _close(release: Release) -> None:
@@ -520,19 +524,32 @@ def _close(release: Release) -> None:
         (_refuse, "merge_refused"),
         (_wait, "expired"),
         (_close, "task_ended"),
-        (None, "switched_off"),
     ],
 )
 def test_a_canary_that_never_had_a_device_ends_and_its_task_is_closed(
-    checkpoints: Checkpoints, happens: Callable[[Release], None] | None, reason: str
+    checkpoints: Checkpoints, happens: Callable[[Release], None], reason: str
 ) -> None:
     release = Release.approved(checkpoints).create()
-    if happens is not None:
-        happens(release)
-    release.settle(on=happens is not None)
+    happens(release)
+    release.settle()
     assert release.stored() == ("ended", reason)
     assert release.desk.rows("SELECT state FROM hub.task WHERE id = %s", release.task) == [("closed",)]
     assert _events(release)[-1] == ("canary_ended", reason)
+
+
+def test_a_merge_that_may_be_approved_again_keeps_the_canary_waiting(checkpoints: Checkpoints) -> None:
+    """The merge was refused for want of the GitHub approval (section 7): the person approves the same request again,
+    and its one canary (`exists`) is there for the new merge; no new approval ends it as `expired`."""
+    release = Release.approved(checkpoints).create()
+    refuse = "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now()"
+    for reason in sorted(review.RENEWABLE):
+        release.desk.execute(refuse, reason)
+        release.settle()
+        assert release.stored() == ("waiting", None), reason
+    assert not release.bind().running  # nothing was merged: no device is named
+    release.hub.clock.advance(MAX_VALIDITY.total_seconds())
+    release.settle()
+    assert release.stored() == ("ended", "expired")
 
 
 def test_opening_a_device_again_ends_a_canary_that_has_not_started(checkpoints: Checkpoints, shell: Shell) -> None:
@@ -548,6 +565,55 @@ def test_opening_a_device_again_ends_a_canary_that_has_not_started(checkpoints: 
     release.settle()
     assert release.stored() == ("ended", "rollout_stopped")
     assert shell("canary", release.device.id, COMMIT, release.request) == stopped
+
+
+def _reopens(release: Release, connection: Any) -> None:
+    now = release.hub.clock()
+    assert rollout.reopen(connection, UUID(release.device.id), COMMIT, release.request, now).done
+
+
+def _stops(release: Release, connection: Any) -> None:
+    canary.stop(connection, release.request, release.hub.clock())
+
+
+def _judges(release: Release, connection: Any) -> None:
+    assert lock_task(connection, release.task) is not None
+
+
+def _reads(release: Release, connection: Any) -> None:
+    assert canary._locked(connection, UUID(release.task)) is not None
+
+
+@pytest.mark.parametrize(
+    ("audits", "takes_the_row", "answer"),
+    [
+        (_reopens, _stops, canary.SENTENCES["rollout_stopped"]),
+        (_judges, _reads, "The canary may start on the device now."),
+    ],
+    ids=["release reopen", "the pass of the job"],
+)
+def test_the_command_waits_for_the_audit_lock_holding_no_row(
+    checkpoints: Checkpoints,
+    audits: Callable[[Release, Any], None],
+    takes_the_row: Callable[[Release, Any], None],
+    answer: str,
+) -> None:
+    """The one lock order of the hub (`agent_hub.sessions.taskstate`): the audit lock, then the row. The other writer
+    (`release reopen`, the job's pass) holds the audit lock; the command starts and waits; then that writer takes the
+    canary's row. A command that held the row while it waited closed a cycle, and PostgreSQL ended one of the two
+    (`deadlock detected`). The other writer goes on only once the command waits, so a regression fails on every run."""
+    release = Release.approved(checkpoints).create()
+    release.merge()
+    release.settle()
+    release.close()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with release.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails, it never hangs
+            audits(release, connection)
+            binding = worker.submit(release.bind)
+            until_waiting(release.hub.pool, what="the command")
+            takes_the_row(release, connection)
+        assert binding.result(timeout=30).text == answer
 
 
 def test_a_bound_canary_its_device_never_took_ends(checkpoints: Checkpoints) -> None:
@@ -567,7 +633,7 @@ def test_a_device_named_late_has_its_full_hour(checkpoints: Checkpoints) -> None
     """The 24 hours are the wait for the rollout to name a device; once named, only the hour of the binding counts."""
     release = Release.approved(checkpoints).create()
     release.merge()
-    release.hub.clock.advance(canary.WAIT_MAX.total_seconds() - 60)
+    release.hub.clock.advance(MAX_VALIDITY.total_seconds() - 60)
     release.desk.online(release.device)
     release.settle()
     release.close()
@@ -634,6 +700,7 @@ FOUND = canary.Canary(
     request_state="ordered",
     merge_state="merged",
     merge_sha=COMMIT,
+    merge_reason=None,
 )
 WORKS = canary.Ran(HERE, "working", NOW, None, None, 0, False)
 PUSHED = dataclasses.replace(WORKS, committed=NOW, pushed=NOW)

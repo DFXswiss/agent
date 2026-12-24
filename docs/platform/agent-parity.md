@@ -55,7 +55,7 @@ The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) are not built yet; the rows deploy-request-show and deploy-approve name them as gaps.
 The change that builds them fills those rows with their commands, route mappings and guide examples.
 The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
-The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 13, switch `release_canary`, off) has no screen yet, so no row names it; the tool cannot approve a release, so it creates none.
+The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 13) has no screen yet, so no row names it; the tool cannot approve a release, so it creates none.
 The change that builds its screen adds its row and its route mapping.
 
 ## Actions

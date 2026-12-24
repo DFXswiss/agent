@@ -312,7 +312,8 @@ The steps are a report for people; neither the hub nor the page decides anything
 
 A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
 The proof is one real task on one named device: it makes a commit GitHub reports as verified.
-The switch `release_canary` is off in every environment.
+There is no feature switch: the canary is active in every environment.
+The hub starts none by itself: without a person's counting approval of the request no canary exists, and without the rollout's command it gets no device.
 
 - **An ordinary task of the approving person.**
   The hub can neither seal an instruction nor sign a commit (ADR-003, ADR-538), so it creates no task.
@@ -338,8 +339,10 @@ The switch `release_canary` is off in every environment.
   A signature GitHub could not check yet, like a head it still shows as the old one, gets five minutes after the push; any other invalid signature fails at once.
   The result of an operation is sealed, so the hub knows no commit ID of the session: the new head after the push stands for it, by record and time.
 - **The end without a run.**
-  A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the switch is off, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
+  A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
+  A merge refused for want of the GitHub approval ends it not, because the same request may be approved again (section 7) and has one canary only.
   The 24 hours end with the naming: a device named late has its full hour.
+  The 24 hours are the longest validity of a release text (section 3), one constant in the code.
   The same step lifts the restriction to the named device: a task a person opens again is placed like every other, and the canary's record stays as it ended.
 - **The rules on runner devices.**
   Nothing is stored or installed on the device for the canary (E-62).

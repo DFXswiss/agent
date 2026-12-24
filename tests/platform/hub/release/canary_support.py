@@ -19,6 +19,7 @@ from tests.platform.hub.release.support import (
     approve,
     configure_mailbox,
     enroll,
+    github_facts,
     release_text,
     scene_release,
 )
@@ -94,7 +95,9 @@ class Release:
         return self
 
     def merge(self, *, relying: bool = True) -> None:
-        """One pass of the merge executor; without the relying party it refuses the release."""
+        """One pass of the merge executor over the head somebody approved at GitHub (section 7); without the relying
+        party it refuses the release."""
+        github_facts(self.checkpoints)
         if relying:
             gate.relying(self.hub.config)
         executor.run_pass(self.hub.pool, self.hub.clock, assessor=Engine(), writer=Writer())
@@ -105,27 +108,19 @@ class Release:
             assert rollout.pause(connection, UUID(self.device.id), COMMIT, self.request, self.hub.clock()).done
         self.desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", commit, self.device.id)
 
-    def settle(self, answer: Any = None, *, status: int = 200, on: bool = True) -> int:
+    def settle(self, answer: Any = None, *, status: int = 200) -> int:
         """One pass of the job over the canaries: GitHub's `answer` (the branch before the canary by default) is kept,
         then each canary is judged from the database."""
         tokens = Tokens(str(self.desk.org))
         body = head(BEFORE, "6" * 40) if answer is None else answer
         canary.read_heads(self.hub.pool, self.hub.clock, tokens, reader=reader(tokens, body, status))
-        return canary.settle(self.hub.pool, self.hub.clock, on=on)
+        return canary.settle(self.hub.pool, self.hub.clock)
 
     def bind(self) -> rollout.Outcome:
         """`agent-hub release canary` on the device and the release commit."""
-        config = self.hub.config
+        now, online = self.hub.clock(), self.hub.config.device_online_seconds
         with self.hub.pool.connection() as connection, connection.transaction():
-            return canary.run(
-                connection,
-                UUID(self.device.id),
-                COMMIT,
-                self.request,
-                now=self.hub.clock(),
-                online=config.device_online_seconds,
-                switches=config.features,
-            )
+            return canary.run(connection, UUID(self.device.id), COMMIT, self.request, now=now, online=online)
 
     def place(self) -> str | None:
         """One pass of the scheduler over the workgroup; the device of the canary's first session."""
