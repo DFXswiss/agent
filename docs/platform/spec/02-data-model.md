@@ -1638,6 +1638,17 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `org_id` PK, `frozen` boolean, `set_by`, `set_at`
   - Notes: the emergency stop of every merge of an organization (ADR-1660 section 6, `agent_hub.merging.freeze`): a live merge manager of the organization (`merge_manager`) freezes and thaws, never a session; every member reads it.
     It holds no text; the row is overwritten, never deleted (rule E-66), every update kept in `row_history`
+- Table: `release_overview`
+  - Columns: (`org_id`, `number`) PK, `head_sha`, `base_sha` (40 lower-case hex), `contained` integer[] (the numbers of the pull requests, at most 1000, the newest first), `contained_total`,
+    `migrations` jsonb (an object: names by series), `switches` text[], `read_at` timestamptz (these seven all or none), `read_error` text NULL (1-64 of `[a-z0-9_]`) and `error_at` timestamptz NULL (both or neither),
+    `required` text[] NULL and `rules_read_at` timestamptz NULL (both or neither: the checks GitHub requires on `main`, `agent_hub.release.rules`), `rules_error` text NULL (as `read_error`) and `rules_error_at` timestamptz NULL (both or neither)
+  - Notes: what one release pull request `staging` -> `main` of `dfxswiss/agent` brings, for exactly one pair of its head and the head of `main` (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.overview`).
+    Numbers and names only, never a file's text; titles come from `core_pull`.
+    The job `release.overview` overwrites it, never deleted (rule E-66), every update but one of its times kept in `row_history`
+- Table: `release_exception` [AO]
+  - Columns: `id` PK, `approval_id` UNIQUE (the approval it was given with: a row of `release_approval`, or of `release_approval_again` for one given again), `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `number` integer (> 0), `head` text (40 lower-case hex),
+    `checks` jsonb (an array of 1-50 `{name, state}`), `role` text (`admin`), `rules_read_at` timestamptz, `at`; index (`release_id`)
+  - Notes: the deliberate exception of an admin of the organization (`role`) for the checks of exactly `head` that did not pass and that GitHub did not require at the read `rules_read_at`, given with exactly one verified release approval and written in its transaction (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.exception`)
 - Table: `ci_start`
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check), `actor_id` (the member who asked),
     `state` (`open`, `taken`, `refused`), `reason` text NULL (`unknown_check`; exactly when `refused`), `created_at`, `ended_at` NULL and `device_id` uuid NULL (both exactly when ended: the device whose CI controller ended it);

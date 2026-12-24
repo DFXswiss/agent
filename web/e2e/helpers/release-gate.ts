@@ -6,7 +6,8 @@
 // - the trusted configuration of the release gate (`allowed_signers`, `device_sig.pub`, `target`) in the lane's own
 //   temporary directory, which the global setup made and handed to the test hub (`--release-trust-fixture-dir`); no
 //   other trust is ever read;
-// - the facts a GitHub reader would keep (the release pull request, its computed merge), written into the lane's
+// - the facts a GitHub reader would keep (the release pull request, its computed merge, its green checks and what it
+//   brings, ADR-1821 section 12), written into the lane's
 //   database (the one that holds the test's deploy target) on the superuser connection of `AGENT_HUB_TEST_POSTGRES`.
 import { execFileSync } from 'node:child_process';
 import {
@@ -288,6 +289,52 @@ function laneDatabase(target: string): string {
 /** One SQL statement in the database of the lane that holds the deploy target `target`. */
 export const sql = (target: string, statement: string): string => psql(laneDatabase(target), statement);
 
+/** The merge facts of a green release pull request as the hub's reader keeps them (`hub.core_pull_facts.facts`). */
+const GREEN = {
+  open: true,
+  draft: false,
+  fork: false,
+  draft_hold: 'none',
+  base_listed: false,
+  base_release: true,
+  base_default: false,
+  base_excluded: true,
+  base_release_rule: true,
+  guard: 'missing',
+  review2: 'missing',
+  checks: 'success',
+  migrations: 'undeclared',
+  mergeable: true,
+  changes_requested: false,
+  criteria: true,
+  protected: true,
+  approvals: 0,
+  head_at: '2026-12-18T11:00:00.000Z',
+  change_class: 'none',
+  class_check: null,
+  review1: 'missing',
+  head_release: true,
+  guard_source: 'status',
+  migration_files: false,
+  wording: true,
+  merge_methods: ['merge'],
+  light_missing: false,
+  red_checks: false,
+  class_owed: null,
+  draft_held_at: null,
+  merge_policy: {
+    config: {
+      a38: { exclude: ['staging', 'main'] },
+      lifecycle: {
+        enabled: true,
+        auto_ready: true,
+        required_workflows: ['.github/workflows/platform-pr-check.yml'],
+      },
+    },
+    release_gate: 'success',
+  },
+};
+
 /** The release pull request staging -> main of dfxswiss/agent as the hub's reader keeps it, open, with its merge facts
  *  (in the lane of the deploy target `target`). Both rows take a UUIDv7 as the hub gives its rows (`new_id`): the
  *  open-pull sweep audits the pull request's row as `pr.unattended` with its ID as `pull_id`, which must be one. */
@@ -313,6 +360,31 @@ export function releasePull(target: string, org: string, head: string, tree: str
       `read_at) VALUES (${q(org)}, ${PULL}, ${q(head)}, ${q(BASE)}, ${q('c'.repeat(40))}, ${q(BASE)}, ${q(head)}, ` +
       `${q(tree)}, now()) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, ` +
       `parent_head = EXCLUDED.parent_head, tree = EXCLUDED.tree, read_at = now()`,
+  );
+  sql(
+    target,
+    `INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at, ` +
+      `source_read_at) SELECT r.id, ${PULL}, ${q(org)}, ${q(head)}, 'main', ${q(JSON.stringify(GREEN))}::jsonb, true, ` +
+      `now(), now() + interval '1 day' FROM hub.core_repo r WHERE r.org_id = ${q(org)} AND ` +
+      `r.full_name = 'dfxswiss/agent' ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, ` +
+      `built_at = now(), source_read_at = EXCLUDED.source_read_at`,
+  );
+  sql(
+    target,
+    `INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total, migrations, switches, ` +
+      `read_at) VALUES (${q(org)}, ${PULL}, ${q(head)}, ${q(BASE)}, ARRAY[2270], 1, '{"hub": [], "runner": []}', ` +
+      `ARRAY[]::text[], now()) ON CONFLICT (org_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, read_at = now()`,
+  );
+  // the default merge constraints of the target's workgroup as its person publishes them: without them the hub merges
+  // nothing for it (`merge_criteria`)
+  sql(
+    target,
+    `INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, ` +
+      `checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at) ` +
+      `SELECT t.wg_id, t.org_id, COALESCE(e.scope_seq, 0), e.id, 0, 'review', false, 0, false, ARRAY[]::text[], 'user', ` +
+      `t.created_by, now() FROM hub.deploy_target t LEFT JOIN LATERAL (SELECT scope_seq, id FROM hub.event WHERE ` +
+      `scope_id = t.wg_id AND kind = 'settings.workgroup' ORDER BY scope_seq DESC LIMIT 1) e ON true WHERE ` +
+      `t.id = ${q(target)} ON CONFLICT (wg_id) DO NOTHING`,
   );
 }
 
