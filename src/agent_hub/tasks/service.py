@@ -73,8 +73,9 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import combinations, defaults, hosted, pinning
+from agent_hub.agents import combinations, defaults, hosted, orchestrator, pinning
 from agent_hub.agents.combinations import Combination
+from agent_hub.agents.keys import key_id_of
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT, AuditRow
@@ -1232,13 +1233,25 @@ def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
     return outcome
 
 
+def _end_parked(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """A person stops a main session of a hosted orchestrator's task: what an ended session of it parked, on any device,
+    ends with the order (ADR-940 section 7), so no session takes it over afterwards, not even one that runs before the
+    stopped one has reported its end; the devices are told to delete the kept state."""
+    gone = orchestrator.drop_parked_of_tasks_sent(connection, [task.id], now)()
+    for user, agent in gone:
+        effects.close_keys(user, [key_id_of(agent)])
+    for device, parked in orchestrator.session_hints(connection, [agent for _user, agent in gone]):
+        effects.hint(device, orchestrator.HINT, {"session_id": str(parked)})
+
+
 def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> Outcome:
     """`POST /v1/sessions/{session}/control` (`task:write`): the hint `session.control {session_id, action}` to the
     session's device and the audit row `session.control`. The hint may be lost, so neither action depends on it
     (`agent_hub.sessions.controls`): a `stop` moves a session with a device to `stopping` at once, which every
     reconcile of the device carries out, and an `interrupt` of a `working` session stays in the device state while the
     turn it was sent to lasts. A session that already ended is left alone; a session without a device has no runner to
-    ask: `stop` ends it at once (`stopped`), `interrupt` does nothing."""
+    ask: `stop` ends it at once (`stopped`), `interrupt` does nothing. A `stop` of a hosted orchestrator's main session
+    also ends what its task has parked (`_end_parked`), also when that session has already ended."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
@@ -1255,6 +1268,8 @@ def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> O
                 outcome.effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session_id), "action": action})
             elif action == "stop":
                 hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=outcome.effects)
+        if action == "stop" and hosted.is_hosted_session(connection, session_id):
+            _end_parked(connection, task, now, outcome.effects)
         audit(
             connection,
             actor,

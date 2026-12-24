@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -21,7 +22,8 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.failover.test_keyless import EPOCH, _check, _wrap
 from tests.platform.hub.failover.test_outdated import _monitor_on
 from tests.platform.hub.failover.test_sweep import two
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import World, new_id
+from tests.platform.hub.starts.support import agent
 from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
 
 __all__ = ["two"]
@@ -343,6 +345,42 @@ def test_the_worker_places_a_monitor_only_where_its_check_s_epochs_are_held(two:
     scheduler_signals.wait()
     assert two.session(other)["device_id"] == expected
     assert two.task(other_task)["state"] == "starting"
+
+
+def test_a_waiting_session_goes_to_the_device_that_keeps_the_parked_orchestrator(desk: Desk) -> None:
+    """ADR-940 section 7: the main session of a hosted orchestrator waited for a device while the state of its parked
+    predecessor lies on the busier one: the worker (`reschedule._one`) prefers that device to the lower score."""
+    keeper, cool = desk.scene.device, desk.scene.other_device
+    task, session = waiting(desk)
+    now, owner, ended = desk.hub.clock(), desk.scene.writer.id, new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, state_reason,"
+        " created_at, ended_at) SELECT %s, task_id, org_id, wg_id, owner_id, %s, 0, 'failed', 'device_failed', %s, %s"
+        " FROM hub.session WHERE id = %s",
+        ended,
+        keeper.id,
+        now - timedelta(hours=2),
+        now - timedelta(hours=1),
+        session,
+    )
+    desk.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        task,
+        owner,
+        now,
+    )
+    desk.online(keeper, load=(60, 20))
+    desk.online(cool, load=(10, 20))
+    assert _decided(desk, task) == cool.id  # nothing parked yet: the lower score
+    parked = agent(cast(Any, SimpleNamespace(desk=desk, hub=desk.hub, scene=desk.scene)), owner, ended)
+    desk.execute(
+        "UPDATE hub.agent SET vm_claim = 'missing', vm_claim_at = %s, vm_claim_missing_since = %s WHERE id = %s",
+        now,
+        now,
+        parked,
+    )
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 1
+    assert desk.session(session)["device_id"] == keeper.id
 
 
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:

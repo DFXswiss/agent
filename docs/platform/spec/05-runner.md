@@ -3210,7 +3210,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `task_modes`, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21): the end of an operation the hub names
   in `quiet_operations`, and with `wake_on_stopped_child` false the end of a child the session stopped itself; such a
   pending answer names no `wake` either.
-  A task whose hand-back no job of the hub continues gets no turn rules (ADR-1417 addendum "The hand-back").
+  A task for which the machine drives no open pull request with a change gets no turn rules (ADR-1417 addenda "The hand-back" and "An early stop no job continues").
   A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
   call gives no `wait_seconds`.
@@ -6366,8 +6366,13 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
 1. The hub hints the runner (`session.orchestrator`, content-free); the hint wakes the reconcile run (§2.2), and
    `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked"|"restore",
    pairing_id}]` (`keys` only while the session has no live pairing at the hub: every such item gets fresh keys from
-   the guest; `revoked` with the pairing the hub revoked while the session goes on: the runner ends its row, so the
-   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; `restore` with
+   the guest; `revoked` with a pairing of this device the hub revoked, of its newest 200 those whose session runs or
+   has ended, first in the list, and a running session's newest pairing also behind 200 newer ones: while the session
+   runs the runner ends its row, so the relay stops, deletes the state
+   it keeps of it (§17.7) and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; the
+   row and the state of an ended session it deletes at once; while the session is paused or its VM does not run it
+   changes nothing, since the guest has to be told; a pairing without a row here is left out (`work.due`);
+   `restore` with
    the active pairing whose claim this device reported `missing` while it keeps the orchestrator's state (outbox item
    `orchestrator_claim`): the runner puts the kept state into the session's VM, carried out by `moves.restore_ordered`,
    see §17.7).
@@ -6587,7 +6592,8 @@ never restores the state of the claim's time.
 The row never leaves the device.
 **Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
 `orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
-`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+`work.TAKEOVER_SECONDS` (30 days) after the session's `ended_at`; later it is forgotten as before.
+Once the hub lists its pairing as `revoked` (§17.1), the row and the state are deleted at once.
 A hub `restore` for a new main session that has no row here is `moves.adopt`.
 The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
 one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
@@ -6799,7 +6805,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `unavailable` with the cause `transcriber_unavailable` (the transcription's call failed; nothing was sent, nothing
      judged) keeps the update without an unknown outcome, for a later hand-over, until `inbound.MAX_UNAVAILABLE_HOLDS`
      (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
-     owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
+     owner's later texts wait behind it - (a restart forgets the count); this hold, a refusal
      that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
      again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update; a kept one ever more
      rarely, `inbound._space`); after `MAX_HOLDS` passes it is kept with a word to its chat;
@@ -6907,10 +6913,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      offered again every `bridge.IDLE_S` (30 s) and handed over as soon as the orchestrator can take it, also by a new
      session of it, in order and with the same event ID.
      The chat is told once per message and reason (`inbound._tell`): the reason's text with the page's link
-     (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
+     (`texts.LINKS`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
      reason.
-     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
-     itself is answered at once.
+     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); the chat of another linked
+     account gets the reason of that pass itself (`inbound.reason_now`) instead of `texts.KEPT`.
+     What the bridge answers
+     itself is answered at the next pass, within `bridge.IDLE_S`.
      Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
      have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
      `texts.KEPT_LAST`).
@@ -6918,8 +6926,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `VOICE_HOLD_MAX_S`).
      In the following, a fixed text "at once" means kept with that text.
    - A text of a linked account, by the state of the served session: ended, stopping or no longer known on this device
-     → the "not running" text; running with its orchestrator revoked (`runner.orchestrator` `ended`) →
-     `texts.NOT_CONNECTED` (the
+     → the "not running" text; paused or running with its orchestrator revoked (`runner.orchestrator` `ended`) →
+     `texts.NOT_CONNECTED`, and a paused one is not resumed (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
      resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
      after a restart of the daemon that count is gone, and such a text is kept until a prompt delivery resumes the session) → resumed by the existing path (`prompts.resume` under the delivery's
@@ -6928,6 +6936,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
      it - its organization's credit used up or a model pause, as a prompt delivery and a wake, §10.7: it stays paused)
      and the update `held`.
+     Credit used up is told at once (`texts.NO_CREDIT`, reason `credit_exhausted`, `billing.pause.no_credit`).
      The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
      session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
      terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
@@ -7170,8 +7179,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data.
-Only the texts that ask for a visit carry an address: they end with the link of the page "Orchestrator" at the hub's
-address (`VISIT`, `with_page`).
+Only the texts that name a page carry an address: they end with the link of that page at the hub's address (`LINKS`,
+`with_page`), the page "Orchestrator" (`VISIT`) unless named otherwise.
 What reaches the orchestrator: only text and voice messages, pictures and files the user sends, and the text of messages
 the user forwards (edited ones do not; `TEXT_ONLY`).
 Of a picture or a file (ADR-908): too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not
@@ -7180,6 +7189,7 @@ Of a message the orchestrator cannot take now (item 3): each says that it is kep
 itself, none asks to send it again.
 With the link: the orchestrator is not running (`NOT_RUNNING`), is not connected (`NOT_CONNECTED`), its connection waits
 for the owner's approval (`NOT_APPROVED`), or it waits for its first message in the web client (`FIRST_MESSAGE`).
+With the link of the page "Billing" (`/settings#billing`, no organization's ID): it is paused because the organization's credit is used up (`NO_CREDIT`).
 Without a link: it reconnects after a change of its machine (`RECONNECTING`), it cannot take the message right now
 (`KEPT`), or the same and that later messages are kept without an answer (`KEPT_LAST`).
 After 23 hours: the message was not passed on, with the link (`NOT_KEPT`).
