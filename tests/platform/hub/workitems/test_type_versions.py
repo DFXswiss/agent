@@ -235,7 +235,8 @@ def test_a_read_answers_the_list_with_its_own_version(desk: Desk) -> None:
     def hide() -> None:
         with desk.hub.pool.connection() as other, other.transaction():
             other.execute(
-                "UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s AND issue_type = 'bug'",
+                "UPDATE hub.topic_type SET hidden_at = now()"
+                " WHERE org_id = %s AND topic_id = %s AND issue_type = 'bug'",
                 (desk.org, subject),
             )
 
