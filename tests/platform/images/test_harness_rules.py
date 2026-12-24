@@ -410,6 +410,14 @@ MANDATORY = [
     "On the finished state of your change and before Review 1: run, enter the rows, push,",
     "In a test VM with `test.run`, never on a GitHub runner, one run at a time.",
     "Each run is complete in itself:",
+    # one heavy run at a time per pull request, on one runner or in one test VM
+    "**At most one heavy run at a time per pull request.**",
+    "A pull request has at most one going at any moment, on at most one GitHub runner or in one test VM, whoever starts"
+    " it and however:",
+    "Different pull requests are independent of each other: each may have its own heavy run at the same time.",
+    "A heavy start without a pull request, for example on `develop`, takes at most one runner or test VM as well.",
+    "Never spread work over several pull requests, branches or tasks to get around this.",
+    "Not counted are the light checks and the measurement of a single endpoint or page.",
     "It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.",
     "Do not run the suite and look for no way around the check:",
     # ADR-655: what the platform and the guard still enforce

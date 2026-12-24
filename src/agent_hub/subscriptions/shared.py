@@ -49,8 +49,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
-  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound over each device's set (`withheld_sets`), so
-  it prefers a device on which the decision finds an access by the same rule (#2397).
+  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted once over the union of the devices'
+  sets (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
   (`usable_by`) needs no change: the owner is an active member of each of them, so the
@@ -804,10 +804,14 @@ def admin_orgs_by_device(
     """`admin_orgs` with `device` for every device of `devices` at once (the placement of a new session,
     `agent_hub.scheduler.reach.admin_subscriptions`): by device, the organizations the decision of a session of `org`
     of `owner` on that device would find (`ADMIN_ORGS_BY_DEVICE`, the one rule with `ON_DEVICE`, one statement); a
-    device that serves none is left out. The volume bound is judged as the decision judges it, over exactly the set of
-    each device (`withheld_sets`: one statement for every distinct set, only when the rule names an organization on
-    some device, never noted); a device whose set is withheld is left out as well, so it is judged with the private
-    organization's own accesses only. Empty while `on` is false (no statement) or without `devices`."""
+    device that serves none is left out. The volume bound is counted once, over the union of the devices' sets
+    (`withheld_sets` with that one set, only when the rule names an organization on some device, never noted): the
+    count grows with the organizations it is over, so a union within the bound holds every device's set within it,
+    and the verdict is the one the decision makes over each device's set. A union above the bound keeps every device
+    with the private organization's own accesses only (each with no organization): the reads of the served records
+    over the union fail closed then anyway (`released_in` with `private`, `admin_records`, `admin_further`), so one
+    count of a constant cost decides what a count per distinct set - one more per set, up to one per candidate -
+    decided (Review 2 of #2397 at 008f614). Empty while `on` is false (no statement) or without `devices`."""
     if not on or not devices:
         return {}
     names = {
@@ -821,8 +825,10 @@ def admin_orgs_by_device(
         found.setdefault(str(device), []).append(str(admin))
     if not found:
         return {}
-    over = withheld_sets(connection, str(org), [tuple(orgs) for orgs in found.values()])
-    return {device: tuple(orgs) for device, orgs in found.items() if tuple(orgs) not in over}
+    union = tuple(sorted({admin for orgs in found.values() for admin in orgs}))
+    if withheld_sets(connection, str(org), [union]):
+        return dict.fromkeys(found, ())
+    return {device: tuple(orgs) for device, orgs in found.items()}
 
 
 def withheld_sets(connection: Connection, private: str, sets: Sequence[tuple[str, ...]]) -> set[tuple[str, ...]]:

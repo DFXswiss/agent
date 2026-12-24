@@ -438,6 +438,8 @@ Instead:
   The hub never holds it.
 - Residuals, stated: a move to **another device** (failover) does not carry the state – the device-local row is not
   there –, so the next click on "Orchestrator" sets the orchestrator up again in the background (§2, no dialog).
+  Since 2026-12-24 every placement prefers the device that keeps the state, and a session elsewhere leaves it there
+  for up to 30 days ([ADR-940 §7](940-monitor-mode.md), amendment of 2026-12-24).
   The
   conversation itself does not move (no transcript checkpoint); the session continues from the task's messages.
 - **No lifetime (owner decision of 2026-12-19).**
