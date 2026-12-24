@@ -368,6 +368,7 @@ The details this concept left open, decided in its sense when the list was built
   A text of an order is read like a person's: the event `task.todo` whose `ref` is the to-do, by the author `created_by`, the earliest of them.
   That is the event `text_event_id` names, because no event of a task is stored before the task (check 7 of the event store), so a later event of the same writer never replaces it.
 - Built: the hub part of the to-dos of an order, behind `task_todos` (pull request #2402; its statements in the inventory entry of the call, [V7](hub-call-inventory/V7.md)); the new-task form of the web client and `agent-platform task create` follow in their own pull requests.
+- Built: `agent-platform task create --todo` and `task capture --todo` (pull request #2412, `agent_platform.ordertodos`), only while the hub reports `task_todos` on; `todo list` reads a to-do of an order by its `created_by` and the earliest event.
 
 ### What a review does with the list
 

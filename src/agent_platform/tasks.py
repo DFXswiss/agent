@@ -100,6 +100,10 @@ The link of the task: the answers of `task create`, `task prompt` (also `--cance
 task of `task show` and every row of `task list` carry `url` beside `task_id`, the task's page in the web client
 (`agent_platform.weblinks`).
 
+The to-dos of an order (DFXswiss/agent#2402): `task create --todo TEXT` (repeatable, at most 20) sends the sealed texts
+of the task's first to-dos as `todos` of `POST /v1/tasks`, only while the hub has `task_todos` on, and names each
+to-do with its text's event in the answer (`agent_platform.ordertodos`).
+
 ADR-1148: `task show` names the urgency hold of the task's main session while the hub names one (`urgency_hold`: the
 session, urgency, threshold, variant, since when and the figure now, with a sentence and the command that lifts it;
 `urgencyhold.task_hold`); nothing of it without the field.
@@ -114,7 +118,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, removed, stalled, tickets, urgencyhold
+from agent_platform import attachments, autofix, customfields, ordertodos, removed, stalled, tickets, urgencyhold
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -290,6 +294,7 @@ def task_create(
     blobs: list[attachments.Blob] | None = None,
     handling: str | None = None,
     optional_mode: str | None = None,
+    todos: list[str] | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -310,7 +315,10 @@ def task_create(
     default applies). `optional_mode` names a mode of `modes` that only a default named
     (`agent_platform.coordinatordefault`): when the hub refuses it for an agent that acts as a platform session
     (`mode_needs_instruction`), the same request - its task ID, its sealed events, its files sealed, uploaded and
-    committed once before it - is sent once more without that mode, and the answer names the modes sent."""
+    committed once before it - is sent once more without that mode, and the answer names the modes sent. `todos` (the
+    texts `ordertodos.chosen` checked, with the hub's switch `task_todos`) are sealed once as the task's first to-dos
+    and sent as `todos` with the task, so every send of the body names the same events (`agent_platform.ordertodos`);
+    the answer names each to-do with its text's event."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -333,8 +341,9 @@ def task_create(
     if prompt is not None:
         refs = [ref for ref, _object, _chunks in sealed]
         events.append(_seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt}))
+    ordered = ordertodos.sealed(account, (org, wg, task), todos)  # sealed once: every send names the same events
     attachments.send(account, wg, sealed)
-    body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
+    body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen, **ordertodos.field(ordered)}
     if prompt is None:
         body["start"] = True
     if model is not None:
@@ -365,6 +374,7 @@ def task_create(
         "model_id": model,
         **chosen,
         "assigned_device": assigned,
+        **ordertodos.answer(ordered),
     }
 
 

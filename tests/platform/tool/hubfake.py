@@ -1146,6 +1146,13 @@ class HubFake:
         org = self.org_of_wg(wg)
         if org is None or self._member(request, org) is None:
             return 404, {"error": "not_found"}
+        # the to-dos of an order (DFXswiss/agent#2402): while the switch `task_todos` is off the hub's form has no
+        # `todos` and refuses it as every unknown field; on, each is the sealed `task.todo` of the new task
+        ordered = body.get("todos")
+        if ordered is not None and (self.features or {}).get("task_todos") is not True:
+            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        if ordered is not None and not self._task_events(wg, task, ordered, ["task.todo"] * len(ordered)):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/todos"]}}
         if task in self.tasks:
             # idempotency over `task_id` as the hub has it (`agent_hub.tasks.service`): the same request again is
             # answered as before, a new sealing under the known ID is `409 id_conflict`
@@ -1166,7 +1173,7 @@ class HubFake:
         refused = self.model_refused(model)
         if refused is not None:
             return refused
-        for event in body["events"]:
+        for event in [*body["events"], *(ordered or [])]:
             self.store_event(wg, event)
         row = {"task_id": task, "org_id": org, "wg_id": wg, "owner_id": request.user, "state": "scheduling"}
         # the task's number in its organization (KOR-52, ADR-095 section 1)

@@ -12,8 +12,10 @@ person may.
   `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the task's events of both kinds once
   for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
   text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
-  event). `pull` names the to-dos a pull request left without their
-  texts: they belong to tasks of several workgroups; `todo list --task` opens them.
+  event). A to-do of origin `order` (its task's creation named it, `task create --todo`, DFXswiss/agent#2402) is read
+  like a person's, but only the earliest verified `task.todo` of its `created_by` counts, the author who signed the
+  creation: the event the creation stored as its text (`text_event_id`). `pull` names the to-dos a pull request left
+  without their texts: they belong to tasks of several workgroups; `todo list --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
   the one who dropped it. The rows stay at the hub.
@@ -48,6 +50,8 @@ SWITCHED_OFF = "task_todos_off"
 KIND = "task.todo"
 SESSION_KIND = "operation.params"
 ADD_TYPE = "task.todo_add"
+ORDER = "order"
+"""The origin of a to-do its task's creation named (`task create --todo`, `agent_platform.ordertodos`)."""
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REASONS = {"quota_exceeded": "open_todos_limit"}
@@ -126,15 +130,27 @@ def _header_ref(item: object) -> object:
     return header.get("ref") if isinstance(header, dict) else None
 
 
+def _order_text(todo: dict[str, Any], event: dict[str, Any], seen: bool) -> bool:
+    """Whether the opened `task.todo` `event` may be the text of `todo`: always for every origin but `order`; for a
+    to-do of an order (DFXswiss/agent#2402) only the first verified event of its `created_by`, the author who signed
+    the task's creation, which is the event the creation stored as its text (`text_event_id`) - `seen` an earlier one
+    of that author was found."""
+    if todo.get("origin") != ORDER:
+        return True
+    created_by = todo.get("created_by")
+    return isinstance(created_by, str) and event.get("author") == created_by and not seen
+
+
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The text of each to-do of the page (module docstring): one read of the task's events of both text kinds - a
     person's `task.todo`, a session's `operation.params` - for the whole page, as the web client reads them, not one
     read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
     page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
     events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
-    the newest verified event decides."""
+    the newest verified event decides - for a to-do of an order the earliest verified one of its `created_by`
+    (`_order_text`), also when it is locked or holds no text."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
-    wanted = {str(todo["id"]): todo.get("origin") == "session" for todo in todos}
+    wanted = {str(todo["id"]): todo for todo in todos}
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
     query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
@@ -142,11 +158,11 @@ def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -
         ref = _header_ref(item)
         if not isinstance(ref, str) or ref not in wanted:
             continue
-        session = wanted[ref]
+        session = wanted[ref].get("origin") == "session"
         event = open_item(account, org, (WG, wg), item, ring=ring)
         if event is None or event.get("ref") != ref or event.get("task") != task:
             continue
-        if event.get("kind") != TEXT_KINDS[session]:
+        if event.get("kind") != TEXT_KINDS[session] or not _order_text(wanted[ref], event, ref in found):
             continue
         if event.get("locked"):
             found[ref] = {"text": None, "text_state": "locked"}
@@ -154,6 +170,8 @@ def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -
         text = _body_text(event.get("body"), ref, session)
         if text is not None:
             found[ref] = {"text": text, "text_state": "available"}
+        elif wanted[ref].get("origin") == ORDER:
+            found[ref] = {"text": None, "text_state": "none"}  # the earliest counts, also without a text
     return found
 
 
