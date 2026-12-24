@@ -520,10 +520,11 @@ def test_with_records_the_facts_take_the_review_columns(
 
 
 def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
-    """The names kept for the release page (ADR-1821 section 12) change neither auto-merge's facts nor their key."""
+    """What is kept for the release page (ADR-1821 section 12) changes neither auto-merge's facts nor their key."""
     named = {"missing": ["unit"], "running": [], "read": True}
     plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, True, ())
-    with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, hubfacts.checks.LIFECYCLE_OPEN: named}, True, ())
+    more = {**BUILT, hubfacts.checks.LIFECYCLE_OPEN: named, hubfacts.UNSTABLE: True}
+    with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, more, True, ())
     conditions = Conditions(0, (), 0)
     assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
 

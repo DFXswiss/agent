@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_core.signing import b64url_encode
+from agent_hub.automerge.hubfacts import UNSTABLE
 from agent_hub.automerge.rules.checks import LIFECYCLE_OPEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -332,11 +333,17 @@ def pull_facts(
     head: str = HEAD,
     gate: str | None = "success",
     lifecycle: dict[str, Any] | None = None,
+    unstable: bool | None = None,
     **changes: Any,
 ) -> None:
     """The facts of the merge assessment the hub's reader keeps of the release pull request, green unless `changes`
     (`conditions.Facts`), `gate` (the commit status `release gate`) or `lifecycle` (`rules.checks.lifecycle_open`) say
-    otherwise."""
+    otherwise. As the reader builds them from GitHub's answer, a head with an open check is `unstable` and not
+    `mergeable` (`hubfacts.UNSTABLE`), unless `unstable` or `mergeable` is given."""
+    if unstable is None:
+        unstable = "mergeable" not in changes and (gate in ("failure", "pending") or changes.get("red_checks") is True)
+    if unstable:
+        changes = {**changes, "mergeable": False}
     repo = corpus.REPOS[0]
     found = replace(corpus.release_facts(repo), **changes)
     data = {key: value for key, value in asdict(found).items() if key not in _UNSTORED}
@@ -345,6 +352,8 @@ def pull_facts(
     data[KEY] = {"config": config_subset(repo.config()), "release_gate": gate}
     if lifecycle is not None:
         data[LIFECYCLE_OPEN] = lifecycle
+    if unstable:
+        data[UNSTABLE] = True
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"

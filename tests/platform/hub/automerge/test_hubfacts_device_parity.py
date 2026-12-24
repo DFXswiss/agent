@@ -306,9 +306,9 @@ def same(found: World) -> None:
     # `fork_approval` is the hub's own as well (ADR-1661 step 5): the facts the approval of a fork's held runs needs,
     # which auto-merge's decision does not read and no device ever built; so are the Ready rule's facts (WP-29b,
     # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, and what the
-    # lifecycle still waits for by name, for the release page alone (ADR-1821 section 12)
+    # lifecycle still waits for by name and GitHub's word `unstable`, for the release page alone (ADR-1821 section 12)
     own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ}
-    own.add(hubfacts.checks.LIFECYCLE_OPEN)
+    own |= {hubfacts.checks.LIFECYCLE_OPEN, hubfacts.UNSTABLE}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 
@@ -355,6 +355,7 @@ PULL = f"/repos/{REPO}/pulls/{NUMBER}"
         {"answers": {PULL: pull(draft=True)}},
         {"answers": {PULL: pull(state="closed")}},
         {"answers": {PULL: pull(mergeable=False, mergeable_state="dirty")}},
+        {"answers": {PULL: pull(mergeable_state="unstable")}},
         {"answers": {PULL: pull(head={"sha": HEAD, "ref": "feature-x", "repo": {"full_name": "fork/app"}})}},
         {"answers": {PULL: pull(head={"sha": HEAD, "ref": "feature-x", "repo": None})}},
         {"answers": {PULL: pull(base=base("main"))}},

@@ -724,6 +724,11 @@ session acts as holds nothing. Kept facts built before it lack the key, read as 
 No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
+UNSTABLE = "unstable"
+"""The kept fact of a head GitHub merges although a check it does not require did not pass (`mergeable` true with
+`mergeable_state` `unstable`), kept only when true: `mergeable` is false for it, as auto-merge asks for `clean`, and the
+release page has to tell it from a conflict (ADR-1821 section 12). No part of auto-merge's facts key or decision
+(`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -843,6 +848,8 @@ async def build(
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
+    if pull.get("mergeable") is True and pull.get("mergeable_state") == UNSTABLE:
+        facts[UNSTABLE] = True
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
@@ -1374,7 +1381,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, checks.LIFECYCLE_OPEN):
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, checks.LIFECYCLE_OPEN, UNSTABLE):
         # the Ready rule's and the release page's alone: never part of auto-merge's key or decision
         facts.pop(name, None)
     if records:

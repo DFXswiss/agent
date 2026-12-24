@@ -508,6 +508,22 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
 
 
 @pytest.mark.parametrize(
+    ("mergeable", "word", "kept"),
+    [(True, "unstable", True), (True, "clean", None), (True, "blocked", None), (False, "dirty", None),
+     (None, "unstable", None)],
+)  # fmt: skip
+def test_a_head_github_merges_with_open_checks_is_told_from_a_conflict(
+    rules: Rules, mergeable: bool | None, word: str, kept: bool | None
+) -> None:
+    """For the release page (ADR-1821 section 12): `mergeable` stays false for everything but `clean`. Red without the
+    change: a check GitHub does not require looked like a conflict."""
+    read = world()
+    read.pulls = [pull(mergeable=mergeable, mergeable_state=word)]
+    facts = build(read).facts
+    assert (facts["mergeable"], facts.get(hubfacts.UNSTABLE)) == (word == "clean", kept)
+
+
+@pytest.mark.parametrize(
     ("answers", "readable"),
     [
         ({"check-runs": {"check_runs": ["not a run"]}}, False),

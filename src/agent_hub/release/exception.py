@@ -26,7 +26,8 @@ checks as long as GitHub itself does not require them.
   (`pr.release_exception`).
 - **Used** (`excepted`): the merge executor asks it after its assessor and again in the transaction right before the
   write. It lets the assessment pass only for a request of origin `release` of the governed base whose every stored
-  approval carries an exception for exactly its head, only when nothing but the checks failed (`EXCEPTED`), only while
+  approval carries an exception for exactly its head, only when nothing but the checks failed (`EXCEPTED`, and
+  `not_mergeable` where GitHub's own word is `unstable`, which says the same: `hubfacts.UNSTABLE`), only while
   every approver is still an admin and GitHub's rules, read freshly, require none of the open checks, and only while
   every check that did not pass is one of the excepted ones: any other one or a new head voids it. The workgroup's other
   criteria are asked again without the checks (`constraints.hold_but_checks`), and the executor's own checks
@@ -45,6 +46,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, append_audit
+from agent_hub.automerge.hubfacts import UNSTABLE
 from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -75,7 +77,10 @@ MAX_OPEN = 50
 EXCEPTED = frozenset({constraints.NOT_GREEN, "checks", "release_gate"})
 """The blockers an exception lifts: the checks of the head in the words of the workgroup's criteria and of the merge
 assessment, whose `release_gate` is the commit status that sums the same checks up. Never another one."""
-NAMED = frozenset({"draft", "not_mergeable", "changes_requested", "migrations"})
+UNMERGEABLE = "not_mergeable"
+"""GitHub does not call the head `clean`. With an open check it does not require it says `unstable` and merges, so then
+the blocker is the checks' own (`_blocking`); a conflict, a missing review or anything else stays a blocker."""
+NAMED = frozenset({"draft", UNMERGEABLE, "changes_requested", "migrations"})
 """The other blockers with a reason of their own; every further one is `BLOCKED`."""
 BLOCKED = "release_blocked"
 _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
@@ -276,6 +281,13 @@ def _judged(items: Sequence[Check], facts: dict[str, Any], gate: object, failing
     return RUNNING if "running" in states else MISSING if "missing" in states else RED
 
 
+def _blocking(failing: Iterable[str], facts: dict[str, Any], state: str) -> tuple[str, ...]:
+    """The failing rules that are no check: without `EXCEPTED`, and without `UNMERGEABLE` where GitHub merges the head
+    and only names its open checks (`hubfacts.UNSTABLE`), which `state` then says."""
+    lifted = EXCEPTED | {UNMERGEABLE} if facts.get(UNSTABLE) is True and state != GREEN else EXCEPTED
+    return tuple(code for code in failing if code not in lifted)
+
+
 def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found | None:
     """What the hub holds of the current head (module docstring): four indexed statements; None for a pull request that
     is not open or not kept."""
@@ -307,7 +319,7 @@ def read(connection: Connection, org: UUID, number: int, now: datetime) -> Found
         state,
         open=tuple(item for item in items if item.state != "passed") if state in OPEN else (),
         checks=items,
-        blockers=tuple(code for code in failing if code not in EXCEPTED),
+        blockers=_blocking(failing, kept, state),
         method=method if isinstance(method, str) else None,
         rules=known,
     )
@@ -478,7 +490,8 @@ def excepted(connection: Connection, request: Pinned, assessment: Assessment, no
     longer hold before its own blockers. Unchanged for a request without an exception."""
     failed = tuple(assessment.blockers or assessment.reasons)
     release = request.origin == ORIGIN and governs(request.repo, request.base)
-    if assessment.passes or not release or not failed or not EXCEPTED.issuperset(failed):
+    # `UNMERGEABLE` is judged below on the kept facts: `found.blockers` has it unless GitHub only names open checks
+    if assessment.passes or not release or not failed or not (EXCEPTED | {UNMERGEABLE}).issuperset(failed):
         return assessment
     given = _given(connection, request)
     if not given or constraints.hold_but_checks(connection, request, now) is not None:

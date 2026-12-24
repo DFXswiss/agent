@@ -242,6 +242,8 @@ A person may release with checks that did not pass where a GitHub admin could me
     No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as not passed for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
+  - GitHub answers `unstable` instead of `clean` for a head it merges although a check it does not require did not pass; the hub keeps that word, and only there `not_mergeable` counts as the checks' own blocker.
+    A conflict, a missing review and every other answer stay blockers of their own.
   - What the hub cannot name one by one (`checks_unclear`), checks it has not read (`checks_unread`) and every blocker that is no check are never excepted.
   - It keeps the exception append-only (`hub.release_exception`) and writes the audit row `pr.release_exception`: who, when, the head, the checks with their states, the role and the time of the read of GitHub's rules that justified it.
   - The executor lets the checks pass only for a merge request of origin `release` into `main` of DFXswiss/agent, only for exactly that head and only while every check that did not pass is one of the named ones.

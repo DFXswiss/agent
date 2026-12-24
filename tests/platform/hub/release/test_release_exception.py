@@ -378,6 +378,7 @@ def test_another_blocker_is_never_excepted(release: Release) -> None:
         ({"changes_requested": True}, "changes_requested"),
         ({"draft": True}, "draft"),
         ({"migrations": "failure"}, "migrations"),
+        ({"mergeable": False}, "not_mergeable"),  # a conflict or a missing review, not GitHub's `unstable`
     ):
         pull_facts(release.checkpoints, **RED_FACTS, **change)
         assert release.reason(release.give(exception=list(RED))) == reason
@@ -494,6 +495,14 @@ def test_a_further_blocker_is_refused_in_spite_of_the_exception(release: Release
     release.order()
     pull_facts(release.checkpoints, **RED_FACTS, changes_requested=True)
     assert "changes_requested" in _refused(release)[1]
+
+
+def test_a_conflict_since_the_approval_is_refused_in_spite_of_the_exception(release: Release) -> None:
+    """GitHub's `unstable` alone is the open checks' own word (`red_checks` keeps it, as the reader does); red without
+    the change: every head with a red check was `not_mergeable`, so no exception could ever be given."""
+    release.order()
+    pull_facts(release.checkpoints, **RED_FACTS, mergeable=False)
+    assert "not_mergeable" in _refused(release)[1]
 
 
 def test_an_exception_whose_check_turned_green_still_holds_for_the_others(release: Release) -> None:
