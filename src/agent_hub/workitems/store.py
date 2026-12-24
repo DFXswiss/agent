@@ -18,11 +18,9 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
   second start). The start numbers every task the topic has, in every workgroup: first the tasks the request names
   with their numbers (an existing number list being adopted, ADR-455 section 2; each task of the topic, readable by
   the admin, each task and number once, else `400 request_invalid` at the item's pointer and nothing is written),
-  then every other task of the topic by creation from the highest named number on. A number a key of the topic in the
-  organization already holds - an ended key the repair of migration `20261223193552_topic_per_org` kept - is never
-  given again: naming it is `400` at the item's number, and the others are numbered after it too. From then on the
-  trigger `task_key_assign` numbers every task that enters the topic. The start takes the organization's lock of its
-  keys (`KEY_LOCK`), which that trigger takes before it reads the counter, so a start and an insert or a move run one
+  then every other task of the topic by creation from the highest named number on. From then on the trigger
+  `task_key_assign` numbers every task that enters the topic. The start takes the organization's lock of its keys
+  (`KEY_LOCK`), which that trigger takes before it reads the counter, so a start and an insert or a move run one
   wholly before the other and no task of the topic is left without a key. The answer names the number of adopted
   items, never a last number (invariant 2 allows a key to tell how far its topic's numbering has run, not more).
 - **The resolution of a key** (`resolve_key`): the task a key names - by its current key or one the task had before
@@ -596,18 +594,6 @@ def start_keys(
             (tasks, org, topic),
         ).fetchall()
     }
-    # the numbers the topic's keys of the organization already hold: ended keys the repair of migration
-    # `20261223193552_topic_per_org` kept (a task numbered from another organization's counter before it). A number is
-    # never reused, so none is adopted again and the others are numbered after the highest
-    highest, taken = cast(
-        tuple[int | None, list[int]],
-        connection.execute(
-            "SELECT max(number), COALESCE(array_agg(number) FILTER (WHERE number = ANY(%s::bigint[])), '{}')"
-            " FROM hub.task_key WHERE org_id = %s AND topic_id = %s",
-            (numbers, org, topic),
-        ).fetchone(),
-    )
-    retained = set(taken)
     readable: dict[UUID, bool] = {}
     for index, (task, number) in enumerate(items):
         wg = held.get(task)
@@ -615,9 +601,9 @@ def start_keys(
             readable[wg] = rights.can(connection, user, rights.TASK_READ, wg_id=wg)
         if wg is None or not readable[wg] or tasks.index(task) != index:
             raise _invalid(f"/items/{index}/task_id")
-        if numbers.index(number) != index or number in retained:
+        if numbers.index(number) != index:
             raise _invalid(f"/items/{index}/number")
-    first = max([*numbers, highest or 0])
+    first = max(numbers, default=0)
     others = cast(
         tuple[int],
         connection.execute(
