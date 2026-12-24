@@ -537,7 +537,8 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ("INSERT INTO runner.session_question_rule (session_id, reasons) VALUES (%s, %s)", (ids.main, '["sign_in"]')),
         ("INSERT INTO runner.session_turn (session_id, turn) VALUES (%s, 3)", (ids.main,)),
         (
-            "INSERT INTO runner.session_question_attempt (attempt_id, session_id, reasons) VALUES (%s, %s, %s)",
+            "INSERT INTO runner.session_question_attempt (attempt_id, session_id, reasons, ack_form)"
+            " VALUES (%s, %s, %s, 'attempt')",
             (uuid7(), ids.main, '["sign_in"]'),
         ),
         (

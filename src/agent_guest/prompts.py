@@ -56,7 +56,10 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   session's count, and queued for delivery again as after a restart of the control process, else ``state_conflict``
   (``again`` without ``turn`` is ``request_invalid``). So a registration again that crossed a refusal, a withdrawal or
   the acceptance never brings the continuation back, while a new hand-over of the same prompt after the runner settled
-  it ``held`` is registered anew; no state outlives the row (Review 1 of #2335 at 820195a, finding 2).
+  it ``held`` is registered anew; no state outlives the row (Review 1 of #2335 at 820195a, finding 2). The runner marks
+  a registration again only once the guest answered an earlier one with ``2xx``; before that it registers it without
+  the mark, as at the hand-over: the same prompt and text of an unused row create nothing, and a used row or a moved
+  count is ``state_conflict`` (Review 2 of #2335 at 4872965, finding 2).
 """
 
 from __future__ import annotations

@@ -387,6 +387,37 @@ def test_a_registration_again_is_taken_only_while_its_row_holds_its_turn(
     assert error.value.code == "state_conflict"
 
 
+def test_a_registration_once_more_without_the_mark_never_brings_back_an_accepted_or_overtaken_continuation(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2: the runner registers a continuation the guest never confirmed
+    once more as at the hand-over, with its turn and without the mark. While its unused row is there the same
+    prompt and text create nothing; once it was accepted, or withdrawn because a newer turn was accepted, the
+    count moved and it is `state_conflict`. Withdrawn at the same count - the delivery's refusal the runner has
+    not read yet - it is registered anew, as a new hand-over after that refusal is, and still accepted only at
+    its turn."""
+    _start(context, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
+    prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)  # the first answer was lost: nothing created
+    with context.journal.transaction() as db:
+        assert db.execute("SELECT count(*) FROM prompt_registry").fetchone() == (1,)
+    assert prompts.decide(session_id(), "Go on.") == (True, None)
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)  # accepted: never brought back
+    assert error.value.code == "state_conflict"
+    prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 4)
+    assert prompts.decide(session_id(), "typed into the pane")[0] is True  # a newer turn withdraws it
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 4)  # overtaken: never brought back
+    assert error.value.code == "state_conflict"
+    later = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), later, "Later.", None, 5)
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), later) is True  # the delivery's refusal at the same count
+    prompts.register(session_id(), later, "Later.", None, 5)  # registered anew, as a new hand-over is
+    assert prompts.decide(session_id(), "Later.") == (True, None)
+
+
 def session_id() -> str:
     return make_session().id
 

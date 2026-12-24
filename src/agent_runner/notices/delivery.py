@@ -254,9 +254,10 @@ async def hand(context: Any, notice: Notice) -> str:
     while it still is, else withdraws it; the hand-over is then `REGISTERED` and its outcome `settled` by the
     acceptance. Before the registration is sent the notice is bound to the continuation's platform prompt (`_BIND`), so
     an answer of the guest that is lost counts as `REGISTERED` too, and the binding survives a restart of the daemon
-    (`bound`); a refusal of the guest removes it again (`unbind`) and is `held`. An older guest's registration is the
-    outcome, as before: a newer turn the guest accepts between `still()` and the registration lets the continuation run
-    after that turn (the limit of an older guest).
+    (`bound`); a refusal of the guest removes it again (`unbind`) and is `held`. A `2xx` answer of the guest is kept
+    with the binding (`_REGISTERED`, `notice_registered_at`), which decides how `again` registers it once more. An
+    older guest's registration is the outcome, as before: a newer turn the guest accepts between `still()` and the
+    registration lets the continuation run after that turn (the limit of an older guest).
     A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation
     with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong
     continuation, only a missed one (the limit of a session started before the runner's upgrade)."""
@@ -278,7 +279,10 @@ async def hand(context: Any, notice: Notice) -> str:
             carried.append(True)
             return True
 
-        extra.update(still=still, turn=answered, bind=bind)
+        async def registered(conn: Any) -> None:
+            await conn.execute(_REGISTERED, (notice.prompt_id, notice.id))
+
+        extra.update(still=still, turn=answered, bind=bind, registered=registered)
     elif notice.kind in TURN_BOUND and not await rests(context, notice.session_id):
         return HELD
     line = speaker.check(speaker.PLATFORM + notice.line)
@@ -300,22 +304,43 @@ async def again(context: Any, notice: Notice) -> None:
     It is no new hand-over: the platform prompt keeps a refusal the journal wrote meanwhile (`acting.continuation`), and
     in the transaction that checked the guest, before the registration is sent, the binding must still be the notice's
     and neither accepted nor refused (`_UNDECIDED`), else nothing is sent (Review 2 of #2335 at 80407f6, finding 6).
-    The registration is marked `again`, and only a guest of `guest_features.CONTINUATION_AGAIN` gets it: that guest
-    creates nothing for it and takes it only while the unused row of exactly that prompt still holds its turn, so a
-    refusal, a withdrawal or the acceptance the runner has not read yet is answered `state_conflict` and never brings
-    the continuation back. To any other guest nothing is sent; the binding is left for the acceptance or a newer turn
-    (Review 1 of #2335 at 820195a, findings 2 and 3)."""
+    A confirmed registration is marked `again`, and only a guest of `guest_features.CONTINUATION_AGAIN` gets it:
+    that guest creates nothing for it and takes it only while the unused row of exactly that prompt still holds its
+    turn, so a refusal, a withdrawal or the acceptance the runner has not read yet is answered `state_conflict` and
+    never brings the continuation back. To any other guest nothing is sent; the binding is left for the acceptance or a
+    newer turn (Review 1 of #2335 at 820195a, findings 2 and 3).
+
+    Only a registration the guest confirmed (`2xx`, `notice_registered_at`) is registered again marked `again`. While
+    the guest never confirmed it - the daemon stopped after the binding was stored and before the request went out, the
+    guest was not reached, or its answer was lost - it is registered once more as at the hand-over, with its turn and
+    without the mark (`retry`), so a guest that never had it creates it at its turn (Review 2 of #2335 at 4872965,
+    finding 2). A guest that took it and still holds its unused row takes the same prompt and text again and creates
+    nothing; one that accepted it, or withdrew it because a newer turn was accepted, refuses it at its turn
+    (`state_conflict`). In the transaction that checked the guest the binding must still be undecided and
+    confirmed or not as read before (`_UNDECIDED`). The one case such a retry creates the row anew is a refusal
+    of the guest at the same turn (`delivery_failed`) the runner has not read yet: that is what a new hand-over
+    after such a refusal does as well, and the guest still accepts it only at its turn."""
     if notice.turn is None:
         return
     answered: int = notice.turn
-    if not await at_turn(context, notice.session_id, answered):
+    deliverer = deliverer_for(context)
+    if deliverer is None or not await at_turn(context, notice.session_id, answered):
         return
+    async with deliverer.env.transaction() as conn:
+        row = await (await conn.execute(_CONFIRMED, (notice.prompt_id, notice.id))).fetchone()
+    if row is None:
+        return  # unbound meanwhile: nothing to register again
+    confirmed = bool(row[0])
 
     async def still() -> bool:
         return await at_turn(context, notice.session_id, answered)
 
     async def undecided(conn: Any) -> bool:
-        return await (await conn.execute(_UNDECIDED, (notice.prompt_id, notice.id))).fetchone() is not None
+        found = await conn.execute(_UNDECIDED, (notice.prompt_id, notice.id, confirmed))
+        return await found.fetchone() is not None
+
+    async def registered(conn: Any) -> None:
+        await conn.execute(_REGISTERED, (notice.prompt_id, notice.id))
 
     line = speaker.check(speaker.PLATFORM + notice.line)
     await drivers.deliver(
@@ -328,27 +353,40 @@ async def again(context: Any, notice: Notice) -> None:
         still=still,
         turn=answered,
         bind=undecided,
-        again=True,
+        again=confirmed,
+        retry=True,
+        registered=registered,
     )
 
 
 _BIND = (
     "UPDATE runner.platform_prompt SET notice_id = %s, notice_covers = %s::uuid[], notice_turn = %s,"
-    " notice_not_before = NULL WHERE prompt_id = %s AND session_id = %s"
+    " notice_not_before = NULL, notice_registered_at = NULL WHERE prompt_id = %s AND session_id = %s"
 )
-"""The notice a continuation registered with its turn answers, kept with its platform prompt (`hand`; the primary
-key)."""
+"""The notice a continuation registered with its turn answers, kept with its platform prompt, not confirmed by the
+guest yet (`hand`; the primary key)."""
 _UNBIND = (
     "UPDATE runner.platform_prompt SET notice_id = NULL, notice_covers = NULL, notice_turn = NULL,"
-    " notice_not_before = NULL WHERE prompt_id = %s AND notice_id = %s"
+    " notice_not_before = NULL, notice_registered_at = NULL WHERE prompt_id = %s AND notice_id = %s"
 )
 """The binding goes once the hub took the outcome or answered `404`, or the guest refused the registration (`unbind`;
-the primary key), with the hub's time of a refused report."""
+the primary key), with the hub's time of a refused report and the guest's confirmation."""
+_REGISTERED = (
+    "UPDATE runner.platform_prompt SET notice_registered_at = now() WHERE prompt_id = %s AND notice_id = %s"
+    " AND notice_registered_at IS NULL"
+)
+"""The guest answered the registration of the bound continuation with `2xx` (`hand`, `again`; the primary key)."""
+_CONFIRMED = (
+    "SELECT notice_registered_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s AND notice_id = %s"
+)
+"""Whether the guest confirmed the registration of the bound continuation; no row once it is unbound (`again`; the
+primary key)."""
 _UNDECIDED = (
     "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND notice_id = %s AND accepted_at IS NULL"
-    " AND refused_at IS NULL"
+    " AND refused_at IS NULL AND (notice_registered_at IS NOT NULL) = %s"
 )
-"""The continuation is still bound to the notice and neither accepted nor refused (`again`; the primary key)."""
+"""The continuation is still bound to the notice, neither accepted nor refused, and confirmed by the guest as `again`
+read it (`again`; the primary key)."""
 _WAIT = (
     "UPDATE runner.platform_prompt SET notice_not_before = now() + make_interval(secs => %s)"
     " WHERE prompt_id = %s AND notice_id = %s"

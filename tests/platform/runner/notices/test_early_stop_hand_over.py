@@ -729,7 +729,8 @@ def test_the_bindings_without_a_deliverer_are_none_and_untouched(monkeypatch: py
 def test_the_turn_goes_only_to_a_vm_of_a_guest_of_the_change(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2335 at 80407f6, finding 9 (`drivers._with_turn`): without a VM nothing goes out; without a turn,
     or to a guest without `CONTINUATION_TURN`, the registration goes without a turn and `bind` is never asked. A
-    registration `again` goes nowhere then (Review 1 of #2335 at 820195a, finding 3)."""
+    registration `again` goes nowhere then (Review 1 of #2335 at 820195a, finding 3), nor one `retry` (Review 2 of
+    #2335 at 4872965, finding 2)."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Counting(pool)
@@ -746,9 +747,11 @@ def test_the_turn_goes_only_to_a_vm_of_a_guest_of_the_change(store_dsn: str, mon
         assert await drivers._with_turn(env, None, TURN, bind) == (False, TURN)
         assert await drivers._with_turn(env, row, None, bind) == (True, None)
         assert await drivers._with_turn(env, row, None, bind, again=True) == (False, None)
+        assert await drivers._with_turn(env, row, None, bind, retry=True) == (False, None)
         monkeypatch.setattr(drivers, "current_guest", older)
         assert await drivers._with_turn(env, row, TURN, bind) == (True, None)
         assert await drivers._with_turn(env, row, TURN, bind, again=True) == (False, None)
+        assert await drivers._with_turn(env, row, TURN, bind, retry=True) == (False, None)
         assert asked == []
 
     _run(store_dsn, body)
@@ -962,6 +965,165 @@ def test_a_registration_whose_answer_was_lost_is_settled_by_its_acceptance(store
         restarted = _context()
         assert await delivery.run_once(restarted) == 0
         assert (found.reports, await delivery.bound(restarted)) == ([REPORT], {})
+
+    _run(store_dsn, body)
+
+
+class Unreached(Counting):
+    """The first `unreached` registrations never reach the guest: the runner sees it unreachable, and the guest holds
+    nothing of them."""
+
+    def __init__(self, pool: AsyncConnectionPool[Any], unreached: int = 1) -> None:
+        super().__init__(pool)
+        self.unreached = unreached
+
+    async def client(self, row: Any) -> Any:
+        guest = await super().client(row)
+        taken = guest.register_prompt
+        env = self
+
+        async def register_prompt(*args: Any, **kwargs: Any) -> None:
+            if env.unreached > 0:
+                env.unreached -= 1
+                raise GuestUnreachable("prompts")
+            await taken(*args, **kwargs)
+
+        guest.register_prompt = register_prompt
+        return guest
+
+
+async def _confirmed(pool: AsyncConnectionPool[Any]) -> bool:
+    """Whether the guest confirmed the registration of the bound continuation (`notice_registered_at`)."""
+    async with pool.connection() as conn:
+        query = "SELECT notice_registered_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s"
+        row = await (await conn.execute(query, (PROMPT,))).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_first_registration_that_never_reached_the_guest_is_registered_once_more_without_the_mark(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2: the first registration finds no connection to the guest. It
+    counts as `REGISTERED` and stays bound, unconfirmed. The next fetch registers it once more as at the
+    hand-over - with its turn, not marked `again` -, so the guest creates it at its turn; that answer confirms
+    it, and the fetch after that marks it `again`. Once the guest accepted it the next fetch reports
+    `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Unreached(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 4, [{"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert (env.turns, list(await delivery.bound(ctx)), await _confirmed(pool)) == ([], [PROMPT], False)
+        assert await delivery.run_once(ctx) == 1
+        assert (env.turns, env.agains, env.prompts) == ([TURN], [False], [(MAIN, PROMPT, TEXT)])
+        assert await _confirmed(pool) is True
+        assert await delivery.run_once(ctx) == 1
+        assert (env.turns, env.agains) == ([TURN, TURN], [False, True])
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx)) == ([REPORT], {})
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_binding_stored_before_the_daemon_stopped_is_registered_once_more_without_the_mark(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2: the hand-over stored the binding and the daemon stopped before
+    the request went out. The restarted daemon's fetch registers it with its turn and without the mark, the
+    guest creates it and confirms it; only the registration after that is marked `again`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 2, [])
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 1
+        assert (env.turns, env.agains, env.prompts) == ([TURN], [False], [(MAIN, PROMPT, TEXT)])
+        assert await _confirmed(pool) is True
+        assert await delivery.run_once(restarted) == 1
+        assert (env.agains, found.reports) == ([False, True], [])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_registration_the_guest_took_whose_answers_were_lost_stays_unmarked_and_is_settled_by_its_acceptance(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2: the guest took the registration and every answer was lost.
+    Each fetch registers it once more without the mark - the guest takes the same prompt and text of its unused
+    row again and creates nothing (`agent_guest.prompts`) -, it is never confirmed, and the acceptance settles
+    it `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Lost(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 3, [{"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert await delivery.run_once(ctx) == 1
+        assert (env.turns, env.agains, await _confirmed(pool)) == ([TURN, TURN], [False, False], False)
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx), env.turns) == ([REPORT], {}, [TURN, TURN])
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("decided", ["refused", "accepted", "newer_turn"])
+@pytest.mark.usefixtures("newer")
+def test_an_unconfirmed_registration_is_not_sent_once_more_once_the_runner_read_its_outcome(
+    store_dsn: str, rig: Any, decided: str
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2, the crossings the runner sees: the guest refused the
+    continuation (`refused_at`, `_UNDECIDED`), accepted it, or a newer turn began (`at_turn`) before the
+    registration once more. No registration goes out, so nothing the guest decided is brought back."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        if decided == "refused":
+            await _refused(pool, PROMPT, "delivery_failed")
+        elif decided == "accepted":
+            await _accepted(pool, PROMPT)
+        else:
+            await _turn(pool, ended=True)
+        await delivery.again(_context(), NOTICE)
+        assert (env.turns, env.prompts, await _confirmed(pool)) == ([], [], False)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_an_unconfirmed_registration_the_guest_answers_at_a_newer_turn_is_refused_and_stays_bound(
+    store_dsn: str, rig: Any
+) -> None:
+    """Review 2 of #2335 at 4872965, finding 2, the crossing the runner has not read yet: the guest accepted a
+    newer turn - the continuation itself or another prompt - and the journal has not reached the runner when the
+    registration once more is sent. The guest refuses it at its turn (`state_conflict`), nothing is created,
+    and the binding stays unconfirmed for the acceptance or the newer turn to settle."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        await _bind(pool, KEY, PROMPT, TURN)
+        env.before = lambda: _turn(pool, ended=False)
+        await delivery.again(_context(), NOTICE)
+        assert (env.turns, env.agains, env.prompts) == ([TURN], [False], [])
+        assert (list(await delivery.bound(_context())), await _confirmed(pool)) == ([PROMPT], False)
 
     _run(store_dsn, body)
 

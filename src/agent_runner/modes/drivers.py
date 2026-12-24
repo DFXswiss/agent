@@ -242,6 +242,8 @@ async def deliver(
     turn: int | None = None,
     bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None = None,
     again: bool = False,
+    retry: bool = False,
+    registered: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -258,9 +260,13 @@ async def deliver(
     sent (Review 2 of #2335 at 80407f6, finding 6). With `bind`, a registration whose answer is unknown - the guest
     unreachable, a lost answer, a server error - counts as handed: the guest may hold it, and its acceptance decides;
     only a definitive answer of the guest below `500` (`_refused`, also `401`) is no hand-over. With `again` (a
-    registration again of a bound continuation, `notices.delivery.again`) it goes only to a guest of
-    `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of #2335 at
-    820195a, finding 3)."""
+    registration again of a bound continuation the guest confirmed, `notices.delivery.again`) it goes only to a
+    guest of `guest_features.CONTINUATION_AGAIN`, marked `again`, and nothing is sent to any other guest (Review 1 of
+    #2335 at 820195a, finding 3). With `retry` (a registration once more that is not marked,
+    `notices.delivery.again` while the guest never confirmed the first one) it goes only with its turn to a guest
+    of `guest_features.CONTINUATION_TURN`. `registered` runs once the guest answered the registration with its
+    turn with `2xx`, in a transaction of its own: the caller keeps that the guest took it (Review 2 of #2335 at
+    4872965, finding 2)."""
     deliverer = deliverer_for(context)
     if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
@@ -274,7 +280,7 @@ async def deliver(
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
-        goes, turn = await _with_turn(env, row, turn, bind, again=again)
+        goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
         try:
@@ -291,9 +297,11 @@ async def deliver(
                     again=again,
                 )
         except (GuestError, RunnerError) as failed:
-            if bind is None or turn is None or _refused(failed):
-                return False
-            # the answer is unknown: the guest may hold the registration, its acceptance decides (`notices.delivery`)
+            # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)
+            return not (bind is None or turn is None or _refused(failed))
+        if registered is not None and turn is not None:
+            async with env.transaction() as conn:
+                await registered(conn)
     return True
 
 
@@ -304,19 +312,22 @@ async def _with_turn(
     bind: Callable[[AsyncConnection[Any]], Awaitable[bool]] | None,
     *,
     again: bool = False,
+    retry: bool = False,
 ) -> tuple[bool, int | None]:
     """Whether the registration goes to the session's VM `row` (`deliver`; never without a VM), and the turn it carries:
     only for a guest of `CONTINUATION_TURN` - an older guest's registration is the outcome, as before
     (`notices.delivery`) - after `bind` answered True in the transaction that checked the guest. A registration
-    `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark: to any other guest
-    nothing is sent and `bind` is not asked, so the binding is left for the acceptance or a newer turn."""
+    `again` goes only to a guest of `CONTINUATION_AGAIN`, never without its turn and its mark, and one
+    `retry` only to a guest of `CONTINUATION_TURN`, never without its turn: to any other guest nothing is sent
+    and `bind` is not asked, so the binding is left for the acceptance or a newer turn."""
+    once_more = again or retry
     if row is None:
         return False, turn
     if turn is None:
-        return not again, None
+        return not once_more, None
     async with env.transaction() as conn:
         if not await current_guest(conn, row.id, CONTINUATION_AGAIN if again else CONTINUATION_TURN):
-            return not again, None
+            return not once_more, None
         if bind is not None and not await bind(conn):
             return False, turn  # decided meanwhile (`notices.delivery.again`): nothing is sent
     return True, turn

@@ -31,6 +31,9 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   While the hub lists a bound continuation that is not settled and its session is still idle at its turn, the runner registers it again with every fetch, which the guest takes as the same registration and queues again after a restart of its control process (Review 2 of #2335 finding 3).
   Such a registration again is no new hand-over: it keeps a refusal of the platform prompt, and it is sent only while, in the transaction that checked the guest, the binding is still undecided (Review 2 of #2335 at 80407f6, finding 6).
   It is marked `again` and goes only to a guest of this change (`guest_features.CONTINUATION_AGAIN`); to any other guest nothing is sent, and the binding is left for the acceptance or a newer turn (Review 1 of #2335 at 820195a, finding 3).
+  It is marked only once the guest confirmed the registration with `2xx` (`runner.platform_prompt.notice_registered_at`, Review 2 of #2335 at 4872965, finding 2).
+  Until then - the daemon stopped after storing the binding, the guest was not reached, or its answer was lost - it is registered once more as at the hand-over, with its turn and without the mark, so a guest that never had it creates it at its turn.
+  A guest that took it and still holds its unused row creates nothing for it; one that accepted it, or withdrew it because a newer turn was accepted, refuses it at its turn.
   Once the runner settled a refused continuation `held` and the hub took that, the binding is gone, and the hub's next listing of the same prompt is a new hand-over that clears the refusal and is registered without `again`.
   The binding goes once the hub took the outcome or answered `404`, or the guest refused the registration; no count of the device gives it up, and the hub's `Retry-After` of a refused report is kept with it (`notice_not_before`), so a restart of the daemon keeps that time as well (Review 2 of #2335 at 80407f6, findings 7 and 8).
   A bound continuation that never settles - the guest neither accepts nor refuses it and the session begins no newer turn - stays bound until the task's wipe removes its row, read once per cycle of `BOUND_LIMIT`.
@@ -50,6 +53,8 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 
 ## Guarantees and their limits
 - With a guest of this change a continuation of an early stop runs only at the turn it answers.
+- A registration once more without the mark creates the continuation anew only when the guest refused it at the same turn (`delivery_failed`) and the runner has not read that refusal yet, as a new hand-over after that refusal does.
+  If the runner then settles the refusal `held` before the guest accepts the prompt created anew, the hub is told `held` for a continuation that ran at its turn: never one after a newer turn, never one that runs twice.
 - The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
   An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged.
   The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start.
