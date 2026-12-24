@@ -109,6 +109,9 @@ The step that ends it takes the backfill's `since_xmin`, and a step that set row
 A step of the backfill counts at most `BUILD_STEP` tasks of one building workgroup after the cursor.
 Then its catch-up folds the tasks of the workgroup marked since the backfill began (its `since_xmin`) in steps of at most `FOLD_BATCH`, in rounds like the fold's (`catch_xmin`, `catch_cursor`; Review 2 of #2239, finding 2).
 A round that takes several steps hands the marks since its start to the next round, and the workgroup becomes `ready` only with a step that finds every mark of its round at once.
+A round is a finite set (Review 2 of #2239 at b4948d6, finding 2): its first step fixes its upper mark (`catch_xmax`, the first transaction its snapshot does not know), and every step of the round takes only the marks below it.
+The round walks the marks in the order of the task IDs, and new tasks get ever higher IDs: without the upper mark a round took the tasks created after each of its steps too and never ended while more than one step's worth kept coming, so it counted no round and gave no other building workgroup its turn.
+A task marked at or above the upper mark during the round carries a mark at or above the round's `catch_xmin`, so the next round takes it and no mark is lost.
 The backfill's last step did that before in one transaction, unbounded (20,000 marks took 597.4 ms in one step at 100,000 tasks, inventory V67).
 Until then every request of the workgroup takes the present read, so no request ever reads a half-built count.
 The catch-up ends once the tasks the workgroup's writes mark during one round fit one step; writes that mark more in every round keep it `building`, and it ends with the first round after they ease.

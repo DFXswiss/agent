@@ -40,7 +40,9 @@
 -- the backfill's last step; a workgroup becomes `ready` only with a step that folded every mark it saw.
 -- `catch_rounds` counts the rounds of it that ended without `ready` (Review 2 of #2239 at 609154f, finding 2): the
 -- backfill takes the building workgroup with the fewest first, so one whose writes outpace its catch-up holds no other
--- up, and the state route shows it.
+-- up, and the state route shows it. `catch_xmax` is the upper mark a round fixes at its first step (Review 2 of #2239 at
+-- b4948d6, finding 2): every step of the round takes only the marks below it, so a round is a finite set and ends also
+-- while new tasks with ever higher IDs keep coming.
 -- `hub.task_count_job.fold_run` counts the fold steps since the backfill's last turn (Review 2 of #2239 at 7204770,
 -- finding 1): the step after a round of the fold ended, and the step after `FOLD_TURN` fold steps in a row, is a
 -- backfill step, across the passes of the job and its restarts, so the fold never holds a building workgroup up.
@@ -49,7 +51,7 @@
 -- that set the kept rows of a workgroup to zero, at most `ZERO_PAGE` rows each, before its backfill counts - one
 -- step that set the 43,463 + 68,570 rows per dimension of 100,000 tasks to zero at once took about 440 ms.
 --
--- Rollout. Additive: three nullable columns of `hub.task_count_key`, four of `hub.task_count_wg`, one column with a
+-- Rollout. Additive: three nullable columns of `hub.task_count_key`, five of `hub.task_count_wg`, one column with a
 -- constant default of `hub.task_count_wg` and two of `hub.task_count_job` (no rewrite; the checks of `catch_rounds`
 -- and `fold_run` read one row per workgroup and the job's one row), two new tables, the mark function replaced, one
 -- trigger function on two tables.
@@ -105,7 +107,7 @@ UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cu
 
 ALTER TABLE hub.task_count_wg ADD COLUMN catch_xmin bigint NULL, ADD COLUMN catch_cursor uuid NULL,
   ADD COLUMN zero_cursor text[] NULL, ADD COLUMN by_generation bigint NULL,
-  ADD COLUMN catch_rounds integer NOT NULL DEFAULT 0 CHECK (catch_rounds >= 0);
+  ADD COLUMN catch_rounds integer NOT NULL DEFAULT 0 CHECK (catch_rounds >= 0), ADD COLUMN catch_xmax bigint NULL;
 ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false,
   ADD COLUMN fold_run integer NOT NULL DEFAULT 0 CHECK (fold_run >= 0);
 

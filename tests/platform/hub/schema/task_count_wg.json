@@ -16,7 +16,8 @@
     ["catch_cursor", "uuid"],
     ["zero_cursor", "ARRAY"],
     ["by_generation", "bigint"],
-    ["catch_rounds", "integer"]
+    ["catch_rounds", "integer"],
+    ["catch_xmax", "bigint"]
   ],
   "checks": [
     ["task_count_wg_cursor", "CHECK (((cursor_at IS NULL) = (cursor_id IS NULL)))"]
@@ -31,7 +32,7 @@
   "notes": {
     "columns": [
       "the state of each workgroup's kept counts: building or ready, its generation and backfill; derived from hub.task and hub.task_attention, written only by the job tasks.counts (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "catch_xmin, catch_cursor: the round of the catch-up of a backfill, folded in steps of at most FOLD_BATCH (Review 2 of #2239, migration 20261223162335_task_counts_by); catch_rounds: the rounds of that catch-up that ended without the workgroup becoming ready, the order in which the backfill takes building workgroups (Review 2 of #2239 at 609154f)",
+      "catch_xmin, catch_cursor: the round of the catch-up of a backfill, folded in steps of at most FOLD_BATCH (Review 2 of #2239, migration 20261223162335_task_counts_by); catch_rounds: the rounds of that catch-up that ended without the workgroup becoming ready, the order in which the backfill takes building workgroups (Review 2 of #2239 at 609154f); catch_xmax: the upper mark a round of that catch-up fixes at its first step, so the round is a finite set (Review 2 of #2239 at b4948d6)",
       "zero_cursor: the place of the steps that set the kept rows of a new generation to zero, at most ZERO_PAGE rows each (the table, then the last key read, as text); by_generation: the generation this release's job set ready, the only one whose counts per person and topic are read (Review 1 of #2239, migration 20261223162335_task_counts_by)"
     ],
     "triggers": [
