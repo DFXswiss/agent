@@ -274,8 +274,10 @@ def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organizati
             "EXPLAIN (FORMAT JSON) " + moves.HELD_SQL, {"topic": UUID(subject), "org": UUID(desk.org)}
         ).fetchone()
     conditions = _index_conditions(plan)
-    assert len(conditions) >= 2, plan
+    assert conditions, plan
     assert all("org_id" in condition for condition in conditions), conditions
+    # the probe of the recursive part is a subplan whose plan EXPLAIN does not show: both probes name the organization
+    assert moves.HELD_SQL.count("t.org_id = %(org)s AND t.topic_id = %(topic)s") == 2
 
 
 def test_a_status_live_again_leaves_the_move_and_its_new_tasks_are_not_pending(

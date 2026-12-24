@@ -244,17 +244,20 @@ def record_archive(
 
 _HELD = (
     "WITH RECURSIVE held(id) AS ("
-    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = {topic} AND t.status_id IS NOT NULL"
+    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.org_id = {org} AND t.topic_id = {topic}"
+    " AND t.status_id IS NOT NULL"
     " ORDER BY t.status_id LIMIT 1)"
-    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = {topic} AND t.status_id > held.id"
+    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.org_id = {org} AND t.topic_id = {topic}"
+    " AND t.status_id > held.id"
     " ORDER BY t.status_id LIMIT 1) FROM held WHERE held.id IS NOT NULL)"
     " SELECT s.id FROM held JOIN hub.workflow_status s ON s.id = held.id AND s.org_id = {org}"
 )
 """The statuses of an organization the tasks of a topic hold: the distinct statuses of the topic's tasks, read by
-skipping through the index `task_topic_status` (one probe per status and one more), those of the organization alone -
-a status belongs to one organization's workflow, and a task holds only a status of its own organization's (the trigger
-`task_workflow_status`). The index entries of the tasks a step moved away are read once before the next step (`warm`),
-which marks them dead, so a probe steps over them without reading their rows."""
+skipping through the organization's entries of the index `task_topic_status` (one probe per status and one more,
+each naming the organization and the topic: a topic ref is unique only within its organization), those of the
+organization alone - a status belongs to one organization's workflow, and a task holds only a status of its own
+organization's (the trigger `task_workflow_status`). The index entries of the tasks a step moved away are read once
+before the next step (`warm`), which marks them dead, so a probe steps over them without reading their rows."""
 HELD_SQL = _HELD.format(topic="%(topic)s", org="%(org)s") + " ORDER BY s.id"
 
 

@@ -18,6 +18,11 @@
 -- status no move names - for example of a task written under the previous `hub.task_workflow_status` that committed
 -- after `20261223205700` recorded the moves - and the probe of a change of a topic's workflow (`moves.held`): one probe
 -- per status the topic's tasks hold. This file holds index statements only (`agent_hub.db.migration_files`).
+--
+-- The index leads with the organization: a topic ref is unique only within its organization (ADR-906 section 1, "A
+-- topic's identity", migration `20261223193552_topic_per_org`), and every read of it names the organization and the
+-- topic, so a skip scan of one organization's statuses never steps through another organization's tasks of the same
+-- ref.
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.task_topic_status;
-CREATE INDEX CONCURRENTLY task_topic_status ON hub.task (topic_id, status_id, id) WHERE status_id IS NOT NULL;
+CREATE INDEX CONCURRENTLY task_topic_status ON hub.task (org_id, topic_id, status_id, id) WHERE status_id IS NOT NULL;

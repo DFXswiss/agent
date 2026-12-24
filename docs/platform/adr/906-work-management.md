@@ -326,8 +326,8 @@ the contract changes `contracts/changes/WM-02.md`).
      statuses whose tasks of the topic are still to move.
      An archive records it for every topic that uses the workflow and has a task in a status it archives; a change of a
      topic's workflow for every status its tasks hold (`moves.held`: the distinct statuses of the topic's tasks of the
-     organization, one probe of the index `task_topic_status` per status, migration `20261223205701_task_topic_status`,
-     built concurrently) - the live statuses of the old workflow, those of the topic's move, and a status no move names
+     organization, one probe of the index `task_topic_status` by organization, topic and status per status, migration
+     `20261223205701_task_topic_status`, built concurrently) - the live statuses of the old workflow, those of the topic's move, and a status no move names
      yet (point 2), which so gets its successor in the change's mapping; a change back to a workflow one of these
      statuses belongs to is refused `409 moving`.
      Taking an archive back probes only the topics whose move names the status.
