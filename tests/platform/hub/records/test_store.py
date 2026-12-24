@@ -499,9 +499,15 @@ def test_done_dropped_and_open_again_keep_the_count(writer: psycopg.Connection[A
         store.finish_todo(
             writer, scene.org, scene.task, uuid7(), repo=scene.repo, number=8, head=DONE, now=later, by=person
         )
-    for origin, extra in (("review", {}), ("person", {}), ("session", {}), ("other", {"by": person})):
+    refused: tuple[tuple[str, UUID | None], ...] = (
+        ("review", None),
+        ("person", None),
+        ("session", None),
+        ("other", person),
+    )
+    for origin, by in refused:
         with raises("params_invalid", "origin"):
-            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, **extra)
+            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, by=by)
     with raises("params_invalid", "done"):
         store.finish_todo(writer, scene.org, scene.task, third.id, repo=scene.repo, number=8, head=DONE, now=later)
     with raises("not_found"):
@@ -816,6 +822,33 @@ def test_the_todos_of_an_order_of_a_new_task(writer: psycopg.Connection[Any], sc
     assert store.order_todos(writer, foreign.task) == many
 
 
+def test_every_answer_of_a_todo_names_the_text_event_of_an_order(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """`text_event_id`, a column of the to-do's row (`TODO_COLUMNS`), is the event an order's creation stored for a
+    to-do of origin `order` - in the list, by key and in the answer of a write - and null for a person's, a session's
+    and a review's to-do."""
+    person = uuid7()
+    order, event = uuid7(), uuid7()
+    store.add_order_todos(writer, scene.org, scene.task, [(order, event)], by=person, now=NOW)
+    written = [
+        store.add_todo(writer, scene.org, scene.task, origin="person", by=person, now=NOW),
+        store.add_todo(writer, scene.org, scene.task, origin="session", session=scene.session, now=NOW),
+    ]
+    store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
+    listed = store.todos_of_task(writer, scene.org, scene.task).rows
+    assert [(todo.origin, todo.api()["text_event_id"]) for todo in listed] == [
+        ("order", str(event)),
+        ("person", None),
+        ("session", None),
+        ("review", None),
+    ]
+    assert [todo.api()["text_event_id"] for todo in written] == [None, None]
+    found = store.todo(writer, scene.org, order)
+    assert found is not None
+    assert found.text_event == event
+    dropped = store.drop_todo(writer, scene.org, scene.task, order, by=person, now=NOW)
+    assert dropped.api()["text_event_id"] == str(event)
+
+
 # ------------------------------------------------------------------------------------------------------- reads
 
 
@@ -1049,7 +1082,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
     come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
     `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
-    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
+    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`). The count of
+    the open to-dos a release contains is kept by `records/contained.py`, only while `task_todos` is on
+    (`tests/platform/hub/records/test_contained.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -1064,6 +1099,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "evaluation/decide.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
+        "records/contained.py",
         "records/operations.py",
         "records/outside.py",
         "records/routes.py",
