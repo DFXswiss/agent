@@ -583,7 +583,10 @@ The owner decision of 2026-12-24 in point 1 of "Design", built before the switch
    With one program full every measured rotation stayed within the bound, where the code before went over it now and then.
    With both programs full single rotations of 422 records still took more than 100 ms, and so did one list of the subscriptions right after a restart ([M73](../hub-call-inventory/M73.md)).
    The signature checks and the statement leave too little room within one request, so the records have to be checked outside the request that switches the key.
-   Until that is in `develop`, `org_program_subscriptions` goes on in neither `stg` nor `prd`: without it nobody creates the further records that make this volume.
+   Wherever the switch `org_program_subscriptions` is on, an organization can reach that volume.
+   Until #2714 is in, the rotation of its key (up to 117.9 ms) and its list right after a restart (up to 125.7 ms, both in test run tr-935344490aab) can exceed 100 ms there.
+   So the switch goes on in no staging or production environment before #2714 is in `develop` and a run proves both requests within 100 ms with both programs full.
+   Where it was never on, nobody creates the further records that make this volume.
 
 ### Decisions of the orchestrator
 
