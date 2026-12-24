@@ -688,13 +688,16 @@ def test_outside_a_request_a_german_answer_verb_stem_reads_as_before(prompt: str
         "Kannst du das Sagen im Team neu regeln?",
         "Kannst du den Fehler bevorzugt beheben?",
         "Kannst du den Test so reparieren, wie ich es beschreibe?",
+        "Kannst du umsetzen, was du beschreibst?",
+        "Kannst du den Fix so bauen, wie wir es vorschlagen?",
     ],
 )
 def test_a_german_verb_form_the_rule_states_as_a_limit_reads_as_an_answer(prompt: str) -> None:
     """The stated limits of #2454 (`agent_hub.earlystop.rule._DE_ANSWER`, ADR-2194 "Early stop" decision 7): a
     nominalised infinitive and the undeclined participle "bevorzugt" have the letters of a verb form, and a verb form
-    counts wherever it starts within 200 characters after the request words, also in a clause of its own, so the
-    request reads as answer-only - pinned here, so a change of either is a decision."""
+    counts wherever it starts within 200 characters after the request words, also in a clause of its own - a finite
+    form of a simple verb and the plural "vorschlagen" of a subordinate clause as well -, so the request reads as
+    answer-only - pinned here, so a change of either is a decision."""
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is True
 
@@ -716,6 +719,31 @@ def test_a_join_inside_or_before_a_german_answer_verb_makes_the_request_work(pro
     """Review 1 of #2454 at 4d73237: the gap between a verb and its particle or "ob" (`rule._DE_GAP`) holds no "und",
     "sowie", "oder" or "aber", so a part joined inside it asks for work; a verb form before the request words does not
     count (finding 2). The unjoined split forms stay answer-only."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Kannst du umsetzen, was du vorschlägst?", False),
+        ("Kannst du den Fix so bauen, wie es der Reviewer vorschlägt?", False),
+        ("Baust du den Fix so, wie du ihn vorschlägst?", False),
+        ("Setzt ihr um, was ihr vorschlagt?", False),  # answer-only in version 3
+        ("Kannst du den Fix so bauen, wie ich ihn vorschlage?", False),  # answer-only in version 3
+        ("Kannst du umsetzen, was der Reviewer zusammenfasst?", False),
+        ("Kannst du den Test so reparieren, wie ich es zusammenfasse?", False),
+        ("Kannst du mir eine Lösung vorschlagen?", True),
+        ("Schlägst du mir eine Lösung vor?", True),
+        ("Kannst du die Änderungen zusammenfassen?", True),
+        ("Fasst du mir bitte die Änderungen zusammen?", True),
+    ],
+)
+def test_a_joined_finite_form_of_a_separable_answer_verb_is_no_answer_verb(prompt: str, only: bool) -> None:
+    """Review 2 of #2454 at 614709c: a separable answer verb with its particle before it counts only in the infinitive
+    (`rule._DE_JOINED`), because its finite forms of that kind ("vorschlägst", "vorschlagt", "zusammenfasst") stand
+    only at the end of a subordinate clause, so such a clause does not make the request answer-only. The infinitive and the
+    split forms of a main clause stay answer-only."""
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is only
 

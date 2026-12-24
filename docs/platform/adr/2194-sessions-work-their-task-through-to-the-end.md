@@ -196,7 +196,8 @@ the rule's version and the kind, the hub decides from its own state and continue
      Inside a German request form ("kannst/könntest/würdest/magst du", "könnt ihr", a verb in the second person with "du" or "ihr") a German answer verb counts only in its verb forms (`rule._DE_ANSWER`, one construct `rule._de_verb` for every stem).
      The verb endings are none, "-e", "-st", "-t" and "-en" (`rule._DE_ENDINGS`).
      The verb forms are the stems erklär, beschreib, sag, zeig, nenn, empfehl, empfiehl, denk and bevorzug with a verb ending.
-     Zusammenfassen and vorschlagen count with the particle before the verb, as "zusammenfass" or "vorschlag" with "-e", "-t" or "-en", or as "vorschlägst" or "vorschlägt".
+     Zusammenfassen and vorschlagen count with the particle before the verb only in the infinitive, "zusammenfassen" or "vorschlagen" (`rule._DE_JOINED`).
+     Their other forms with the particle before the verb ("zusammenfasst", "vorschlagt", "vorschlägst", "vorschlägt") stand only at the end of a subordinate clause, so they are no answer verbs: "Kannst du umsetzen, was du vorschlägst?" is work.
      They count as well as "fass" or "schlag" with a verb ending, or "schlägst" or "schlägt", when within 40 characters of the same sentence the particle "zusammen" or "vor" follows directly before ".", ";", ":", "!", "?", "," or the end.
      Prüfen and schauen count as "prüf" or "schau" with a verb ending when a word that begins with "ob" follows within 40 characters of the same sentence.
      A verb form ends at a word boundary that no hyphen follows.
@@ -204,6 +205,7 @@ the rule's version and the kind, the hub decides from its own state and continue
      It leans to answer-only for a word that has the letters of such a verb form, which the casefolded text cannot tell apart: for example a nominalised infinitive ("das Sagen"), the noun "Sage" and the undeclined participles "bevorzugt" and "erklärt" are read as answer verbs.
      A verb form counts wherever it starts within 200 characters after the request words in their sentence: after "kannst/könntest/würdest/magst du" or "könnt ihr", or after the verb in the second person, which may be the answer verb itself ("Beschreibst du mir den Fehler?").
      So it leans to answer-only as well where such a verb form stands in a clause of its own: "Kannst du den Test so reparieren, wie ich es beschreibe?" is read as answer-only.
+     The same holds for a finite form of a simple verb and for the plural "vorschlagen" or "zusammenfassen" at the end of a subordinate clause, which have the letters of a request's verb: "Kannst du umsetzen, was du beschreibst?" and "Kannst du den Fix so bauen, wie wir es vorschlagen?" are read as answer-only.
      A verb form before the request words does not count: "Wie ich es beschreibe, kannst du den Test reparieren?" is work.
      It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective, participle-adjective or compound that begins with a German answer verb stem, also inside a German request form.
      So "Kannst du den Vorschlag umsetzen?", "Kannst du den Denkfehler beheben?" and "Kannst du die bevorzugte Variante umsetzen?" are work.
@@ -374,6 +376,7 @@ Pull request #2454 carries out the owner's order of 2026-12-24 behind the same s
    One construct now builds the verb forms of every stem (`rule._de_verb`): the stem, a verb ending and a word boundary that no hyphen follows, and for a separable verb or "ob" the word it needs later in the sentence.
    "erklären" is no special case any more: its forms in a request form are those of the other stems, and the imperatives of class (2) are built with the same construct (`rule._ERKLAEREN`).
    "fass" counts only with the particle "zusammen" and "vorschlag" only as a verb form, also split ("schlägst du mir eine Lösung vor?"); "zusammenfassen" counts as well.
+   With the particle before the verb both count only in the infinitive (point 4).
    "Early stop" decision 7 states the forms, the limits and which way each leans.
 2. **The rule, version 4.**
    #2335 is merged, so a hub built from it may have sent version 3, and a runner fetches the rule only for a version it does not hold (`agent_runner.rules.early_stop.take`).
@@ -383,6 +386,13 @@ Pull request #2454 carries out the owner's order of 2026-12-24 behind the same s
    The 40 characters between a verb and its particle or "ob" (`rule._DE_GAP`) could hold "und", "sowie", "oder" or "aber", so "Fasst du die Datei an und führst beide zusammen?" was answer-only; the gap is now made of `rule._DE_UNJOINED`, and the request is work.
    This also closes the same gap of "prüf" and "schau" before "ob" that version 3 had (`contracts/changes/EARLY-STOP-RULE-4.md`).
    Decision 7 now says that a verb form counts within 200 characters after the request words, not anywhere in the sentence.
+4. **Review 2 of #2454 at 614709c.**
+   The joined forms "vorschlägst" and "vorschlägt" were answer verbs, though German uses them only at the end of a subordinate clause, so "Kannst du umsetzen, was du vorschlägst?" and "Kannst du den Fix so bauen, wie es der Reviewer vorschlägt?" were answer-only; they were work in version 3.
+   The owner's order of 2026-12-24 removes that form and asks to close the same trap for the other stems where no new rule is needed.
+   So a separable verb with its particle before it now counts only in the infinitive (`rule._DE_JOINED` is "-en"): "zusammenfasse", "zusammenfasst", "vorschlage" and "vorschlagt" are no answer verbs either, and such requests are work.
+   "vorschlage" and "vorschlagt" were answer verbs in version 3, so "Setzt ihr um, was ihr vorschlagt?" is work now and was answer-only before.
+   The split forms ("fasst du ... zusammen?", "schlägst du ... vor?") stand only in a main clause, and the infinitive is the verb of "Kannst du mir eine Lösung vorschlagen?", so both stay.
+   A finite form of a simple verb (erklär, beschreib, sag, zeig, nenn, empfehl, empfiehl, denk, bevorzug, and prüf or schau before "ob") and the plural "vorschlagen" or "zusammenfassen" look the same in a main and in a subordinate clause; telling them apart needs a new rule, so they remain a limit that leans to answer-only (decision 7).
 
 ## Alternatives
 

@@ -77,7 +77,11 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write
   ("explain the flag in the README") is still read as an answer. Inside a request form every German answer verb counts
   only in its verb forms (`_DE_ANSWER`), never as a noun, an adjective or a compound that begins with its stem: "Kannst
-  du den Vorschlag umsetzen?" is work.
+  du den Vorschlag umsetzen?" is work. A separable verb with its particle before it counts only in the infinitive
+  ("zusammenfassen", "vorschlagen"), as its other joined forms stand only at the end of a subordinate clause: "Kannst
+  du umsetzen, was du vorschlägst?" is work. Every remaining form still counts in a subordinate clause:
+  "Kannst du umsetzen, was du beschreibst?" and "Kannst du den Fix so bauen, wie wir es vorschlagen?" read as
+  answer-only.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -277,12 +281,15 @@ verb form. The endings also make words German does not have ("empfiehle", "fasss
 _DE_IMPERATIVE = r"(?:e|t|en)?"
 """The endings of the imperative forms of class (2) (`_ASK`): none, "-e", "-t" and "-en" ("erklär", "erkläre",
 "erklärt", "erklären")."""
-_DE_JOINED = r"(?:e|t|en)"
-"""The endings of a separable German verb whose particle stands before it ("zusammenfassen", "vorschlagen",
-"vorschlagt"): never none, because "Vorschlag" alone is the noun."""
+_DE_JOINED = r"en"
+"""The ending of a separable German verb whose particle stands before it: only the infinitive ("zusammenfassen",
+"vorschlagen"). Its finite forms of that kind ("zusammenfasst", "vorschlagt", "vorschlägst") stand only at the end of a
+subordinate clause ("Kannst du umsetzen, was du vorschlägst?" asks for work; Review 2 of #2454 at 614709c), and
+"Vorschlag" alone is the noun. "-en" is also the finite plural in such a clause ("wie wir es vorschlagen"), which the
+letters cannot tell apart: a stated limit (module docstring)."""
 _DE_UMLAUT = r"(?:st|t)"
-"""The endings of a stem whose vowel changes in the second and third person ("vorschlägst", "schlägt"): never "-e",
-because "Vorschläge" is the noun."""
+"""The endings of a stem whose vowel changes in the second and third person ("schlägst", "schlägt"): never "-e",
+because "Schläge" is the noun."""
 _DE_GAP = rf"{_DE_UNJOINED}{{0,40}}?"
 """Between a German answer verb and the word it needs later in its sentence: at most 40 characters of `_DE_UNJOINED`
 ("prüfe, ob ...", "fasst du mir die Änderungen zusammen?"), so no "und", "sowie", "oder" or "aber" starts in it: "fasst
@@ -310,17 +317,16 @@ built with the construct of every German answer verb (`_de_verb`)."""
 _DE_ANSWER_FORMS = (
     _de_verb("erklär|beschreib|sag|zeig|nenn|empfehl|empfiehl|denk|bevorzug"),
     _de_verb("zusammenfass|vorschlag", _DE_JOINED),
-    _de_verb("vorschläg", _DE_UMLAUT),
     _de_verb("fass", then=rf"\bzusammen{_DE_PARTICLE_END}"),
     _de_verb("schlag", then=rf"\bvor{_DE_PARTICLE_END}"),
     _de_verb("schläg", _DE_UMLAUT, rf"\bvor{_DE_PARTICLE_END}"),
     _de_verb("prüf|schau", then=r"\bob"),
 )
 """The verb forms of every German answer verb (`_de_verb`): erklären, beschreiben, sagen, zeigen, nennen, empfehlen,
-denken and bevorzugen; zusammenfassen and vorschlagen with the particle before the verb ("zusammenfassen",
-"vorschlagen", "vorschlägst") or at the end of the clause ("fasst du mir die Änderungen zusammen?", "schlag mir eine
-Lösung vor", "schlägst du mir eine Lösung vor?"); prüfen and schauen with "ob" later ("prüfe, ob ...", "schaust du, ob
-...")."""
+denken and bevorzugen; zusammenfassen and vorschlagen with the particle before the verb only in the infinitive
+("zusammenfassen", "vorschlagen", `_DE_JOINED`) or with the particle at the end of the clause ("fasst du mir die
+Änderungen zusammen?", "schlag mir eine Lösung vor", "schlägst du mir eine Lösung vor?"); prüfen and schauen with "ob"
+later ("prüfe, ob ...", "schaust du, ob ...")."""
 _DE_ANSWER = "(?:" + "|".join(_DE_ANSWER_FORMS) + ")"
 """A verb that asks for an answer in German, read only in its verb forms (`_DE_ANSWER_FORMS`), never as a noun, an
 adjective, a participle-adjective or a compound that begins with its stem: "Kannst du den Vorschlag umsetzen?", "Kannst
