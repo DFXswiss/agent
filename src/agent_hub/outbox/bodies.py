@@ -1386,11 +1386,19 @@ class TargetMoved(Strict):
 class StoppedEarly(Strict):
     """`session.stopped_early` (#2194): the final text of a main session's turn matched the hub's early-stop rule in
     its guest - a question in plain text, an announced next step or open work (`cause`); `rule` the version the guest
-    applied, `at` the time of its idle record - never the text."""
+    applied, `at` the time of its idle record, `turn` the runner's number of that turn (#2310) - never the text."""
 
     rule: Annotated[int, Field(ge=1, le=2_147_483_647)]
     cause: Literal["question", "announced", "open"]
     at: Time
+    turn: Annotated[int, Field(ge=1, le=2_147_483_647)] | None = None
+    """The runner's number of the reported turn (`runner.session_turn`, contracts/changes/EARLY-STOP-TURN.md); absent
+    from a runner before #2310, never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> StoppedEarly:
+        _absent_not_null(self, ("turn",))
+        return self
 
 
 class TaskWiped(Strict):

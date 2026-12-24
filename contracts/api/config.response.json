@@ -85,6 +85,14 @@
         "subagent_max_runtime_seconds": {
           "$ref": "../common.json#/$defs/count",
           "description": "seconds after a child's creation at which it is failed runtime_exceeded (ADR-088 section 2); 0 = no limit"
+        },
+        "subagent_max_task_live": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_TASK_LIVE): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0. Absent from an older hub"
+        },
+        "subagent_max_device_waiting": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device; no 0. Absent from an older hub"
         }
       },
       "required": [
@@ -261,7 +269,7 @@
         },
         "pull_page_link": {
           "type": "boolean",
-          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first; a job of the hub for a text opened or edited on GitHub follows as its own pull request; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first; the hub's job pulls.page_link (#2319) puts it first in a text opened or edited on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "pull_supervision": {
           "type": "boolean",
@@ -302,6 +310,10 @@
         "org_subscriptions": {
           "type": "boolean",
           "description": "ADR-1892: subscriptions owned by an organization - every active admin reads the organization's credential key and manages its subscriptions alike, and moves own subscriptions to it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "admin_private_accesses": {
+          "type": "boolean",
+          "description": "ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an active admin of - the hub places its sessions on them with the same limits and the device state names subscriptions.admin_private true, so the runner and the central relay admit such an order through their own verified logs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "merge_criteria_hub": {
           "type": "boolean",
@@ -345,11 +357,15 @@
         },
         "github_delivery_ledger": {
           "type": "boolean",
-          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing by itself (the redelivery is github_delivery_redelivery), and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
         },
         "placement_free_figure": {
           "type": "boolean",
           "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "child_anywhere": {
+          "type": "boolean",
+          "description": "ADR-2020 package ML-17, ADR-1774 gap V5: on, the hub places a subagent's VM on the first usable eligible device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request; off, the decision of before, stated in 03-api.md section 4.6.2 with every case in which the parent's device keeps the child, another device takes it or the request is denied; a first child left waiting without a device from a time it was on is ended stopped (reason capacity_exhausted while its request lives), never placed; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "coordinator_default": {
           "type": "boolean",
@@ -379,6 +395,10 @@
           "type": "boolean",
           "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "github_delivery_redelivery": {
+          "type": "boolean",
+          "description": "ADR-2032 S1c: the job deliveryledger.compare asks GitHub to send again the deliveries the ledger found missing, bounded per pass, per hour and per gap, and records each ask; off, it asks nothing and a gap closes only when a person redelivers it or after GitHub's three days; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "github_mirror": {
           "type": "boolean",
           "description": "ADR-2032 package S3: the jobs ghmirror.project and ghmirror.compare project the stored GitHub deliveries into the hub's mirror and compare it with the pull reader's tables; nothing reads the mirror's facts yet and no route of the hub is behind it, GET /v1/platform/github-mirror adds the mirror's figures while it is on; absent from a hub older than the feature, which a client reads as off"
@@ -399,6 +419,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_local_ci": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the local CI record: with pull_records the hub stores the local CI record of a report beside its comment, with records_decide as well the record alone counts and the comment is not posted; off, the local CI report is as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "task_todos": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -411,6 +435,26 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_closing": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores its closing record of a head, and with records_decide on too nobody posts the closing comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_notice": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, closing and notice records: with pull_records on as well the hub stores a notice record with each order of its guard and takes a session's notice record (check H3h), and with records_decide on too the guard asks for the parameter notice instead of a comment; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_release": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, how a release is recorded: with pull_records on as well, the hub takes the release record of a github.comment and names limits.release_record true; with records_decide on as well, the record alone counts and the comment is not posted; off, the comment is posted as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_visual_review": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the visual review as a record: with it and pull_records the hub stores the record of a visual review of screenshot baselines (ADR-1525) beside the comment; with it and records_decide the record alone counts, the visual review comment is refused and the carry reads the record; off, everything stays as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records_all_repositories": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
+        },
         "work_through": {
           "type": "boolean",
           "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
@@ -418,6 +462,18 @@
         "github_mirror_checks_model": {
           "type": "boolean",
           "description": "ADR-2032 package S4: with github_mirror on, the job ghmirror.project also projects the stored check_run, status and workflow_run deliveries into the hub's mirror, which a consumer on the hub reads as the checks of a head; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "ci_start_action": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, \"The comments end\": a member with write rights starts the heavy checks of a pull request head as a platform action (POST /v1/workgroups/{wg}/ci-starts, the CI controller takes it through GET /v1/device/ci-starts); off, the routes answer 404 and the comment /agent-ci run is the only way; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_owner_map": {
+          "type": "boolean",
+          "description": "ADR-2032 S3b: an organization's admin asks for the mapping of a GitHub owner to the organization (PUT /v1/orgs/{org}/github-owners/{owner}), a platform operator confirms it (POST /v1/platform/github-owners/{owner}/confirm) and either ends it (DELETE /v1/orgs/{org}/github-owners/{owner}); nothing reads the mapping yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "guest_hub_link": {
+          "type": "boolean",
+          "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
         },
         "pr_outcomes_book": {
           "type": "boolean",

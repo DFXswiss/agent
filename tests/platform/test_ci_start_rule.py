@@ -606,6 +606,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
+    # the volume run of the hub: by hand only, with the ref it measures; no heavy suite of the release suites
+    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
         "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},
@@ -6958,7 +6960,23 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
 # platform-web.yml runs the same commands on the release head.
 
-WEB_CHECK_STEP = "The release build checks of the web client"
+PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
+"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks and
+then the release build checks, so the job keeps its limit. Each part is a shell function of the step's script
+(`_part`); the rest of the script runs them, and tests/platform/test_light_consistency.py runs the whole step with
+stand-ins (a failing part fails the step, each output has a group of its own)."""
+PARTS_END = "# The parts end here; the rest runs them.\n"
+"""The line of the step's script after the last part."""
+PRIORITIES = {
+    "the platform tests beside the web lane": "nice -n 10",
+    "lint, format and types of the web client and the E2E harness": "nice -n 19",
+    "the release build checks": "nice -n 19",
+}
+"""Who steps back while both lanes share the runner's few cores, by how tight a part's own time limits are.
+`nice` changes no limit and no check. The web and UI tests (Vitest: hooks and tests with limits of seconds) and
+`npm ci`, which they wait for, keep the normal priority. The platform tests (180 s per test) step back behind
+them, and what has no limit of its own steps back behind both. Before, a hook of `web/tests/ui/setup.ts` ran into
+its 10 s beside the four workers of the platform tests at the same priority (run 51523928787)."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
@@ -6970,9 +6988,24 @@ def _pr_check_steps(workflows: dict[str, dict[Any, Any]] | None = None) -> list[
 
 
 def _web_check_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
-    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_CHECK_STEP]
-    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_CHECK_STEP!r}"
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == PARTS_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {PARTS_STEP!r}"
     return steps[0]
+
+
+def _part(run: str, name: str) -> str:
+    """The body of the shell function `name` of the parts step, without the two spaces of its indentation."""
+    _head, found, rest = run.partition(f"\n{name}() {{\n")
+    assert found, name
+    body = rest.split("\n}\n", 1)[0]
+    return "\n".join(line.removeprefix("  ") for line in body.split("\n")) + "\n"
+
+
+def _web_build_script(run: str) -> str:
+    """The parts of the step's script and a call of the release build part alone, as `part` calls it in the step."""
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    return parts + "web_build\n"
 
 
 def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client() -> None:
@@ -6996,17 +7029,24 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
-    assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    build = _part(step["run"], "web_build")
+    # the build has no time limit of its own, so it steps back behind the tests of both lanes (`PRIORITIES`)
+    assert build.rstrip().endswith("\nnice -n 19 make platform-web-check")
     # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
     # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
-    lines = step["run"].split("\n")
+    lines = build.split("\n")
     assert lines[1:4] == [
         'if [ "$EVENT" = push ]; then',
         '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
         "  exit 0",
     ]
     for path in WEB_CHECK_PATHS:
-        assert path in step["run"].split("\n")[0]
+        assert path in lines[0]
+    # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    start = runner.index('  ( cd "$tree" && { part web_static; part web_build; } ) &')
+    assert runner[start - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
 
@@ -7032,7 +7072,6 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 # suite platform-web, those of e2e/platform in no workflow (only the local `make platform-e2e`), so prettier findings
 # reached develop and turned release #1434 red (#1482). The required light jobs cover them on every update.
 
-WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
 """Four workers for independent checks: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
 WEB_STATIC_RECIPES = {
@@ -7062,29 +7101,44 @@ def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
 
 
 def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
-    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_STATIC_STEP]
-    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_STATIC_STEP!r}"
-    return steps[0]
+    """The parts step, which holds the web checks as its part `web_static`."""
+    return _web_check_step(workflows)
 
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
-    """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
-    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
-    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
-    alone, the same work as on every other event."""
+    """The part runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
+    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A push run skips it: only light
+    checks run automatically (owner decision of 2026-12-22, ADR-1998), and the release head gets these checks in
+    platform-web.yml of the release suites, which the release gate requires before main
+    (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types alone, the same work as
+    on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
-    assert step == {
-        "name": WEB_STATIC_STEP,
-        "run": (
-            'if [ "$GITHUB_EVENT_NAME" != push ]; then\n'
-            "  npm ci --prefix web\n"
-            "  python3 -I scripts/light_consistency.py web\n"
-            "  python3 -I scripts/light_consistency.py ui\n"
-            f"  {WEB_STATIC_STEP_RUN}\nfi\n"
-        ),
-    }
+    # `part` takes the exit code with `||`, so `set -e` does not act inside a part: every command is joined with `&&`
+    assert _part(step["run"], "web_static") == (
+        "npm ci --prefix web \\\n"
+        "  && python3 -I scripts/light_consistency.py web \\\n"
+        "  && python3 -I scripts/light_consistency.py ui \\\n"
+        f"  && nice -n 19 {WEB_STATIC_STEP_RUN}\n"
+    )
+    assert _part(step["run"], "platform_tests") == (
+        '"${platform_nice[@]}" python3 -I scripts/light_consistency.py platform\n'
+    )
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    # a push names and starts the platform tests alone; `npm ci` writes only into the copy of the checkout
+    names = runner.index("names=(platform_tests)")
+    # `PRIORITIES`: the platform tests step back only while the web lane runs beside them, never on a push
+    assert runner[names - 1 : names + 4] == [
+        "platform_nice=()",
+        "names=(platform_tests)",
+        'if [ "$GITHUB_EVENT_NAME" != push ]; then',
+        "  names+=(web_static web_build)",
+        "  platform_nice=(nice -n 10)",
+    ]
+    assert step["run"].count("nice -n ") == len(PRIORITIES)
+    assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
+    assert runner.index("part platform_tests &") > runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
+    assert 'tree="$RUNNER_TEMP/check-web"' in runner
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
     # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
     assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
@@ -7240,7 +7294,7 @@ DISPATCH = "workflow_dispatch"
 def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
-    assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
+    assert run_web_check(tmp_path, _web_build_script(_web_check_step()["run"]), **case) is expected
 
 
 @pytest.mark.parametrize(
@@ -7295,4 +7349,4 @@ def test_the_web_check_tests_catch_each_mutation(
     assert old in run, label
     mutated = run.replace(old, new, 1)
     assert mutated != run, label
-    assert run_web_check(tmp_path, mutated, **case) is False, label
+    assert run_web_check(tmp_path, _web_build_script(mutated), **case) is False, label

@@ -98,6 +98,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -311,6 +312,11 @@ WAKE_NOTE = Change("WAKE-NOTE")
 SUBAGENT_RETRY = Change("SUBAGENT-RETRY")
 """The guest change that knows `reason` and `cause` in the failed and the running answer of `get_subagent_result`
 (`subagents.retries`): a guest without it gets these answers without the fields."""
+
+WAITING_BOUNDS = Change("E-92-V5-WAITING-LIMITS")
+"""The guest change that knows the optional `subagent_max_task_live` and `subagent_max_device_waiting` in
+`get_context.limits` (E-92-V5, ADR-088 section 2): a guest without it gets the limits without them
+(`agent_runner.subagents.limits.context_limits`), as its contract allows no further field."""
 
 
 def move_code(code: Any) -> Any:
@@ -665,6 +671,16 @@ MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
 """The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
 each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
 field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
+RECORDS_RULES = Change("RECORDS-RULES")
+"""The guest change that takes the hub's switches of the review records with a session's start and renders the rules
+file with their blocks (`sessions-create.request.json#/properties/harness/properties/rule_switches`,
+`agent_guest.harness.switched`): an older guest refuses the field (its contract is closed), so it is sent only to a
+guest with this change (`agent_runner.rules.switches`)."""
+RECORDS_ALL_RULES = Change("RECORDS-ALL-RULES")
+"""The guest change that also takes the switch `pull_records_all_repositories` in `harness.rule_switches` (the records
+of the pull requests outside the core repositories, docs/platform/pull-request-records.md, "Light checks, Ready and the
+prompts outside the core repositories"): a guest with `RECORDS_RULES` alone refuses that value (its enum is closed), so
+it is sent only to a guest with this change (`agent_runner.rules.switches`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is
@@ -679,6 +695,35 @@ QUESTION_RULE = WORK_THROUGH
 `human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
 operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
 before."""
+QUESTION_ACCEPTED = Change("WORK-THROUGH-ACCEPTED")
+"""The guest change of #2310 (one guest version step): the guest's `sandbox_ready` names the question rule of the start
+it accepted (`question_rule`, null for none), so the runner expects that form of acknowledgement from it
+(`agent_runner.rules.questions`, form `rule`); a record of such a guest that names neither acknowledges nothing (Review
+2 of #2335 at 80407f6, finding 4). It adds no request field, so nothing is gated on the way to the guest."""
+HANDOVER = Change("WORK-THROUGH-HANDOVER")
+"""The guest change of #2335 (Review 2 of #2310, findings 1 and 2; one guest version step): the guest binds a
+hand-over of the work-through rules to its own state. `CONTINUATION_TURN`, `CONTINUATION_AGAIN` and `QUESTION_ATTEMPT`
+name it for each part; an older guest refuses the new fields (its contracts are closed), so each is sent only to a
+guest with it."""
+CONTINUATION_TURN = HANDOVER
+"""The gate of the turn of a continuation (`agent_runner.notices.delivery`): the start of a main session names how many
+prompts its guest accepted (`sessions-create.request.json#/properties/accepted_turns`), the registration of the hub's
+continuation of an early stop names the turn it answers (`session-prompts.request.json#/properties/turn`), and the
+guest registers and accepts it only while its own count is that turn; a continuation a newer turn overtook is
+withdrawn and journaled `prompt_refused unregistered` with its own prompt ID, so the runner reports it `held`. The
+registration with the turn also names the identity of its attempt (`session-prompts.request.json#/properties/attempt`),
+which the guest names in its `prompt_refused` and `prompt_accepted` of that row (Review 2 of #2335 at 25f020d, finding
+3); it goes only with the turn, so this gate covers it and no guest with the turn lacks it."""
+CONTINUATION_AGAIN = HANDOVER
+"""The gate of the registration again of a bound continuation (`agent_runner.notices.delivery.again`): it carries
+`again` (`session-prompts.request.json#/properties/again`), which the guest takes only while the unused row of exactly
+that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
+or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
+(Review 1 of #2335 at 820195a, finding 3)."""
+QUESTION_ATTEMPT = HANDOVER
+"""The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
+attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the
+attempt it accepted, so the runner records its own stored rule of exactly that attempt."""
 QUESTION_CODES = {"question_needs_reason": "params_invalid"}
 """The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays). Such a guest's
 own questions are never refused with it; it may read the refusal of another session of its task or workgroup
@@ -796,6 +841,25 @@ async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]
     cursor = await conn.execute(_QUERY, (vm_id,))
     row = await cursor.fetchone()
     return None if row is None else (str(row[0]), [str(name) for name in row[1]])
+
+
+KNOWN_CHANGES: Mapping[str, Change] = MappingProxyType({name: Change(name) for name in contract_version.changes()})
+"""The gate of every guest contract change of this tree, by name (`contract_version.changes`, the change files of
+the installed guest): read once when the module is imported, outside the event loop, like every other `Change` of
+this module, so `holds_change` asks the filesystem nothing while a start or resume runs (second review of #2229,
+L3). The tree is installed and does not change while the daemon runs."""
+
+
+async def holds_change(db_or_conn: Any, vm_id: str | None, name: str) -> bool:
+    """Whether the guest of `vm_id` holds the guest contract change `name` that the hub named (not a gate of this
+    tree: `decisions.model_guest_changes`, decisions/CLI-355.md decision 9, amendment of 2026-12-23). A name this tree
+    has no change file for (`KNOWN_CHANGES`, in memory) is held by no golden of this device - a golden holds exactly the
+    names of the tree it was built from - so it is False, also for a new VM (`vm_id` None): fail closed. Every other
+    name is `current_guest` of its `Change`, which reads only the VM's golden record."""
+    change = KNOWN_CHANGES.get(name)
+    if change is None:
+        return False
+    return await current_guest(db_or_conn, vm_id, change)
 
 
 async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:

@@ -190,9 +190,9 @@ REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
+"""The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 TODOS_OPEN = "todos_open"
 """`waiting` of a task the rule would book while a to-do of it is open (the switch `task_todos`, module docstring)."""
-"""The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 COMPLETING = "completing"
 """`waiting` of a task the rule books but whose close a report leaves to the job `contexts.pulls_done` (module
 docstring, "Closes beyond the request's share")."""
@@ -882,8 +882,9 @@ def _fallbacks(
 ) -> dict[int, str]:
     """The model a Review 2 may name beside the decided one for each asked item (ADR-1882 amendment of 2026-12-23):
     for an item that names a core pull request of the hub's list (`pull`, `repos`), when any task linked to that pull
-    request fell back (`review2_fallback.models_of_pulls`, as every gate reads it); for any other item, when the
-    link's own task fell back (`review2_fallback.of_tasks`). Two statements at most for the whole answer."""
+    request fell back or cannot start the preferred model (`review2_fallback.models_of_pulls`, as every gate reads it);
+    for any other item, when the link's own task fell back or cannot start it (`review2_fallback.models_of_tasks`). A
+    few statements for the whole answer: two per kind of item, and one more per preferred model in effect."""
     pulls: dict[int, tuple[UUID, int]] = {}
     tasks: dict[int, UUID] = {}
     for index in asked:
@@ -894,9 +895,9 @@ def _fallbacks(
         else:
             tasks[index] = scope[2]
     by_pull = review2_fallback.models_of_pulls(connection, pulls.values()) if pulls else {}
-    by_task = review2_fallback.of_tasks(connection, tasks.values()) if tasks else {}
+    by_task = review2_fallback.models_of_tasks(connection, tasks.values()) if tasks else {}
     found = {index: by_pull[pull] for index, pull in pulls.items() if pull in by_pull}
-    found.update({index: by_task[str(task)]["model"] for index, task in tasks.items() if str(task) in by_task})
+    found.update({index: by_task[str(task)] for index, task in tasks.items() if str(task) in by_task})
     return found
 
 

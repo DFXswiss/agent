@@ -389,6 +389,14 @@
                   "type": "null"
                 }
               ]
+            },
+            "subagent_max_task_live": {
+              "description": "E-92-V5: a bound of the platform's settings (ADR-088 section 2) on a subagent that waits for a device, apart from the limits above: it waits only while its task has fewer sessions that have not ended; never 0; absent when the hub sends none",
+              "$ref": "../common.json#/$defs/count"
+            },
+            "subagent_max_device_waiting": {
+              "description": "E-92-V5: a bound of the platform's settings (ADR-088 section 2) on a subagent that waits for a device, apart from the limits above: it waits only while fewer subagents wait without a device for the sessions of its parent's device; never 0; absent when the hub sends none",
+              "$ref": "../common.json#/$defs/count"
             }
           },
           "required": [

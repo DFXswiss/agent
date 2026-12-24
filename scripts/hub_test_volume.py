@@ -159,17 +159,22 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "ci_starts": 120,
     "pull_overview": 50,
     "children": 500,
     "deploy_signatures": 20,
     "approval_keys": 20,
     "watchers": 200,
     "worklogs": 250,
+    "todos": 120,
     "topics": 60,
     "timeline_epics": 150,
     "timeline_links": 100,
     "issue_types": 100,
     "resolutions": 100,
+    "rules": 2_000,
+    "rules_live": 200,
+    "rule_runs": 500,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -207,6 +212,9 @@ all {n}", and its sub-page `.../keys` all of them; public keys only, written whe
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
 the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page.
+`todos`: the to-dos of the small task (pull request records, behind the switch `task_todos`), a person's each, every
+seventh dropped, more than two pages of the hub's list (50), so the card shows ten and `/o/:org/t/:task/todos` all, in
+more than one page; the small task, whose few events let the browser's bounded walk open every text.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
 `blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows."""
@@ -628,12 +636,13 @@ class Seeder:
         lap("ai value")
         self.value_usage(org, [member.id for member in members], counts)
         lap("ai value usage")
-        self.core_pulls(org, tasks[0], counts["core_pulls"])
+        self.core_pulls(org, tasks[0], counts["core_pulls"], starts=(founder, counts["ci_starts"]))
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
-        lap("children, watchers, work logs and topics")
+        rule = self.rules_and_todos(founder, org, topic, tasks, counts)
+        lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -654,6 +663,7 @@ class Seeder:
             # the deploy target and its open request (`deploy_target`, `deploy_request`)
             **self.deploy(founder, org, counts["deploy_signatures"]),
             "topic": topic,
+            "rule": rule,
             "members": len(members),
             "unseedable": self.unseedable,
             "counts": counts,
@@ -1579,6 +1589,99 @@ class Seeder:
         self.topic_types(org, topic)
         return topic
 
+    def rules_and_todos(
+        self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The automation rules (`automation`) and the to-dos of the second task (`todos`), in this order; returns the
+        newest rule."""
+        rule = self.automation(founder, org, topic, tasks, counts)
+        self.todos(founder, org, tasks[1], counts["todos"])
+        return rule
+
+    def automation(self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]) -> str:
+        """The automation rules of the organization (work management, WM-15a; `rules`, `rules_live` and `rule_runs` of
+        `COUNTS`): the stored bound (2 000) with the live bound (200) not archived - every fourth live one switched off,
+        every tenth of the first topic -, each live one named by its sealed `rule.profile`, so the landing pages show
+        ten of many and the full lists read the archived ones page by page; and `rule_runs` runs of the newest rule on
+        the tasks of the organization's workgroup in every outcome, more than the rule's page shows (ten) and than one
+        page of its full list. Rows inserted directly like the tasks themselves. Returns the newest rule."""
+        start = now() - timedelta(days=2)
+        live = counts["rules_live"]
+        rules = [str(uuid7()) for _ in range(counts["rules"])]
+        newest = rules[-1]
+        actions = Jsonb([{"kind": "status", "status": "completed"}])
+        rows = []
+        for index, ref in enumerate(rules):
+            # the newest IDs are the live ones: the list reads newest first
+            alive = index >= len(rules) - live
+            state = ("disabled" if index % 4 == 1 else "enabled") if alive else "archived"
+            gone = None if alive else start
+            on_topic = topic if alive and index % 10 == 3 else None
+            rows.append(
+                (
+                    ref,
+                    org.id,
+                    on_topic,
+                    Jsonb({}),
+                    actions,
+                    state,
+                    founder.id,
+                    start,
+                    founder.id,
+                    start,
+                    founder.id if gone else None,
+                    gone,
+                )
+            )
+        outcomes = ("done", "unchanged", "not_matched", "skipped", "no_access", "failed", "depth", "loop", "throttled")
+        runs = [
+            (
+                str(uuid7()),
+                newest,
+                org.id,
+                org.wg,
+                tasks[2 + index % 400],
+                f"task:{index}",
+                str(uuid7()),
+                index % 3,
+                outcomes[index % len(outcomes)],
+                founder.id,
+                start + timedelta(minutes=index),
+            )
+            for index in range(counts["rule_runs"])
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.automation_rule (id, org_id, topic_id, trigger, trigger_field, condition, actions,"
+                " state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at, since_seq)"
+                " VALUES (%s, %s, %s, 'children_done', NULL, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, 0)",
+                rows,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+                " event_key, chain_id, depth, outcome, acted_as, at)"
+                " VALUES (%s, %s, 1, %s, %s, %s, 'children_done', 1, %s, %s, %s, %s, %s, %s)",
+                runs,
+            )
+        # the newest rule - the one whose page is measured - has the longest description the contract takes in the most
+        # lines (1,000 lines of one character, 1,999 characters), so the calm guard measures its preview (ADR-796 C2)
+        longest = "\n".join(str(index % 10) for index in range(1000))
+        self.store(
+            founder,
+            [
+                org.seal(
+                    founder,
+                    "rule.profile",
+                    {"name": f"Rule {index:04d}", **({"description": longest} if ref == newest else {})},
+                    scope="org",
+                    ref=ref,
+                )
+                for index, ref in enumerate(rules)
+                if index >= len(rules) - live
+            ],
+        )
+        return newest
+
     def topic_types(self, org: Org, topic: str) -> None:
         """The list of types of `topic` (work management, WM-19b): the five built-in types, then every live own type of
         the organization (`work_config`: 50, the live bound), every seventh entry hidden - 55 entries, more than the
@@ -1673,6 +1776,44 @@ class Seeder:
                 ],
             )
 
+    def todos(self, founder: Actor, org: Org, task: str, count: int) -> None:
+        """`count` to-dos of `task` written by the founder, every seventh dropped by the founder, the rest open
+        (`todos` of `COUNTS`): rows without content inserted directly like the tasks themselves, with the task's count
+        of open to-dos the hub keeps, and the text of each sealed as the event `task.todo` of its creator (`ref` the
+        to-do), as a browser stores it before it adds the to-do."""
+        start = now() - timedelta(days=1)
+        rows: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start + timedelta(minutes=index)
+            dropped = index % 7 == 6
+            rows.append(
+                (
+                    str(uuid7()),
+                    org.id,
+                    org.wg,
+                    task,
+                    index + 1,
+                    founder.id,
+                    at,
+                    "dropped" if dropped else "open",
+                    at,
+                    founder.id if dropped else None,
+                )
+            )
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at,"
+                " state, state_at, dropped_by) VALUES (%s, %s, %s, %s, %s, 'person', %s, %s, %s, %s, %s)",
+                rows,
+            )
+            open_todos = sum(1 for row in rows if row[7] == "open")
+            cursor.execute("UPDATE hub.task SET open_todos = %s WHERE id = %s", (open_todos, task))
+        events = [
+            org.seal(founder, "task.todo", {"text": f"Volume to-do {row[4]:03d}"}, ref=row[0], task=task)
+            for row in rows
+        ]
+        self.store(founder, events)
+
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written
         directly like the tasks themselves, through the hub's triggers, which check the tree (`task_tree`: one level
@@ -1722,12 +1863,13 @@ class Seeder:
                 rows,
             )
 
-    def core_pulls(self, org: Org, task: str, count: int) -> None:
+    def core_pulls(self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
         and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
         ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
-        themselves."""
+        themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
+        (`ci_starts`)."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1789,6 +1931,35 @@ class Seeder:
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 stages,
+            )
+        if starts is not None:
+            self.ci_starts(org, *starts)
+
+    def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
+        """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup
+        (docs/platform/pull-request-records.md, "The comments end"), more than one page of the hub's 20, newest last:
+        taken by a device, every tenth refused `unknown_check`, the newest one open - rows without content, inserted
+        directly like the core pull requests themselves."""
+        start = now() - timedelta(days=1)
+        device = str(uuid7())
+        rows: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start + timedelta(minutes=index)
+            state = "open" if index == count - 1 else "refused" if index % 10 == 9 else "taken"
+            ended = None if state == "open" else at
+            rows.append(
+                (
+                    str(uuid7()), org.id, org.wg, 1, "a" * 40, ["nope"] if state == "refused" else ["e2e"][: index % 2],
+                    founder.id, state, "unknown_check" if state == "refused" else None, at, ended,
+                    None if ended is None else device,
+                )
+            )  # fmt: skip
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, %s, %s, %s, %s, %s, %s,"
+                " %s, %s)",
+                rows,
             )
 
     def pull_overview(self, org: Org, founder: Actor, count: int) -> None:

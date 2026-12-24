@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "access": {
+    "platform": {
+      "default": "deepseek/deepseek-v4-pro",
+      "allowed": [
+        "deepseek/deepseek-v4-pro"
+      ],
+      "providers_allowed": []
+    },
+    "api_key": {
+      "default": null,
+      "allowed": [
+        "claude-opus-5-6"
+      ]
+    },
+    "subscription": {
+      "default": null,
+      "allowed": [
+        "claude-opus-5-6"
+      ]
+    }
+  },
+  "models": {
+    "deepseek/deepseek-v4-pro": {
+      "context_window": 1048576,
+      "max_output": 393216,
+      "price_per_mtok": {
+        "input": 0.9,
+        "output": 1.5,
+        "cache_read": 0.2,
+        "cache_write": 0.9
+      }
+    },
+    "claude-opus-5-6": {
+      "label": "Claude Opus 5.6",
+      "requires_guest_change": "CLI-355-default-models",
+      "context_window": 1000000,
+      "max_output": 128000,
+      "price_per_mtok": {
+        "input": 4.0,
+        "output": 20.0,
+        "cache_read": 0.2,
+        "cache_write": 5.0
+      }
+    }
+  }
+}

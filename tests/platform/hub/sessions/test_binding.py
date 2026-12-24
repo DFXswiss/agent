@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.handling.settings import DEFAULTS
 from agent_hub.models.families import FAMILIES
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
@@ -26,6 +27,10 @@ from tests.platform.hub.tasks.support import Desk
 
 PLATFORM_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 OPUS = "claude-opus-5-5"
+ROLE_MODEL = DEFAULTS["session_model"]
+"""The role model a task created without a model stores while its organization has no setting (ADR-1012 section 4)."""
+OWNER_MODEL = "claude-sonnet-5-5"
+"""The owner's settings model: never DFX's `session_model`, so the role model's precedence shows for both defaults."""
 BOUND = "SELECT bound_family, bound_model_id FROM hub.session WHERE id = %s"
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 AT = datetime(2026, 12, 7, 23, 0, tzinfo=UTC)
@@ -89,16 +94,17 @@ def test_the_device_state_hands_the_binding_to_the_device(world: World, fleet: F
     desk.transition(session, "vm_assigning", model_access="platform", model_id=PLATFORM_MODEL)
     [item] = state(fleet, desk.scene.device)["sessions"]
     assert item["binding"] == {"family": "openrouter", "model_id": PLATFORM_MODEL}
-    # the owner's settings change: the binding stays what the session was started on
+    # the owner's settings change: the binding stays what the session was started on; the preferred model stays the
+    # task's role model (DFX's `session_model`, ADR-1012 section 4), which comes before the owner's model
     desk.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
         " VALUES (%s, 'subscription', %s, 'de', %s)",
         desk.scene.writer.id,
-        OPUS,
+        OWNER_MODEL,
         desk.hub.clock(),
     )
     [item] = state(fleet, desk.scene.device)["sessions"]
-    assert (item["model_access_pref"], item["model_id_pref"]) == ("subscription", OPUS)
+    assert (item["model_access_pref"], item["model_id_pref"]) == ("subscription", ROLE_MODEL)
     assert item["binding"] == {"family": "openrouter", "model_id": PLATFORM_MODEL}
 
 

@@ -9,17 +9,30 @@
     ["created_at", "timestamp with time zone"],
     ["expires_at", "timestamp with time zone"],
     ["org_id", "uuid"],
-    ["slot", "uuid"]
+    ["slot", "uuid"],
+    ["credential_id", "uuid"]
   ],
   "closed": [
     ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login"]],
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["device_request_binding_kept", "A", ["row", "before", "update"], "device_request_binding_kept"]
+  ],
   "notes": {
+    "triggers": [
+      "a statement that sets credential_id (only the previous hub code does) to another record than the binding in",
+      "hub.request_binding is refused, so that code's repeat after a rollback rolls back as a whole, for every writer",
+      "(Review 2 of #2401, migration 20261224012514_request_binding_kept; 1 = row, 2 = before, 16 = update of",
+      "credential_id)"
+    ],
     "columns": [
       "KOR-47, migration 0022",
-      "KOR-73, migration 0041 (ADR-100)"
+      "KOR-73, migration 0041 (ADR-100)",
+      "ADR-1882 amendment, migration 20261223200001_transfer_login_replay_order: the record a program.login wrote;",
+      "legacy since 20261224005232_request_binding: still read, written only by the previous hub code (the binding",
+      "is hub.request_binding)"
     ],
     "closed": [
       "migration 0099_telegram_bot (ADR-706)",

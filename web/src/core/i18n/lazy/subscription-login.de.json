@@ -65,6 +65,7 @@
   "register.consent.age": "Die Kontoinhaberin oder der Kontoinhaber hat bestätigt, das Mindestalter des Anbieters erreicht zu haben.",
   "register.consent.marketing": "Die Kontoinhaberin oder der Kontoinhaber möchte Produkt-E-Mails des Anbieters erhalten.",
   "orgs": "Für Sessions dieser Organisationen freigeben (leer: nur messen)",
+  "orgs.admin-private": "Für eine Organisation freigegeben, dient dieses Abo auch der privaten Organisation jedes ihrer Admins.",
   "batch": "Mehrere Abos hinzufügen",
   "batch.intro": "Jedes Abo wird in einer eigenen Sandbox angemeldet, alle gleichzeitig. Ein Abo mit eigenem Postfach meldet sich selbst an; bei den anderen öffnest du den Link und fügst den Code ein.",
   "batch.row": "Abo {number}",

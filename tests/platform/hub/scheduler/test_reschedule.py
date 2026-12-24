@@ -177,7 +177,7 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     desk.online(desk.scene.device)
     scheduler_signals._context.clear()  # the tasks route bound it
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
-    assert scheduler_signals._pending == []
+    assert not scheduler_signals._pending
 
     class Closed:
         closed = True

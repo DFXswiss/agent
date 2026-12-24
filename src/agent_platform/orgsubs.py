@@ -6,10 +6,14 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 `rename`, `note`, `use`, `mailbox`, `remove`) take an organization's subscription by its ID like an own one
 (`agent_platform.subscriptions.owner_keys`).
 
-- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
-  with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
-  ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
-  and `rotation_due`.
+- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
+  as stored comes with the rows), each row with its label and address opened with the organization's key and its one
+  name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
+  subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
+  version; its login is `agent-platform program login --org <org>`), and `rotation_due`.
+- `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
+  members - of the caller's own records, or with `--org` of the organization's records for an admin
+  (`subaddresses.store`).
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -38,7 +42,7 @@ import secrets
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import subscriptions
+from agent_platform import subaddresses, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -120,8 +124,16 @@ def _renewal_due(body: dict[str, Any], now: float) -> float | None:
 
 def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
     """`(record ID, version, body)` of the caller's own subscription login of the second program, opened with its
-    `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
-    `credentials.author_key`); None without one."""
+    `CK` after the check of its author (`_own_program_record`); None without one."""
+    found = _own_program_record(account)
+    return None if found is None else (found[0], found[1], found[3])
+
+
+def _own_program_record(account: Account) -> tuple[str, int, str, dict[str, Any]] | None:
+    """`(record ID, version, signature, body)` of the caller's own subscription login of the second program, opened
+    with its `CK` after the check of its author (a device the verified logs entitle to the caller's `CK` logged it in,
+    `credentials.author_key`); the signature (`sig`) of the stored record binds a write of its address
+    (`subaddresses`). None without one."""
     from agent_platform import credentials  # noqa: PLC0415 - credentials imports the device requests of this tool
 
     try:
@@ -130,7 +142,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         if error.fields.get("hub_error") == "not_found":
             return None
         raise
-    record = answer.get("record")
+    record: Any = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (account.user_id, PROGRAM_KIND):
         raise subscriptions.Unverifiable("header_invalid")
@@ -147,7 +159,7 @@ def _own_program(account: Account) -> tuple[str, int, dict[str, Any]] | None:
         raise subscriptions.Unverifiable(error.code) from None
     if not isinstance(opened, dict):
         raise subscriptions.Unverifiable("params_invalid")
-    return str(checked["id"]), int(str(checked["version"])), opened
+    return str(checked["id"]), int(str(checked["version"])), str(record["sig"]), opened
 
 
 def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:
@@ -282,8 +294,15 @@ def _open(account: Account, record_id: str, org: str | None) -> tuple[int, dict[
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions org` (module docstring)."""
     org = uuid_argument(args.org)
-    answer = account.call("GET", f"{_base(org)}/subscriptions")
+    # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
+    answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    records = answer.get("records")
+    sealed = {
+        str(item.get("id")): item.get("record")
+        for item in (records if isinstance(records, list) else [])
+        if isinstance(item, dict)
+    }
     keys = account.org_cred_keys(org)
     shown = []
     for row in rows:
@@ -294,10 +313,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "state": row.get("state"),
             "need": row.get("need"),
         }
-        found = subscriptions.fetch(account, record_id)
         try:
-            if found is None:
+            if record_id not in sealed:
                 raise subscriptions.Unverifiable("not_found")
+            found = {"owner_id": org, "record": sealed[record_id]}
             _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
             entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
             entry["status"] = "logged_in" if "token" in body else "not_logged_in"
@@ -305,22 +324,53 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.clear()
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
+        # the one name of the row, as the page's list of the organization names it (`recordTitle` of the web); one
+        # removed since the list was read is no longer there
+        gone = entry.get("unverifiable") == "not_found"
+        entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
-    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
-    program = []
-    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
-        record = item.get("record")
-        header = record.get("header") if isinstance(record, dict) else {}
-        header = header if isinstance(header, dict) else {}
-        program.append(
-            {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
-        )
     return {
         "org_id": org,
         "subscriptions": shown,
-        "program_subscriptions": program,
+        "program_subscriptions": _program_list(account, org, answer, keys),
         "rotation_due": answer.get("rotation_due") is True,
     }
+
+
+def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
+    """The organization's subscription of the second agent program in `subscriptions org` (ADR-1882 as amended), from
+    the same answer: opened with the organization's key after the check of its author (`_opened_org_record`), titled by
+    the address its access token names by the one naming rule (`subaddresses.program_title`), never a secret. One that
+    does not verify or open names why (`unverifiable` and its title) and no status."""
+    rows = _program_rows(answer)
+    if not rows:
+        return []
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    program = []
+    for item in rows:
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        header = header if isinstance(header, dict) else {}
+        # a record without an ID is named by the placeholder of an unknown one in its sentence
+        record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
+        entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        try:
+            ours = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
+            if not ours or not isinstance(header.get("id"), str):
+                raise subscriptions.Unverifiable("header_invalid")
+            _version, body = _opened_org_record(log, readers, keys, record)
+        except subscriptions.Unverifiable as error:
+            entry["unverifiable"] = error.code
+            entry.update(subaddresses.own_title({"id": record_id, "unverifiable": error.code}))
+        else:
+            token = body.get("token")
+            body.clear()
+            email = subaddresses.token_address(token)
+            entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
+            entry.update(subaddresses.program_title((record_id, email), record_id))
+        program.append(entry)
+    return program
 
 
 def _domain(value: str) -> str:
@@ -466,7 +516,25 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     program = _program_id(account, org, to_org=target is None) if pending else None
     moved = [_move(account, org, job, record_id, target, program=record_id == program) for record_id in pending]
     final = _job(account, org, job)
-    return {"org_id": org, "transfer": final["transfer"], "moved": moved, "items": final["items"]}
+    items = final["items"]
+    return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
+    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
+    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
+    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
+    of #2266, finding 10)."""
+    reasons = {
+        str(item.get("subscription_id")): item.get("reason")
+        for item in items
+        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
+    }
+    found: list[dict[str, Any]] = []
+    for entry in moved:
+        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
+        found.append(entry if stored is None else {**entry, "reason": stored})
+    return found
 
 
 def _back(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -620,3 +688,14 @@ def register(tree: Tree, group: Any) -> None:
         words="schlüssel rotieren organisation admin entfernt rotate key organization admin removed",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "addresses",
+        subaddresses.store,
+        "store the e-mail addresses of your subscriptions (or with --org of an organization's) for the members",
+        writes=True,
+        example="agent-platform subscriptions addresses --org <org_id>",
+        words="adresse email speichern mitglieder titel address e-mail store members title",
+        then="agent-platform subscriptions list",
+    )
+    sub.add_argument("--org", help="the organization whose subscriptions you store the addresses of, as its admin")

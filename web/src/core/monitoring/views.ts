@@ -134,6 +134,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full to-do list of a task (pull request records, behind the switch `task_todos`)
+    '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
     '/o/:org/topics',
     '/o/:org/topics/all',
@@ -147,11 +149,20 @@ export const VIEW_PATTERNS = {
     '/o/:org/settings/issue-types/all',
     '/o/:org/settings/resolutions',
     '/o/:org/settings/resolutions/all',
+    // the automation rules (WM-15a): the organization's page and its full list, the page of a rule and the full list of
+    // its runs, and the full list of a topic's rules
+    '/o/:org/settings/automation',
+    '/o/:org/settings/automation/all',
+    '/o/:org/settings/automation/rules/:rule',
+    '/o/:org/settings/automation/rules/:rule/runs',
+    '/o/:org/topics/:topic/automation/all',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
     '/github/:owner/:repo/pull/:number/all',
+    // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
+    '/github/:owner/:repo/pull/:number/ci-starts/:wg',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

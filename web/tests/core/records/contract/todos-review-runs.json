@@ -1,0 +1,64 @@
+{
+  "todos": [
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000211",
+      "task_id": "0193f1a0-0000-7000-8000-000000000201",
+      "position": 1,
+      "origin": "review",
+      "record_id": "0193f1a0-0000-7000-8000-000000000205",
+      "finding_position": 2,
+      "pull": {
+        "repo": "example-org/example-repo",
+        "number": 42
+      },
+      "session_id": "0193f1a0-0000-7000-8000-000000000206",
+      "created_by": null,
+      "created_at": "2026-12-23T10:00:00.000Z",
+      "state": "open",
+      "state_at": "2026-12-23T10:00:00.000Z",
+      "done": null,
+      "dropped_by": null
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000212",
+      "task_id": "0193f1a0-0000-7000-8000-000000000201",
+      "position": 2,
+      "origin": "review",
+      "record_id": "0193f1a0-0000-7000-8000-000000000207",
+      "finding_position": 1,
+      "pull": {
+        "repo": "example-org/example-repo",
+        "number": 42
+      },
+      "session_id": "0193f1a0-0000-7000-8000-000000000206",
+      "created_by": null,
+      "created_at": "2026-12-23T10:05:00.000Z",
+      "state": "open",
+      "state_at": "2026-12-23T10:05:00.000Z",
+      "done": null,
+      "dropped_by": null
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000213",
+      "task_id": "0193f1a0-0000-7000-8000-000000000201",
+      "position": 3,
+      "origin": "person",
+      "record_id": null,
+      "finding_position": null,
+      "pull": null,
+      "session_id": null,
+      "created_by": "0193f1a0-0000-7000-8000-000000000204",
+      "created_at": "2026-12-23T11:00:00.000Z",
+      "state": "open",
+      "state_at": "2026-12-23T11:00:00.000Z",
+      "done": null,
+      "dropped_by": null
+    }
+  ],
+  "next_after": null,
+  "open_todos": 3,
+  "review_runs": {
+    "0193f1a0-0000-7000-8000-000000000205": 1,
+    "0193f1a0-0000-7000-8000-000000000207": 2
+  }
+}

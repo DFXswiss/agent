@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["step", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["at", "timestamp with time zone"],
+    ["read", "boolean"],
+    ["general", "double precision"],
+    ["fable", "double precision"]
+  ],
+  "primary_key": ["device_id", "label", "step", "ts"],
+  "indexes": [
+    "(device_id, label, step, ts) INCLUDE (at, read, general, fable)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the figure of a device's token file's newest sample before the end of each step of the course",
+      "(20261224091001_subscription_step)"
+    ],
+    "primary_key": [
+      "migration 20261224091001_subscription_step"
+    ],
+    "indexes": [
+      "the one index, the primary key covering the payload (20261224091001_subscription_step)"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction, the expired steps deleted (20261224091001_subscription_step)"
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-guest-links.response.json",
+  "title": "GET /v1/device/guest-links response",
+  "description": "ML-06, first part: the calling device's links made or heard in the last 10 minutes, newest first, one per work VM (its newest enrolled link, else its newest link), at most 128; state live: the guest was heard within 75 seconds and its job helper answered, which the device takes as the VM's answer; pending: no report yet, shortly after the link or its enrollment; silent: anything else, where the device asks the VM itself as before; report_s: how often a guest reports; own_ask_max_s: how long after a VM's own answer the device may take live as its answer",
+  "type": "object",
+  "properties": {
+    "links": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "properties": {
+          "vm_id": {
+            "$ref": "../common.json#/$defs/workvm_id"
+          },
+          "link": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "state": {
+            "enum": ["live", "pending", "silent"]
+          },
+          "enrolled": {
+            "type": "boolean",
+            "description": "the VM's guest signed in with this link (it holds a link, so the device asks for no new one)"
+          }
+        },
+        "required": ["vm_id", "link", "state", "enrolled"],
+        "additionalProperties": false
+      }
+    },
+    "report_s": {
+      "const": 30
+    },
+    "own_ask_max_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600,
+      "description": "the hub's bound in seconds (agent_hub.guestlink.store.OWN_ASK_MAX_S, 600): how long after a work VM last answered its device's own ask the device may take live as the VM's answer; after it the device asks the VM itself; a device that reads no value, or one outside these bounds, asks every VM itself"
+    }
+  },
+  "required": ["links", "report_s", "own_ask_max_s"],
+  "additionalProperties": false
+}

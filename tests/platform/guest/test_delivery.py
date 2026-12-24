@@ -15,12 +15,13 @@ from typing import Any
 import pytest
 
 from agent_guest import delivery, sessions, tmux, toolsready
+from agent_guest import prompts as guest_prompts
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import prompts as control_prompts
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.journal import JournalError
 from agent_guest.prompts import PromptRegistry
-from agent_guest.state import Session
+from agent_guest.state import Session, StateError
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, make_session
 from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 
@@ -442,6 +443,136 @@ def test_an_accepted_or_unknown_prompt_is_not_delivered_again(
     assert tui.keys == []
 
 
+def test_a_registration_a_newer_turn_overtook_is_withdrawn_and_never_typed(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """#2335 (`prompts.withdraw_stale` in `Delivery._write`; Review 1 of #2335 at 5706a02, finding 5): a continuation
+    registered at turn 3, whose session counted a newer turn before the delivery took the pane lock, is withdrawn under
+    the lock, journaled `prompt_refused unregistered` with its own prompt ID and never typed; the delivery ends there,
+    without `delivery_failed`."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    PromptRegistry(context.journal, context.state).register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 4)  # a newer turn was counted meanwhile
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.keys == []
+    unregistered = {"state": "prompt_refused", "prompt_id": PROMPT_ID, "reason": "unregistered"}
+    assert without_at(journal(context)) == [unregistered]
+    assert registered(context) is False
+
+
+def test_a_continuation_the_acceptance_of_a_newer_turn_withdrew_is_never_typed(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """Review 2 of #2335, finding 2: a continuation registered at turn 3 waits while its session works; text typed
+    into the pane is accepted as the next turn meanwhile, and that acceptance withdraws the continuation's row. Once
+    the session is idle the delivery finds no unused row and types nothing, without `delivery_failed`."""
+    put(context, "working")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    engine = make(wait_seconds=1.0)
+
+    def finish(elapsed: float) -> None:
+        if elapsed < 30.0:
+            return
+        if registered(context):
+            assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+        else:
+            set_state(context, "idle")
+
+    clock_.on_sleep = finish
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.keys == []
+    states = [(body["state"], body.get("reason")) for body in without_at(journal(context))]
+    assert ("prompt_refused", "delivery_failed") not in states
+    assert ("prompt_refused", "unregistered") in states
+
+
+def test_a_continuation_withdrawn_while_its_delivery_waits_is_not_refused_again_when_the_session_stops(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """Review 2 of #2335 at 80407f6, finding 2: a continuation registered at turn 3 waits while its session works; the
+    acceptance of a newer turn withdraws it (`prompt_refused unregistered`), then the session stops. The wait ends
+    without a ready session, and the refusal of the delivery finds no unused row: one refusal, no `delivery_failed`."""
+    put(context, "working")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    engine = make(wait_seconds=1.0)
+
+    def stop(elapsed: float) -> None:
+        if elapsed < 30.0:
+            return
+        if registered(context):
+            assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+        set_state(context, "stopped")
+
+    clock_.on_sleep = stop
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is False
+    assert tui.keys == []
+    refusals = [(body["prompt_id"], body["reason"]) for body in journal(context) if body["state"] == "prompt_refused"]
+    assert refusals == [(PROMPT_ID, "unregistered")]
+
+
+@pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
+def test_a_continuation_the_delivery_refused_or_dropped_is_not_refused_again_by_a_newer_turn(
+    context: ControlContext, engine: delivery.Delivery, dropped: bool
+) -> None:
+    """Review 1 of #2335 at 69f0b7e, finding 2: a continuation registered at turn 3 is refused by the delivery
+    (`delivery_failed`), or withdrawn for a resume (`_drop`), which refuses a continuation the same way (Review 1 of
+    #2335 at 820195a, finding 2); both leave the turn it held. Text typed into the pane is then accepted as the next
+    turn: that acceptance drops the held turn silently, so the continuation is refused exactly once."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    if dropped:
+        engine._drop(SESSION_ID, PROMPT_ID)
+    else:
+        engine._refuse(SESSION_ID, PROMPT_ID)
+    assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+    refusals = [body for body in journal(context) if body["state"] == "prompt_refused"]
+    assert without_at(refusals) == [refused()]
+    with context.journal.transaction() as db:
+        held = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_hold:%'").fetchone()
+    assert held == (0,)
+
+
+@pytest.mark.parametrize("dropped", [False, True], ids=["refused", "dropped"])
+def test_a_registration_again_after_the_refusal_is_refused_and_a_new_hand_over_is_typed(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, dropped: bool
+) -> None:
+    """Review 1 of #2335 at 820195a, finding 2: the delivery refused the continuation at its turn (`delivery_failed`),
+    or withdrew it for a resume, which refuses a continuation as well. The runner's registration again (`again`), sent
+    before it read that refusal, arrives while the count is still that turn: `409 state_conflict`, no row, nothing
+    typed. The runner then settles it `held`, the hub lists it again, and its new hand-over of the same prompt - not
+    marked `again` - is registered anew and typed; nothing of the refusal outlives the row."""
+    put(context, "idle")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    if dropped:
+        engine._drop(SESSION_ID, PROMPT_ID)
+    else:
+        engine._refuse(SESSION_ID, PROMPT_ID)
+    assert without_at(journal(context)) == [refused()]
+    with pytest.raises(StateError) as error:
+        registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3, again=True)
+    assert (error.value.code, registered(context)) == ("state_conflict", False)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True  # no unused row: nothing typed
+    assert tui.keys == []
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.submitted == ["Go on."]
+
+
 def test_a_prompt_waits_while_the_session_works(
     context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
 ) -> None:
@@ -528,9 +659,10 @@ def test_a_refusal_never_overrides_an_acceptance(context: ControlContext, engine
     PromptRegistry(context.journal, context.state).check(SESSION_ID, "Accepted.")
     engine._refuse(SESSION_ID, PROMPT_ID)
     assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
-    # Refusing a prompt that is not registered (any more) still reports it.
+    # A prompt that is not registered (any more) had its outcome journaled when it went: not refused (again) (Review
+    # 2 of #2335 at 80407f6, finding 2).
     engine._refuse(SESSION_ID, SECOND_ID)
-    assert without_at(journal(context))[-1] == refused(SECOND_ID)
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
 
 
 def test_close_stops_waiting_without_refusing(

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/guest-enroll.request.json",
+  "title": "POST /v1/guest/enroll request",
+  "description": "ML-06, first part (ADR-2020 D-2020-9): the guest of a work VM signs in once with the single-use code its device handed it and its own new Ed25519 public key; proof is its signature over the text agent-guest-enroll/v1, the code and the public key, each on a line of its own as sent",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "guest-enroll/v1"
+    },
+    "code": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "public_key": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "proof": {
+      "$ref": "../common.json#/$defs/b64u_64"
+    }
+  },
+  "required": ["schema", "code", "public_key", "proof"],
+  "additionalProperties": false
+}

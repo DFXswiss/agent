@@ -55,6 +55,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
+from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
@@ -65,6 +66,7 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from agent_hub.scheduler import load as scheduler_load
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
@@ -560,6 +562,23 @@ work-management-work-packages.md, from ADR-906 section 11 and invariants 10 and 
 is the test hub's own state, and with this mark the `404`, the refused fields and the unchanged old behaviour."""
 
 
+_LIVE_BINDINGS: list[bool] = []
+"""The binding of `records_decide` of each test hub `start_hub` built and that still runs, innermost last."""
+
+
+@pytest.fixture(autouse=True)
+def records_switch_unbound() -> Iterator[None]:
+    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts every hub test as the
+    innermost running test hub bound it - a module's or session's hub that outlives one test keeps its own (`start_hub`,
+    `_LIVE_BINDINGS`) - and off without one, as for code that runs without an app: a test hub built by the test binds
+    its own switches when the app is built. After the test the binding from before it is restored, so no test inherits
+    the binding of a hub an earlier test built."""
+    before = review_columns._BOUND[0]
+    review_columns._BOUND[0] = _LIVE_BINDINGS[-1] if _LIVE_BINDINGS else False
+    yield
+    review_columns._BOUND[0] = before
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -953,9 +972,13 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-        base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
-        yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    _LIVE_BINDINGS.append(review_columns.records())
+    try:
+        with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
+            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+    finally:
+        _LIVE_BINDINGS.pop()
 
 
 class _Inline:
@@ -1008,3 +1031,12 @@ def hub(
 ) -> Iterator[HubHarness]:
     """The running hub with every discovered extension point, the fixed clock and the test keys."""
     yield from start_hub(hub_config, hub_pool, clock)
+
+
+@pytest.fixture
+def child_anywhere_off(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub switch `child_anywhere` off for one test (`agent_hub.scheduler.load.child_anywhere`): the child placement
+    before ML-17. Set after the test's hub bound its switches, which the test feature file has all on, and only for a
+    test that asks for it: a test of the placement while the switch is off."""
+    del hub
+    monkeypatch.setitem(scheduler_load._bound, "child_anywhere", False)

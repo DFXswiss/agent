@@ -1,7 +1,7 @@
 """The to-do list of a task in the agent tool (docs/platform/pull-request-records.md, "The to-do list of a task"):
-`todo list|add|done|drop` and `todo pull`. A person - and the hosted orchestrator for its person - does here what a
-session does with the operations `task.todo_list`, `task.todo_add` and `task.todo_done`, and drops a to-do, which only a
-person may.
+`todo list|add|done|drop|reopen` and `todo pull`. A person - and the hosted orchestrator for its person - does here what
+a session does with the operations `task.todo_list`, `task.todo_add` and `task.todo_done`, and drops a to-do or opens a
+done or dropped one again, which only a person may.
 
 - **The switch.** Every command asks the hub first (`features.task_todos` of the signed `GET /v1/config`, as
   `agent_platform.milestones` asks for its feature): while it is not true the command ends as `hub_refused` with
@@ -9,15 +9,25 @@ person may.
 - **Sealed texts.** The text of a person's to-do is the sealed `task.todo` (`ref` the to-do, `task` the task, in the
   task's workgroup): `add` seals it with the user's keys under a new ID, stores it and then asks the hub to add the
   to-do with that ID (`POST /v1/tasks/{task}/todos`). The text of a session's to-do is the `operation.params` of its
-  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` opens the newest verified event of each
-  to-do of the page; a text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or
-  `none` (no readable event). `pull` names the to-dos a pull request left without their texts: they belong to tasks of
-  several workgroups; `todo list --task` opens them.
-- **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>` of a listed core repository of the
-  organization) and its head; `drop` names the caller as the one who dropped it. The rows stay at the hub.
-- **Refusals of the hub.** `404 not_found` (no such task, to-do or repository), `409 conflict` with `detail.reason`
-  `todo_state` (the to-do is not open) is `hub_refused` with `reason` `todo_state`, `413 quota_exceeded` (200 open
-  to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it is.
+  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the task's events of both kinds once
+  for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
+  text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
+  event). A to-do of origin `order` (its task's creation named it, `task create --todo`, DFXswiss/agent#2402) is read
+  like a person's, but only from the event the creation stored as its text, which the hub names with the to-do
+  (`text_event_id`), with the to-do's `ref` and its `created_by` (the author who signed the creation) as author; when
+  that event does not open, or the hub names none, the text is unavailable, never the one of another event. `pull`
+  names the to-dos a pull request left without their texts: they belong to tasks of several workgroups; `todo list
+  --task` opens them.
+- **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
+  and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
+  the one who dropped it; `reopen` opens a done or dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`),
+  within the task's 200 open to-dos. The rows stay at the hub.
+- **Refusals of the hub.** `404 not_found` (no such task, to-do or repository; with `detail.reason` `pull` a pull
+  request that is not the task's), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open; for
+  `reopen`: not done or dropped),
+  `todo_exists` (the ID is taken) or `head` (not the head the hub knows) is `hub_refused` with that `reason`, `413
+  quota_exceeded` (200 open to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it
+  is.
 """
 
 from __future__ import annotations
@@ -34,7 +44,7 @@ from agent_platform.customfields import posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.reader import scope_events
+from agent_platform.reader import scope_pages
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 
@@ -42,11 +52,16 @@ FEATURE = "task_todos"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "task_todos_off"
 KIND = "task.todo"
+SESSION_KIND = "operation.params"
 ADD_TYPE = "task.todo_add"
+ORDER = "order"
+"""The origin of a to-do its task's creation named (`task create --todo`, `agent_platform.ordertodos`)."""
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-REASONS = {"conflict": "todo_state", "quota_exceeded": "open_todos_limit"}
-"""The hub's refusals with a reason of their own (module docstring)."""
+REASONS = {"quota_exceeded": "open_todos_limit"}
+"""The hub's refusals with a reason of their own whatever their detail (module docstring)."""
+DETAIL_REASONS = {"conflict": ("todo_state", "todo_exists", "head"), "not_found": ("pull",)}
+"""The hub's refusals whose `detail.reason` is their reason (module docstring); any other detail passes as it is."""
 WORDS = "todo to-do aufgabe offen erledigt liste task list open done"
 
 
@@ -77,6 +92,9 @@ def _call(account: Account, method: str, path: str, body: dict[str, Any] | None 
     except PlatformError as error:
         code = error.fields.get("hub_error")
         reason = REASONS.get(str(code))
+        named = error.detail.get("reason")
+        if reason is None and isinstance(named, str) and named in DETAIL_REASONS.get(str(code), ()):
+            reason = named
         if reason is not None:
             raise PlatformError("hub_refused", hub_error=code, reason=reason) from None
         raise
@@ -90,36 +108,93 @@ def _task(account: Account, task: str) -> dict[str, Any]:
     return row
 
 
+def _body_text(body: object, ref: str, session: bool) -> str | None:
+    """The text of an opened body: a person's `{text}`, or the `params.text` of the session's `task.todo_add` whose
+    operation is the to-do itself."""
+    if not isinstance(body, dict):
+        return None
+    if session:
+        if body.get("operation_id") != ref or body.get("type") != ADD_TYPE:
+            return None
+        params = body.get("params")
+        body = params if isinstance(params, dict) else {}
+    text = body.get("text")
+    return text if isinstance(text, str) else None
+
+
+TEXT_KINDS = {False: KIND, True: SESSION_KIND}
+"""The kind of the event that holds a to-do's text, by whether a session added it (module docstring)."""
+
+
+def _header(item: object) -> dict[str, Any]:
+    """The header of a stored item as stored, unchecked: it only picks the items worth opening (and, for a to-do of an
+    order, the one candidate), and the opened event's own checked fields decide (`_texts`)."""
+    event = item.get("event") if isinstance(item, dict) else None
+    header = event.get("header") if isinstance(event, dict) else None
+    return header if isinstance(header, dict) else {}
+
+
+def _named_event(todo: dict[str, Any], header: dict[str, Any]) -> bool:
+    """Whether a stored item is the event the creation of the to-do of an order `todo` stored as its text
+    (DFXswiss/agent#2402): its header's `id` is the to-do's `text_event_id`, which the hub answers with every to-do
+    (DFXswiss/agent#2412); without that field no item is."""
+    named = todo.get("text_event_id")
+    return isinstance(named, str) and header.get("id") == named
+
+
+def _order_event(todo: dict[str, Any], event: dict[str, Any]) -> bool:
+    """Whether the opened event is the text of the to-do of an order `todo`: the named event itself, written by the
+    to-do's `created_by`, the author who signed the task's creation."""
+    named = (todo.get("text_event_id"), todo.get("created_by"))
+    return isinstance(named[1], str) and (event.get("id"), event.get("author")) == named
+
+
+def _text_state(event: dict[str, Any], ref: str, session: bool) -> dict[str, Any] | None:
+    """The text of an opened event of a to-do's own kind: locked, available, or None when it holds no text."""
+    if event.get("locked"):
+        return {"text": None, "text_state": "locked"}
+    text = _body_text(event.get("body"), ref, session)
+    return {"text": text, "text_state": "available"} if text is not None else None
+
+
 def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The text of each to-do of the page (module docstring): a person's `task.todo`, a session's `operation.params`."""
+    """The text of each to-do of the page (module docstring): one read of the task's events of both text kinds - a
+    person's `task.todo`, a session's `operation.params` - for the whole page, as the web client reads them, not one
+    read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
+    page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
+    events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
+    the newest verified event decides. For a to-do of an order only the event its `text_event_id` names decides
+    (`_named_event`), held before it is opened, and only with the to-do's `ref` and its `created_by` as author
+    (`_order_event`): when it does not open or verify, is locked or holds no text, or the hub named no event, the text
+    is unavailable, never the one of another event."""
     org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
+    wanted = {str(todo["id"]): todo for todo in todos}
     ring = account.keys(org)
     found: dict[str, dict[str, Any]] = {}
-    people = {str(todo["id"]) for todo in todos if todo.get("origin") != "session"}
-    if people:
-        items = scope_events(account, wg, {"kinds": KIND, "task": task})
-        for opened in filter(None, (open_item(account, org, (WG, wg), item, ring=ring) for item in items)):
-            ref, body = str(opened.get("ref")), opened.get("body")
-            if ref not in people or opened.get("task") != task:
-                continue
-            if opened.get("locked"):
-                found[ref] = {"text": None, "text_state": "locked"}
-            elif isinstance(body, dict) and isinstance(body.get("text"), str):
-                found[ref] = {"text": body["text"], "text_state": "available"}
-    for todo in todos:
-        if todo.get("origin") != "session":
+    held: set[str] = set()
+    query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
+    for item in (item for page in scope_pages(account, wg, query) for item in page):
+        header = _header(item)
+        ref = header.get("ref")
+        if not isinstance(ref, str) or ref not in wanted or ref in held:
             continue
-        for item in scope_events(account, wg, {"kinds": "operation.params", "task": task, "ref": todo["id"]}):
-            event = open_item(account, org, (WG, wg), item, ring=ring)
-            if event is not None and event.get("locked"):
-                found[str(todo["id"])] = {"text": None, "text_state": "locked"}
-            body = None if event is None else event.get("body")
-            if not isinstance(body, dict) or body.get("operation_id") != todo["id"] or body.get("type") != ADD_TYPE:
+        todo = wanted[ref]
+        order = todo.get("origin") == ORDER
+        if order:
+            if not _named_event(todo, header):
                 continue
-            params = body.get("params")
-            text = params.get("text") if isinstance(params, dict) else None
-            if isinstance(text, str):
-                found[str(todo["id"])] = {"text": text, "text_state": "available"}
+            held.add(ref)
+            found[ref] = {"text": None, "text_state": "none"}  # the named event decides, also unread
+        session = todo.get("origin") == "session"
+        event = open_item(account, org, (WG, wg), item, ring=ring)
+        opened = (event.get("ref"), event.get("task"), event.get("kind")) if event is not None else None
+        if event is None or opened != (ref, task, TEXT_KINDS[session]):
+            continue
+        if order and not _order_event(todo, event):
+            continue
+        state = _text_state(event, ref, session)
+        if state is not None:
+            found[ref] = state
     return found
 
 
@@ -172,6 +247,13 @@ def todo_drop(account: Account, task: str, todo: str) -> dict[str, Any]:
     return {"task_id": task, "todo": answer.get("todo"), "open_todos": answer.get("open_todos")}
 
 
+def todo_reopen(account: Account, task: str, todo: str) -> dict[str, Any]:
+    """`todo reopen`: the person opens a done or dropped to-do again; the hub's audit row names the person."""
+    path = f"/v1/tasks/{segment(uuid_argument(task))}/todos/{segment(uuid_argument(todo))}/reopen"
+    answer = _call(account, "POST", path, {})
+    return {"task_id": task, "todo": answer.get("todo"), "open_todos": answer.get("open_todos")}
+
+
 def todo_pull(account: Account, org: str, pull: str, before: str | None = None) -> dict[str, Any]:
     """`todo pull`: the to-dos a pull request left, newest first, without their texts (module docstring)."""
     repo, number = pulls.parse_ref(pull)
@@ -202,6 +284,10 @@ def _done(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def _drop(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return todo_drop(account, args.task, args.todo)
+
+
+def _reopen(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return todo_reopen(account, args.task, args.todo)
 
 
 def _pull(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -255,6 +341,18 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform todo drop --task <task_id> --todo <todo_id>",
         words=f"todo verwerfen streichen {WORDS} drop discard remove",
+        then="agent-platform todo list --task <task_id>",
+    )
+    sub.add_argument("--task", required=True, help="the task ID")
+    sub.add_argument("--todo", required=True, help="the to-do ID (`todo list`)")
+    sub = tree.command(
+        group,
+        "reopen",
+        command(_reopen),
+        "open a done or dropped to-do of a task again (a person); it counts as open again",
+        writes=True,
+        example="agent-platform todo reopen --task <task_id> --todo <todo_id>",
+        words=f"todo wieder öffnen zurückholen {WORDS} reopen again undo",
         then="agent-platform todo list --task <task_id>",
     )
     sub.add_argument("--task", required=True, help="the task ID")

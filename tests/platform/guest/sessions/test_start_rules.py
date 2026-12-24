@@ -22,6 +22,8 @@ from tests.platform.guest.sessions.conftest import RESUME, SESSION, request
 
 QUESTIONS = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
 EARLY = json.loads(json.dumps(hub_rule.RULE))
+ATTEMPT = "0193000b-0000-7000-8000-0000000000a7"
+ATTEMPT_2 = "0193000b-0000-7000-8000-0000000000a8"
 
 
 def applied(manager: sessions.SessionManager) -> tuple[bool, object]:
@@ -70,3 +72,64 @@ def test_a_start_the_guest_refuses_leaves_what_the_session_held(
     status, answer = created(control_client, request())  # another request: no rules
     assert (status, answer["error"]) == (409, "id_conflict")
     assert applied(manager) == (True, EARLY)
+    assert accepted_rules(context) == [QUESTIONS]  # the refused start journaled nothing
+
+
+def accepted_rules(context: ControlContext) -> list[Any]:
+    """The question rule each `sandbox_ready` record of the guest's journal names, oldest first."""
+    found, _ = context.journal.read(after=0, limit=1000)
+    bodies = [record["body"] for record in found if record["kind"] == "session.state"]
+    return [body.get(questions.FIELD, "absent") for body in bodies if body["state"] == "sandbox_ready"]
+
+
+def test_the_accepted_start_names_its_question_rule(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """#2310 (guest change `WORK-THROUGH-ACCEPTED`, Review 2 of #2194 finding 2): the `sandbox_ready` record of every
+    start the guest accepted names the question rule of exactly that start - the create with the rule, a resume
+    without it (null) and a resume with it again - so the runner records what the guest holds, not what it prepared
+    last."""
+    status, _answer = created(control_client, request(question_rule=QUESTIONS))
+    assert status == 200
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    resumed = request(resume_claude_session_id=RESUME)
+    resumed.pop("initial_prompt")
+    assert created(control_client, resumed)[0] == 200
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    assert created(control_client, {**resumed, "question_rule": QUESTIONS})[0] == 200
+    assert accepted_rules(context) == [QUESTIONS, None, QUESTIONS]
+
+
+def test_the_accepted_start_names_its_attempt_and_takes_the_count(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """#2335 (guest change `WORK-THROUGH-HANDOVER`, Review 2 of #2310 findings 1 and 2): the `sandbox_ready` record
+    names the runner's `question_attempt` of exactly the start it accepts, and the start's `accepted_turns` is the
+    session's count from then on - a later start with a smaller count keeps the guest's larger one."""
+    first = request(question_rule=QUESTIONS, question_attempt=ATTEMPT, accepted_turns=3)
+    assert created(control_client, first)[0] == 200
+    manager.start(SESSION)
+    manager.stop(SESSION, "suspended")
+    resumed = request(resume_claude_session_id=RESUME, question_attempt=ATTEMPT_2, accepted_turns=2)
+    resumed.pop("initial_prompt")
+    assert created(control_client, resumed)[0] == 200
+    found, _ = context.journal.read(after=0, limit=1000)
+    states = [record["body"] for record in found if record["kind"] == "session.state"]
+    ready = [body for body in states if body["state"] == "sandbox_ready"]
+    assert [body.get(questions.ATTEMPT) for body in ready] == [ATTEMPT, ATTEMPT_2]
+    with context.journal.transaction() as db:
+        count = db.execute("SELECT value FROM guest_meta WHERE key = ?", (f"turns:{SESSION}",)).fetchone()
+    assert count == ("3",)
+
+
+def test_a_subagents_accepted_start_names_no_question_rule(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A subagent gets no rule and its record names none: the runner never records one for it. The start goes through
+    the manager of the test (`manager`), as every start of this file, never the golden image's defaults."""
+    child = request(depth=1, parent_session_id="0193000b-0000-7000-8000-000000000009")
+    assert created(control_client, child)[0] == 200
+    assert accepted_rules(context) == ["absent"]
+    assert applied(manager) == (False, None)

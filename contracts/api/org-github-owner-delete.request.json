@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-github-owner-delete.request.json",
+  "title": "DELETE /v1/orgs/{org}/github-owners/{owner} request",
+  "description": "No query parameters: an admin of the organization or a platform operator ends the request or mapping of the GitHub owner {owner}; its row stays (ADR-2032 S3b, E-66).",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

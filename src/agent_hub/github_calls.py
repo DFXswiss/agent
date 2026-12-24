@@ -21,9 +21,12 @@ keeps only writes and never touches the request; while its switch is off it take
 | `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
-clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it is
-built on, with the caller `job prflow.live`. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no client of its
-own either: it lists through E2 and E3, with the caller `job deliveryledger.compare`. E7 to E9 (the
+clients, so its requests count under the exit of the client it is built on: `prflow.live` binds none yet (`hub.md`,
+second finding), and `prflow.dispatch` binds it to E2 (the shared provider's role `coordinator`) for the workflow
+dispatch alone while the switch `records_decide` is on. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no
+client of its own either: it lists and, since S1c, asks the redeliveries through E2 and E3, with the caller `job
+deliveryledger.compare` (endpoints `GET /app/hook/deliveries`, `POST /app/hook/deliveries/*/attempts` and `GET
+/app/hook/config`). E7 to E9 (the
 legacy hub's person token, the platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan
 section 6.1) and are not counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of
 `src/agent_hub` that is not built inside `counted` and is not one of the named clients of other services, and on any
@@ -134,6 +137,7 @@ WORDS = frozenset(
         "annotations",
         "app",
         "approve",
+        "attempts",
         "blobs",
         "branches",
         "cancel",
@@ -143,6 +147,7 @@ WORDS = frozenset(
         "comments",
         "commits",
         "compare",
+        "config",
         "contents",
         "deliveries",
         "dispatches",

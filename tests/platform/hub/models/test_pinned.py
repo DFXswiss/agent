@@ -58,6 +58,9 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+ROLE_MODEL = handling_settings.DEFAULTS["session_model"]
+"""The organization's role model of a task handled by one session while it has no setting of its own (DFX's
+`session_model`, ADR-1012 section 4)."""
 CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
@@ -152,7 +155,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
     # a default without a model leaves the task the organization's role model of its handling, which the combination
     # allows (ADR-1012 section 4 with the owner's decisions of 2026-12-13: DFX's single-session model)
-    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
     assert response.status_code == 200, response.text
@@ -238,9 +241,9 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (released for it, or the operator's)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: ["a release"])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args: [])
+    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
 
     class Granted:
         @staticmethod
@@ -992,22 +995,31 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
             online_seconds=60,
         )
         assert [item.device_id for item in back.candidates] == [keys.device.id]
-    # a subagent on another device: only a device that runs the program, else it stays with its parent
+    # a subagent on another device: only a device that runs the program; the parent's device has no room here, so with
+    # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
     keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
-    monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
+    # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
+    monkeypatch.setattr(
+        child_placement,
+        "with_room",
+        lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
+    )
     room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 
-    def child_device() -> UUID | None:
+    def child_device() -> UUID | child_placement.Waits | None:
         with keys.hub.pool.connection() as connection:
             pinned_task = lock_task(connection, task)
             assert pinned_task is not None
             return child_placement.device_for(connection, pinned_task, parent, now, 60)
 
-    assert child_device() == parent  # the other device does not run the program
+    # the other device does not run the program, the parent's has no room: nothing is named, and the child cannot wait
+    # (Review 2 of #2046 at 76f27565, finding 1): the only other device never runs the task's program, so no device
+    # could ever start it (`placement.other_mover` asks the pinned runtime) - not routable, its request is denied
+    assert child_device() == child_placement.Waits("capacity_exhausted", routable=False)
     # while the switch is off no device is asked for the runtime: the child goes to the device with room
     hub = keys.hub
     settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
@@ -1153,7 +1165,7 @@ def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> N
     assert opened.status_code == 200, opened.text
     # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
     # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
     for named in (CODEX_KEY, GOOGLE_KEY):
         refused = window(**named)
         assert refused.status_code == 409, refused.text
@@ -1243,3 +1255,94 @@ def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:
         assert pinning.of_task(connection, new_id()) is None
         pinning.check_model(connection, UUID(new_id()), catalog, DEEPSEEK)  # a task without a pin: any model
     assert isinstance(Combination("a", "b", "c"), Combination)
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its_devices_switch_off(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The pin holds where a session of the task is placed anew: the next attempt after a capacity refusal (restart),
+    the devices a task may move to off its device (re-placement, `load.elsewhere`) and the device of a subagent on
+    another device (`operations.placement.device_for`) - only devices that announce the program's runtime, and the
+    access order of every new session stays the pinned one."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    desk.online(keys.issuer)  # a second device of the workgroup that does not run the program
+    assert _put(keys, CODEX_KEY).status_code == 200
+    task, session = desk.started()
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(keys.device.id,)]
+    failed = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session)[3] == failed
+    # restart: the device refuses for capacity; the attempt never goes to the device without the runtime
+    desk.walk(session, "vm_assigning")
+    desk.transition(session, "failed", "capacity_exhausted")
+    attempt = mains(desk, task)[-1][0]
+    assert attempt != session
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt)[0][0] in (None, keys.device.id)
+    assert keys.issuer.id not in {
+        str(row[0]) for row in keys.rows("SELECT device_id FROM hub.session WHERE task_id = %s", task)
+    }
+    assert _pinned(keys, task) == [("codex-app-server", "openai", "api_key")]
+    # re-placement: off the program's device there is no other device that runs it
+    desk.online(keys.device)  # its heartbeat after the refusal: a candidate again
+    desk.online(keys.issuer)
+    now = desk.hub.clock()
+
+    def source(device: Actor) -> load.Source:
+        kind, org = keys.rows("SELECT kind, owner_org::text FROM hub.device WHERE id = %s", device.id)[0]
+        return load.Source(device.id, kind, org)
+
+    with keys.hub.pool.connection() as connection:
+        moved = load.elsewhere(
+            connection,
+            desk.wg,
+            source(keys.device),
+            now,
+            task_id=task,
+            owner=keys.bill.scene.writer.id,
+            online_seconds=60,
+        )
+        assert moved.candidates == []
+        assert moved.runtime == "agent.codex-app-server"  # the feature that left none (failover reports it)
+        _failover_and_no_session(
+            keys, connection, task, source=source(keys.device), monkeypatch=monkeypatch, caplog=caplog
+        )
+        # off the other device, the program's device is the one it moves to
+        back = load.elsewhere(
+            connection,
+            desk.wg,
+            source(keys.issuer),
+            now,
+            task_id=task,
+            owner=keys.bill.scene.writer.id,
+            online_seconds=60,
+        )
+        assert [item.device_id for item in back.candidates] == [keys.device.id]
+    # a subagent on another device: only a device that runs the program, else it stays with its parent
+    # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
+    # moves, `capacity.move`, ADR-1284 decision 6)
+    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
+    monkeypatch.setattr(
+        child_placement,
+        "with_room",
+        lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
+    )
+    room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
+    monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
+    parent = UUID(keys.device.id)
+
+    def child_device() -> UUID | child_placement.Waits | None:
+        with keys.hub.pool.connection() as connection:
+            pinned_task = lock_task(connection, task)
+            assert pinned_task is not None
+            return child_placement.device_for(connection, pinned_task, parent, now, 60)
+
+    assert child_device() == parent  # the other device does not run the program
+    # while the switch is off no device is asked for the runtime: the child goes to the device with room
+    hub = keys.hub
+    settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
+    try:
+        assert child_device() == UUID(keys.issuer.id)
+    finally:
+        settings.bind(hub.config)

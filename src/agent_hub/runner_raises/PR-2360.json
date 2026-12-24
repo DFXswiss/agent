@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names no head for a creation, push or rebase of a pull request outside the core repositories, so the hub keeps no row of such a pull request and its reviews stay comments without a record"}
