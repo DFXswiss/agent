@@ -82,7 +82,32 @@ def test_get_context_limits_for_current_and_older_guests() -> None:
         "subagent_max_total": 10,
     }
     assert limits.context_limits(SubagentLimits(1, 30, 60), True)["subagent_max_parallel"] == 0  # no limit
-    assert limits.values(SubagentLimits(1, 3, 4)) == (1, 0, 3, 4)
+    assert limits.values(SubagentLimits(1, 3, 4)) == (1, 0, 3, 4, None, None)
+    assert limits.values(SubagentLimits(1, 3, 4, 20, 100)) == (1, 0, 3, 4, 20, 100)
+
+
+def test_get_context_limits_carry_the_waiting_bounds_only_when_sent_and_known() -> None:
+    """ADR-088 section 2 (Review 2 at eb162196, finding 4): the optional bounds reach a guest with the change
+    E-92-V5-WAITING-LIMITS (`waiting`) only when the hub sent them; absent stays absent, never null."""
+    four = limits.context_limits(SubagentLimits(1, 3, 4), True, waiting=True)
+    assert set(four) == {
+        "subagent_max_depth",
+        "subagent_max_parallel",
+        "subagent_max_total",
+        "subagent_max_runtime_seconds",
+    }
+    both = SubagentLimits(1, 3, 4, 20, 100)
+    shown = limits.context_limits(both, True, waiting=True)
+    assert (shown["subagent_max_task_live"], shown["subagent_max_device_waiting"]) == (20, 100)
+    assert limits.context_limits(both, True) == four
+    assert limits.context_limits(both, True, waiting=False) == four
+    one = limits.context_limits(SubagentLimits(1, 3, 4, None, 100), True, waiting=True)
+    assert "subagent_max_task_live" not in one
+    assert one["subagent_max_device_waiting"] == 100
+    assert "subagent_max_device_waiting" not in limits.context_limits(both, False, waiting=True)
+    parsed = limits.of({"limits": {**SECTION, "subagent_max_task_live": 20, "subagent_max_device_waiting": 100}})
+    assert parsed == SubagentLimits(5, 0, 0, 20, 100)
+    assert limits.of({"limits": {**SECTION, "subagent_max_device_waiting": 0}}) == SubagentLimits(5, 0, 0)
 
 
 @pytest.mark.parametrize(

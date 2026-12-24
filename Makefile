@@ -24,7 +24,7 @@ TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
 	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check platform-static-web \
 	platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py contracts-version runner-crypto-copy \
-	runner-crypto-copy-check native-opaque
+	runner-crypto-copy-check native-opaque launcher-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -130,6 +130,12 @@ platform-static-e2e-py:
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
+
+# The launcher of ADR-2020 (launcher/, Go): format, vet, its tests, the identity test as root where possible and the
+# darwin/arm64 build the guards of tests/platform/launcher read; the pinned toolchain of scripts/launcher/go.sh. A light
+# check, run by the job `check` of platform-pr-check.yml.
+launcher-check:
+	scripts/launcher/check.sh
 
 # The hub calls at a volume like production's (ADR-1191 section 7, marker volume, tests/platform/hub/volume): alone, in
 # one process, without the coverage tracer; it prints the figures of every call and the scene. A heavy test: started by

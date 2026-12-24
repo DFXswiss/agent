@@ -66,6 +66,7 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from agent_hub.scheduler import load as scheduler_load
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
@@ -1030,3 +1031,12 @@ def hub(
 ) -> Iterator[HubHarness]:
     """The running hub with every discovered extension point, the fixed clock and the test keys."""
     yield from start_hub(hub_config, hub_pool, clock)
+
+
+@pytest.fixture
+def child_anywhere_off(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub switch `child_anywhere` off for one test (`agent_hub.scheduler.load.child_anywhere`): the child placement
+    before ML-17. Set after the test's hub bound its switches, which the test feature file has all on, and only for a
+    test that asks for it: a test of the placement while the switch is off."""
+    del hub
+    monkeypatch.setitem(scheduler_load._bound, "child_anywhere", False)

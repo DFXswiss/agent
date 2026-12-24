@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
@@ -43,6 +44,8 @@ from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.placement.test_placement import operator_choice
+from tests.platform.hub.scheduler.test_runner_version_timing import V7, _copied
+from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 MIB = 1024 * 1024
@@ -1977,8 +1980,11 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
 
 
 def _need(moves: Moves, task: str) -> int:
+    """`need_mib` of the task; the batched read of the needs (`room.need_many`) gives the same in every scene."""
     with moves.desk.hub.pool.connection() as connection:
-        return room.need_mib(connection, task, moves.now())
+        need = room.need_mib(connection, task, moves.now())
+        assert room.need_many(connection, [task], moves.now()) == {str(task): need}
+        return need
 
 
 def _booked(moves: Moves, device: Actor, without: str | None = None) -> int:
@@ -2080,6 +2086,249 @@ def test_a_stale_queue_of_an_offline_device_books_nothing(moves: Moves) -> None:
         assert room.need_mib(connection, task, moves.now()) == 4096
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
+
+
+def test_the_needs_of_several_tasks_are_read_at_once(moves: Moves) -> None:
+    """ADR-1191: `room.need_many` gives every task exactly what `need_mib` gives it - its work VMs, its starts in a
+    fresh queue but not in a stale one, the need a move booked for it, nothing for a task without any - in statements
+    whose number does not grow with the number of tasks; no task sends no statement."""
+    first, _first_session = moves.task()  # each task: a work VM of 4096 MiB sampled now on `S`
+    second, _second_session = moves.task()
+    third, third_session = moves.task()
+    nothing = new_id()
+    now = moves.now()
+    since = format_time(now)
+    start = {"kind": "work", "memory_mib": 2048, "cpus": 1, "since": since, "reason": "memory", "hold": False}
+    moves.desk.execute(  # `S` holds two starts of the first task and one of the second
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries",
+        moves.short.id,
+        now,
+        Jsonb({"session": 0, "work": 3, "ci": 0}),
+        Jsonb([{**start, "task_id": first}, {**start, "task_id": second}, {**start, "task_id": first}]),
+    )
+    gone = moves.device()
+    moves.desk.offline(gone)
+    moves.queue(gone, second, ts=now - timedelta(hours=6))  # a stale queue: it counts nothing
+    moves.desk.execute(  # an open release mark books the need stored at the request
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        moves.room.id,
+        now,
+        9000,
+        third_session,
+    )
+    tasks = [first, second, third, nothing]
+
+    def sent(wanted: list[str]) -> tuple[list[str], dict[str, int]]:
+        found: list[str] = []
+        with moves.desk.hub.pool.connection() as connection:
+            execute = connection.execute
+
+            def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+                found.append(str(query))
+                return execute(query, *args, **kwargs)
+
+            connection.execute = counted
+            try:
+                return found, room.need_many(connection, wanted, now)
+            finally:
+                del connection.execute
+
+    with moves.desk.hub.pool.connection() as connection:
+        each = {str(task): room.need_mib(connection, task, now) for task in tasks}
+    assert each == {str(first): 4096 + 2 * 2048, str(second): 4096 + 2048, str(third): 9000, str(nothing): 0}
+    one, alone = sent([first])
+    alls, many = sent(tasks)
+    assert (alone, many) == ({str(first): each[str(first)]}, each)
+    assert len(one) == len(alls) == 4, alls  # work VMs, booked needs, the queues that hold a start, those queues
+    assert sent([]) == ([], {})
+
+
+_RELEASED = """
+INSERT INTO hub.session (<columns>)
+SELECT <values> FROM hub.session x, generate_series(1, %(count)s) i WHERE x.id = ANY(%(sessions)s::uuid[])
+"""
+"""`count` ended copies of each of `sessions`, each released by a move whose mark was cleared (`_RELEASED_VALUES`)."""
+_RELEASED_VALUES = {
+    "id": V7,
+    "state": "'stopped'",
+    "ended_at": "x.created_at",
+    "release_requested_at": "x.created_at",
+    "release_closed_at": "x.created_at",
+    "release_target": "x.device_id",
+    "release_cut": "false",
+    "release_event_id": "NULL",
+    "release_outcome": "'releasing'",
+    "release_need_mib": "64000",
+}
+_NEXT = """
+INSERT INTO hub.session (<columns>)
+SELECT <values> FROM hub.session x WHERE x.task_id = ANY(%(tasks)s::uuid[]) AND x.release_closed_at IS NOT NULL
+"""
+"""The next session a move created of each released copy (`_RELEASED`), ended without a VM (`_NEXT_VALUES`)."""
+_NEXT_VALUES = {
+    "id": V7,
+    "state": "'stopped'",
+    "ended_at": "x.created_at",
+    "vm_id": "NULL",
+    "moved_from": "x.id",
+    "release_requested_at": "NULL",
+    "release_closed_at": "NULL",
+    "release_target": "NULL",
+    "release_cut": "NULL",
+    "release_event_id": "NULL",
+    "release_outcome": "NULL",
+    "release_need_mib": "NULL",
+}
+HISTORY = 40
+"""The ended sessions released by a move of each task in `_history`, each with its ended next session."""
+ELSEWHERE = 20 * HISTORY
+"""The ended sessions released by a move and the live copies with an open mark of the task no read asks for
+(`_elsewhere`). After `_history` the three asked tasks hold `3 * 2 * HISTORY` ended rows of `hub.session`; with only
+`HISTORY` rows of each kind elsewhere the planner may rate a scan of every live session (`session_live`) or of every
+moved session (`session_moved_from`) cheaper than `session_task_live`. Production holds far more live and moved
+sessions of other tasks than sessions of the few tasks a move asks for, so the scene does as well."""
+_OPEN = """
+INSERT INTO hub.session (<columns>)
+SELECT <values> FROM hub.session x, generate_series(1, %(count)s) i WHERE x.id = %(session)s
+"""
+"""`count` copies of a live session that have not ended, each with an open release mark (`_OPEN_VALUES`)."""
+_OPEN_VALUES = {
+    "id": V7,
+    "release_requested_at": "x.created_at",
+    "release_closed_at": "NULL",
+    "release_target": "x.device_id",
+    "release_cut": "false",
+    "release_event_id": "NULL",
+    "release_outcome": "NULL",
+    "release_need_mib": "1",
+}
+_SAMPLES = """
+INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, mem_limit_bytes, reachable, state)
+SELECT 'workvm', 'wvm-' || substr(md5(c.id::text), 1, 8), %(now)s, c.device_id, c.id, 4294967296, true, 'running'
+FROM hub.session c WHERE c.task_id = %(task)s AND c.id <> %(session)s AND c.state NOT IN ('stopped', 'failed')
+"""
+"""A fresh work VM sample of each live copy of `_OPEN`."""
+
+
+def _examined(moves: Moves, statement: str, params: Any, table: str) -> tuple[set[str], int]:
+    """How `statement` reads `hub.<table>` (`EXPLAIN ANALYZE`): the indexes its scans read and the rows of the table
+    they examine - returned, or removed again by a filter or a recheck, over all loops (as
+    `tests/platform/hub/sessions/test_routing_indexes.py` reads a plan). The plan is the one of a table of production's
+    size: the scan of a whole table and the plain index scan, which reads an index from end to end when no condition
+    of the statement fits it, are switched off, as the planner takes them only for a test's small tables; so is a
+    parallel plan, whose rows per loop are averages. `SET LOCAL` ends with the transaction, so the pool's connection
+    goes back with its own settings."""
+    with moves.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        connection.execute("SET LOCAL enable_indexscan = off")
+        connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
+        row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
+    assert row is not None
+    plan = dict(row[0][0]["Plan"])
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == table]
+    indexes: set[str] = set()
+    for scan in scans:
+        indexes |= _own_indexes(scan)
+    returned = sum(int(scan["Actual Rows"]) * int(scan["Actual Loops"]) for scan in scans)
+    return indexes, returned + _reads(plan, table)[1]
+
+
+def _needs_read(moves: Moves, tasks: list[str]) -> tuple[dict[str, int], list[tuple[set[str], int]]]:
+    """`room.need_many` of the tasks, and what its statements `NEED_VMS`, `NEED_BOOKED` (on `hub.session`) and
+    `NEED_QUEUES` (on `hub.device_vm_queue`) examine with the parameters it sent (`_examined`)."""
+    sent: list[tuple[str, Any]] = []
+    with moves.desk.hub.pool.connection() as connection:
+        execute = connection.execute
+
+        def kept(query: Any, params: Any = None, **kwargs: Any) -> Any:
+            sent.append((str(query), params))
+            return execute(query, params, **kwargs)
+
+        connection.execute = kept
+        try:
+            needs = room.need_many(connection, tasks, moves.now())
+        finally:
+            del connection.execute
+    params = dict(sent)
+    read = [
+        _examined(moves, room.NEED_VMS, params[room.NEED_VMS], "session"),
+        _examined(moves, room.NEED_BOOKED, params[room.NEED_BOOKED], "session"),
+        _examined(moves, room.NEED_QUEUES, params[room.NEED_QUEUES], "device_vm_queue"),
+    ]
+    return needs, read
+
+
+def _history(
+    moves: Moves, owner: psycopg.Connection[Any], sessions: list[str], tasks: list[str], count: int = HISTORY
+) -> None:
+    """`count` ended sessions of each task released by a move whose mark was cleared, each with its ended next
+    session without a VM, and fresh queues of three more devices that hold starts of other tasks."""
+    released = _copied(owner, _RELEASED, "session", _RELEASED_VALUES)
+    following = _copied(owner, _NEXT, "session", _NEXT_VALUES)
+    with owner.transaction():
+        owner.execute(released, {"count": count, "sessions": sessions})
+        owner.execute(following, {"tasks": tasks})
+    for _ in range(3):
+        moves.queue(moves.device())
+    with owner.transaction():
+        owner.execute("ANALYZE hub.session, hub.device_vm_queue")
+
+
+def _elsewhere(moves: Moves, owner: psycopg.Connection[Any]) -> None:
+    """Another task, which no read of the test asks for, as production holds many: its `_history` of `ELSEWHERE`
+    sessions, and `ELSEWHERE` live copies of its session with an open mark and a fresh work VM each. Every index that
+    holds rows of every task and whose partial predicate the statements of `need_many` imply - `session_live`,
+    `session_release_open`, `session_moved_from` and `metric_sample_workvm` read from end to end - then holds at least
+    `ELSEWHERE` rows no asked task has, while the conditions on the asked tasks find their few rows in
+    `session_task_live` and `session_release_open_task`; so the planner's choice does not turn on an index that is still
+    empty or on a table the asked tasks' history fills."""
+    task, session = moves.task()
+    _history(moves, owner, [session], [task], ELSEWHERE)
+    opened = _copied(owner, _OPEN, "session", _OPEN_VALUES)
+    with owner.transaction():
+        owner.execute(opened, {"count": ELSEWHERE, "session": session})
+        owner.execute(_SAMPLES, {"now": moves.now(), "task": task, "session": session})
+    with owner.transaction():
+        owner.execute("ANALYZE hub.session, hub.metric_sample, hub.device_vm_queue")
+
+
+def test_the_batched_needs_read_no_ended_session_and_no_queue_of_another_task(
+    moves: Moves, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #2046 at 47a5b110, defect 2 (ADR-1191): `room.need_many` reads a task's live sessions through
+    `session_task_live` (`NEED_VMS`, and the next sessions of `NEED_BOOKED`), its open marks through
+    `session_release_open_task` and the queues that hold a start of it through the GIN index `device_vm_queue_task`
+    (`NEED_QUEUES`). With `HISTORY` ended sessions per task released by a move whose mark was cleared, each with an
+    ended next session, and the fresh queues of three more devices holding starts of other tasks, every statement
+    examines exactly the rows it examined before, and every task's need is the same. Review 1 pass 16 at 5f93641e:
+    each statement reads exactly these indexes on `hub.session` (and the primary key for the released sessions), never
+    one that holds the rows of every task (`_elsewhere`)."""
+    first, first_session = moves.task()  # each task: a work VM of 4096 MiB sampled now on `S`
+    second, second_session = moves.task()
+    third, third_session = moves.task()
+    moves.queue(moves.short, first)  # `S` holds a start of 4096 MiB of the first task
+    moves.desk.execute(  # an open release mark books the need stored at the request
+        "UPDATE hub.session SET release_target = %s, release_requested_at = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        moves.room.id,
+        moves.now(),
+        9000,
+        third_session,
+    )
+    tasks = [first, second, third]
+    _elsewhere(moves, owner)  # after the three tasks started, so their starts never see the live copies on `S`
+    needs, before = _needs_read(moves, tasks)
+    assert needs == {first: 4096 + 4096, second: 4096, third: 9000}
+    assert before[0][0] == {"session_task_live"}, before  # NEED_VMS: the live sessions of the asked tasks
+    booked = before[1][0] - {"session_pkey"}  # NEED_BOOKED: the released sessions by primary key
+    assert booked == {"session_task_live", "session_release_open_task"}, before  # never session_release_open
+    assert before[2][0] == {"device_vm_queue_task"}, before  # no queue is expanded without it
+    _history(moves, owner, [first_session, second_session, third_session], tasks)
+    ended = moves.desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s AND state = 'stopped'", first)
+    assert int(ended[0][0]) >= 2 * HISTORY
+    assert _needs_read(moves, tasks) == (needs, before)
 
 
 def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
