@@ -143,6 +143,39 @@ def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_the_text_the_hub_asks_for_is_read_from_the_rounds_query(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-809 section 3 for the read of step 10: the pull request whose title and text the hub asks for
+    (`text_due`) and its base tip come from the round's one GraphQL query, not from `GET /pulls/{n}` and
+    `GET /git/ref/heads/{b}` on the `core` quota; a round the hub asks for nothing sends no query.
+
+    Red on the old state: the round named only the links it reads the state of to its batch, so every text the
+    hub asked for was read with REST."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)  # type: ignore[arg-type]
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)  # type: ignore[arg-type]
+        core(hub, hub_pull(github))
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        sent = r.journal()[before:]
+        assert hub.reports[-1]["pull"]["text_mark"] == MARK  # judged, as the hub asked
+        assert "POST /graphql" in sent
+        assert f"GET /repos/{REPO}/pulls/1" not in sent
+        assert [path for path in sent if "/git/ref/heads/" in path] == []
+        core(hub, hub_pull(github, text_mark=NEWER, text_due=False))
+        before = len(r.journal())
+        await watch.run_once(deliverer)
+        assert "POST /graphql" not in r.journal()[before:]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_conflict_of_the_hubs_state_is_told_without_any_read(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
