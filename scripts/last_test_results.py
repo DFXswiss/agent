@@ -26,9 +26,9 @@ template of the same file fits is a case of that row. No value is guessed. Of th
 `job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
 `<caller> / <job>`, and the calling job has the name of the suite it calls.
 
-`tests/platform/heavy-suites.json` says which rows are light and which heavy suite the others belong to. A test it puts
-in neither is refused, so no row stays outside of the heavy results check (`scripts/heavy_results_check.py`), whose
-`--list` writes the tests of the source as a file for `--prune`.
+`tests/platform/heavy-suites.json` says which rows are light, which heavy suite the others belong to and which tests no
+workflow runs. A test it does not place is refused, so no row is unknown to the heavy results check
+(`scripts/heavy_results_check.py`), whose `--list` writes the tests of the source as a file for `--prune`.
 """
 
 from __future__ import annotations
@@ -248,9 +248,9 @@ def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
     return cases
 
 
-def workflow_jobs(report: Mapping[str, Any], cores: str) -> Cases:
+def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
     """A cancelled or skipped job has no result, also one that a job before it held back."""
-    required = heavy_tests.load(ROOT).job_rows()
+    required = heavy_tests.load(root).job_rows()
     found: list[tuple[str, str, Run]] = []
     for job in report["jobs"]:
         *callers, name = job["name"].split(" / ")
@@ -273,7 +273,13 @@ def table(text: str) -> Rows:
     rows = csv.reader(io.StringIO(text))
     if tuple(next(rows, ())) != HEADER:
         raise ReportError(f"the first line is not {','.join(HEADER)}")
-    return {name: Run(*values) for name, *values in rows}
+    found: Rows = {}
+    for values in rows:
+        if len(values) != len(HEADER):
+            why = f"{len(values)} columns instead of {len(HEADER)}" if values else "a blank line"
+            raise ReportError(f"line {rows.line_num}: {why}")
+        found[values[0]] = Run(*values[1:])
+    return found
 
 
 def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
@@ -283,7 +289,7 @@ def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
     if text.lstrip().startswith("["):
         return vitest_list(json.loads(text), root)
     if JOBS.match(text):
-        return workflow_jobs(json.loads(text), cores)
+        return workflow_jobs(json.loads(text), cores, root)
     if text.startswith("{"):
         first = text.splitlines()[0]
         if '"Action"' in first:
@@ -368,12 +374,12 @@ def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
     return {name: run for name, run in rows.items() if name in named or not prune}
 
 
-def claimed(rows: Rows) -> Rows:
-    """`rows`, when the definition of the heavy suites puts every one of them in a suite or among the light tests."""
-    definition = heavy_tests.load(ROOT)
+def claimed(rows: Rows, root: Path) -> Rows:
+    """`rows`, when the definition of the repository `root` places every one of them (`Definition.suite_of`)."""
+    definition = heavy_tests.load(root)
     for name in rows:
         if definition.suite_of(name) is None:
-            raise ReportError(f"{name}: neither light nor in a heavy suite of {heavy_tests.DEFINITION}")
+            raise ReportError(f"{name}: neither light nor in a heavy suite nor `outside` in {heavy_tests.DEFINITION}")
     return rows
 
 
@@ -404,11 +410,12 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             else:
                 cases.append(read(text, args.cores, root))
         where = ""
-        found = [claimed(rows) for rows in (*tables, rows_of(cases))]
+        found = [claimed(rows, root) for rows in (*tables, rows_of(cases))]
+        where = f"{args.file}: "
+        old = table(args.file.read_text(encoding="utf-8")) if args.file.exists() else {}
     except ReportError as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1
-    old = table(args.file.read_text(encoding="utf-8")) if args.file.exists() else {}
     args.file.write_text(text_of(merged(old, found, args.prune)), encoding="utf-8")
     return 0
 

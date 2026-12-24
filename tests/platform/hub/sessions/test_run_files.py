@@ -15,7 +15,13 @@ from agent_runner.workvm import resultfiles, sync
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ON = Switches("dev", frozenset({TEST_RUN_FILES}))
-NAMED = {"max_files": 2000, "max_bytes": 268435456, "task_bytes": 2147483648, "keep_seconds": 86400}
+NAMED = {
+    "max_files": 2000,
+    "max_bytes": 268435456,
+    "task_bytes": 2147483648,
+    "device_bytes": 17179869184,
+    "keep_seconds": 86400,
+}
 
 
 def test_the_policy_follows_the_switch() -> None:

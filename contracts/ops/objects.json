@@ -1242,53 +1242,51 @@
       },
       "oneOf": [
         {
+          "type": "object",
+          "description": "a posted comment: a local CI record without posted; each field is checked by the properties above",
+          "properties": {
+            "comment_id": {},
+            "url": {},
+            "a38": {},
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "refused": {},
+                "message": {}
+              },
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
           "required": [
             "comment_id",
             "url"
           ],
-          "not": {
-            "required": [
-              "local_ci_record"
-            ],
-            "properties": {
-              "local_ci_record": {
-                "required": [
-                  "posted"
-                ]
-              }
-            }
-          }
+          "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "the local CI record alone counts: posted false, no comment_id, url or a38",
+          "properties": {
+            "local_ci_record": {
+              "type": "object",
+              "properties": {
+                "accepted": {},
+                "posted": {}
+              },
+              "required": [
+                "accepted",
+                "posted"
+              ],
+              "additionalProperties": false
+            },
+            "release_record": {}
+          },
           "required": [
             "local_ci_record"
           ],
-          "properties": {
-            "local_ci_record": {
-              "required": [
-                "posted"
-              ]
-            }
-          },
-          "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "comment_id"
-                ]
-              },
-              {
-                "required": [
-                  "url"
-                ]
-              },
-              {
-                "required": [
-                  "a38"
-                ]
-              }
-            ]
-          }
+          "additionalProperties": false
         },
         {
           "type": "object",
