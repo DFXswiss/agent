@@ -530,6 +530,7 @@ def wal_tmpfs_errors(job: dict[str, Any]) -> list[str]:
 def test_every_guard_lane_keeps_its_write_ahead_log_in_a_sized_tmpfs_and_shows_it_after_the_tests() -> None:
     jobs = guard_jobs(repo_files())
     assert {(file, name) for file, name, _ in jobs} >= {
+        ("platform-guest-linux.yml", "linux-root"),
         ("platform-hub-volume.yml", "volume"),
         ("platform-runner.yml", "realhub"),
         ("platform-runner.yml", "runner"),
