@@ -60,6 +60,9 @@ SPA_ROUTES = (
     # off
     "/o/{org}/t/{task}/watchers",
     "/o/{org}/t/{task}/worklogs",
+    # the full to-do list of a task (pull request records); the web client hides it while the feature `task_todos` is
+    # off
+    "/o/{org}/t/{task}/todos",
     # the full list of the runs of the rules on a task (ADR-906 section 10, WM-15b); the web client hides it while the
     # feature is off
     "/o/{org}/t/{task}/rule-runs",
@@ -181,6 +184,9 @@ SPA_ROUTES = (
     "/subscriptions/manage",
     "/subscriptions/manage/all",
     "/subscriptions/access",
+    # the full list of the organizations' KAS logins (ADR-418); the web client hides it while the feature `org_kas` is
+    # off
+    "/subscriptions/access/kas",
     "/platform/invites",
     "/platform/fleet",
     "/platform/fleet/all",
