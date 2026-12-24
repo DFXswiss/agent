@@ -9,6 +9,8 @@ topic's identity"). A board's figures count the tasks of its own organization's 
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from tests.platform.hub.boards.support import board_of, column, get, ok
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
@@ -153,14 +155,18 @@ def test_a_start_of_keys_gives_no_number_a_kept_key_holds(desk: Desk) -> None:
     other = _other(desk)
     _same_topic(other, subject)
     tasks = [_in_topic(other, subject) for _ in range(3)]
+    # a day before the hub's clock, which gives the keys of the start below their time
+    before = other.hub.clock() - timedelta(days=1)
     for task, number in ((tasks[0], 1), (tasks[1], 4)):
         other.execute(
             "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
-            " VALUES (%s, %s, %s, %s, now() - interval '1 day', now() - interval '1 day')",
+            " VALUES (%s, %s, %s, %s, %s, %s)",
             subject,
             number,
             task,
             other.org,
+            before,
+            before,
         )
     named = start(other, subject, [{"task_id": tasks[2], "number": 4}])
     assert refusal(named) == (400, "request_invalid", {"pointers": ["/items/0/number"]})
