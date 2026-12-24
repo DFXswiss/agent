@@ -5008,7 +5008,8 @@ The read rows are `read.workgroup.deploy_targets`, `read.deploy_target` and `rea
 The device's requests are anonymous, so its reads leave no read row.
 No `deploy.*` audit row holds a text, a signature, a label or a repository.
 
-Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
+The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the entries and store a signature through these routes.
+Not built yet (ADR-849 steps 6 and 8): the approval page `/deploy/<target>/<request ID>`, and the attention record of an open request with its notification `deploy.attention`.
 Until they are, the hub keeps no attention record for a deploy request and sends no notification of one; a signature reaches the mailbox through `POST /v1/deploy-targets/{id}/signatures` from the web client's release approval of ADR-1821.
 
 ## 5. Browser live channel

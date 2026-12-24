@@ -52,7 +52,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
+The rows deploy-request-show and deploy-approve name the agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7); the notification `deploy.attention` (step 8) is not built yet, so no row names it.
 The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
 
 ## Actions
@@ -515,12 +515,12 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: n/a
 - Action: deploy-request-show
   - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
-  - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
-  - State: n/a
+  - Command: `deploy pending --wg` (the open requests of every target the user reads, opened with the reader key and checked as the approval page checks them, with the signatures on the platform counted by distinct key)
+  - State: done
 - Action: deploy-approve
   - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
-  - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
-  - State: n/a
+  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored; a passkey signature stays the person's gesture on the page, ADR-1528 section 3)
+  - State: done
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)
   - Command: `deploy targets --wg --id` (the records opened with the workgroup key; the reader's private key is never printed)
