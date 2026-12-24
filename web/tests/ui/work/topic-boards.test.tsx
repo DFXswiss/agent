@@ -1,0 +1,378 @@
+// U-WEB-topic-boards-section (ADR-906 sections 3, 4 and 10; WM-19d): the section "Boards" of a topic's settings - the
+// computed default board shown to a member without actions, a board added with its name, a board's mode, swimlanes and
+// unit changed with the version the section read, a Scrum board kept from becoming Kanban, its columns renamed, limited
+// and given their statuses, its quick filters checked and saved, a board that changed meanwhile said calmly with a way to
+// read it again, and a failed read said in the section while the rest of the page stays.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AppSession } from '../../../src/core/account/session';
+import { openEvent } from '../../../src/core/crypto/event';
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { createI18n } from '../../../src/core/i18n';
+import { epochKey, ORG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setActiveOrg } from '../../../src/core/store/slices/session';
+import { BOARD_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { TopicSettingsScreen } from '../../../src/ui/screens/topic-settings/TopicSettingsScreen';
+import type { TopicViewContext } from '../../../src/ui/screens/topics/context';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
+import { taskWorld, type TaskWorld } from '../../core/tasks/world';
+import { appStandIn } from '../app-stand-in';
+
+afterEach(cleanup);
+
+type World = TaskWorld & { readonly app: AppSession };
+
+const TOPIC = '0190f000-0000-7000-8000-0000000c0001';
+const FLOW = '0190f000-0000-7000-8000-0000000d0001';
+const BOARD = '0190f000-0000-7000-8000-0000000e0001';
+const COL_A = '0190f000-0000-7000-8000-0000000e0101';
+const COL_B = '0190f000-0000-7000-8000-0000000e0102';
+const STATUS = '0190f000-0000-7000-8000-0000000f0101';
+const FILTER = '0190f000-0000-7000-8000-0000000e0201';
+const USER = '0190f000-0000-7000-8000-0000000000aa';
+const AT = '2026-12-24T08:00:00.000Z';
+
+async function world(options: { member?: boolean } = {}): Promise<World> {
+  const t = await taskWorld({ member: options.member === true });
+  setSwitch(t.store, true);
+  setActiveOrg(t.store, t.org);
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  t.client.on('POST /v1/events', () => ({
+    results: [{ scope_id: t.org, scope_seq: 9000 + t.client.of('POST /v1/events').length }],
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/work`, () => ({
+    topic: { topic_id: TOPIC, workflow_id: null, keys: null },
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({ built_in: [], types: [], icons: [], colors: [] }));
+  t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({
+    topic: { topic_id: TOPIC, listed: false, types: [], offered: 0, hidden: 0 },
+  }));
+  return { ...t, app: appStandIn({ store: t.store, tasks: t.context }) };
+}
+
+const column = (id: string, statuses: string[], extra: Record<string, unknown> = {}) => ({
+  column_id: id,
+  statuses,
+  wip_max: null,
+  archived_at: null,
+  ...extra,
+});
+
+function board(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    board_id: BOARD,
+    topic_id: TOPIC,
+    computed: false,
+    mode: 'kanban',
+    swimlane: 'none',
+    estimate_unit: 'tasks',
+    position: 0,
+    version: 3,
+    created_by: USER,
+    created_at: AT,
+    updated_by: USER,
+    updated_at: AT,
+    archived_at: null,
+    columns: [column(COL_A, ['todo']), column(COL_B, [STATUS, 'inProgress'], { wip_max: 4 })],
+    unmapped: ['completed'],
+    ...extra,
+  };
+}
+
+const computed = () => ({
+  ...board({ board_id: `default-${TOPIC}`, computed: true, version: 0, created_by: null, created_at: null }),
+  updated_by: null,
+  updated_at: null,
+  columns: ['todo', STATUS, 'completed'].map((key) => column(key, [key])),
+  unmapped: [],
+});
+
+/** The hub's boards of the topic: the answer of its list, changed by every `PUT` it accepts. */
+function boards(t: World, first: Record<string, unknown>[], live = 1) {
+  const state = { boards: first, live };
+  t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => ({
+    boards: state.boards,
+    live: state.live,
+    archived: 0,
+  }));
+  return state;
+}
+
+function puts(t: World, state: { boards: Record<string, unknown>[]; live: number }, id: string) {
+  t.client.on(`PUT /v1/orgs/${t.org}/boards/${id}`, (body) => {
+    const sent = body as Record<string, unknown>;
+    const stored = board({
+      board_id: id,
+      version: (sent.expected_version as number) + 1,
+      mode: sent.mode,
+      swimlane: sent.swimlane,
+      estimate_unit: sent.estimate_unit,
+      columns: (
+        sent.columns as { column_id: string; statuses: string[]; wip_max: number | null; archived?: true }[]
+      ).map((item) =>
+        column(item.column_id, item.statuses, { wip_max: item.wip_max, archived_at: item.archived ? AT : null }),
+      ),
+      unmapped: [],
+    });
+    state.boards = [stored];
+    state.live = 1;
+    return { board: stored };
+  });
+}
+
+/** The body of the `index`th event the page sent, opened with the organization's key. */
+async function opened(t: World, index: number): Promise<unknown> {
+  const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+  const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+  return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+}
+
+const PROFILE = {
+  name: 'Team',
+  columns: { [COL_A]: 'Open' },
+  quick_filters: [{ id: FILTER, name: 'Mine', query: 'assignee = currentUser()', pinned: true }],
+};
+
+const CONTEXT = (org: string): TopicViewContext => ({ org, topic: TOPIC, name: 'Payments', prefix: null });
+
+function mount(t: World) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/o/:org/topics/:topic',
+        element: <Outlet context={CONTEXT(t.org)} />,
+        children: [{ path: 'settings', element: <TopicSettingsScreen /> }],
+      },
+    ],
+    { initialEntries: [`/o/${t.org}/topics/${TOPIC}/settings`] },
+  );
+  render(
+    <I18nProvider value={createI18n('en')}>
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <RouterProvider router={router} />
+      </AppEnvProvider>
+    </I18nProvider>,
+  );
+}
+
+const listed = () => screen.findAllByTestId('topicconfig.board');
+
+async function choose(item: string) {
+  const row = (await listed())[0]!;
+  fireEvent.click(within(row).getByTestId('topicconfig.board.menu.more'));
+  fireEvent.click(await within(row).findByTestId(item));
+}
+
+describe('the boards of a topic in its settings', () => {
+  it('shows a member the computed default board without actions', async () => {
+    const t = await world({ member: true });
+    boards(t, [computed()], 0);
+    mount(t);
+    const [row] = await listed();
+    expect(within(row!).getByTestId('topicconfig.board.name')).toHaveTextContent('Default board');
+    expect(within(row!).getByTestId('topicconfig.board.words')).toHaveTextContent(
+      'Kanban, counts in tasks, swimlanes: none',
+    );
+    expect(screen.getByTestId('topicconfig.boards.intro')).toHaveTextContent('no board of its own yet');
+    expect(screen.queryByTestId('topicconfig.board.menu')).toBeNull();
+    expect(screen.queryByTestId('topicconfig.boards.add')).toBeNull();
+  });
+
+  it('adds a board from the statuses of the default board, then seals its name', async () => {
+    const t = await world();
+    const state = boards(t, [computed()], 0);
+    // the hub stores the board under the ID the client chose, which the test learns from the path of the PUT
+    let created = '';
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      const prefix = `/v1/orgs/${t.org}/boards/`;
+      if (method === 'PUT' && target.startsWith(prefix) && created === '') {
+        created = target.slice(prefix.length);
+        puts(t, state, created);
+      }
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    mount(t);
+    await listed();
+    fireEvent.click(screen.getByTestId('topicconfig.boards.add'));
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    // a new board is named
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(within(dialog).getByTestId('topicconfig.board.name-field')).toHaveAttribute('aria-invalid', 'true');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: ' Team ' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.mode'), { target: { value: 'scrum' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Team is added.');
+    const body = t.client.of(`PUT /v1/orgs/${t.org}/boards/${created}`)[0]!.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      expected_version: 0,
+      topic_id: TOPIC,
+      mode: 'scrum',
+      swimlane: 'none',
+      estimate_unit: 'points',
+    });
+    expect((body.columns as { statuses: string[] }[]).map((item) => item.statuses)).toEqual([
+      ['todo'],
+      [STATUS],
+      ['completed'],
+    ]);
+    expect(await opened(t, 0)).toEqual({ name: 'Team', columns: {}, quick_filters: [] });
+    // the section reads the hub's boards again: the stored board in place of the default one (the test's ingest of the
+    // sealed name is a stand-in that stores nothing)
+    await waitFor(() =>
+      expect(screen.getByTestId('topicconfig.board.words')).toHaveTextContent('Scrum, counts in points'),
+    );
+  });
+
+  it('changes the swimlanes and the unit with the version it read, and keeps a Scrum board from becoming Kanban', async () => {
+    const t = await world();
+    const state = boards(t, [board({ mode: 'scrum' })]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    const kanban = within(dialog).getByTestId('topicconfig.board.mode').querySelector('option[value="kanban"]');
+    expect(kanban).toBeDisabled();
+    expect(within(dialog).getByTestId('topicconfig.board.scrum')).toHaveTextContent('with the agent tool');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.swimlane'), { target: { value: 'epic' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'time' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The board Team is saved.');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)[0]!.body).toMatchObject({
+      expected_version: 3,
+      mode: 'scrum',
+      swimlane: 'epic',
+      estimate_unit: 'time',
+    });
+    // the name stayed: no profile is written
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('says a board that changed meanwhile, saves nothing and reads it again on request', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    t.client.on(`PUT /v1/orgs/${t.org}/boards/${BOARD}`, () => {
+      throw new HubError('version_conflict', 409);
+    });
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
+    fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'points' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
+    const failed = await within(dialog).findByTestId('topicconfig.board.failed');
+    expect(failed).toHaveAttribute('data-code', 'version_conflict');
+    expect(failed).toHaveTextContent('changed meanwhile, so nothing was saved');
+    // the name waits for the row: nothing is sealed over a board that changed
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
+    fireEvent.click(within(failed).getByTestId('topicconfig.board.failed.reload'));
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull());
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length).toBe(reads + 1));
+  });
+
+  it('renames and limits the columns, places the statuses and seals the names', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    putSealed(t.store, t.org, [
+      sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE),
+      sealed(t.org, 101, WORKFLOW_KIND, FLOW, { name: 'Flow', statuses: { [STATUS]: 'Review' } }),
+    ]);
+    mount(t);
+    await choose('topicconfig.board.columns');
+    const dialog = await screen.findByTestId('topicconfig.columns.dialog');
+    const columns = within(dialog).getAllByTestId('topicconfig.column');
+    expect(within(columns[0]!).getByTestId('topicconfig.column.name')).toHaveValue('Open');
+    expect(within(columns[1]!).getByTestId('topicconfig.column.wip')).toHaveValue('4');
+    const statuses = within(dialog).getAllByTestId('topicconfig.status');
+    expect(statuses.map((item) => item.textContent?.split('No column')[0])).toEqual([
+      'To do',
+      'Review',
+      'Begun',
+      'Completed',
+    ]);
+    // a limit out of its range is no save
+    fireEvent.change(within(columns[1]!).getByTestId('topicconfig.column.wip'), { target: { value: '0' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.columns.save'));
+    expect(within(dialog).getByTestId('topicconfig.columns.problem')).toHaveTextContent('from 1 to 9999');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(0);
+    fireEvent.change(within(columns[1]!).getByTestId('topicconfig.column.wip'), { target: { value: '6' } });
+    fireEvent.change(within(columns[1]!).getByTestId('topicconfig.column.name'), { target: { value: 'Doing' } });
+    fireEvent.change(within(statuses[3]!).getByTestId('topicconfig.status.column'), { target: { value: COL_B } });
+    fireEvent.change(within(statuses[1]!).getByTestId('topicconfig.status.column'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.columns.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The columns are saved.');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)[0]!.body).toEqual({
+      expected_version: 3,
+      mode: 'kanban',
+      swimlane: 'none',
+      estimate_unit: 'tasks',
+      columns: [
+        { column_id: COL_A, statuses: ['todo'], wip_max: null },
+        { column_id: COL_B, statuses: ['inProgress', 'completed'], wip_max: 6 },
+      ],
+    });
+    expect(await opened(t, 0)).toEqual({ ...PROFILE, columns: { [COL_A]: 'Open', [COL_B]: 'Doing' } });
+  });
+
+  it('checks a quick filter with the query parser and seals the filters over the newest profile', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.filters');
+    const dialog = await screen.findByTestId('topicconfig.filters.dialog');
+    fireEvent.click(within(dialog).getByTestId('topicconfig.filters.add'));
+    const rows = within(dialog).getAllByTestId('topicconfig.filter');
+    expect(rows).toHaveLength(2);
+    fireEvent.change(within(rows[1]!).getByTestId('topicconfig.filter.name'), { target: { value: 'Open' } });
+    fireEvent.change(within(rows[1]!).getByTestId('topicconfig.filter.query'), {
+      target: { value: 'status = todo order by created' },
+    });
+    fireEvent.click(within(dialog).getByTestId('topicconfig.filters.save'));
+    expect(within(rows[1]!).getByTestId('topicconfig.filter.problem')).toHaveTextContent('takes no order');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    fireEvent.change(within(rows[1]!).getByTestId('topicconfig.filter.query'), { target: { value: 'status = todo' } });
+    fireEvent.click(within(rows[0]!).getByTestId('topicconfig.filter.pinned'));
+    fireEvent.click(within(dialog).getByTestId('topicconfig.filters.save'));
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The quick filters are saved.');
+    const body = (await opened(t, 0)) as { quick_filters: { name: string; query: string; pinned: boolean }[] };
+    expect(body.quick_filters.map((item) => [item.name, item.query, item.pinned])).toEqual([
+      ['Mine', 'assignee = currentUser()', false],
+      ['Open', 'status = todo', false],
+    ]);
+  });
+
+  it('asks for a name before the column names and quick filters of an unnamed board', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    mount(t);
+    const [row] = await listed();
+    expect(within(row!).getByTestId('topicconfig.board.name')).toHaveTextContent('Board without a name');
+    await choose('topicconfig.board.filters');
+    const dialog = await screen.findByTestId('topicconfig.filters.dialog');
+    expect(within(dialog).getByTestId('topicconfig.filters.unnamed')).toHaveTextContent('Name this board first');
+    expect(within(dialog).queryByTestId('topicconfig.filters.save')).toBeNull();
+  });
+
+  it('says a failed read of the boards in the section while the rest of the page stays', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t);
+    expect(await screen.findByTestId('topicconfig.boards.read.failed')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('topicconfig')).toHaveAttribute('data-read', 'true'));
+    expect(screen.getByTestId('topicconfig.types')).toBeInTheDocument();
+  });
+});
