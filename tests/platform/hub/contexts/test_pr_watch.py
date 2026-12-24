@@ -924,6 +924,13 @@ def test_a_task_row_another_writer_holds_is_never_waited_for(checkpoints: Checkp
     held = "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE"
     assert _beside(checkpoints, held, (task,), item(notice=NOTICE)) == (True, (200, {"items": [answer("waits")]}))
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # a link the report names twice is taken item by item (`watch._one`), outside the batch's one probe of the notices'
+    # task rows (`watch._kept_notices`): each item probes the row itself, and neither waits for it nor keeps the notice
+    assert _beside(checkpoints, held, (task,), item(notice=NOTICE), item(notice=NOTICE)) == (
+        True,
+        (200, {"items": [answer("waits"), answer("waits")]}),
+    )
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
     failed(checkpoints, session, "guest_unreachable")
     writer = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK}"
     assert _beside(checkpoints, writer, (task,), item(key=NEWER, notice=NOTICE)) == (

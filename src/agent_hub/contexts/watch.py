@@ -1021,15 +1021,44 @@ def forget_task(connection: Connection, wg_id: UUID | str, epoch: int, tag: str)
     )
 
 
+_KEEP_NOTICE = (
+    " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
+    " task_id = EXCLUDED.task_id, conflict_key = EXCLUDED.conflict_key, sealed = EXCLUDED.sealed,"
+    " created_at = EXCLUDED.created_at"
+    " WHERE hub.pr_link_notice.conflict_key <> EXCLUDED.conflict_key"
+    " OR hub.pr_link_notice.task_id <> EXCLUDED.task_id"
+)
+"""The rule of a kept notice (`_keep_notice`, `_keep_notices`): a link's notice replaces the one kept for it only for
+another conflict or another task."""
+
+
 def _keep_notice(connection: Connection, item: Item, task_id: UUID, now: datetime) -> None:
     connection.execute(
         "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
-        " task_id = EXCLUDED.task_id, conflict_key = EXCLUDED.conflict_key, sealed = EXCLUDED.sealed,"
-        " created_at = EXCLUDED.created_at"
-        " WHERE hub.pr_link_notice.conflict_key <> EXCLUDED.conflict_key"
-        " OR hub.pr_link_notice.task_id <> EXCLUDED.task_id",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)" + _KEEP_NOTICE,
         (item.wg_id, item.epoch, item.tag, task_id, item.conflict_key, item.notice, now),
+    )
+
+
+def _keep_notices(connection: Connection, kept: Sequence[tuple[Item, UUID]], now: datetime) -> None:
+    """`_keep_notice` of every `(item, task)` of `kept` in one statement (each link once: the report's batch holds no
+    link twice), by the same rule (`_KEEP_NOTICE`)."""
+    if not kept:
+        return
+    connection.execute(
+        "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
+        " SELECT k.wg_id, k.epoch, k.tag, k.task_id, k.conflict_key, k.sealed, %s FROM unnest(%s::uuid[], %s::int[],"
+        " %s::text[], %s::uuid[], %s::text[], %s::text[]) k(wg_id, epoch, tag, task_id, conflict_key, sealed)"
+        + _KEEP_NOTICE,
+        (
+            now,
+            [item.wg_id for item, _task in kept],
+            [item.epoch for item, _task in kept],
+            [item.tag for item, _task in kept],
+            [task_id for _item, task_id in kept],
+            [item.conflict_key for item, _task in kept],
+            [item.notice for item, _task in kept],
+        ),
     )
 
 
@@ -1407,11 +1436,11 @@ def _conflict(
     told_key: str | None,
     now: datetime,
     wake: Any,
-    probed: Mapping[UUID, bool] | None = None,
+    kept: Mapping[tuple[str, int, str], bool] | None = None,
 ) -> str | None:
-    """The `wake` of a conflict item (module docstring), None for one without `told_session_id` and `notice`; whether
-    the task row is free for the notice is taken from `probed` when the report's batch probed it (`_tasks_free`), else
-    probed here (`_task_free`)."""
+    """The `wake` of a conflict item (module docstring), None for one without `told_session_id` and `notice`; a notice
+    the report kept before its first item (`kept`, `_kept_notices`: True, or False when the task row was held) is not
+    probed and kept again here."""
     if item.told_session_id is not None:
         if told_key == item.conflict_key:
             return "told"  # told before: nothing changes
@@ -1422,13 +1451,15 @@ def _conflict(
     if told_key == item.conflict_key:
         _drop_notice(connection, item)
         return "told"
-    if probed is not None and scope.task_id in probed:
-        free = probed[scope.task_id]
+    link = (item.wg_id, item.epoch, item.tag)
+    if kept is not None and link in kept:
+        free = kept[link]
     else:
         free = _task_free(connection, scope.task_id, write=False)
+        if free:
+            _keep_notice(connection, item, scope.task_id, now)
     if not free:
         return "waits"  # the row is held `FOR UPDATE` (a write of its rank): the device reports it again next tick
-    _keep_notice(connection, item, scope.task_id, now)
     return "live" if scope.session_state not in ENDING else cast(str, wake(scope.task_id, scope.session_id))
 
 
@@ -1500,11 +1531,11 @@ def _rest(
     effects: Effects,
     locked: frozenset[UUID],
     prefetched: automerge.Prefetched,
-    probed: Mapping[UUID, bool] | None = None,
+    kept: Mapping[tuple[str, int, str], bool] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
     """`_one` of an item whose link the device watches (`scope`) once its watch is stored (`stored`): its auto-merge
-    decision, its conflict events and what decides its live frame; `probed` the task rows the report's batch probed for
-    a kept notice (`_tasks_free`)."""
+    decision, its conflict events and what decides its live frame; `kept` the notices the report kept before its first
+    item (`_kept_notices`)."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": True}
     previous, told_key, texted = stored.previous, stored.told_key, stored.texted
     merged: list[str] = []
@@ -1528,7 +1559,7 @@ def _rest(
             online=online,
             effects=effects,
             locked=locked,
-            probed=probed,
+            kept=kept,
         )
     return answer, events, merged, Framed(item, scope.org_id, _shown_anew(previous, item, now) or texted)
 
@@ -1663,10 +1694,10 @@ def _conflict_events(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
-    probed: Mapping[UUID, bool] | None = None,
+    kept: Mapping[tuple[str, int, str], bool] | None = None,
 ) -> list[str]:
     """The `pr.conflict` events of a conflict item of an open task, audited (`_one`; `reported` is the device, the item
-    and its scope); its `wake` set on `answer`; `probed` as `_conflict` takes it."""
+    and its scope); its `wake` set on `answer`; `kept` as `_conflict` takes it."""
     device, item, scope = reported
     events: list[str] = []
     if previous is None or previous[0] != item.conflict_key:
@@ -1677,7 +1708,7 @@ def _conflict_events(
             return "waits"
         return _wake(connection, task_id, session, now=now, online_seconds=online, effects=effects)
 
-    found = _conflict(connection, item, scope, told_key=told_key, now=now, wake=wake, probed=probed)
+    found = _conflict(connection, item, scope, told_key=told_key, now=now, wake=wake, kept=kept)
     if found is not None:
         answer["wake"] = found
     if found == "started" or (found == "told" and item.told_session_id is not None and told_key != item.conflict_key):
@@ -1851,19 +1882,26 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     return tasks
 
 
-def _notice_tasks(items: list[Item], batch: dict[tuple[str, int, str], Batched]) -> list[UUID]:
-    """The tasks of the report's batched items whose notice `_conflict` would keep - a conflict item with a notice and
-    no told session, of an open task, whose key no session of the task was told of -: the task rows `_tasks_free`
-    probes for them at once, before the report's first item. An item left to `_one` probes its own (`_task_free`)."""
-    found: list[UUID] = []
+def _kept_notices(
+    connection: Connection, items: list[Item], batch: dict[tuple[str, int, str], Batched], now: datetime
+) -> dict[tuple[str, int, str], bool]:
+    """The notices of the report's batched items that `_conflict` keeps - a conflict item with a notice and no told
+    session, of an open task, whose key no session of the task was told of - kept before the report's first item, in
+    two statements for all of them instead of two per item (ADR-2431): the key share of their task rows
+    (`_tasks_free`), then the notices of the free ones (`_keep_notices`). By link: True when kept, False when the task
+    row is held (the item `waits`). A batched item's task is none the report may start (`_batch` leaves those to
+    `_one`, which probes and keeps its own), so no start of the report reads these notices before their item."""
+    wanted: list[tuple[Item, UUID]] = []
     for item in items:
         entry = batch.get((item.wg_id, item.epoch, item.tag))
         if entry is None or item.state != "conflict" or item.told_session_id is not None or item.notice is None:
             continue
         scope, stored = entry
         if scope.task_open and stored.told_key != item.conflict_key:
-            found.append(scope.task_id)
-    return found
+            wanted.append((item, scope.task_id))
+    free = _tasks_free(connection, [task_id for _item, task_id in wanted])
+    _keep_notices(connection, [(item, task_id) for item, task_id in wanted if free[task_id]], now)
+    return {(item.wg_id, item.epoch, item.tag): free[task_id] for item, task_id in wanted}
 
 
 def report(
@@ -1899,7 +1937,7 @@ def report(
         now,
         fresh=frozenset(key for key, entry in batch.items() if entry is not None),
     )
-    probed = _tasks_free(connection, _notice_tasks(items, batch))
+    kept = _kept_notices(connection, items, batch, now)
     answers: list[dict[str, Any]] = []
     framed: list[Framed] = []
     audited = False
@@ -1937,7 +1975,7 @@ def report(
                     effects=effects,
                     locked=locked,
                     prefetched=prefetched,
-                    probed=probed,
+                    kept=kept,
                 )
             answers.append(answer)
             if frame is not None:
