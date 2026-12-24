@@ -2598,7 +2598,9 @@
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
-   "MAX_FILES": "external"
+   "MAX_FILES": "external",
+   "SETTLED_MAX": "size",
+   "SETTLED_MAX_BYTES": "size"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "SCAN_LIMIT": "size",
