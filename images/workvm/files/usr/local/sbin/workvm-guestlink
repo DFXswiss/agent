@@ -52,7 +52,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 STATE = "/var/lib/workvm-guestlink"
 KEY = os.path.join(STATE, "key.pem")
@@ -120,6 +120,12 @@ def run(
 def clock() -> float:
     """The monotonic clock of the deadlines."""
     return time.monotonic()
+
+
+def pause(seconds: float) -> None:
+    """The program's own waits (the hub's `Retry-After` of a sign-in, the period between reports); the waits of the
+    programs it runs are their own."""
+    time.sleep(seconds)
 
 
 class Deadline:
@@ -327,7 +333,7 @@ def enroll(granted: dict, deadline: Deadline) -> bytes:
             wait = _retry_after(error) if error.code == 429 else None
             if wait is None or wait >= deadline.left():
                 raise
-            time.sleep(wait)
+            pause(wait)
     link, period = found.get("link"), found.get("report_s")
     link_ok = isinstance(link, str) and LINK_RE.fullmatch(link) is not None
     if set(found) != ENROLL_FIELDS or not link_ok or not _hubs_period(period):
@@ -448,7 +454,7 @@ def report(link: dict, period: int) -> int:
     value than the contract's `REPORT_S`, or another field) keeps `period`, the last period the hub named, and says so
     (`decision_missing`): the guest decides no period."""
     helper_ok, jobs_running = helper()
-    seq, sent_at = next_seq(), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    seq, sent_at = next_seq(), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     uptime = uptime_s()
     lines = (HEALTH_CONTEXT, link["link"], str(seq), sent_at, str(uptime), "true" if helper_ok else "false")
     text = "\n".join((*lines, str(jobs_running))).encode("ascii")
@@ -513,7 +519,7 @@ def cmd_report() -> None:
             note(f"report_failed status={error.code}")
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             note(f"report_failed error={type(error).__name__}")
-        time.sleep(period)
+        pause(period)
 
 
 def _retry_after(error: urllib.error.HTTPError) -> int | None:

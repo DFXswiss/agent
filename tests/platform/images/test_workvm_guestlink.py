@@ -8,7 +8,8 @@ The program is imported from its path and runs its real code: its key is made an
 (`genpkey`, `pkey`, `pkeyutl -rawin`), every program runs through its real `run`, the job helper is a real script, and
 the requests are built and parsed by its real `post` with `urllib`. Only the outer boundary is replaced (Review 2 of
 #2235, fix 7): the HTTP transport (`urllib.request.urlopen`, `Transport`), `systemctl`, the process replacement of
-`os.execv` and the sleep of the report loop; the signatures are checked with the hub's own texts and an Ed25519
+`os.execv` and the program's own waits (its `pause`, never the process-wide `time.sleep`, which the waits of the
+programs it runs use as well); the signatures are checked with the hub's own texts and an Ed25519
 verification of the public key the program sent.
 """
 
@@ -442,7 +443,7 @@ def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
         refusal(401, "key_revoked"),
     ]
     slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.monkeypatch.setattr(guest.program, "pause", slept.append)
     guest.program.cmd_report()  # returns: the hub ended the link
     assert len(guest.transport.bodies("/v1/guest/health")) == 6
     # the period the hub named last, also after a failure and after an answer outside the contract (Review 2 of #2235
@@ -467,7 +468,7 @@ def test_an_ended_link_is_removed_and_one_a_newer_sign_in_wrote_stays(guest: Gue
     newer = json.dumps({"hub": HUB, "link": LINK_2, "report_s": 30})
     guest.ask(GRANT)
     guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
-    guest.monkeypatch.setattr(guest.program.time, "sleep", lambda _seconds: None)
+    guest.monkeypatch.setattr(guest.program, "pause", lambda _seconds: None)
     guest.program.cmd_report()
     assert not path.exists()
     guest.ask(GRANT)  # the next code signs the VM in anew
@@ -519,7 +520,7 @@ def test_a_kept_link_gone_or_unreadable_at_its_end_is_said_and_the_reports_still
     guest.transport.on_request = lambda _timeout: meanwhile(path)
     guest.transport.answers["/v1/guest/health"] = [refusal(401, "key_revoked")]
     slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.monkeypatch.setattr(guest.program, "pause", slept.append)
     guest.program.cmd_report()  # returns: the hub ended the link
     errors = capsys.readouterr().err.strip().splitlines()
     assert errors == [line, "workvm-guestlink: link_ended"]
@@ -572,7 +573,7 @@ def test_a_restart_with_a_kept_link_outside_its_form_reports_nothing_and_says_so
     path.write_text("not json" if kept is None else json.dumps({**link, **kept}), encoding="utf-8")
     capsys.readouterr()
     slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.monkeypatch.setattr(guest.program, "pause", slept.append)
     guest.program.cmd_report()
     assert guest.transport.bodies("/v1/guest/health") == []
     assert slept == []
@@ -607,7 +608,7 @@ def test_a_kept_link_or_lock_that_cannot_be_removed_or_taken_is_said_and_the_uni
     inside = guest.state / entry / "inside"
     inside.mkdir(parents=True)
     slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.monkeypatch.setattr(guest.program, "pause", slept.append)
     guest.program.cmd_report()  # returns: no exception, so the unit does not fail
     assert capsys.readouterr().err.splitlines() == lines
     assert guest.transport.bodies("/v1/guest/health") == []
@@ -640,7 +641,7 @@ def test_only_a_readable_key_revoked_stops_the_reports(
         refusal(401, "key_revoked"),
     ]
     slept: list[int] = []
-    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.monkeypatch.setattr(guest.program, "pause", slept.append)
     guest.program.cmd_report()
     assert len(guest.transport.bodies("/v1/guest/health")) == 2
     assert slept == [30]
@@ -699,7 +700,7 @@ class Clock:
         self.path = guest.state.parent / "clock.json"
         self._save(0.0, [])
         guest.monkeypatch.setattr(guest.program, "clock", lambda: self.now)
-        guest.monkeypatch.setattr(guest.program.time, "sleep", self.sleep)
+        guest.monkeypatch.setattr(guest.program, "pause", self.sleep)
 
     def _save(self, now: float, slept: list[float]) -> None:
         self.path.write_text(json.dumps({"now": now, "slept": slept}), encoding="utf-8")
@@ -1071,6 +1072,16 @@ def test_a_signing_failure_is_one_failed_report(guest: Guest) -> None:
     with pytest.raises(RuntimeError, match="sign"):
         guest.program.report(link, 30)
     assert guest.transport.requests == []
+
+
+def test_the_programs_own_waits_sleep_exactly_the_seconds_asked(guest: Guest) -> None:
+    """`pause` is the one place of the program's own waits (a sign-in's `Retry-After`, the report period) and sleeps
+    exactly the seconds it is asked for; the other tests replace it rather than the process-wide `time.sleep`, which
+    the waits of the programs it runs (`subprocess` polls a child it waits for with a time-out) use as well."""
+    slept: list[float] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.pause(2.5)
+    assert slept == [2.5]
 
 
 def test_the_commands_are_dispatched_and_an_unknown_one_refused(guest: Guest, monkeypatch: pytest.MonkeyPatch) -> None:
