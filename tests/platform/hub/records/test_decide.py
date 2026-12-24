@@ -3,11 +3,11 @@ comment" and "Order of the work", step "The record decides"; switch `records_dec
 `agent_hub.records.store` decides - in the transaction that stores it, `store.decide_review` writes its row of
 `hub.core_review`, the review columns and the derived ones of `hub.core_pull` with their change rows
 (`agent_hub.pulls.records`) and records the dispatch of the light checks of a clean Review 1 as the flow's intent
-(`agent_hub.prflow.jobs.on_record`); the job `evaluation.decide` decides again in its next cycle, which assesses every
-open pull request anyway, by the review columns while the switch is on; the reader sets nothing from a parsed review
-comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is
-as before: the record decides nothing and the comment decides. Every statement reads by a key or one index range
-(ADR-1191)."""
+(`agent_hub.prflow.jobs.plan_record` and `record_planned`); the job `evaluation.decide` decides again in its next
+cycle, which assesses every open pull request anyway, by the review columns while the switch is on; the reader sets
+nothing from a parsed review comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated
+repository; switch off, everything is as before: the record decides nothing and the comment decides. Every statement
+reads by a key or one index range (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def one_model(new: NewRecord, model: str = "model-one") -> NewRecord:
 def test_off_a_record_decides_nothing(writer: psycopg.Connection[Any], scene: Scene) -> None:
     before = columns(writer, scene)
     _stored, decided = decide(writer, review(scene), OFF)
-    assert decided == store.Decided(False, False, "off")
+    assert decided == store.Decided(False)
     assert (reviews(writer, scene), columns(writer, scene), changes(writer, scene)) == ([], before, [])
 
 
@@ -125,7 +125,7 @@ def test_a_repository_the_hub_does_not_coordinate_keeps_its_comments(
     before = columns(writer, scene)
     owner.execute(f"UPDATE hub.core_repo SET {change} WHERE id = %s", (scene.repo,))
     _stored, decided = decide(writer, review(scene), FLOW)
-    assert decided == store.Decided(False, False, "outside")
+    assert decided == store.Decided(False)
     assert (reviews(writer, scene), columns(writer, scene)) == ([], before)
 
 
@@ -143,7 +143,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
         ci=ci_facts(NOW),
     )
     _stored, decided = decide(writer, new)
-    assert decided == store.Decided(False, False, "off")
+    assert decided == store.Decided(False)
     assert reviews(writer, scene) == []
 
 
@@ -152,7 +152,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
 
 def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Connection[Any], scene: Scene) -> None:
     stored, decided = decide(writer, review(scene))
-    assert decided == store.Decided(True, True, "off")
+    assert decided == store.Decided(True)
     # the row of the record: no comment, the author of the pull request (the coordinator reads the author's reviews)
     assert reviews(writer, scene) == [(1, HEAD, "no_defect", 0, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:7] == (1, "no_defect", HEAD, True, 0, None, None)
@@ -161,16 +161,19 @@ def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Conn
     # the same record again: its row exists, nothing changes; the columns are as the kept rows count them
     with writer.transaction():
         again = store.decide_review(writer, stored, switches=ON, now=NOW + timedelta(seconds=1))
-    assert again == store.Decided(False, False, "known")
+    assert again == store.Decided(False)
     assert len(reviews(writer, scene)) == 1
     assert not kept.write_reviews(writer, scene.repo, NUMBER, NOW)
 
 
 def test_a_review_1_with_a_merge_blocker_has_defects_and_starts_no_check(
-    writer: psycopg.Connection[Any], scene: Scene
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
-    stored, decided = decide(writer, review(scene, Finding("merge_blocker", "security"), Finding("task_todo")))
-    assert (decided.written, decided.dispatch) == (True, "not_clean")
+    """With the facts and the chain under which a clean Review 1 records its dispatch
+    (`test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks`), only the merge blocker keeps it out."""
+    facts_of(owner, scene)
+    stored, _decided = decide(writer, review(scene, Finding("merge_blocker", "security"), Finding("task_todo")), FLOW)
+    assert recorded(writer, scene) == []
     assert reviews(writer, scene) == [(1, HEAD, "defects", 1, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:4] == (1, "defects", HEAD, True)
 
@@ -178,8 +181,7 @@ def test_a_review_1_with_a_merge_blocker_has_defects_and_starts_no_check(
 def test_review_2_records_its_model_only_when_its_lanes_name_one_and_its_block(writer: psycopg.Connection[Any]) -> None:
     blocked = make_scene(writer)
     decide(writer, review(blocked))
-    stored, decided = decide(writer, one_model(review(blocked, Finding("merge_blocker", "data"), run=2)))
-    assert (decided.written, decided.dispatch) == (True, "not_clean")
+    stored, _decided = decide(writer, one_model(review(blocked, Finding("merge_blocker", "data"), run=2)))
     assert reviews(writer, blocked)[1] == (2, HEAD, "defects", 1, "model-one", True, "dev-one", None, stored.record.id)
     assert columns(writer, blocked)[4:7] == (1, "defects", HEAD)
     clean = make_scene(writer)
@@ -195,7 +197,7 @@ def test_a_review_2_of_another_model_than_the_policy_s_counts_for_nothing(
     monkeypatch.setattr(pulls, "review2_model", lambda repo, base: "model-policy")
     before = columns(writer, scene)
     _stored, decided = decide(writer, one_model(review(scene, run=2)))
-    assert (decided.written, decided.changed) == (True, True)
+    assert decided == store.Decided(True)
     after = columns(writer, scene)
     assert (after[5:8], after[:4]) == ((None, None, "model-policy"), before[:4])
     assert "review" not in [kind for kind, _cause in changes(writer, scene)]
@@ -313,12 +315,12 @@ def test_a_clean_review_1_record_records_the_dispatch_of_the_light_checks(
     """The intent the planner would plan, with its key, in the record's transaction; `prflow.live` carries it out (in
     the mode `shadow` while `hub_pr_live` is off). Nothing waits for GitHub."""
     facts_of(owner, scene)
-    _stored, decided = decide(writer, review(scene), FLOW)
-    assert decided.dispatch == "recorded"
+    decide(writer, review(scene), FLOW)
     key = plan.intent_key(NAME, NUMBER, HEAD, "ci_dispatch")
     assert recorded(writer, scene) == [("ci_dispatch", intents.SHADOW, key, HEAD)]
     with writer.transaction():
-        assert flow.on_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW) == "known"
+        planned = flow.plan_record(writer, scene.repo, NUMBER, HEAD, switches=FLOW, now=NOW)
+        assert flow.record_planned(writer, planned, switches=FLOW, now=NOW) == "known"
     assert len(recorded(writer, scene)) == 1
 
 
@@ -362,19 +364,20 @@ def test_no_dispatch_without_the_flow_its_chain_its_pull_request_or_a_known_head
     chained: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def on_record(number: int = NUMBER, head: str = HEAD, switches: Any = FLOW) -> str:
+    def planned(number: int = NUMBER, head: str = HEAD, switches: Any = FLOW) -> str:
         with writer.transaction():
-            return flow.on_record(writer, scene.repo, number, head, switches=switches, now=NOW)
+            plan_ = flow.plan_record(writer, scene.repo, number, head, switches=switches, now=NOW)
+            return flow.record_planned(writer, plan_, switches=switches, now=NOW)
 
-    assert on_record(switches=ON) == "off"  # the workflow that listens for the comment still starts the checks
-    assert on_record(number=NUMBER + 1) == "gone"
-    assert on_record() == "none"  # no facts of the head: a fork's head is never dispatched to, an unknown one neither
+    assert planned(switches=ON) == "off"  # the workflow that listens for the comment still starts the checks
+    assert planned(number=NUMBER + 1) == "gone"
+    assert planned() == "none"  # no facts of the head: a fork's head is never dispatched to, an unknown one neither
     facts_of(owner, scene, fork=True)
-    assert on_record() == "none"
+    assert planned() == "none"
     owner.execute("UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s", (kept_facts(), scene.repo))
-    assert on_record(head=OTHER) == "none"  # the record names a head the pull request has left
+    assert planned(head=OTHER) == "none"  # the record names a head the pull request has left
     monkeypatch.setattr(flow, "chains", lambda entries=None: {})
-    assert on_record() == "unchained"
+    assert planned() == "unchained"
     assert recorded(writer, scene) == []
 
 
@@ -401,8 +404,8 @@ def test_no_dispatch_where_the_planners_transitions_plan_none(
         owner.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
     else:
         facts_of(owner, scene, **changes)
-    _stored, decided = decide(writer, review(scene), FLOW)
-    assert (decided.written, decided.dispatch) == (True, "none")
+    stored, _decided = decide(writer, review(scene), FLOW)
+    assert [row[8] for row in reviews(writer, scene)] == [stored.record.id]
     assert recorded(writer, scene) == []
 
 
@@ -588,8 +591,8 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             writer.execute(f"SET LOCAL {setting} = off")
         explaining: Any = Explaining(writer)
-        decided = store.decide_review(explaining, stored, switches=FLOW, now=NOW)
-    assert decided.dispatch == "recorded"
+        store.decide_review(explaining, stored, switches=FLOW, now=NOW)
+    assert [kind for kind, _mode, _key, _head in recorded(writer, scene)] == ["ci_dispatch"]
     statements = {query for query, _ in explaining.plans}
     assert {
         store.COORDINATED,

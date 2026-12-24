@@ -45,7 +45,6 @@ TODO_ORIGINS: Final = ("order", "review", "person", "session")
 """`hub.task_todo_item.origin`. `review` is written only by the hub from a finding of a review record."""
 
 TodoState = Literal["open", "done", "dropped"]
-TODO_STATES: Final = ("open", "done", "dropped")
 """`hub.task_todo_item.state`: `done` names the pull request and head that did it, `dropped` the person who dropped
 it."""
 

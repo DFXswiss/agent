@@ -1734,7 +1734,7 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
-        # H3f: the review record, its findings, its comparison with the review comment of the head and, with
+        # H3f: the review record and its findings (nothing compares it with a review comment) and, with
         # `records_decide`, its review row and columns (the answer's field is `review_records.field` of the outcome)
         review_records.record(connection, decided.recorded, switches=switches, now=now, effects=outcome.effects)
         # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
