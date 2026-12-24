@@ -79,7 +79,7 @@ Early draft publication via `pr.open` is allowed independently of that checklist
 Work continues on the same draft.
 Proposal measurement for A38 migrations or bootstrap may follow publication; it is not a precondition for opening the draft.
 
-The full test suite of the pull request (the A38 local CI run, `agent a38 job`, a manifest job command or CI script under any name, the pull request's CI checks on agent.dfx.swiss) runs only after the defect-free Review 1 comment of the same head; until then only targeted tests of the changed files run, and a new head needs a new Review 1 comment before its next full run.
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
@@ -112,10 +112,9 @@ A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
-The second review may run in parallel to the full suite or after it.
-[Full suite after Review 1](a38.md#full-suite-after-review-1) defines the order, what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
+[Full suite after Review 1](a38.md#full-suite-after-review-1) defines what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 
-Applicable full tests, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.
+The affected tests, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.
 Markdown-only and independently confirmed guard-docs waive the local suite and author report; they do not hold Ready through red CI.
 The public-repository waiver does the same: the repository's GitHub checks are the evidence and stay required.
 A bytes change of `.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change set, like any other workflow path, still needs maintainer policy approval on the current head.
@@ -213,7 +212,7 @@ Checks and the local CI report stay bound to that exact clean signed final head.
 Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
 The review follows item 4:
 
-1. Full applicable tests for that head (repository rules and, when adopted, the complete A38 policy run and local verification), started only after the defect-free Review 1 comment of that head (the first-run comment of item 4; [Full suite after Review 1](a38.md#full-suite-after-review-1)).
+1. The runs and measurements [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) asks for.
 2. For A38 adopters: author report publication (unless waived because the author or the latest human Ready actor currently has write/maintain/admin on the target, **or** the change set is independently markdown-only **or** independently confirmed guard-docs, **or** the target is public and its trusted `.github/pr-guard.json` sets `public_ci_on_github`),
    current-base (or exact approved head) policy checks, and the live join required by [a38.md](a38.md) and [a38-guard.md](a38-guard.md).
 3. Independently required GitHub checks on this head (`skipped` and `cancelled` are not green unless the workflow documents that skip).
@@ -264,9 +263,9 @@ The review follows item 4:
    A pass run there that does not name one shared non-empty model in both titles is `review title model missing`.
    An `n_a` run names no model.
    A comment that contains both full runs is neither comment (reason `review runs must be separate comments`) and a newer both-runs comment does not displace an older valid first-run comment.
-   The first-run comment comes first: the full test suite of the current head, and with it the local CI report, starts only after the oldest valid first-run comment that names exactly that head ([Full suite after Review 1](a38.md#full-suite-after-review-1)).
+   The first-run comment comes first: a local CI report counts only when its run started after the oldest valid first-run comment that names exactly that head ([Full suite after Review 1](a38.md#full-suite-after-review-1)).
    The guard refuses a report whose run started before that comment (`local CI run started before the defect-free Review 1 comment of this head`) or that has no such comment (`local CI report needs the defect-free Review 1 comment of this head before its run`).
-   The second-run comment comes after the first exists; it may be posted while the full suite runs or after it.
+   The second-run comment comes after the first exists; it may be posted before or after the local CI report.
    A new head invalidates the local CI report.
    A review declaration stays valid when its head is the current head, or a commit after the pull request base that the current head still contains, every file changed between that commit and the current head ends with `.md`, and the comment was created after that named commit.
    The base commit itself, an older commit, an unrelated head, a diverged head, and an ancestor with a non-markdown change after it do not stay valid.

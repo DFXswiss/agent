@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -774,6 +774,43 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
     for commit, code in ((passed, 0), (failed, 1)):
         assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
     assert list(elsewhere.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("result", "source", "reasons"),
+    [
+        ("pass", OPENS, {}),
+        ("fail", OPENS, {"failed"}),
+        ("pass", "test('other', async () => {});\n", {"no_test"}),
+    ],
+    ids=["stands", "failed", "gone"],
+)
+def test_a_commit_is_judged_with_the_tests_no_heavy_suite_runs(
+    repository: Repository, result: str, source: str, reasons: set[str]
+) -> None:
+    """Their files are fetched as well: without them each of their rows would be one without a test."""
+    repository.write("other/a.spec.ts", source)
+    repository.rows["other/a.spec.ts > opens"] = f"{FRESH},1.000,4,{result}"
+    target = repository.out / "verdict.json"
+    options = ["--commit", repository.commit(), "--url", repository.root.as_uri(), "--json", str(target)]
+    assert check.main(options, repository.root, NOW) == (1 if reasons else 0)
+    assert set(json.loads(target.read_text(encoding="utf-8"))["reasons"]) == reasons
+
+
+def test_all_calls_of_git_share_one_deadline(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second passes with every call, and each one gets only what the calls before it left."""
+    commit = repository.commit()
+    given: list[float] = []
+
+    def run(command: list[str], *, timeout: float, **options: Any) -> object:
+        given.append(timeout)
+        return subprocess.run(command, check=options.pop("check"), timeout=60, **options)
+
+    monkeypatch.setattr(check, "time", SimpleNamespace(monotonic=lambda: float(len(given))))
+    monkeypatch.setattr(check, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 0
+    assert len(given) > 1
+    assert given == [check.GIT_SECONDS - number for number in range(len(given))]
 
 
 def test_a_link_in_a_commit_is_read_as_its_text(repository: Repository) -> None:

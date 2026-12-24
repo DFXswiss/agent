@@ -1,4 +1,4 @@
-"""The heavy results check: has every heavy test passed within the last 72 hours?
+"""The heavy results check: does every heavy test have a fresh pass?
 
     python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>] [--list <file>]
 
@@ -46,6 +46,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,7 +62,7 @@ NAMED = 20
 """How many tests of a reason the reports name."""
 COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 40
-"""How long one call of Git may take: the release gate has a minute for everything."""
+"""How long all calls of Git for one commit may take together."""
 
 RUN = (
     "run its suite on develop, for a row `job::` by the workflow `heavy-results`, "
@@ -328,11 +329,13 @@ def fetched(commit: str, url: str, into: Path) -> Path:
     """The files the check reads, of the commit `commit` of the repository `url`, in the empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
+    deadline = time.monotonic() + GIT_SECONDS
 
     def git(*args: str) -> None:
         command = ["git", "-C", str(into), *args]
         quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        subprocess.run(command, check=True, capture_output=True, timeout=GIT_SECONDS, env=quiet)
+        left = deadline - time.monotonic()
+        subprocess.run(command, check=True, capture_output=True, timeout=left, env=quiet)
 
     results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
     try:
@@ -342,15 +345,18 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
         git("sparse-checkout", "set", "--no-cone", "/tests/", f"/{results_file}")
         git("checkout", "--quiet", "FETCH_HEAD")
-        roots = {place.root for place in heavy.load(into).discovery.values()}
-        git("sparse-checkout", "add", *(f"/{root}" for root in sorted(roots)))
+        definition = heavy.load(into)
+        places = {place.root for place in definition.discovery.values()}
+        # whether the source still holds the test of a row under `outside` shows only in its file
+        places.update(definition.outside)
+        git("sparse-checkout", "add", *(f"/{place}" for place in sorted(places)))
     except subprocess.SubprocessError as error:
         raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
     return into
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check that every heavy test passed within the last 72 hours.")
+    parser = argparse.ArgumentParser(description="Check that every heavy test has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
     parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")

@@ -53,23 +53,23 @@
 # forgeable by a workflow a branch adds, as above.
 #
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
-# results of the heavy tests enter docs/platform/test-results.csv with pull requests into develop, each from a real
-# run, and reach staging with the release. The gate only reads that file, at exactly the head, so no heavy suite runs
-# on a staging head. A result nobody renews gets too old, and after 72 hours no release into main passes: that is
-# wanted. The item `heavy results` comes from
-# scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head as data and runs nothing of
-# them, and which finds each heavy test in the source of the head, so a test without a result holds the release. The
-# script itself is checked out from the commit of this workflow file (`github.workflow_sha`), never from the head. The
-# limit is exactly 72 hours at the moment of judging, without a reserve (ADR-2559 point 10): the first judgement after
-# they ended turns a green status to `failure`, on every event listed below. Residual: between two of these events
-# nothing ends a green status. The cron line asks for four runs an hour, but GitHub starts far fewer: a gap of 479
-# minutes was measured, so a merge can pass with results about 80 hours old, and with older ones after a longer gap
-# (ADR-2559 point 14). The description names the time until which the status is valid, and a dispatch on main judges at
-# once. Which file runs: the `pull_request` run of the release pull request runs the file and the script of its merge
-# ref `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805:
-# event `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); comment,
-# `workflow_run` and schedule runs use the file and the script of the default branch, develop; a dispatch on main uses
-# those of main.
+# results of the heavy tests enter docs/platform/test-results.csv with pull requests into develop, each from a real run,
+# and reach staging with the release. The gate only reads that file, at exactly the head, so no heavy suite runs on a
+# staging head. A result nobody renews gets too old, and after 72 hours no release into main passes: that is wanted. The
+# item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
+# as data and runs nothing of them, and which finds each heavy test in the source of the head, so a test without a
+# result holds the release. The script itself is checked out from the commit of this workflow file
+# (`github.workflow_sha`), whichever head it judges; the end of this paragraph says which commit that is. The limit is
+# exactly 72 hours at the moment of judging, without a reserve (ADR-2559 point 10): the first judgement after they ended
+# turns a green status to `failure`, on every event listed below. Residual: between two of these events nothing ends a
+# green status. The cron line asks for four runs an hour, but GitHub starts far fewer: a gap of 479 minutes was
+# measured, so a merge can pass with results about 80 hours old, and with older ones after a longer gap (ADR-2559 point
+# 14). The description names the time until which the status is valid, and a dispatch on main judges at once; before the
+# first release that brings this file to main, such a dispatch still runs the older gate of main and judges no results.
+# Which file runs: the `pull_request` run of the release pull request runs the file and the script of its merge ref
+# `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805: event
+# `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); comment, `workflow_run` and
+# schedule runs use the file and the script of the default branch, develop; a dispatch on main uses those of main.
 #
 # Every judging run also ends a green status `heavy results check` on the head of the release pull request develop ->
 # staging once its time is reached. A person may start that check by hand (platform-heavy-results-check.yml), and no
@@ -102,9 +102,11 @@
 # older judging run of this workflow is queued or running, and a run that finds a newer judging run - at its start or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
-# A run that breaks anywhere - an API error, or a wait longer than ORDER_WAIT_SECONDS for an older run - sets the
-# overall status of every open release pull request it can read to pending before it ends red (fail closed), so an
-# older run it superseded never leaves an older `success` standing. Runs that GitHub skipped or cancelled are passed
+# A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a heavy
+# results check that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open
+# release pull request it can read to pending before it ends red (fail closed), so an older run it superseded never
+# leaves an older `success` standing. JUDGE_SECONDS ends before the limit of the job, because a run the job limit kills
+# posts nothing. Runs that GitHub skipped or cancelled are passed
 # over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read
 # that GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as
 # an API error; a POST is never repeated. A paginated listing is read with --slurp and no --jq, so gh names the HTTP
@@ -194,7 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 3 }}
     steps:
-      # the heavy results check, of the commit of this workflow file and never of the head it judges
+      # the heavy results check, of the commit of this workflow file, whichever head it judges
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -210,6 +212,10 @@ jobs:
           REF: ${{ github.ref }}
           # Bound the wait for older judgments. An undecided head stays pending for the next event.
           ORDER_WAIT_SECONDS: ${{ github.event_name == 'pull_request' && 15 || 120 }}
+          # The heavy results check has to end so many seconds after the start of the script, the wait above included.
+          # What is left up to the job's limit is for the job's setup before and the statuses after it. Measured on
+          # 2026-12-24 on a machine with one core: the check takes 16 to 18 s per head, half of it the fetch.
+          JUDGE_SECONDS: ${{ github.event_name == 'pull_request' && 40 || 150 }}
           POLL_SECONDS: "3"
           RETRY_SECONDS: "1"
           SCRIPTS: ${{ github.workspace }}/scripts
@@ -220,6 +226,7 @@ jobs:
           import hashlib, json, os, re, subprocess, sys, tempfile, time
           from datetime import datetime, timezone
 
+          STARTED = time.monotonic()
           CONTEXT = "release gate"
           # The light workflows of the agent row of stage 3 (file -> workflow name); every job of each must succeed.
           # Only the overall `release gate` is created as a status; every item is a row of the job summary (an item
@@ -556,15 +563,17 @@ jobs:
           def heavy_item(repo, head):
               """The item of the heavy tests: the results in docs/platform/test-results.csv of exactly this head. The
               check comes from the commit of this workflow file and reads the head as data; it starts no test. A head
-              that could not be read is pending, which holds the merge as well, and is read again on the next event."""
+              that could not be read is pending, which holds the merge as well, and is read again on the next event.
+              A check that is not done in time breaks the run, which then posts `pending` before its job is killed."""
               server = os.environ.get("SERVER", "https://github.com")
               url = f"{server}/{repo}/blob/{head}/docs/platform/test-results.csv"
+              left = STARTED + float(os.environ.get("JUDGE_SECONDS", "150")) - time.monotonic()
               with tempfile.TemporaryDirectory() as directory:
                   answer = os.path.join(directory, "verdict.json")
                   done = subprocess.run(
                       [sys.executable, "-I", os.path.join(os.environ["SCRIPTS"], "heavy_results_check.py"),
                        "--commit", head, "--url", f"{server}/{repo}.git", "--json", answer],
-                      check=False, capture_output=True, text=True,
+                      check=False, capture_output=True, text=True, timeout=max(left, 1),
                   )
                   if done.returncode not in (0, 1, 2) or not os.path.exists(answer):
                       raise RuntimeError(f"the heavy results check broke: {done.stderr[-2000:]}")
@@ -579,11 +588,14 @@ jobs:
 
           def outdated(text):
               """Whether the time a green text of the heavy results check names, the end of the 72 hours, is reached;
-              None for a text without such a time."""
+              None for a text without such a time or with one no calendar has, which never counts as ahead."""
               found = VALID_UNTIL.search(text)
               if found is None:
                   return None
-              end = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+              try:
+                  end = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+              except ValueError:
+                  return None
               return datetime.now(timezone.utc) >= end
 
 

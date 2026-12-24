@@ -140,13 +140,13 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "df80bae5830ad7b7c08a1270dad5b74bd91372283b3f8ad3be3c377a0b4fbabf",
+    RELEASE_GATE_FILE: "4979ea092db564005635226cc41b8e101a35be75e2e39ae5544f395f3b09878b",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "85dd3b5b588b720ab5beeeaa9d951a57f5c15f48be11f38e338066bb23a903a9",
+    "scripts/heavy_results_check.py": "b6c573d6d4acc67e19f466350f4cf14447786e9cd6b81908bae6f06dd0de5744",
     "scripts/heavy_tests.py": "b85a0b100343e6f1986469298954067f7d10b193fc95a351cc451409d7a7f5b4",
     "scripts/last_test_results.py": "f29fbf130c6c6f869c495ab52f2505f6f3eb84c421c701e82a5dec277a6d6328",
 }
@@ -172,8 +172,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "2bfd951bdb457c0208c98d8ddac1d86527ea546508171104e3e139ef0872b381",
-    f"{WF}{HEAVY_CHECK_FILE}": "d029bc3cc476e1a0c97debda88e0300b322a4086dd9d4739b34ae2a9c25f543d",
+    f"{WF}{RELEASE_GATE_FILE}": "903b3e8312dd708bea12536ebe52d20743eeba60bcce73ce6ad0033cc65b71a4",
+    f"{WF}{HEAVY_CHECK_FILE}": "68872275d2fcef6e8095beffeb1cdfa7794033b5748f25e7e454a75129f5bcc4",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -618,7 +618,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "issue_comment": {"types": ["created", "edited", "deleted"]},
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
-        # the fallback for a delayed or dropped event: the schedule judges the head again within about 15 minutes,
+        # the fallback for a delayed or dropped event: the schedule judges the head again, often only after hours,
         # off the full hour (ADR-1065 sections 8 and 11)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
