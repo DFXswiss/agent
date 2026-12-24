@@ -6,7 +6,9 @@
     ["writes", "bigint"],
     ["after_at", "timestamp with time zone"],
     ["after_id", "uuid"],
-    ["raised", "boolean"]
+    ["raised_ids", "ARRAY"],
+    ["failures", "integer"],
+    ["due_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(owner_id) WHERE (done_at IS NULL)"
@@ -21,7 +23,9 @@
       "20261224160512_model_retry_due): one row per owner, overwritten by every such write and marked done by the",
       "scheduler's worker or the job scheduler.reschedule; writes counts the writes, so a write during their pass keeps",
       "the row open; after_at and after_id are the (state_at, id) of the last task a pass of the row handled, the cursor",
-      "of its next bounded pass, and raised keeps the row open for a pass from the start; every such write resets them"
+      "of its next bounded pass, moved only forward; raised_ids are the tasks whose attempt raised, retried alone after",
+      "the back-off due_at, failures the retries that raised again, given up after MAX_RETRIES; every such write resets",
+      "them"
     ],
     "indexes": [
       "the open marks by owner, the job's bounded batch from its cursor (model_retry_due_open)"

@@ -437,23 +437,38 @@ failed turn of a conversation that no longer fits, which `agent_hub.sessions.ove
 session whose every new conversation overflows at once still runs out of attempts."""
 
 
+ATTEMPT_NUMBER_SQL = (
+    "COALESCE((SELECT CASE WHEN a.done THEN 1 WHEN a.reason = %(attempt_reason)s THEN COALESCE(a.attempt, 0) + 1"
+    " ELSE 1 END FROM (SELECT (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
+    f" AS reason, s.recovery_attempt AS attempt, {TURN_DONE_SQL.replace('%s', '%(attempt_cut)s')} AS done,"
+    " s.created_at, s.id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0) a"
+    " WHERE a.done OR a.reason = %(attempt_reason)s OR NOT COALESCE(a.reason = ANY(%(attempt_retry)s), false)"
+    " ORDER BY a.created_at DESC, a.id DESC LIMIT 1), 1)"
+)
+"""`attempt_number` as one SQL expression over the task `{task}` (a parameter, or a column of an outer query: the
+pr-watch reads it for every candidate of a report in its one statement, `agent_hub.contexts.watch._START_FACTS`), with
+the parameters `ATTEMPT_PARAMS`: the task's main sessions newest first up to the first that ends the walk - one that
+finished a turn (1), an attempt of this platform (its number + 1) or one that took over no prompts (1) - and 1 for a
+task without such a session. The scan stops at that session (`LIMIT 1`) instead of reading every main session of the
+task."""
+ATTEMPT_PARAMS: dict[str, Any] = {
+    "attempt_reason": REASON,
+    "attempt_cut": sorted(CUT_REASONS),
+    "attempt_retry": list(prompts.RETRY_REASONS),
+}
+
+
 def attempt_number(connection: Connection, task_id: UUID) -> int:
     """The number the next attempt of the task gets: 1 + the number of the last attempt in the current row (module
     docstring, "Limit against loops"). A session that finished a turn ends the row: what failed after it is a new
-    fault, not the same one again."""
-    for reason, attempt, done in connection.execute(
-        "SELECT (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1),"
-        f" s.recovery_attempt, {TURN_DONE_SQL} FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
-        " ORDER BY s.created_at DESC, s.id DESC",
-        (sorted(CUT_REASONS), task_id),
-    ).fetchall():
-        if done:
-            return 1
-        if reason == REASON:
-            return int(attempt or 0) + 1
-        if reason not in prompts.RETRY_REASONS:
-            return 1
-    return 1
+    fault, not the same one again. Read by `ATTEMPT_NUMBER_SQL`, the one place of this count."""
+    row = cast(
+        tuple[int],
+        connection.execute(
+            "SELECT " + ATTEMPT_NUMBER_SQL.format(task="%(attempt_task)s"), {**ATTEMPT_PARAMS, "attempt_task": task_id}
+        ).fetchone(),
+    )
+    return int(row[0])
 
 
 def planned(

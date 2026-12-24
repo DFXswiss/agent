@@ -50,9 +50,9 @@ REFUSED = WATCH_HEAVY - watch.STARTS_PER_REPORT
 """The tasks of a heavy report the conditions of a start refuse, ahead of the startable ones. Each is the refusal that
 reads the most (`watch._startable`): its session failed for want of model access, a failure HOT-51 answers while the
 owner holds a model credential (which the scene's owner does), so HOT-51's own decision is taken in full - the facts of
-`recovery._applies` from the report's one statement (`watch._START_FACTS`), then HOT-51's count of attempts
-(`recovery.attempt_number`, one statement per such task) - and refuses it, since HOT-51 gave up on the task (its own
-attempt `recovery.MAX_ATTEMPTS` failed)."""
+`recovery._applies` and HOT-51's count of attempts (`recovery.ATTEMPT_NUMBER_SQL`), all from the report's one statement
+(`watch.start_facts`; hint 3 of Review 1 at 8c3b007: no statement per such task, `recovery.attempt_number` is never
+called) - and refuses it, since HOT-51 gave up on the task (its own attempt `recovery.MAX_ATTEMPTS` failed)."""
 
 
 @pytest.fixture
@@ -101,7 +101,10 @@ def _given_up(checkpoints: Checkpoints, sessions: list[str]) -> None:
 
 @pytest.mark.timeout(900)
 def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worker(
-    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture, statements: timing.Timings
+    checkpoints: Checkpoints,
+    caplog: pytest.LogCaptureFixture,
+    statements: timing.Timings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk = checkpoints.outbox.desk
     desk.online(desk.scene.device, ROOM)
@@ -136,6 +139,15 @@ def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worke
         task_row = TaskRow(*probe_row)
         assert recovery._applies(connection, task_row, UUID(probe), recovery.MODEL_ACCESS)
         assert recovery.attempt_number(connection, task_row.id) == recovery.MAX_ATTEMPTS + 1
+    # the reports never count HOT-51's attempts statement by statement: the count is part of their one read
+    counted: list[UUID] = []
+    real_count = recovery.attempt_number
+
+    def count(connection: Any, task_id: UUID) -> int:
+        counted.append(task_id)
+        return real_count(connection, task_id)
+
+    monkeypatch.setattr(recovery, "attempt_number", count)
     answers: list[Any] = []
 
     def ticked(_group: list[tuple[str, str, str]]) -> None:
@@ -172,3 +184,4 @@ def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worke
 
     route = "POST /v1/device/pr-watch"
     _measured(desk.hub.app.state.hub, route, groups, caplog, statements, before=ticked, call=report, after=started)
+    assert counted == []

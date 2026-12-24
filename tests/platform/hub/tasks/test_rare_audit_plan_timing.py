@@ -117,7 +117,7 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
                 restart_plan = _generic_plan(connection, hub_watch._RESTART_FACTS)
                 # the same facts of every candidate of a pr-watch report at once (`watch._startable`, ADR-2431), with
                 # a person's stop of each session through the partial index of `failover.HELD_SQL`
-                start_plan = _generic_plan(connection, hub_watch._START_FACTS, {"refused_for": "interval"})
+                start_plan = _generic_plan(connection, hub_watch.start_facts(), {"refused_for": "interval"})
     print(switch_plan, restart_plan, start_plan, sep="\n")
     assert "audit_task_rare" in switch_plan, switch_plan
     assert "audit_task_rare" in restart_plan, restart_plan
@@ -134,6 +134,10 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
     # the probe of each candidate's task row by its primary key under a row lock (`SKIP LOCKED`, rolled back)
     assert "LockRows" in start_plan, start_plan
     assert "Index Scan using task_pkey on task f" in start_plan, start_plan
+    # HOT-51's count of attempts of each candidate's task in the same statement (hint 3 of Review 1 at 8c3b007): the
+    # task's main sessions by the task, newest first and stopped at the first that ends the walk
+    assert "Index Cond: (task_id = t.id)" in start_plan, start_plan
+    assert "Limit" in start_plan, start_plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
 
 

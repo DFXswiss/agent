@@ -18,8 +18,12 @@
 --   no grant holds DELETE. A pass continues at most `model_retry.RETRY_BATCH` tasks: `after_at` and `after_id` are the
 --   `(state_at, id)` of the last task the pass of this row handled (the start, `-infinity` and the zero UUID, until
 --   then), so the next pass - the worker's next entry for the owner, or the job - reads the tasks after it, also when
---   the rules refused every task before it; `raised` says a pass of this row passed over a task whose attempt raised, so
---   the row stays open and its next pass begins at the start again. Every write that leaves tasks resets all three.
+--   the rules refused every task before it; the cursor only moves forward. `raised_ids` are the tasks whose attempt
+--   raised in a pass of this row (at most `model_retry.RAISED_MAX` before the walk stops), kept open for a retry of
+--   only those tasks, never a new walk: when the walk ended or the list is full, `due_at` is the time before which no
+--   pass takes the row (a back-off of `model_retry.RETRY_BACKOFF`, doubled with every retry), `failures` the retries of
+--   the list that raised again; after `model_retry.MAX_RETRIES` such retries the tasks are given up until the owner's
+--   next write. Every write that leaves tasks resets the cursor, `raised_ids`, `failures` and `due_at`.
 -- - `model_retry_due_open`: the open rows by owner, the job's bounded batch from its cursor; done rows are not in it,
 --   so the job's read does not grow with the history.
 --
@@ -32,7 +36,9 @@ CREATE TABLE hub.model_retry_due (
   writes      bigint      NOT NULL DEFAULT 0 CHECK (writes >= 0),
   after_at    timestamptz NOT NULL DEFAULT '-infinity',
   after_id    uuid        NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
-  raised      boolean     NOT NULL DEFAULT false
+  raised_ids  uuid[]      NOT NULL DEFAULT '{}',
+  failures    integer     NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  due_at      timestamptz
 );
 
 CREATE INDEX model_retry_due_open ON hub.model_retry_due (owner_id) WHERE done_at IS NULL;

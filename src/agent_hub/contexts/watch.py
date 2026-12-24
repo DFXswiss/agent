@@ -1094,7 +1094,9 @@ _START_FACTS = (
     " CASE WHEN s.state = 'failed' AND s.state_reason = %(model_access)s THEN (SELECT 1 FROM hub.credential c"
     " WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s) LIMIT 1) IS NOT NULL ELSE false END,"
     " COALESCE(u.untold, false),"
-    f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL"
+    f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"
+    " CASE WHEN s.state = 'failed' AND (s.state_reason = ANY(%(recovery_causes)s)"
+    " OR s.state_reason = ANY(%(access_causes)s)) THEN <attempts> END"
     " FROM unnest(%(sessions)s::uuid[]) k(id) JOIN hub.session s ON s.id = k.id JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN (SELECT u.session_id, bool_or((SELECT CASE WHEN ts.task_id = u.task_id THEN w.told_key END"
     " FROM hub.pr_link_watch w LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
@@ -1119,8 +1121,25 @@ is answered `told` - read once per reported link (each watch row by its primary 
 aggregated per session (`u`, joined by the session), so the read grows with the report's links, never with their
 product with the candidates - and whether the task row is free for a writer's lock
 (`taskstate.ROW_LOCK` with `SKIP LOCKED`, which also holds the key share of `_task_free` that keeping the notice takes).
-`_startable` runs the statement in a savepoint it rolls back, so the probe keeps no lock: the report takes its prompt
-and audit locks before any row (`_lock`)."""
+Last, HOT-51's count of attempts of the task (`recovery.ATTEMPT_NUMBER_SQL`, the one expression of
+`recovery.attempt_number`, in place of `<attempts>`: `start_facts`), only for a failure whose reason HOT-51 may answer
+(`CASE`), so a report reads one statement for all its candidates instead of one more per such task (hint 3 of Review 1
+at 8c3b007). `_startable` runs the statement in a savepoint it rolls back, so the probe keeps no lock: the report takes
+its prompt and audit locks before any row (`_lock`)."""
+
+
+def start_facts() -> str:
+    """`_START_FACTS` with HOT-51's count of attempts of each candidate's task (`recovery.ATTEMPT_NUMBER_SQL` over
+    `t.id`); composed on first use, as the sessions area imports this one (`contexts.store`)."""
+    if "sql" not in _START_SQL:
+        from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+
+        _START_SQL["sql"] = _START_FACTS.replace("<attempts>", recovery.ATTEMPT_NUMBER_SQL.format(task="t.id"))
+    return _START_SQL["sql"]
+
+
+_START_SQL: dict[str, str] = {}
+"""The composed statement of `start_facts`, once per process."""
 
 
 RestartFacts = tuple[str, str | None, str | None, bool]
@@ -1132,13 +1151,16 @@ def _restarts(
     task: TaskRow,
     session: UUID,
     facts: RestartFacts,
+    *,
     applies: Callable[[str | None], bool] | None = None,
+    attempts: int | None = None,
 ) -> bool:
     """`_may_restart` on the facts of `_RESTART_FACTS` of the session (`state, state_reason, first reason, closed`):
     whether HOT-51 answers a failure is `recovery._applies`, or `applies` on facts the caller read already
     (`_startable`); a reason HOT-51 never answers reads nothing more (`recovery._applies` refuses a reason outside
     `recovery.CAUSES` and `health.ACCESS_CAUSES` whatever its own reads find), and only a failure HOT-51 answers reads
-    HOT-51's count of attempts (`recovery.attempt_number`)."""
+    HOT-51's count of attempts (`recovery.attempt_number`), or takes `attempts`, the same count the caller read already
+    (`_startable`)."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
     state, cause, first, closed = facts
@@ -1150,7 +1172,9 @@ def _restarts(
     if cause not in recovery.CAUSES and cause not in health.ACCESS_CAUSES:
         return False
     found = recovery._applies(connection, task, session, cause) if applies is None else applies(cause)
-    return found and recovery.attempt_number(connection, task.id) <= recovery.MAX_ATTEMPTS
+    if not found:
+        return False
+    return (recovery.attempt_number(connection, task.id) if attempts is None else attempts) <= recovery.MAX_ATTEMPTS
 
 
 class _Probed(Exception):
@@ -1167,12 +1191,12 @@ def _startable(
     that no session of the task was told of, a task row no other transaction holds against a writer (`_task_free`), a
     session not `stopping`, no person's stop of it (`failover.held`) and `_may_restart` - decided before any lock of the
     report, so a task they refuse never takes a place of the bound (ADR-2431 decision 7). One statement for every
-    candidate (`_START_FACTS`, with the facts of HOT-51's decision, `recovery.applies_on`), run in a savepoint that is
-    rolled back after its read, so its probe of the task rows keeps no lock; only a failure HOT-51 itself answers reads
-    one more statement, HOT-51's count of attempts (`recovery.attempt_number`), so the reads stay bounded by the
-    report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope: `_conflict` and `_wake`
-    decide every condition again under the report's locks, and a task whose facts changed in between waits for the next
-    report."""
+    candidate (`start_facts`, with the facts of HOT-51's decision, `recovery.applies_on`, and HOT-51's count of
+    attempts, `recovery.ATTEMPT_NUMBER_SQL`), run in a savepoint that is rolled back after its read, so its probe of the
+    task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals, and its one
+    read is bounded by the report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope:
+    `_conflict` and `_wake` decide every condition again under the report's locks, and a task whose facts changed in
+    between waits for the next report."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
     if not candidates:
@@ -1191,10 +1215,12 @@ def _startable(
         "link_epochs": [item.epoch for _session, item in noticed],
         "link_tags": [item.tag for _session, item in noticed],
         "link_keys": [item.conflict_key for _session, item in noticed],
+        "recovery_causes": sorted(recovery.CAUSES),
+        **recovery.ATTEMPT_PARAMS,
     }
     facts: dict[UUID, tuple[Any, ...]] = {}
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
-        facts = {cast(UUID, row[0]): row for row in connection.execute(_START_FACTS, params).fetchall()}
+        facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
@@ -1209,7 +1235,9 @@ def _startable(
                 cause, device=lambda: bool(row[13]), credential=lambda: bool(row[14])
             )
 
-        if _restarts(connection, task, session, (row[7], row[8], row[9], bool(row[10])), applies):
+        attempts = None if row[17] is None else int(row[17])
+        facts_of = (row[7], row[8], row[9], bool(row[10]))
+        if _restarts(connection, task, session, facts_of, applies=applies, attempts=attempts):
             chosen.append(task_id)
             if len(chosen) == STARTS_PER_REPORT:
                 break

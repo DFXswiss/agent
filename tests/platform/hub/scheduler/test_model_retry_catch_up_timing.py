@@ -27,7 +27,12 @@ Measured, each strict below 100 ms, no percentile:
    one bounded pass after the other until every task is continued or refused and the real ones are placed: every
    statement of the job and of the worker (`signal scheduler`), and the statements of each pass (`continue_later`),
    counted under its own thread's owner, bounded by `PASS_STATEMENTS` whatever the owner's due tasks; the number of
-   passes is the due tasks over `RETRY_BATCH`.
+   passes is the due tasks over `RETRY_BATCH`;
+4. the `TASKS` fail again, a new write marks the owner due for `REFUSED + TASKS` tasks and the attempt of the oldest
+   raises on every try (defect of Review 1 at 8c3b007): the walk reads every due task once in as many passes as in 3,
+   `READS` runs of the job during the back-off read the mark only (at most two statements per pass), each of the
+   `MAX_RETRIES` retries tries the raising task alone, and the mark is done after the last: every statement of the job
+   and the worker, and the statements per pass.
 """
 
 from __future__ import annotations
@@ -44,7 +49,7 @@ from agent_hub.db.arrays import uuid_array
 from agent_hub.http import timing
 from agent_hub.scheduler import jobs
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry
+from agent_hub.sessions import model_retry, taskstate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.test_admin_private_access_timing import BOUND
 from tests.platform.hub.quiet import quiet
@@ -365,3 +370,114 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
     assert over == []
     assert model_retry.catch_up(context) == 0
+    _raising(desk, context, sweep, tasks, monkeypatch)
+
+
+def _raising(desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Part 4 (defect of Review 1 at 8c3b007): the `TASKS` fail again for want of model access (as data, as the scene
+    wrote them), a new write marks the owner due for `REFUSED + TASKS` tasks, and the attempt of the oldest of them
+    raises on every try. The walk goes through every due task once, the job's runs during the back-off read the mark
+    only, each retry tries the raising task alone, and after `MAX_RETRIES` retries it is given up and the mark done."""
+    owner = desk.scene.writer.id
+    broken, tries, attempted = _fail_again(desk, tasks, monkeypatch)
+    at = desk.hub.clock.advance(1)
+    desk.execute(model_retry.MARK_SQL, owner, at)
+    measured = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", measured)
+    passes = _passes(monkeypatch)
+    begun = time.perf_counter()
+    sweep(context)
+    scheduler_signals.wait()
+    walked = time.perf_counter() - begun
+    walk = list(passes)
+    [(raised, failures, due)] = desk.rows(
+        "SELECT raised_ids::text[], failures, due_at FROM hub.model_retry_due WHERE owner_id = %s", owner
+    )
+    assert (list(raised), failures, due) == ([broken], 0, at + model_retry.RETRY_BACKOFF)
+    assert tries == [broken]
+    # every due task once: no pass went back to the start
+    assert len(attempted) == len(set(attempted)) == REFUSED + TASKS
+    # the job's runs during the back-off read the mark and pass it by
+    del passes[:]
+    for _ in range(READS):
+        sweep(context)
+        scheduler_signals.wait()
+    waiting = list(passes)
+    assert len(attempted) == REFUSED + TASKS
+    # each retry once its back-off is over tries the raising task alone, the last gives it up and closes the mark
+    del passes[:]
+    for retry in range(model_retry.MAX_RETRIES):
+        desk.hub.clock.advance((model_retry.RETRY_BACKOFF * 2**retry).total_seconds())
+        desk.online(desk.scene.device, ROOM)
+        desk.online(desk.scene.other_device, ROOM)
+        sweep(context)
+        scheduler_signals.wait()
+    retried = list(passes)
+    assert tries == [broken] * (1 + model_retry.MAX_RETRIES)
+    assert len(attempted) == REFUSED + TASKS + model_retry.MAX_RETRIES
+    [(still_open,)] = desk.rows("SELECT count(*) FROM hub.model_retry_due WHERE done_at IS NULL")
+    assert still_open == 0
+    assert _continued(desk, tasks) == 2 * TASKS
+    statements = measured.snapshot().statements
+    job = [item for item in statements if item.owner == OWNER]
+    worker = [item for item in statements if item.owner == WORKER]
+    per_walk = sorted(count for _owner, count in walk)
+    print(
+        f"ADR-2431 model_retry with one task raising on every attempt: a mark due for {REFUSED + TASKS} tasks;"
+        f" the walk: {len(walk)} passes in {walked:.1f} s, every due task once, statements per pass largest"
+        f" {per_walk[-1]}, median {per_walk[len(per_walk) // 2]}; {READS} runs of the job during the back-off,"
+        f" statements per pass {sorted({count for _owner, count in waiting})}; {model_retry.MAX_RETRIES} retries"
+        f" ({len(retried)} passes, statements per pass {[count for _owner, count in retried]}), the raising task"
+        f" tried {len(tries)} times, then given up and the mark done; all job statements {sum(i.count for i in job)},"
+        f" largest {max(i.largest for i in job) * 1000:.1f} ms; all worker statements {sum(i.count for i in worker)},"
+        f" largest {max(i.largest for i in worker) * 1000:.1f} ms"
+    )
+    assert len(walk) == -(-(REFUSED + TASKS) // model_retry.RETRY_BATCH)
+    assert per_walk[-1] <= PASS_STATEMENTS
+    assert len(waiting) == READS
+    assert all(count <= 2 for _owner, count in waiting)
+    over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
+    assert over == []
+
+
+def _fail_again(desk: Desk, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[str, list[str], list[str]]:
+    """The scene of part 4: the `TASKS`' attempts and tasks failed again for want of model access (as data), and the
+    attempt of the oldest due task raising on every try; that task, its tries and every attempt from now on."""
+    at = desk.hub.clock.advance(1)
+    newest = [
+        session
+        for (session,) in desk.rows(
+            "SELECT DISTINCT ON (task_id) id FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND depth = 0"
+            " ORDER BY task_id, created_at DESC, id DESC",
+            tasks,
+        )
+    ]
+    desk.execute(
+        "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
+        model_retry.REASON,
+        newest,
+    )
+    desk.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = %s, state_at = %s WHERE id = ANY(%s::uuid[])",
+        model_retry.REASON,
+        at,
+        tasks,
+    )
+    [broken] = _refused(desk, 1)  # the oldest due task: the first the walk reads
+    tries: list[str] = []
+    attempted: list[str] = []
+    real_lock, real_attempt = taskstate.lock_task, model_retry._attempt
+
+    def lock(connection: Any, task_id: Any) -> Any:
+        if str(task_id) == broken:
+            tries.append(broken)
+            raise RuntimeError("deadlock detected")
+        return real_lock(connection, task_id)
+
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+        attempted.append(str(task_id))
+        return real_attempt(context, owner, task_id, session_id)
+
+    monkeypatch.setattr(model_retry, "lock_task", lock)
+    monkeypatch.setattr(model_retry, "_attempt", attempt)
+    return broken, tries, attempted
