@@ -308,11 +308,15 @@ def test_the_fallback_model_the_hub_names_reaches_the_read_of_the_facts(monkeypa
     assert obligations.kept(env).owed["op"].fallback == "base-1"
     asked: list[Any] = []
 
-    async def facts_of(client: Any, repo: str, number: int, *, fallback: str | None = None) -> Any:
-        asked.append(fallback)
-        return {"review1": "ok", "review2": "clean"}, "a" * 40, "develop"
+    async def merged_of(client: Any, repo: str, number: int, pulled: Any = None) -> obligations.Merged:
+        return obligations.Merged("a" * 40, "develop", None)
 
-    monkeypatch.setattr(obligations, "facts_of", facts_of)
+    async def facts_at(client: Any, repo: str, number: int, merged: Any, *, fallback: str | None = None) -> Any:
+        asked.append(fallback)
+        return {"review1": "ok", "review2": "clean"}
+
+    monkeypatch.setattr(obligations, "merged_of", merged_of)
+    monkeypatch.setattr(obligations, "facts_at", facts_at)
     asyncio.run(obligations.read(env, "op", object(), "o/r", 1))  # type: ignore[arg-type]
     assert asked == ["base-1"]
     assert obligations.kept(env).facts["op"] == {"review1": "ok", "review2": "clean"}
