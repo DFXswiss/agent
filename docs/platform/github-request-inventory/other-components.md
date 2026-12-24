@@ -397,7 +397,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-220 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/commits/{sha}/status?per_page=100` | the five events of the gate (section 5) | once per release head | workflow `GITHUB_TOKEN` (note 3); not counted | the statuses already posted | current at the judgment |
 | X-221 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | the five events of the gate (section 5) | per status that changed | workflow `GITHUB_TOKEN` (note 3); not counted | posts a release gate status | none (write) |
 | X-222 | `.github/workflows/platform-heavy-results-check.yml` | check / Judge the head of the release pull request develop -> staging and post the status | gh CLI | `gh api repos/{repo}/pulls?state=open&base=staging&head={owner}:develop` | `workflow_dispatch` by a person | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the head of the release pull request | at the judgment |
-| X-223 | `scripts/heavy_results_check.py` | fetch of `--commit` | git | `git fetch --depth=1 {repository address} {sha}` | the run of row X-222 and every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the files of the release head | immutable |
+| X-223 | `scripts/heavy_results_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then `git checkout` and `git sparse-checkout add` | the run of row X-222 and every judging run of the release gate | three transfers per judged head | anonymous (public repository); not counted | the files of the release head | immutable |
 | X-224 | `.github/workflows/platform-heavy-results-check.yml` | same job and step as X-222 | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `workflow_dispatch` by a person | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `heavy results check` | none (write) |
 | X-230 | `.github/workflows/platform-pr-check.yml` | check / the step with the consistency tests | git | `git fetch --filter=blob:none origin +refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | develop's history without file contents, for the merge base | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
@@ -488,7 +488,7 @@ Scheduled workflows:
 
 Polling loops in workflow steps:
 
-- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 30 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
+- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 15 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
 - `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
@@ -845,7 +845,7 @@ Of the `outside` rows, 15 are candidates (`a`, and "a candidate if the platform 
 Candidates outside the plan:
 
 - The release gate (`platform-release-gate.yml`, X-214 to X-218 and X-220).
-  Requests per run: `5 + E + G + P × (3 + B) + R × (W + S + 2 + C)` reads, two Git fetches per judged head (X-223, X-250) and one write per status that changed.
+  Requests per run: `5 + E + G + P × (3 + B) + R × (W + S + 2 + C)` reads, the Git transfers of the two lists per judged head (X-223: three, the commit with its trees, then file contents twice; X-250: two, the commit with its trees, then file contents) and one write per status that changed.
   `E` is the open release pull requests `develop` -> `staging` (0 or 1), `G` the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` the open release pull requests `staging` -> `main` (0 or 1), `W` the light workflows judged (2), `S` the light runs whose jobs are read and `C` the record comment posters.
   A run with one release pull request into `main` and no waiting sends at least 9 reads, a cron tick without one at least 5.
   Trigger: the cron every 15 minutes (96 runs a day), `pull_request` into `main` from `staging`, `issue_comment` with a release record, `workflow_run` of the two light workflows on `staging` (requested, in progress, completed) and a manual dispatch.
