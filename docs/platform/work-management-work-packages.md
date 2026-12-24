@@ -520,7 +520,7 @@ Only functions that two packages could both claim; everything else belongs to th
 - Function: The due-day job
   - Owner: WM-09 builds the one job: it finds the tasks whose due day is reached (the UTC day, invariant 15), sends the notification and records the event; WM-14's trigger consumes that event and builds no second job, and WM-14 builds the job that runs rules
 - Function: The sentence of a notification kind in the web client, with its entry among the preferences
-  - Owner: WM-17 built the registry of the sentences and preference keys (`web/src/core/notifications/work-kinds.ts`), the preferences page and the sentences of every kind the hub had when it was built - the kinds of WM-16a, a sprint's start and end (WM-07), a due day (WM-09) and `pr.conflict_unfixable`; WM-15 adds the sentences and entries of an offer and a rule's notice there
+  - Owner: WM-17 built the registry of the sentences and preference keys (`web/src/core/notifications/work-kinds.ts`), the preferences page and the sentences of every kind the hub had when it was built - the kinds of WM-16a, a sprint's start and end (WM-07), a due day (WM-09) and `pr.conflict_unfixable`; WM-14 added the sentences and entries of an offer (`task.agent_offer`) and a rule's notice (`automation.notice`) there (`web/src/core/notifications/work-kinds.ts:173`, `:182`)
 - Function: The detail column of the task page
   - Owner: WM-08 builds it; WM-17 adds watchers and time, WM-21 sprint and points, WM-22 the dates, WM-15 the offer
 - Function: The fields of the capture form ("Create")

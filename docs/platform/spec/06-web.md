@@ -6057,12 +6057,21 @@ The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsSc
 - **What a person does.**
   The person an open offer was made to - for an offer made to nobody, whoever may write the task - gets "Start an agent" and "Dismiss"; everybody else reads the offer only, and the hub judges every answer again.
   "Start an agent" opens the start form of the task page's "Start agent", its prompt preset with the task's title and description and editable; "Start agent" starts the agent first and answers the offer `taken` only after that (`POST /v1/tasks/{task}/offers/{offer}/answer`), so no offer reads as taken without an agent started there.
-  A start that fails leaves the offer open and the form as it was, with the reason in words; an answer that fails after the start offers "Answer as taken again" and never a second start.
-  Where the hub does not offer `start_agent` on the task, only "Dismiss" is offered and the section says that no agent can be started on the task now.
+  Right before the prompt goes, the page reads the offer and the task again (`GET /v1/tasks/{task}/offers?limit=1`, `GET /v1/tasks/{task}`): an offer that is no longer open or no longer this reader's, or a task on which the hub no longer offers `start_agent`, sends nothing, closes the form and says that the offer or the task changed meanwhile.
+  The hub offers `start_agent` only while the task has no main session, so the start form never sends its prompt to an agent already started, by another tab, another person or an earlier start; the form also closes as soon as a read of the section shows the offer no longer open or the start no longer offered.
+  `GET /v1/tasks/{task}` is the open violation V60 of the hub-call inventory, the call the task page already makes when it opens and after every start; the check adds no route and raises no limit.
+  A check that cannot be read sends nothing and keeps the form, with the reason in words.
+  A start the hub refused, or one that failed before its request went out, leaves the offer open and the form as it was, with the reason in words.
+  A start whose answer was lost (no answer, a `5xx`, an answer out of form: `answerInDoubt`) is never said as failed and never sent again from the form: the section says that the agent may have been started and reads the task and itself again.
+  An answer that fails after the start offers "Answer as taken again" and never a second start.
+  Where the task's main session was created after the offer (the hub's `main_session_id` and that session's `created_at`), the person gets "Answer as taken" and "Dismiss" with the sentence that an agent was started on the task after the offer, also after a reload.
+  Where the hub does not offer `start_agent` on the task otherwise, only "Dismiss" is offered and the section says that no agent can be started on the task now.
   "Dismiss" answers `dismissed` at once, without a confirmation: the offer is the rule's suggestion, and nothing on the task changes with it.
-  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile.
+  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile; an offer answered or lapsed meanwhile is read again first, and the refusal says what it now shows.
 - **The reads.**
-  The offer and the runs are read side by side at every visit, after every answer and with every live change of the task, since a rule acts after the change that triggered it.
+  The offer and the runs are read side by side at every visit, after every answer, with every live change of the task's row, on every notification of the reader about the task's automation (`task.agent_offer`, `automation.notice`), when the reader comes back to the page (it becomes visible or the window gets the focus) and every minute while it is visible, with the task page's glance (`useFreshReload`).
+  An offer or a run changes no field of the task's row, and a rule acts after the change that triggered it, so the row's live frame alone would not bring them: the person an offer or a rule's notice is made to sees it at once through the notification (while that person keeps its preference on), every other reader within a minute or on coming back.
+  At most one read runs per task; what changes meanwhile asks for one more read, started when it answers.
   What was read stays while it is read again; a failed read is said with its reason and "Read again" above it, never as nothing there.
   The names of the rules are read to the start (`rule.profile`) once the section or the full list shows a rule; a failed read of them is said once, and the rules then read "Rule without a name".
   The full list reads the runs in pages of 200 ("Load more"), with a search over the rules' names and the outcomes; a failed first page is said instead of the list, a failed further page above it, each with "Try again".

@@ -556,9 +556,7 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     fireEvent.click(await screen.findByTestId('task.automation.offer.answer-retry'));
     const refused = await screen.findByTestId('task.automation.offer.refused');
     await waitFor(() =>
-      expect(refused).toHaveTextContent(
-        /It now reads: The offer of the rule "Offer an agent" was taken by .+\./,
-      ),
+      expect(refused).toHaveTextContent(/It now reads: The offer of the rule "Offer an agent" was taken by .+\./),
     );
     expect(starts.calls).toHaveLength(1);
   });
@@ -571,7 +569,9 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     await screen.findByTestId('task.automation.none');
     const reads = () => t.client.of(`GET /v1/tasks/${TASK}/offers`).length;
     const first = reads();
-    act(() => receive(t.store, { ...frame(t, 'task.agent_offer', 2), task_id: '0190f000-0000-7000-8000-0000000000aa' }));
+    act(() =>
+      receive(t.store, { ...frame(t, 'task.agent_offer', 2), task_id: '0190f000-0000-7000-8000-0000000000aa' }),
+    );
     await act(async () => undefined);
     expect(reads()).toBe(first);
     // a rule offered an agent and ran: neither touches the task's row, the reader's notification brings it

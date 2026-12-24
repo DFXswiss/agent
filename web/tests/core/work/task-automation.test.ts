@@ -242,7 +242,9 @@ describe('what makes the section read again, and an agent started after an offer
     const open = parseOffer(offer()) as Offer;
     const LATE = '2026-12-19T10:05:00.000Z';
     const sessions = (created: string, extra: Record<string, unknown> = { agent_path: null }) =>
-      ({ [RUN]: { row: { session_id: RUN, created_at: created, ...extra }, transitions: [], estimatedAt: null } }) as never;
+      ({
+        [RUN]: { row: { session_id: RUN, created_at: created, ...extra }, transitions: [], estimatedAt: null },
+      }) as never;
     expect(agentStartedAfter(open, { main_session_id: RUN }, sessions(LATE))).toBe(true);
     // a session from before the offer, none, one the store does not hold, a subagent, or an older hub's row
     expect(agentStartedAfter(open, { main_session_id: RUN }, sessions('2026-12-19T09:00:00.000Z'))).toBe(false);
