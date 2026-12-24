@@ -6973,6 +6973,7 @@ PARTS_END = "# The parts end here; the rest runs them.\n"
 PRIORITIES = {
     "the platform tests beside the launcher check and the web parts": "nice -n 10",
     "lint, format and types of the web client and the E2E harness": "nice -n 19",
+    "the Python checks of the E2E harness alone (`WEB_STATIC_PATHS`)": "nice -n 19",
     "the release build checks": "nice -n 19",
 }
 """Who steps back while the lanes share the runner's few cores, by how tight a part's own time limits are.
@@ -7147,6 +7148,53 @@ WEB_STATIC_RECIPES = {
 `platform-e2e`, nothing else; the target itself has only these five as prerequisites and no recipe."""
 
 
+WEB_STATIC_PATHS = (
+    "web",
+    "e2e/platform",
+    "contracts",
+    "src/agent_platform/guide.md",
+    "docs/platform/calm-pages-work-packages.md",
+    "tests/platform/light-consistency.json",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""What the web part reads, in the order of the step (ADR-2546). A feature dispatch whose branch changes none of them
+since its merge base with develop runs only the Python checks of the E2E harness (`platform-static-e2e-py`):
+
+- `web`: the web client, its tests, its lock file and the configurations of ESLint, Prettier, tsc and Vitest;
+- `e2e/platform`: the E2E harness, whose TypeScript ESLint, Prettier and tsc check;
+- `contracts`: the fixtures and vectors the tests import or read;
+- `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`: what two listed tests read;
+- `tests/platform/light-consistency.json` and `scripts/light_consistency.py`: which tests run, and how;
+- `Makefile`: the targets of the static checks;
+- the workflow: the part itself.
+
+The Python checks of the harness are not left out, since mypy follows the harness's imports into `src/`.
+`test_the_web_paths_cover_what_the_web_checks_read` derives the reads from the code."""
+WEB_STATIC_E2E_PY = "make --output-sync=target PYTHON=python3 platform-static-e2e-py"
+"""The one command of a web part whose branch changes nothing the web checks read."""
+WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
+"""The one line such a part prints before that command."""
+WEB_STATIC_SKIP = (
+    "web_paths=(web e2e/platform contracts src/agent_platform/guide.md\n"
+    "  docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json\n"
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
+    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
+    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
+    "  && git fetch --quiet --unshallow --no-tags --filter=blob:none \\\n"
+    "    origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
+    '  && git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then\n'
+    f'  echo "{WEB_STATIC_EQUAL.rstrip()}"\n'
+    f"  nice -n 19 {WEB_STATIC_E2E_PY}\n"
+    "  exit\n"
+    "fi\n"
+)
+"""How the web part decides. It compares with the merge base (`...`), not with the tip of develop as the launcher and
+the release build part do: develop moves in `web/` all the time, and what it changed there was checked with the pull
+request that brought it. `exit` hands on the code of the command before it."""
+
+
 def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
     """The prerequisites and the recipe lines of `target`, up to the next blank line."""
     rest = makefile.partition(f"\n{target}:")[2]
@@ -7162,7 +7210,9 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The part runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A push run skips it: only light
+    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A feature run whose branch changes
+    nothing these checks read runs only the Python checks of the E2E harness (`WEB_STATIC_SKIP`,
+    `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips it: only light
     checks run automatically (owner decision of 2026-12-22, ADR-1998), and the release head gets these checks in
     platform-web.yml of the release suites, which the release gate requires before main
     (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types alone, the same work as
@@ -7170,7 +7220,7 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     steps = _pr_check_steps()
     step = _web_static_step()
     # `part` takes the exit code with `||`, so `set -e` does not act inside a part: every command is joined with `&&`
-    assert _part(step["run"], "web_static") == (
+    assert _part(step["run"], "web_static") == WEB_STATIC_SKIP + (
         "npm ci --prefix web \\\n"
         "  && python3 -I scripts/light_consistency.py web \\\n"
         "  && python3 -I scripts/light_consistency.py ui \\\n"
@@ -7534,9 +7584,9 @@ def test_the_launcher_check_runs_for_its_paths_and_fails_closed(
     assert (tmp_path / "stdout").read_text(encoding="utf-8") == ("" if expected else LAUNCHER_EQUAL)
 
 
-def _in_launcher(run: str, old: str, new: str) -> str:
-    """`run` with the first `old` of its part `launcher` replaced by `new`."""
-    head, mark, rest = run.partition("\nlauncher() {\n")
+def _in_part(run: str, name: str, old: str, new: str) -> str:
+    """`run` with the first `old` of its part `name` replaced by `new`."""
+    head, mark, rest = run.partition(f"\n{name}() {{\n")
     assert mark
     assert old in rest.split("\n}\n", 1)[0], old
     return head + mark + rest.replace(old, new, 1)
@@ -7593,7 +7643,7 @@ def test_the_launcher_check_tests_catch_each_mutation(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
     """Each mutation of the part makes one case of the test above take the wrong way (the check is skipped)."""
-    mutated = _in_launcher(_web_check_step()["run"], old, new)
+    mutated = _in_part(_web_check_step()["run"], "launcher", old, new)
     assert run_launcher_check(tmp_path, mutated, **{"event": DISPATCH, **case}) is False, label
 
 
@@ -7760,8 +7810,295 @@ def test_the_web_check_tests_catch_each_mutation(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
     """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
-    run = _web_check_step()["run"]
-    assert old in run, label
-    mutated = run.replace(old, new, 1)
-    assert mutated != run, label
+    mutated = _in_part(_web_check_step()["run"], "web_build", old, new)
     assert run_web_check(tmp_path, _web_build_script(mutated), **case) is False, label
+
+
+# The web checks of a feature run that changes nothing they read (ADR-2546). `check` ran into its 7 minutes on pull
+# requests that change only Python, with every part green, while the web part took 356 s beside the platform tests.
+
+WEB_STATIC_FILES = (
+    "web/src/a.ts",
+    "e2e/platform/specs/a.spec.ts",
+    "contracts/common.json",
+    "src/agent_platform/guide.md",
+    "docs/platform/calm-pages-work-packages.md",
+    "tests/platform/light-consistency.json",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""One file per path of `WEB_STATIC_PATHS`, in its order: a branch that changes one of them runs every web check."""
+WEB_STATIC_CALLS = [
+    "npm ci --prefix web",
+    "python3 -I scripts/light_consistency.py web",
+    "python3 -I scripts/light_consistency.py ui",
+    WEB_STATIC_STEP_RUN,
+]
+"""The commands of a web part that runs everything, in their order."""
+
+
+def run_web_static(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str = DISPATCH,
+    changed: str = "docs/a.md",
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+    moved: str | None = None,
+    unrelated: bool = False,
+    fail: str = "",
+) -> tuple[bool, int]:
+    """Runs the part `web_static` of the step's `run` text alone, as `part` calls it, in a shallow clone (one commit,
+    as actions/checkout makes it) of a branch whose last two commits change `changed` and then `docs/b.md`. `moved`
+    is a file develop changes after the branch left it, `unrelated` gives the branch a history without a merge base,
+    `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with exit 128, and a command whose call
+    holds `fail` ends with 7. Returns whether every web check was called (False: only the Python checks of the E2E
+    harness) and the part's exit code. What it printed is left in the file `stdout`."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*WEB_STATIC_FILES, "docs/a.md", "src/agent_hub/a.py", "scripts/other.py", "webhooks/a.py"):
+        _commit(source, path, "one\n")
+    _git(source, "checkout", "-q", *(["--orphan"] if unrelated else ["-b"]), "feature")
+    _commit(source, changed, "two\n")
+    _commit(source, "docs/b.md", "two\n")
+    if moved is not None:
+        _git(source, "checkout", "-q", "develop")
+        _commit(source, moved, "three\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    _git(remote, "config", "uploadpack.allowFilter", "true")
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", "--branch=feature", f"file://{remote}", str(work))
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "called"
+    for name in ("make", "python3", "npm"):
+        (bin_dir / name).write_text(
+            f'#!/bin/sh\necho "{name} $*" >> "{called}"\n'
+            'if [ -n "$FAIL" ]; then case "$*" in *"$FAIL"*) exit 7 ;; esac; fi\n',
+            encoding="utf-8",
+        )
+        (bin_dir / name).chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    script = tmp_path / "step.sh"
+    script.write_text(parts + "code=0\n( web_static ) || code=$?\nexit $code\n", encoding="utf-8")
+    env = {
+        **os.environ,
+        "EVENT": event,
+        "REF": ref,
+        "FAIL": fail,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    (tmp_path / "stdout").write_text(result.stdout, encoding="utf-8")
+    calls = called.read_text(encoding="utf-8").splitlines()
+    if calls == [WEB_STATIC_E2E_PY]:
+        return False, result.returncode
+    assert calls == WEB_STATIC_CALLS[: len(calls)], result.stderr
+    assert fail or len(calls) == len(WEB_STATIC_CALLS)
+    return True, result.returncode
+
+
+@pytest.mark.parametrize(
+    ("case", "every_check"),
+    [
+        # a branch that changes nothing the web checks read: the Python checks of the E2E harness alone
+        ({"changed": "docs/a.md"}, False),
+        ({"changed": "src/agent_hub/a.py"}, False),
+        # beside a listed path is not below it
+        ({"changed": "scripts/other.py"}, False),
+        ({"changed": "webhooks/a.py"}, False),
+        # develop moved on in a listed path after the branch left it: not the branch's change
+        ({"changed": "src/agent_hub/a.py", "moved": "web/src/a.ts"}, False),
+        ({"changed": "web/src/a.ts", "moved": "docs/a.md"}, True),
+        # a change of an earlier commit of the branch counts as well (the last commit changes docs/b.md)
+        *(({"changed": path}, True) for path in WEB_STATIC_FILES),
+        # a new file below a listed path
+        ({"changed": "contracts/api/new.json"}, True),
+        # fail closed: develop cannot be fetched, there is no merge base, or `git diff` fails
+        ({"origin": False}, True),
+        ({"unrelated": True}, True),
+        ({"diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares (the step starts no web part for a dispatch on staging)
+        ({"ref": "refs/heads/develop"}, True),
+        ({"ref": "refs/heads/staging"}, True),
+        ({"ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"ref": "refs/heads/Develop"}, False),
+        # every run of the merge queue of develop runs them on the merge result
+        ({"event": "merge_group", "ref": QUEUE_REF}, True),
+    ],
+)
+def test_the_web_checks_run_for_their_paths_and_fail_closed(
+    tmp_path: Path, case: dict[str, Any], every_check: bool
+) -> None:
+    """The web part of a feature dispatch runs every check when the branch itself changed something they read, and
+    whenever that cannot be told; the merge queue and a dispatch on develop or main always run them. Otherwise it runs
+    the Python checks of the E2E harness and says so in one line."""
+    assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 0)
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ("" if every_check else WEB_STATIC_EQUAL)
+
+
+@pytest.mark.parametrize(
+    ("case", "every_check"),
+    [
+        ({"fail": "platform-static-e2e-py"}, False),
+        *(({"changed": "web/src/a.ts", "fail": call.split(" ", 1)[1]}, True) for call in WEB_STATIC_CALLS),
+    ],
+)
+def test_a_failing_command_fails_the_web_part_on_both_ways(
+    tmp_path: Path, case: dict[str, Any], every_check: bool
+) -> None:
+    assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        (
+            "fetch-failure-skips",
+            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    && git diff",
+            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    || ! git diff",
+            {"origin": False},
+        ),
+        (
+            "diff-error-skips",
+            'git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then',
+            '{ git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"diff_error": True},
+        ),
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {"event": "merge_group", "ref": QUEUE_REF},
+        ),
+        ("develop-compares", '&& [ "$REF" != "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
+        ("main-compares", '&& [ "$REF" != "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+        # only the last commit compared: an earlier change of the branch is not noticed
+        ("last-commit-only", "origin/develop...HEAD", "HEAD~1 HEAD", {"changed": "web/src/a.ts"}),
+        # each path dropped from the comparison: a change of it is no longer noticed
+        ("web-dropped", "web_paths=(web ", "web_paths=(", {"changed": WEB_STATIC_FILES[0]}),
+        *(
+            (f"{path}-dropped", f"{path}{end}", end.strip(" "), {"changed": file})
+            for path, end, file in zip(
+                WEB_STATIC_PATHS[1:], (" ", " ", "\n", " ", "\n", " ", " ", ")"), WEB_STATIC_FILES[1:], strict=True
+            )
+        ),
+    ],
+)
+def test_the_tests_of_the_web_checks_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the part makes one case of the test above take the wrong way (the web checks are skipped)."""
+    mutated = _in_part(_web_static_step()["run"], "web_static", old, new)
+    assert run_web_static(tmp_path, mutated, **case)[0] is False, label
+
+
+def test_a_comparison_with_the_tip_of_develop_runs_the_web_checks_for_nothing(tmp_path: Path) -> None:
+    """Why the part compares with the merge base: against the tip, a change develop took meanwhile counts as the
+    branch's (run 51560514332 of a pull request that changes two Python tests)."""
+    mutated = _in_part(_web_static_step()["run"], "web_static", "origin/develop...HEAD", "origin/develop HEAD")
+    assert run_web_static(tmp_path, mutated, changed="src/agent_hub/a.py", moved="web/src/a.ts") == (True, 0)
+
+
+_TS_UP = re.compile(r"""['"`]((?:\.\./)*\.\.(?:/[^'"`\n]*)?)['"`]""")
+"""A string of a TypeScript or JavaScript file that is a path out of its own directory."""
+_TS_CWD = re.compile(r"""process\.cwd\(\),\s*['"`](\.\./[^'"`\n]+)['"`]""")
+"""A path out of `web/`, the working directory of the web tests."""
+_TS_JOINED = re.compile(r"""\bWEB(?:_DIR)?,\s*'\.\.'((?:,\s*'[^']+')+)""")
+"""The parts of a path joined to the parent of `web/` (`join(WEB_DIR, '..', 'contracts', 'common.json')`)."""
+WEB_NOT_READ = {
+    ".": {
+        "web/e2e/fixtures/env.ts",
+        "web/tests/core/notifications/work-kinds.test.ts",
+        "web/tests/ui/subscriptions-parity.test.tsx",
+    },
+    ".github/workflows/platform-web-e2e.yml": {"web/tests/scripts/e2e-shards.test.ts"},
+    "docs/platform/adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md": {
+        "web/tests/core/pulls/address.test.ts"
+    },
+    "docs/platform/billing/price-list-2026-11-24.json": {
+        "e2e/platform/specs/e2e-46-billing.spec.ts",
+        "e2e/platform/specs/e2e-61-no-approval.spec.ts",
+    },
+    "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
+    "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
+    "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
+}
+"""The paths outside `WEB_STATIC_PATHS` that a file of `web/` or `e2e/platform` names, with these files. The web part
+reads none of them: they are read while a test runs that `check` does not run (the release suites run it), and
+`src/agent_hub/static` is where the build writes. A new entry belongs here only for such a file."""
+
+
+def _web_reads() -> dict[str, set[str]]:
+    """Every path of the repository outside `web/` and `e2e/platform` that a file below them names, with the files."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "web", "e2e/platform"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    found: dict[str, set[str]] = {}
+    for name in listed.split("\0"):
+        if not name.endswith((".ts", ".tsx", ".mjs", ".js", ".json")):
+            continue
+        text = (ROOT / name).read_text(encoding="utf-8")
+        targets = [f"{Path(name).parent.as_posix()}/{up}" for up in _TS_UP.findall(text)]
+        targets += [f"web/{up}" for up in _TS_CWD.findall(text)]
+        targets += ["/".join(re.findall(r"'([^']+)'", joined)) for joined in _TS_JOINED.findall(text)]
+        for target in targets:
+            # a template is a path up to its first value (`../contracts/fixtures/${name}.json`)
+            path = os.path.normpath(target.split("${")[0])
+            if path.startswith("../") or path == "web" or path.startswith(("web/", "e2e/platform")):
+                continue
+            found.setdefault(path, set()).add(name)
+    return found
+
+
+def test_the_web_paths_cover_what_the_web_checks_read() -> None:
+    """The comparison may leave the web checks out only when nothing they read changed. So every path outside `web/`
+    and `e2e/platform` that one of their files names is one of `WEB_STATIC_PATHS` or lies below one, or is read only by
+    a test the job does not run (`WEB_NOT_READ`): a test of the light list that starts to read another file, or an
+    import tsc follows, fails this test."""
+    part = _part(_web_static_step()["run"], "web_static")
+    assert tuple(part.partition("web_paths=(")[2].partition(")")[0].split()) == WEB_STATIC_PATHS
+    for entry in WEB_STATIC_PATHS:
+        assert (ROOT / entry).exists(), entry
+    reads = _web_reads()
+
+    def outside(listed: tuple[str, ...]) -> dict[str, set[str]]:
+        return {
+            path: files
+            for path, files in reads.items()
+            if not any(path == entry or path.startswith(f"{entry}/") for entry in listed)
+        }
+
+    assert outside(WEB_STATIC_PATHS) == WEB_NOT_READ
+    for entry in ("contracts", "src/agent_platform/guide.md", "docs/platform/calm-pages-work-packages.md"):
+        assert outside(tuple(other for other in WEB_STATIC_PATHS if other != entry)) != WEB_NOT_READ, entry
+    tool = light_tool()
+    run = {f"web/{test}" for test in (*tool.listed()["web"], *tool.UI_TESTS)}
+    for path, files in WEB_NOT_READ.items():
+        assert files & run == set(), path
+        # tsc follows an import whatever test runs, so an imported file is always a listed path
+        for file in files:
+            text = (ROOT / file).read_text(encoding="utf-8")
+            assert not re.search(rf"""\b(?:from|import)\b\s*\(?\s*['"][./]*{re.escape(path)}['"]""", text), file

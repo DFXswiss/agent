@@ -617,7 +617,9 @@ A dispatch on staging runs none of them, like the push run of staging (the amend
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On feature PRs and merge groups `check` runs them unconditionally, with the web consistency and UI tests.
+On merge groups `check` always runs them, with the web consistency and UI tests.
+On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read: `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml` ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
 On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.

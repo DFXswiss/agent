@@ -333,7 +333,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Every feature gets both suites in check. A push runs no web or UI command (ADR-1998): the release head gets them
+    """Every feature gets the platform suite in check, and the web suite when it changes what the web checks read
+    (ADR-2546). A push runs no web or UI command (ADR-1998): the release head gets them
     in the job `vitest` of platform-web.yml, which the release gate requires before main."""
     steps = check_job()["steps"]
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
@@ -541,6 +542,12 @@ LAUNCHER_OUTPUT = LAUNCHER_MAKE + "python3 -I scripts/light_consistency.py launc
 `git` fails, so the comparison with develop skips nothing. A push does not run the part (ADR-1998)."""
 LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
 """What the launcher part of a feature dispatch prints when nothing its check reads differs from develop."""
+WEB_EQUAL = (
+    "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
+    "nice -n 19\n"
+    "make --output-sync=target PYTHON=python3 platform-static-e2e-py\n"
+)
+"""What the web part of a feature dispatch prints when the branch changes nothing its checks read (ADR-2546)."""
 BUILD_EQUAL = "the web client and what its release build reads equal develop: no release build check needed\n"
 """What the release build part of a feature dispatch prints in the same case."""
 GIT_EQUAL = "#!/bin/sh\nexit 0\n"
@@ -654,14 +661,15 @@ def test_only_a_feature_dispatch_that_equals_develop_skips_the_launcher_check(
     """The launcher part decides as the release build part does: with a `git` that finds no difference from
     develop, only a dispatch on a feature branch skips the launcher check, says so in one line and passes - also
     with a launcher check that would fail. The merge queue and a dispatch on develop or main never compare and run
-    it. (The stand-in `git` of the other tests fails: a comparison that is impossible runs the check.)"""
+    it. The web part of such a dispatch runs only the Python checks of the E2E harness. (The stand-in `git` of the
+    other tests fails: a comparison that is impossible runs the check.)"""
     proc, output = start_parts(tmp_path, event=event, ref=ref, stand_ins={"git": GIT_EQUAL})
     done = end_parts(proc, output)
     assert done.returncode == 0, done.stdout
     groups = groups_of(done.stdout)
     assert groups[TITLES["launcher"]] == ("0", LAUNCHER_EQUAL if skipped else LAUNCHER_OUTPUT)
     assert groups[TITLES["build"]] == ("0", BUILD_EQUAL if skipped else BUILD_OUTPUT)
-    assert groups[TITLES["web"]] == ("0", WEB_OUTPUT)
+    assert groups[TITLES["web"]] == ("0", WEB_EQUAL if skipped else WEB_OUTPUT)
     proc, output = start_parts(
         tmp_path / "red", event=event, ref=ref, env={"FAIL": "launcher-check"}, stand_ins={"git": GIT_EQUAL}
     )

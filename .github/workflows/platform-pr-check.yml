@@ -6,7 +6,8 @@
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
 # (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes; lint, format and
 # types of the platform's Python are platform-static.yml, the second required check (ADR-1921). The web and E2E static
-# checks and the web consistency and UI tests run here for pull requests and the merge queue; a push runs none of them
+# checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
+# they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
 # (only light checks run automatically, ADR-1998), and the release head gets them in platform-web.yml of the release
 # suites, which the release gate requires before main. The check of the launcher (`make launcher-check`, ADR-2020:
 # format, vet, its Go tests and its darwin build) runs here for the merge queue and for a pull request that changes
@@ -227,6 +228,13 @@ jobs:
       # On a feature PR and in the merge queue the web part runs the web and E2E static checks and the web and UI
       # tests. A push runs neither web part (ADR-1998): the release suites run them on the release head
       # (platform-web.yml), judged by the gate.
+      # A dispatch on a feature branch whose own commits change nothing these checks read (`web_paths`) runs only the
+      # Python checks of the E2E harness, whose mypy follows imports into src/ (ADR-2546). It compares with the merge
+      # base, not with the tip of develop: what develop changed meanwhile was checked with the pull request that
+      # brought it, and the merge result has develop's bytes at every path the branch did not change. So it fetches
+      # develop's history without file contents, as scripts/runner_raises.py does in the checkout. It fails closed: a
+      # fetch or a comparison that does not succeed runs everything, and so do the merge queue and a dispatch on
+      # develop or main.
       #
       # A dispatch on staging runs what the push run of staging runs, the platform tests alone (ADR-1998, amendment
       # of 2026-12-24): a person starts it for a staging head whose push run did not end green, and the release gate
@@ -271,6 +279,18 @@ jobs:
             "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
           }
           web_static() {
+            web_paths=(web e2e/platform contracts src/agent_platform/guide.md
+              docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
+              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)
+            if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \
+              && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \
+              && git fetch --quiet --unshallow --no-tags --filter=blob:none \
+                origin +refs/heads/develop:refs/remotes/origin/develop \
+              && git diff --quiet --no-renames origin/develop...HEAD -- "${web_paths[@]}"; then
+              echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
+              nice -n 19 make --output-sync=target PYTHON=python3 platform-static-e2e-py
+              exit
+            fi
             npm ci --prefix web \
               && python3 -I scripts/light_consistency.py web \
               && python3 -I scripts/light_consistency.py ui \
