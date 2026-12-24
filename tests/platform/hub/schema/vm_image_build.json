@@ -19,7 +19,7 @@
     ["ended_at", "timestamp with time zone"],
     ["checked_at", "timestamp with time zone"],
     ["ordinal", "bigint"],
-    ["disk_mib", "integer"],
+    ["disk_mib", "bigint"],
     ["started_at", "timestamp with time zone"]
   ],
   "indexes": [
