@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from threading import local
 from typing import Any
 
 import pytest
@@ -51,7 +52,7 @@ class Holds:
         self.parsed_under_lock = 0
         self.pushes: dict[int, list[str]] = {}
         """The statements of every push, in their order, by the push (its whole request: the device's sign-in too)."""
-        self._local = threading.local()
+        self._local = local()
 
     def last(self) -> list[str]:
         """The statements of the newest push."""
