@@ -2867,9 +2867,11 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
-  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's assignment, kept after the link leaves it) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
+  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
   With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
+  A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
+  The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
   The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
@@ -4762,10 +4764,12 @@ The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
 Its report names the pull request in the clear (`pull {repo, number}`);
 once the hub's own records tie that pull request to the link's task (`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head and base tip, derived by the hub from its reader's row -,
-which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query.
+which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query for its state.
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
+The pull request is taken from that query only when the query holds it, GitHub had settled its merge state, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.

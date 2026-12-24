@@ -120,5 +120,6 @@
   "field.sprint_id": "Sprint",
   "field.points": "Story Points",
   "field.start_date": "Startdatum",
-  "field.due_date": "Fälligkeitsdatum"
+  "field.due_date": "Fälligkeitsdatum",
+  "text.deploy.attention": "Ein Produktions-Deploy in Workgroup „{wg}“ von „{org}“ wartet auf deine Freigabe"
 }

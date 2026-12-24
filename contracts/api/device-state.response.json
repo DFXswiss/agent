@@ -1606,6 +1606,34 @@
             "pull_records_all_repositories": {
               "type": "boolean",
               "description": "docs/platform/pull-request-records.md: the hub's switch pull_records_all_repositories; the session rules name the review records of the pull requests outside the core repositories in place of their review comments only while it is true. Absent (an older hub): off, the rules as before"
+            },
+            "hub_self_merge": {
+              "type": "boolean",
+              "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\": the hub's switch hub_self_merge; the session rules state the hub's own Ready and merge only while it is true (guests with the change SELF-MERGE-RULES). Absent (an older hub): off, the rules as before"
+            },
+            "review2_after": {
+              "type": "array",
+              "description": "ADR-1153, amendment of 2026-12-24: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$"
+                  },
+                  "base": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "repo",
+                  "base"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [

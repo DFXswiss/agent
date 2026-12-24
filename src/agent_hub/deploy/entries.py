@@ -26,6 +26,10 @@ proposals 30 per hour, status 120 per hour and signatures 30 per hour per person
 
 Audit `deploy.entry {target, seq, kind, request, fingerprint?, by}` (`by` the person of a signature, `device` for the
 device's entries; `request` of a status is its `meta.deployed`), never a text, a signature or a label.
+
+A stored proposal or status derives the target's attention records in the same transaction
+(`agent_hub.deploy.attention`, ADR-849 section 7); `Appended.notified` holds the `deploy.attention` rows it wrote,
+which the route publishes after the commit.
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import canonical, format_time, parse_json
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
-from agent_hub.deploy import mailbox, sshsig, targets
+from agent_hub.deploy import attention, mailbox, sshsig, targets
 from agent_hub.deploy.targets import Target
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
@@ -254,6 +258,8 @@ class Appended:
 
     seq: int
     created: bool
+    notified: tuple[Any, ...] = ()
+    """The `deploy.attention` rows the append wrote (`agent_hub.deploy.attention`), published after its commit."""
 
 
 def append(
@@ -306,7 +312,9 @@ def append(
         ).fetchone()
         seq = int(row[0]) if row is not None else 0
         _audit_entry(connection, target, seq=seq, kind=kind, meta=meta, by=by_user, now=now)
-    return Appended(seq, True)
+        # a proposal opens a request (and supersedes the older one), a status may name it deployed (ADR-849 section 7)
+        notified = attention.derive(connection, target, now) if kind in DEVICE_KINDS else []
+    return Appended(seq, True, tuple(notified))
 
 
 def page(context: HubContext, target: Target, *, after: int, limit: int) -> bytes:

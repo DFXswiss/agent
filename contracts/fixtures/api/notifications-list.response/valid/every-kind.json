@@ -557,6 +557,26 @@
       },
       "created_at": "2026-11-21T11:59:56.000Z",
       "read_at": null
+    },
+    {
+      "notification_id": "01930046-0000-7000-8000-000000000131",
+      "kind": "deploy.attention",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "task_id": null,
+      "ref": "deploy:01930050-0000-7000-8000-000000000050:abababababababababababababababababababababababababababababababab",
+      "detail": {
+        "target": "01930050-0000-7000-8000-000000000050",
+        "request": "abababababababababababababababababababababababababababababababab"
+      },
+      "target": {
+        "kind": "deploy",
+        "org": "01930001-0000-7000-8000-000000000001",
+        "deploy_target": "01930050-0000-7000-8000-000000000050",
+        "request": "abababababababababababababababababababababababababababababababab"
+      },
+      "created_at": "2026-11-21T11:59:55.000Z",
+      "read_at": null
     }
   ],
   "next_before": null

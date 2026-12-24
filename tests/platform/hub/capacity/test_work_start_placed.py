@@ -34,7 +34,7 @@ from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
@@ -216,7 +216,7 @@ def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
     scene.desk.online(scene.short, FULL)
-    assert poll(scene, sub) == {"state": "waiting"}
+    assert waits(poll(scene, sub)) == ("waiting", "disk")
     assert placements(scene, sub) == []
     assert figure(scene, started) == 1
     # nothing placed while off: the desired state of a device that announced `work.placed` lists none, and both routes

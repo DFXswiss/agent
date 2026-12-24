@@ -528,6 +528,29 @@ def test_a_stream_that_breaks_during_the_files_is_asked_again(tmp_path: Path) ->
     assert logs == [f"runner.runplace result_broken placement_id={PLACEMENT} cause=record_invalid"]
 
 
+@pytest.mark.parametrize("second", ["without-files", "too-large"])
+def test_a_second_delivery_without_the_files_ends_the_run_once_and_leaves_no_part(tmp_path: Path, second: str) -> None:
+    """A target that names files, breaks off and then delivers a result without them: the run is recorded once, with
+    the delivery that got its `T`, and no part of the broken archive stays (red before: recorded twice)."""
+    transfer, sealed, _key = transfer_of(b"archive")
+    archive = {"bytes": 64 * 1024**3, "parts": 64 * 1024**3 // seal.PART_BYTES, "sha256": b64u_encode(bytes(32))}
+    later = {} if second == "without-files" else {"files_transfer": {**transfer, "archive": archive}}
+    made, _logs = make(Hub([placed("ended")]))
+    first = {"state": "passed", "files_transfer": transfer}
+    broken = End([result_record(made, first), stream.part_record(0, sealed), stream.STORED])
+    last = End([result_record(made, {"state": "failed", **later})])
+    made.connect = streams(broken, last)
+    seen: list[dict[str, Any]] = []
+
+    async def record(found: Mapping[str, Any]) -> None:
+        seen.append(dict(found))
+
+    out = tmp_path / "files.tar"
+    ended = go(made, Path("unused"), order=dataclasses.replace(ORDER, files=ASKED, files_to=out), record=record)
+    assert (ended, seen) == ({"state": "failed"}, [{"state": "failed"}])
+    assert (last.sent, out.exists()) == ([stream.TAKEN], False)
+
+
 class Full:
     """A file on a disk that is full at its `write` or only at its `close`."""
 

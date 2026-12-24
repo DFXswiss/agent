@@ -21,6 +21,7 @@ Follow-up of FLEET and ADR-1836; 03-api.md section 4.11, 08-monitoring.md sectio
 - `images`: the work images the listed VMs name, each once; `assignment_cap`: the hub's core cap of the ordinary work VMs and the roles it holds for, once for every VM (null while `work_vm_one_core` is off).
   What thousands of VMs share is sent once; the web resolves it back, so every VM still shows its image, report time and core limit.
 - `ci_pulls`: per listed CI VM with a fresh check of an organization the reader is an active member of, its head commit and the open pull request with that head (`repo`, `number`).
+  Each entry names its VM by `vm_id` and `session_id`, the key of the VM in `vms` (a random VM ID may repeat, as `hub.workvm_assignment` keys it); the web reads an entry without `session_id` (a hub before the follow-up of #1888) as not matched.
   They come only from the hub's own record (`hub.core_pull` of the organization of the VM's session, E-93), null while it keeps none, and never reach a platform admin outside that organization.
 - Every device: `vm_queue`, its fresh VM start queue (per kind `session`, `work`, `ci`, the reasons `cpu`, `memory`, `disk`, `macos`, `turn`, `none`, the oldest `since`); null when not known.
 - `hardware_total.pool_ready`: the ready warm pool VMs of the listed devices that are online and whose newest sample is not stale; an offline device or an old report adds nothing.

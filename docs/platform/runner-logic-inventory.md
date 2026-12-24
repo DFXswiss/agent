@@ -469,6 +469,7 @@ covers that.
   - Decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
     Since 2026-12-23 (#2262) a due pull request whose state the hub served with `served_until` is not read until that time; the hub decides it (`served_outcome`).
     Since 2026-12-24 (#2495) a pull request whose link the hub covers (switch `pr_outcomes_book`) is never read at GitHub; the hub decides its outcome (`covered_outcome`).
+    Since #2610 a covered link the hub's newest assignment no longer names is read at GitHub again unless the hub named its merge; the hub's assignment decides it (`_keep_covered`).
   - Package: WP-28
 - ID: CT-38
   - Risk: high
@@ -541,6 +542,7 @@ covers that.
   - Where: `src/agent_runner/ci/definition.py` `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
   - Decides: that a check without `kind` is heavy, that a head queues its light checks by itself and a heavy check only on a command, that a check with a run is not queued again, and that a heavy check posts its own status in every setting.
   - Widened by ADR-1929 (same item, no new one): the head of a release pull request `staging` -> `main` that is no draft or carries the label `ci` queues every heavy check by itself, once per head (`controller.py` `RELEASE_HEAVY`, `Head.release_heavy`, `Controller._accept`, `Controller._grow_runs`).
+  - ADR-2559: the entry of `DFXswiss/agent` never names that release rule, so it acts only for other repositories.
   - Package: WP-20
 - ID: EE-03
   - Risk: high
@@ -3584,6 +3586,7 @@ covers that.
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
     Since ADR-2032 `github.get_pull_request` asks GitHub once, with the brief GraphQL query or with REST, and passes a null `mergeable` on without a second read; only the conflict watch still reads again.
+    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
@@ -5251,6 +5254,8 @@ covers that.
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
+- Module: `src/agent_runner/ci/starts.py`
+  - Items: none - relays the hub's starts of heavy checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
 - Module: `src/agent_runner/ci/tail.py`
   - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
@@ -5438,6 +5443,8 @@ covers that.
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`
   - Items: none - local sealing only
+- Module: `src/agent_runner/crypto/subaddress.py`
+  - Items: none - sealed format of a subscription's address for the members of an organization (copy of the hub's module; crypto, ADR-1892)
 - Module: `src/agent_runner/crypto/text.py`
   - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
@@ -5628,6 +5635,8 @@ covers that.
   - Items: GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
+- Module: `src/agent_runner/github/pull_page.py`
+  - Items: none - writes the page address the hub answered as the first line of a pull request's text; the hub decides whether and which (`agent_hub.operations.pullpage`)
 - Module: `src/agent_runner/github/pull_text.py`
   - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
@@ -6326,6 +6335,8 @@ covers that.
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`
   - Items: none - registers the observer that makes the question rule of a start effective once the guest accepted the start (ADR-2194)
+- Module: `src/agent_runner/rules/switches.py`
+  - Items: none - carries the hub's switches of the review records from the device state to the guests that know them
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).

@@ -44,6 +44,8 @@
 //   reason}` |
 // | `model.access_none` | "No subscription of X is usable until 21:40 – sessions on them wait" (to its admins, once per
 //   outage; without a known release: "… for an unknown time") | `{until}` |
+// | `deploy.attention` | "A production deploy in workgroup X waits for your approval" (ADR-849 section 7; the target is
+//   the approval page `/deploy/<target>/<request ID>`) | `{target, request}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
 //   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9) | the sentence of the
 //   kind's entry in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
@@ -73,6 +75,7 @@ import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { isWorkKind, WORK_KINDS } from './work-kinds';
 import { boardPath } from '../whiteboards/location';
+import { approvalPath } from '../deploy/attention';
 import { DIRECT_MESSAGES, workManagementOn } from '../work/features';
 
 export interface Names {
@@ -134,6 +137,10 @@ export interface Message {
 /** No subscription of the organization is usable until the release, or for an unknown time (to its admins, once per
  *  outage); the hub's detail is `{until}` (null when unknown) and its target the organization's home. */
 export const ACCESS_NONE_KIND = 'model.access_none';
+
+/** An open deploy request waits for the recipient's approval (ADR-849 section 7); the hub's detail is
+ *  `{target, request}` and its target the approval page (`deploy`). */
+export const DEPLOY_ATTENTION_KIND = 'deploy.attention';
 
 /** The release a `model.access_none` row names (its detail), null without one. */
 export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
@@ -291,6 +298,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
     }
+    case DEPLOY_ATTENTION_KIND:
+      return { key: 'notifications.text.deploy.attention', params: { org, wg } };
     case ACCESS_NONE_KIND: {
       const until = accessNoneUntil(row);
       if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
@@ -372,6 +381,9 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'milestone':
       // the page of the milestone (ADR-1049 section 9)
       return `/o/${id('org')}/milestones/${id('milestone')}`;
+    case 'deploy':
+      // the approval page of the open deploy request (ADR-849 section 7)
+      return approvalPath(target.deploy_target!, target.request!);
     default:
       return `/o/${id('org')}`;
   }

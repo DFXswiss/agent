@@ -14,7 +14,7 @@
       "kind": "conflict",
       "state": "unknown",
       "name": null,
-      "found": { "code": "not_judged", "values": {} },
+      "found": { "code": "unread", "values": {} },
       "read_at": null,
       "link": null,
       "children": []

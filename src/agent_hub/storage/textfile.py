@@ -37,6 +37,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_pull_facts_wait_seconds` | gauge | - (how long the oldest of them waits, `agent_hub.pulls.metrics.Facts`) |
 | `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to the build of its facts) |
 | `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
+| `agent_hub_pull_facts_failing` | gauge | - (open heads whose last build failed, nothing changed since) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
@@ -99,6 +100,8 @@ The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
+The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its facts of
+auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of #2576).
 
 The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
 fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above
