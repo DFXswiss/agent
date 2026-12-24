@@ -246,9 +246,9 @@ transition, its audit and the routing of its prompts inside the request, so the 
 to `ITEMS_MAX`, also with every placement after the answer. A start costs about 30 statements in the request (the
 checks of `_wake`, the item of its task read alone in `_one`, `create_main_session` with the task's state, frames and
 attention record), about 9 ms on a one-core test VM: with five starts a report of `ITEMS_MAX` notices took 87.5 to
-97.5 ms at the hub, half of it in its starts (#2638, V17), so a report starts two, as it hands over two. Only a task the conditions of a start admit counts
-(`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never keep a later one from its
-start. The notice of a task beyond the bound is kept, answered `waits` and started by one of the device's next
+97.5 ms at the hub, half of it in its starts (#2638, V17), so a report starts two, as it hands over two. Only a task
+the conditions of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the
+items never keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and started by one of the device's next
 reports, which name the conflict again while it is untold (as `automerge.store.HAND_OVERS_PER_REPORT` bounds the
 hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
