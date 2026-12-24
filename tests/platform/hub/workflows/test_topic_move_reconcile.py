@@ -178,6 +178,28 @@ def test_a_lock_failure_in_a_pass_loses_no_topic(desk: Desk) -> None:
     assert {row[0] for row in desk.rows("SELECT status_id::text FROM hub.task WHERE status_id IS NOT NULL")} == {a2}
 
 
+def test_a_pass_records_no_move_beside_a_configuration_write_in_flight(desk: Desk) -> None:
+    """The archive of A1 is taken back in a transaction that has not committed yet; it holds the workflow's row
+    `FOR UPDATE`, as every write that changes where a task of the topic goes does (`store.put_workflow`). The pass reads
+    the topic's configuration only under its rows `FOR SHARE`, as a step does (`moves._hold_configuration`): it waits
+    for the write no longer than `ROW_LOCK_WAIT_MS`, records nothing from the configuration the write replaces and
+    keeps its place; after the commit A1 is live again and the next round records no move of it."""
+    ordered, a1, a2 = _topics(desk, 1)
+    ((flow,),) = desk.rows("SELECT workflow_id FROM hub.workflow_status WHERE id = %s", a1)
+    _archive(desk, a1, a2)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR UPDATE", (flow,))
+        holder.execute(
+            "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", (a1,)
+        )
+        assert moves.reconcile(_context(desk)) == 0
+        assert _moves(desk) == []
+        assert _cursor(desk) is None
+    assert _round(desk) == 0
+    assert _moves(desk) == []
+    assert desk.rows("SELECT status_id::text FROM hub.task WHERE topic_id = %s", ordered[0]) == [(a1,)]
+
+
 def test_an_error_no_pass_expects_ends_the_pass_before_its_topic_and_logs_only_its_kind(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
