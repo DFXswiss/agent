@@ -710,10 +710,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // milestones (ADR-1049 section 9)
   'src/ui/records/PullRecords.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
-      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+      'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
+      'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,
