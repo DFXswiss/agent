@@ -783,17 +783,19 @@ class Job:
     attempts: int
     failed_at: datetime | None
     fold_run: int = 0
+    round_xmax: int | None = None
 
 
 _FOREIGN_SQL = (
     f"cluster IS DISTINCT FROM {CLUSTER_SQL} OR watermark > {XMAX_SQL} OR round_xmin > {XMAX_SQL}"
+    f" OR round_xmax > {XMAX_SQL}"
     f" OR EXISTS (SELECT 1 FROM hub.task_count_wg g WHERE g.since_xmin > {XMAX_SQL} OR g.catch_xmin > {XMAX_SQL}"
     f" OR g.catch_xmax > {XMAX_SQL})"
 )
 """Whether the job's state is another cluster's: another system identifier, or a transaction number - the watermark,
-the round's `xmin`, a backfill's `since_xmin`, a catch-up round's `xmin` or upper mark - above every transaction of
-this cluster. A number this cluster wrote is the oldest running transaction or the `xmax` of an earlier snapshot, so it
-never lies above the `xmax` of a later one. Every way data
+the round's `xmin` or upper mark, a backfill's `since_xmin`, a catch-up round's `xmin` or upper mark - above every
+transaction of this cluster. A number this cluster wrote is the oldest running transaction or the `xmax` of an earlier
+snapshot, so it never lies above the `xmax` of a later one. Every way data
 arrives here keeps or breaks this in one of those two ways: a data-only copy of the tables into another cluster (the
 volume cache) and a `pg_upgrade` bring another system identifier; a point-in-time recovery and a promoted replica keep
 the cluster and its transaction numbers, and their kept counts belong to the data they recovered; the hub's own
@@ -811,8 +813,8 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
         " ON CONFLICT (id) DO NOTHING"
     )
     found = connection.execute(
-        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL}, by_stale, fold_run"
-        " FROM hub.task_count_job WHERE id = 1 FOR UPDATE"
+        f"SELECT watermark, round_xmin, round_cursor, attempts, failed_at, {_FOREIGN_SQL}, by_stale, fold_run,"
+        " round_xmax FROM hub.task_count_job WHERE id = 1 FOR UPDATE"
     ).fetchone()
     row = cast(tuple[Any, ...], found)
     if row[5] or row[6]:
@@ -833,6 +835,7 @@ def _job(connection: Connection, now: datetime | None = None) -> Job:
         attempts=row[3],
         failed_at=row[4],
         fold_run=int(row[7]),
+        round_xmax=row[8],
     )
 
 
@@ -855,7 +858,7 @@ def restart(connection: Connection, now: datetime | None, *, reason: str = "fore
     connection.execute(WRITER_SQL)
     connection.execute(
         f"UPDATE hub.task_count_job SET watermark = ({XMIN_SQL}), cluster = {CLUSTER_SQL}, round_xmin = NULL,"
-        " round_cursor = NULL, by_stale = false WHERE id = 1"
+        " round_cursor = NULL, round_xmax = NULL, by_stale = false WHERE id = 1"
     )
     found = connection.execute(f"UPDATE hub.task_count_wg SET {_NEW_GENERATION}", (BUILDING, now))
     LOG.warning("tasks.counts_%s restarted=%d", reason, found.rowcount)
@@ -1014,6 +1017,9 @@ def _keep_keys(connection: Connection, rows: Sequence[tuple[Any, ...]]) -> None:
     )
 
 
+_ROUND_MARKED_SQL = MARKED_SQL.replace(XMAX_SQL, "%s").format(w="%s")
+"""`MARKED_SQL` below a fixed upper mark instead of the statement's own `xmax`: the watermark and the upper mark as
+parameters, twice (`fold_step`)."""
 NOTHING, MORE, ROUND, BUILT = "nothing", "more", "round", "built"
 """What a step of the job did (`step`): nothing; a fold step after which its round goes on (`MORE`); the fold step that
 ended its round (`ROUND`); a backfill step (`BUILT`)."""
@@ -1024,18 +1030,34 @@ def fold_step(connection: Connection, now: datetime, job: Job | None = None) -> 
     `FOLD_BATCH` marked tasks after the round's cursor; the round ends, and the watermark moves to its `xmin`, with the
     step that finds fewer. `NOTHING` when nothing is marked since the watermark (nothing written), `MORE` when the
     round goes on, `ROUND` when this step ended it - also with the tasks of its last batch (Review 2 of #2239 at
-    609154f, finding 3: such a step is a fold step, and no backfill step follows in its transaction)."""
+    609154f, finding 3: such a step is a fold step, and no backfill step follows in its transaction).
+
+    A round is a finite set, as a catch-up's (`_catch_up`): its first step fixes its upper mark `round_xmax` (the first
+    transaction its snapshot does not know), and every step of the round takes only the marks below it. The round
+    walks the marks in the order of the task IDs, and new tasks get ever higher IDs: without the upper mark a round took
+    the tasks created after each of its steps too and never ended while more than one step's worth kept coming, so the
+    watermark never moved and the marks since it outgrew `READ_PENDING_MAX` (test
+    `test_a_fold_round_ends_while_new_tasks_keep_coming`). Nothing is lost: a mark at or above the upper mark was
+    written by a transaction at or above the round's `xmin`, which the snapshot of the round's first step did not see
+    as ended, so it lies at or above the watermark the round ends with and the next round takes it. A stored upper mark
+    is used only while the round goes on (`round_cursor`) and only when it is not below the round's `xmin` - a round
+    the previous release's job started or ended does not know the column - else the step fixes a new one; either way
+    the upper mark is never below the round's `xmin`, which is all the argument needs."""
     if job is None:
         job = _job(connection, now)
     xmin = job.round_xmin
     if xmin is None:
         xmin = int(cast(tuple[int], connection.execute(XMIN_SQL).fetchone())[0])
+    upper = job.round_xmax
+    if job.round_cursor is None or upper is None or upper < xmin:
+        upper = int(cast(tuple[int], connection.execute(f"SELECT {XMAX_SQL}").fetchone())[0])
     after = "" if job.round_cursor is None else " WHERE p.id > %s"
-    params: list[Any] = [job.watermark, job.watermark] + ([] if job.round_cursor is None else [job.round_cursor])
+    params: list[Any] = [job.watermark, upper, job.watermark, upper]
+    params += [] if job.round_cursor is None else [job.round_cursor]
     tasks = [
         row[0]
         for row in connection.execute(
-            f"SELECT p.id FROM ({MARKED_SQL.format(w='%s')}) p{after} ORDER BY p.id LIMIT %s",
+            f"SELECT p.id FROM ({_ROUND_MARKED_SQL}) p{after} ORDER BY p.id LIMIT %s",
             (*params, FOLD_BATCH),
         ).fetchall()
     ]
@@ -1045,16 +1067,16 @@ def fold_step(connection: Connection, now: datetime, job: Job | None = None) -> 
     _apply(connection, tasks)
     if len(tasks) == FOLD_BATCH:
         connection.execute(
-            "UPDATE hub.task_count_job SET round_xmin = %s, round_cursor = %s, step_at = %s, attempts = 0,"
-            " fold_run = fold_run + 1 WHERE id = 1",
-            (xmin, tasks[-1], now),
+            "UPDATE hub.task_count_job SET round_xmin = %s, round_cursor = %s, round_xmax = %s, step_at = %s,"
+            " attempts = 0, fold_run = fold_run + 1 WHERE id = 1",
+            (xmin, tasks[-1], upper, now),
         )
         return MORE
     # the round ended: the next step is the backfill's turn (`step`)
     connection.execute(
         "UPDATE hub.task_count_job SET watermark = GREATEST(watermark, %s), round_xmin = NULL,"
-        " round_cursor = NULL, rounds = rounds + 1, step_at = %s, attempts = 0, fold_run = GREATEST(fold_run, %s)"
-        " WHERE id = 1",
+        " round_cursor = NULL, round_xmax = NULL, rounds = rounds + 1, step_at = %s, attempts = 0,"
+        " fold_run = GREATEST(fold_run, %s) WHERE id = 1",
         (xmin, now, FOLD_TURN),
     )
     return ROUND

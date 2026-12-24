@@ -46,13 +46,17 @@
 -- `hub.task_count_job.fold_run` counts the fold steps since the backfill's last turn (Review 2 of #2239 at 7204770,
 -- finding 1): the step after a round of the fold ended, and the step after `FOLD_TURN` fold steps in a row, is a
 -- backfill step, across the passes of the job and its restarts, so the fold never holds a building workgroup up.
+-- `hub.task_count_job.round_xmax` is the upper mark of a round of the fold, fixed by its first step as `catch_xmax`
+-- is for a catch-up: every step of the round takes only the marks below it, so the round ends also while new tasks
+-- with ever higher IDs keep coming, and the watermark moves; the previous release does not know it, so a round its
+-- job started or ended gets a new one where the stored one lies below the round's `round_xmin`.
 --
 -- The zeroing of a new generation (Review 1 of #2239, C1): `hub.task_count_wg.zero_cursor` is the place of the steps
 -- that set the kept rows of a workgroup to zero, at most `ZERO_PAGE` rows each, before its backfill counts - one
 -- step that set the 43,463 + 68,570 rows per dimension of 100,000 tasks to zero at once took about 440 ms.
 --
 -- Rollout. Additive: three nullable columns of `hub.task_count_key`, five of `hub.task_count_wg`, one column with a
--- constant default of `hub.task_count_wg` and two of `hub.task_count_job` (no rewrite; the checks of `catch_rounds`
+-- constant default of `hub.task_count_wg`, two of `hub.task_count_job` and one nullable column of it (no rewrite; the checks of `catch_rounds`
 -- and `fold_run` read one row per workgroup and the job's one row), two new tables, the mark function replaced, one
 -- trigger function on two tables.
 -- Every workgroup starts again under its next generation (`building`, before the trigger exists): its requests take
@@ -109,7 +113,7 @@ ALTER TABLE hub.task_count_wg ADD COLUMN catch_xmin bigint NULL, ADD COLUMN catc
   ADD COLUMN zero_cursor text[] NULL, ADD COLUMN by_generation bigint NULL,
   ADD COLUMN catch_rounds integer NOT NULL DEFAULT 0 CHECK (catch_rounds >= 0), ADD COLUMN catch_xmax bigint NULL;
 ALTER TABLE hub.task_count_job ADD COLUMN by_stale boolean NOT NULL DEFAULT false,
-  ADD COLUMN fold_run integer NOT NULL DEFAULT 0 CHECK (fold_run >= 0);
+  ADD COLUMN fold_run integer NOT NULL DEFAULT 0 CHECK (fold_run >= 0), ADD COLUMN round_xmax bigint NULL;
 
 CREATE FUNCTION hub.task_count_writer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
