@@ -50,8 +50,8 @@ agents, none is replaced). The flow at the hub:
    never after its task was closed (`drop_parked_of_tasks_sent`); a parked one nobody takes over within
    `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Every placement of the task's next main session prefers
    the device that keeps the state (`parked_device`, `agent_hub.scheduler.load.preference`). A pairing revoked in any
-   way (by the owner, a person's stop, the task's close, a new pairing) is listed to its device also after its session
-   ended (`pending`, step `revoked`), so the device deletes the kept state at once. Each step is audited
+   way (by the owner, a person's stop, the task's close, a new pairing) is listed to its device whatever became of its
+   session (`pending`, step `revoked`), so the device deletes the kept state at its next reconcile. Each step is audited
    `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
@@ -505,33 +505,34 @@ def store_handover(
     return answer, found.device
 
 
+WITHDRAWN_LISTED = 200
+"""How many revoked pairings of a device `pending` lists at most, the newest: the list has no end in time, since a
+device that was away longer than any bound still keeps their state, and the response stays bounded."""
 _WORK = (
     "SELECT id, withdrawn FROM (SELECT id, NULL::uuid AS withdrawn, created_at AS since FROM hub.session"
     " WHERE device_id = %(device)s AND orchestrator_at IS NOT NULL AND depth = 0 AND state IN ('working', 'idle')"
-    " UNION ALL SELECT a.session_id, a.id, a.revoked_at FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
-    " WHERE a.device_id = %(device)s AND a.state = 'revoked' AND a.session_id IS NOT NULL"
-    " AND a.revoked_at > %(after)s AND s.state IN ('stopped', 'failed')) w"
-    " ORDER BY withdrawn IS NOT NULL, since, id, withdrawn"
+    " UNION ALL (SELECT session_id, id, revoked_at FROM hub.agent"
+    " WHERE device_id = %(device)s AND state = 'revoked' AND session_id IS NOT NULL"
+    f" ORDER BY revoked_at DESC, id DESC LIMIT {WITHDRAWN_LISTED})) w"
+    " ORDER BY withdrawn IS NULL, since, id, withdrawn"
 )
-"""The sessions `pending` looks at, in one statement: the device's running main sessions with a request (`withdrawn`
-NULL), then the revoked pairings of its ended sessions (`withdrawn`, partial index `agent_revoked_device`)."""
+"""What `pending` looks at, in one statement: the device's revoked session pairings (`withdrawn`, partial index
+`agent_revoked_device`), then its running main sessions with a request (`withdrawn` NULL)."""
 
 
 def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
     """The orchestrator work of the device's sessions for `GET /v1/device/state` (`orchestrators`, the reconcile of a
-    missed hint): every running main session whose request waits for keys (`step` `keys`), whose confirmed pairing has
-    a stored handover (`step` `handover`), whose newest pairing the hub revoked (`step` `revoked`: the guest ends the
-    orchestrator and deletes its keys; repeated while the session runs, the runner treats it as done once done) or
-    whose active orchestrator the device reported `missing` in the session's VM (`step` `restore`: the device puts the
-    state it keeps into the VM; repeated until the device reports it `claimed` again, a repeat of a done restore
-    changes nothing in the guest), oldest session first; then every pairing of an ended session that was revoked
-    within `TAKEOVER_BOUND_SECONDS` (`step` `revoked`: the device deletes the sealed state it keeps of it at once, not
-    at the end of the bound; a repeat changes nothing), oldest revocation first."""
-    after = now - timedelta(seconds=TAKEOVER_BOUND_SECONDS)
-    sessions = connection.execute(_WORK, {"device": device, "after": after}).fetchall()
+    missed hint). First the pairings the hub revoked on this device, oldest first, whatever became of their session
+    (`step` `revoked`: the guest ends the orchestrator, and the device deletes the sealed state it keeps of it; at most
+    the newest `WITHDRAWN_LISTED`, a repeat changes nothing). Then every running main session, oldest first, whose
+    request waits for keys (`step` `keys`), whose confirmed pairing has a stored handover (`step` `handover`) or whose
+    active orchestrator the device reported `missing` in the session's VM (`step` `restore`: the device puts the state
+    it keeps into the VM; repeated until the device reports it `claimed` again, a repeat of a done restore changes
+    nothing in the guest)."""
     work: list[dict[str, Any]] = []
-    for session_id, withdrawn in sessions:
+    for session_id, withdrawn in connection.execute(_WORK, {"device": device}).fetchall():
         if withdrawn is not None:
+            # listed also when the session has asked anew or a newer pairing: the device may not have read it before
             work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(withdrawn)})
             continue
         found = facts(connection, session_id)
@@ -541,9 +542,6 @@ def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[st
             work.append({"session_id": str(session_id), "step": "keys", "pairing_id": None})
         elif live is not None and live[3] == "confirmed" and live[6] is not None:
             work.append({"session_id": str(session_id), "step": "handover", "pairing_id": str(live[0])})
-        elif newest is not None and newest[3] == "revoked":
-            # revoked while the session runs (replaced, by the user, on suspend, unfit): the guest ends it
-            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(newest[0])})
         elif live is not None and live[3] == "active" and live[9] == MISSING:
             # the device measured the claim missing in the session's VM and keeps the state: it restores it
             work.append({"session_id": str(session_id), "step": "restore", "pairing_id": str(live[0])})

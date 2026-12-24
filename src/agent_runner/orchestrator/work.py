@@ -31,10 +31,11 @@ reaches the guest. The handover goes into the VM unopened with the owner's publi
 `handed_over`.
 
 `revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing. While the session goes on (replaced, or
-revoked by its user) the row ends (`ended`: no relay, still no checkpoint) and the guest ends its orchestrator. A
-parked one (its session ended: revoked by its user, a person's stop, a closed task, a new pairing) is forgotten at once
-with its kept state (`orchestrator_forgotten`), never kept until the end of `TAKEOVER_SECONDS`; it is found by the
-pairing, so also when the hub names a new session that never took it over here.
+revoked by its user) the row ends (`ended`: no relay, still no checkpoint), the state kept for it is deleted and the
+guest ends its orchestrator. A parked one (its session ended: revoked by its user, a person's stop, a closed task, a new
+pairing) is forgotten at once with its kept state (`orchestrator_forgotten`), never kept until the end of
+`TAKEOVER_SECONDS`; it is found by the pairing, so also when the hub names a new session that never took it over here.
+The hub lists a revoked pairing again at every step; `due` leaves out those this device holds no more.
 
 `sweep(env)` - at every step: the rows of sessions that ended (or are unknown) are deleted with a checkpoint still due
 for them; the guest of a VM that still runs ends the orchestrator first. A parked row stays `TAKEOVER_SECONDS`: the
@@ -315,6 +316,16 @@ async def revoked(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str
     if not changed:
         return "not_ours"
     return _done(env, session_id, await _end_in_guest(env, session, pairing_id))
+
+
+async def due(env: OrchestratorEnv, items: list[Item]) -> list[Item]:
+    """`items` without the revoked pairings that have no row here any more (carried out before, or never this device's),
+    read once instead of a transaction for each."""
+    if all(item.step != "revoked" for item in items):
+        return items
+    async with env.sessions.transaction() as conn:
+        held = await store.held(conn)
+    return [item for item in items if item.step != "revoked" or item.pairing_id in held]
 
 
 async def sweep(env: OrchestratorEnv) -> int:

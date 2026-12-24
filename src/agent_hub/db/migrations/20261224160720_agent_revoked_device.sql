@@ -1,11 +1,11 @@
--- 20261224160514_agent_revoked_device: the withdrawn session orchestrators of a device by their revocation, for the orchestrators of the device state (ADR-940 section 7)
+-- 20261224160720_agent_revoked_device: the withdrawn session orchestrators of a device by their revocation, for the orchestrators of the device state (ADR-940 section 7)
 -- requires: 0032_orchestrator_session
 -- transaction: none
 --
--- `orchestrators` of `GET /v1/device/state` (`agent_hub.agents.orchestrator.pending`) also names the pairings of ended
--- sessions that were revoked within the takeover bound, so the device deletes the state it keeps of them at once
--- instead of at the end of the bound. The read is one range of this index: its cost follows the device's own
--- revocations of those days, never the other agents of the hub.
+-- `orchestrators` of `GET /v1/device/state` (`agent_hub.agents.orchestrator.pending`) names the device's newest revoked
+-- session pairings (at most `WITHDRAWN_LISTED`), so the device deletes the state it keeps of them at its next
+-- reconcile. The read is the end of the device's range of this index: its cost follows that number, never the device's
+-- history nor the other agents of the hub.
 --
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of the table while it reads it, and cannot run in a
 -- transaction block: `agent-hub migrate` runs this file after the transaction of the other pending files, one

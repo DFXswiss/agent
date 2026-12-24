@@ -515,6 +515,30 @@ def test_a_withdrawn_parked_orchestrator_loses_its_kept_state_at_once(store_dsn:
     run(store_dsn, body)
 
 
+def test_a_withdrawn_orchestrator_of_a_session_that_goes_on_loses_its_kept_state(store_dsn: str) -> None:
+    """While the session goes on its row ends and stays (no checkpoint is taken), but the sealed state is deleted at
+    that reconcile, also while the session is paused; the next steps keep nothing of it again."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        sid = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        before = await _row(k, sid)
+        await _move(k, sid, VM, "suspended")
+        await _reconcile(k, {"orchestrators": [{"session_id": sid, "step": "revoked", "pairing_id": pairing}]})
+        assert await moves.saved_state(k.env, sid) is None
+        assert (await _row(k, sid)).state == "ended"
+        await _move(k, sid, VM)
+        assert await moves.step(k.env) == []
+        # a save that read its row just before the revocation (a VM being retired) writes nothing back
+        assert await moves.save(k.env, await _session(k, sid), before) == "withdrawn"
+        assert await moves.saved_state(k.env, sid) is None
+
+    run(store_dsn, body)
+
+
 # -- the scenarios: a claimed orchestrator through a move of its VM -------------------------------------------------
 
 

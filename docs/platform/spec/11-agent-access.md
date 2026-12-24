@@ -208,8 +208,8 @@ implementations check them.
   - Auth / right: device of the session (`device:session`)
   - Request → Response: → `{session_id,user_id,requested_at,requested,pairing}`; `user_id` = the task owner; `requested`: asked after the newest pairing of the session was registered and still allowed (draw and register keys); `pairing` = null or `{pairing_id,state,expires_at,handover:null|{ct,sig},claim}`;
     `claim`: the hub's stored measurement of the claim in the session's VM (`hub.agent.vm_claim`: `claimed`, `missing` - the hub orders the restore - or null while the device reported nothing; ADR-320 §4), which the Telegram channel needs before it answers a text "reconnecting" (ADR-706); read resource `device.orchestrator`.
-    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: the newest pairing of the running session was revoked – replaced, disconnected, suspended or unfit – and the guest ends it and deletes its keys;
-    also every pairing of an ended session revoked within the last 30 days, whose kept state the device deletes at once;
+    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: a pairing of this device was revoked – replaced, disconnected, suspended, unfit or its session ended –, so the guest ends it and deletes its keys and the device deletes the state it keeps of it;
+    the newest 200 of them, first in the list, whatever became of their session, a repeat changes nothing;
     `restore`: the device measured the active orchestrator's claim `missing` in the session's VM and keeps its state, which it puts into the VM, ADR-320 §4; every revocation of a session orchestrator also hints its device)
 - Endpoint: `POST /v1/agent-pairings/{id}/orchestrator-handover`
   - Auth / right: browser session of the task owner (`owner`); an agent `403 forbidden`

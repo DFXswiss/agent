@@ -464,7 +464,7 @@ def _takeovers(scene: Scene) -> list[tuple[str, dict[str, Any]]]:
 
 
 def _withdrawn(scene: Scene) -> list[str]:
-    """The pairings of the scene's ended session its device is told to delete (`pending`, step `revoked`)."""
+    """The pairings of the scene's session its device is told to delete (`pending`, step `revoked`)."""
     with scene.hub.pool.connection() as connection:
         work = orchestrator.pending(connection, uuid.UUID(scene.device.id), scene.hub.clock())
     return [item["pairing_id"] for item in work if (item["session_id"], item["step"]) == (scene.session, "revoked")]
@@ -609,10 +609,48 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     steps = [detail["step"] for _agent, detail in _takeovers(scene)]
     dropped = ("re_paired", "closed_after_park")
     assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
-    # the device is told to delete the state it keeps, for as long as it could still keep it
+    # the device is told to delete the state it keeps, also one that was away for longer than any bound
     assert _withdrawn(scene) == [str(agent.agent_id)]
-    world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
-    assert _withdrawn(scene) == []
+    world.hub.clock.advance(3 * orchestrator.TAKEOVER_BOUND_SECONDS)
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+
+
+def test_a_withdrawn_takeover_stays_listed_after_a_new_request(world: World, fleet: Fleet) -> None:
+    """The next session took the orchestrator over, but its device has not adopted it yet. The owner revokes it and asks
+    for a new one on that running session: the device is told of the revoked pairing as well as of the new keys, else
+    it would keep the parked state."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    nxt = _next_main(scene)
+    transition(nxt, "working")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    world.hub.clock.advance(1)
+    assert nxt.request().status_code == 200
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+    assert work == [
+        {"session_id": nxt.session, "step": "revoked", "pairing_id": str(agent.agent_id)},
+        {"session_id": nxt.session, "step": "keys", "pairing_id": None},
+    ]
+
+
+def test_the_list_of_withdrawn_orchestrators_is_bounded(world: World, fleet: Fleet) -> None:
+    """The device state names the newest `WITHDRAWN_LISTED` revoked pairings, oldest of them first."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code == 200
+    execute(
+        world.hub,
+        "INSERT INTO hub.agent SELECT (jsonb_populate_record(a, jsonb_build_object('id', '00000000-0000-7000-9000-'"
+        " || lpad(i::text, 12, '0'), 'gen', i + 10, 'revoked_at', a.revoked_at + make_interval(secs => i)))).*"
+        " FROM hub.agent a, generate_series(1, %s) i WHERE a.id = %s",
+        orchestrator.WITHDRAWN_LISTED,
+        agent.agent_id,
+    )
+    expected = [f"00000000-0000-7000-9000-{i:012d}" for i in range(1, orchestrator.WITHDRAWN_LISTED + 1)]
+    assert _withdrawn(scene) == expected
 
 
 def test_the_platform_s_failed_starts_of_40_hours_do_not_end_the_connection(world: World, fleet: Fleet) -> None:

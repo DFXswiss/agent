@@ -448,9 +448,9 @@ run:
       - An attacker with the device's disk and its keys gets the agent's keys for that longer time.
         The remedy: the owner revokes it on the page.
         The hub then refuses the agent at once, and the device deletes the kept state at its next reconcile.
-        The same holds after a person's stop, the close of the task and a new pairing: the device state lists every
-        withdrawn pairing of an ended session for the same 30 days (step `revoked`), so an offline device deletes it
-        when it comes back.
+        The same holds after a person's stop, the close of the task and a new pairing.
+        The device state lists the device's newest 200 withdrawn pairings (`WITHDRAWN_LISTED`, step `revoked`) without
+        an end in time and whatever became of their session, so an offline device deletes the state when it comes back.
         A device under an attacker's control may keep its copy, which the hub refuses since the revocation.
       - An attacker with the hub alone gets no key: the state never reaches the hub.
     - Not solved, and open for the owner: the device that keeps the state is gone for good or stays away.
