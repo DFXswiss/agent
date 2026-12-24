@@ -73,3 +73,8 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 - The readers of a to-do of an order (`agent-platform todo list`, the web) take its text only from that event, with the to-do's `ref` and its `created_by` as author; an event that does not open, or no `text_event_id`, is no text, never another event.
 - While the switch `task_todos` is off, the routes do not exist, as before.
 - Fixtures: `task-todos.response/valid/order.json` names it for a to-do of an order and null for a person's; `invalid/text-event-not-an-id.json`.
+
+## The refusal reasons in the error contract (PR-2626)
+
+- `common.json#/$defs/error` now names the `detail.reason` values the hub already sends on these routes: `repo` and `pull` (`404 not_found`), `head`, `todo_state` and `todo_exists` (`409 conflict`) and `open_todos_limit` (`413 quota_exceeded`).
+- No answer of the hub changes.

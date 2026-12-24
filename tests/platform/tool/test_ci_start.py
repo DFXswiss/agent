@@ -120,6 +120,8 @@ def test_the_hubs_refusal_comes_as_it_is(tool: Tool, hub: HubFake, wg: str, reas
     found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
     assert found["ok"] is False
     assert reason in json.dumps(found)
+    shown = (found["error"], found["hub_error"], found["status"], found["reason"])
+    assert shown == ("hub_refused", "conflict", 409, reason)
 
 
 def test_the_starts_are_listed_with_the_reason_of_a_refused_one(tool: Tool, hub: HubFake, wg: str) -> None:
