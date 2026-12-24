@@ -1086,6 +1086,15 @@ class Estate:
                 (org, now, now),
             ),
             (
+                # a failed canary of that request, every column filled that its state allows (ADR-1821 section 11):
+                # `head_sha` belongs to a passed one alone
+                "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, reason,"
+                " device_id, commit_sha, bound_at, base_sha, base_read_at, stopped_at, created_at, updated_at) VALUES"
+                " (%s, %s, %s, %s, %s, 'failed', 'no_commit', %s, repeat('e', 40), %s, repeat('f', 40), %s, %s, %s,"
+                " %s)",
+                (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"

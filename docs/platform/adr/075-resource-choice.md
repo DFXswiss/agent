@@ -503,8 +503,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   It is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
 > - **Waiting sessions.**
 >   The command runs beside the hub's process and wakes no scheduler; the periodic rescheduling places the waiting sessions after a reopening.
-> - Open: a canary job of the platform on one named device (a signed commit GitHub verifies) is not built.
->   The hub can neither seal a prompt nor sign a commit (ADR-003, ADR-538), and a closed device takes no job, so it needs a decision on the account, the repository and the right it would run with.
+> - **One task on a closed device.**
+>   The canary task of the release request that closed the device is the only new work it takes, and only once the operator command `release canary` named the device ([ADR-1821 section 11](1821-one-step-production-release-of-dfxswiss-agent.md#11-the-canary-task-of-a-rollout), switch `release_canary`, off).
 > - Not chosen: a route with a machine credential (a new right for something only the hub's host does); a list of closed devices kept by the rollout (it would not see a person who closes a device meanwhile); the runner's version number as the proof (it names no release).
 
 ### 2. Capacity report (runner → hub, additive)

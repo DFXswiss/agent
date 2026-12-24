@@ -179,19 +179,19 @@ def _audit(connection: Connection, found: Canary, event: str, now: datetime, *, 
 
 def require(connection: Connection, user: UUID, wg: UUID, request: str) -> UUID:
     """The row ID of the release request a new task of `user` may be the canary of (module docstring), its row locked:
-    `409 conflict` with the reason `request_unknown`, `request_void` or `canary_exists`, `403 forbidden` with
-    `not_approved` when no approval of the person counts now."""
+    `404 not_found` for a request the workgroup does not have, `409 conflict` with the reason `request_void` or `exists`
+    (it has a canary), `403 forbidden` with `release_approval_required` when no approval of the person counts now."""
     row = connection.execute(_REQUEST, (wg, request)).fetchone()
     if row is None:
-        raise HubError("conflict", detail={"reason": "request_unknown"})
+        raise HubError("not_found")
     if row[1] == "void":
         raise HubError("conflict", detail={"reason": "request_void"})
     release = cast(UUID, row[0])
     given = connection.execute(_APPROVED, (release, user)).fetchall()
     if not any(gate.allowlisted(fingerprint) for (fingerprint,) in given):  # with its passkey active: it counts
-        raise HubError("forbidden", detail={"reason": "not_approved"})
+        raise HubError("forbidden", detail={"reason": "release_approval_required"})
     if connection.execute("SELECT 1 FROM hub.release_canary WHERE release_id = %s", (release,)).fetchone() is not None:
-        raise HubError("conflict", detail={"reason": "canary_exists"})
+        raise HubError("conflict", detail={"reason": "exists"})
     return release
 
 

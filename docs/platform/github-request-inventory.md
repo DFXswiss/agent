@@ -56,7 +56,7 @@ Every request to GitHub leaves through one of these functions, and each part lis
 | Hub, one App | `dfx_app/provider.py` `DfxAppProvider._exchange` | every request under the App "DFX Agent" |
 | Hub scope | `github_access.py` `_AppHttp._mint`, `InstalledRepositories.__call__` | token and installed repositories of the reader App |
 | Hub merge executor | `merging/github_writer.py` `AppWriter._call` | the merge, the merge queue and the looks before a repeated write |
-| Hub release facts | `release/facts.py` `Reader.read_one` | one GraphQL query per open release pull request |
+| Hub release facts | `release/facts.py` `Reader.read_one`, `Reader.read_head` | one GraphQL query per open release pull request, and one per waiting canary task while the switch `release_canary` is on |
 | Hub live writes | `prflow/live.py` `GitHubWriter._call` | nothing at this commit: no function is bound to it |
 | Legacy hub | `agent_core/github.py` `RealGitHub` | sign-in, search and issues with a person's token |
 | Platform CLI | `agent_platform/githubapp.py` `_get`, `prwho.py` `github_author` | a person's command, outside every budget |

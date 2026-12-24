@@ -53,7 +53,8 @@ CATEGORIES: dict[str, str] = {
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
     "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
     "for new sessions, which operator, and the reason the operator wrote; or for which release request the platform "
-    "closed it (addendum 12)",
+    "closed it (addendum 12); the canary task of a release request, its device, the commits before and after it and "
+    "how it ended (ADR-1821 section 11)",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -127,6 +128,9 @@ audit_verify: audit | id:number seq:number hash:code broken_seq:number checked_a
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
+release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids person_id:uuid@ids
+  state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code base_read_at:time head_sha:code
+  stopped_at:time created_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code

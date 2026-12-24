@@ -2722,6 +2722,10 @@
    "MAX_ASK": "open",
    "PAGE_MAX": "page"
   },
+  "src/agent_hub/release/canary.py": {
+   "RUN_MAX": "time",
+   "WAIT_MAX": "time"
+  },
   "src/agent_hub/release/facts.py": {
    "MAX_AGE": "time"
   },

@@ -1443,6 +1443,13 @@ audit row.
     A member with write rights in the workgroup asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
     An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the row stays `open`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `release_canary`
+  - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),
+    `device_id` uuid NULL, `commit_sha` text NULL and `bound_at` timestamptz NULL (all three or none: the device and release commit the rollout named), `base_sha` text NULL and `base_read_at` timestamptz NULL (the canary branch's head before the run), `head_sha` text NULL (exactly when `passed`), `stopped_at` timestamptz NULL, `created_at`, `updated_at`;
+    partial index of the waiting ones (`created_at`, `task_id`)
+  - Notes: the canary task of a release request (ADR-1821 section 11, hub migration `20261224105200_release_canary`, `agent_hub.release.canary`, feature `release_canary`).
+    While its task had no device yet, the scheduler gives it only the bound device (`agent_hub.scheduler.canary`).
+    Bound once and ended once, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
     unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)

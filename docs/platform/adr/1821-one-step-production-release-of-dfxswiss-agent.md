@@ -160,6 +160,40 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - The device keeps its own independent verification at deployment (section 8); the hub's check only keeps it from merging what the device would refuse.
 - The operators' steps are in the runbook of the release gate that pull request #1830 adds.
 
+### 11. The canary task of a rollout
+
+A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
+The proof is one real task on one named device: it makes a commit GitHub reports as verified.
+The switch `release_canary` is off in every environment.
+
+- **An ordinary task of the approving person.**
+  The hub can neither seal an instruction nor sign a commit (ADR-003, ADR-538), so it creates no task.
+  The release page creates it with `POST /v1/tasks` and `release_request`, in the same click as the person's approval, with a fixed instruction: one empty signed commit on the branch `release-canary` of DFXswiss/agent, a push, a look at GitHub's verification, then the end.
+  It runs with the session, the commit path, the model access and the rules of every task; there is no new credential, no new right and no new job type.
+- **Who.**
+  Only a person whose own stored approval of exactly this request counts now; no session, and one canary per request.
+  The page learns before the click whether the person has a usable model access (`canary.model_access` of `GET .../release-approvals`).
+- **It waits without a device.**
+  Until one of its sessions had a device, every device counts as offline for the task (`device_offline`), whatever is free.
+- **Bound by the rollout.**
+  `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
+  It does so only when the request is ordered, its merge request made exactly this commit, the device is closed by exactly this request and its runner names exactly this commit.
+  From then on the scheduler may place exactly this task on exactly this device; the device stays closed for every other work.
+  A repeated call answers the same canary, and another device or commit is refused.
+- **The result comes from the hub's own records.**
+  The job `release.facts` keeps the head of the canary branch before the run; the canary passes when the task's session succeeded with `github.commit` and `github.push` on the bound device and the branch's head afterwards is a new commit on top of that head whose signature GitHub reports as valid.
+  The result of an operation is sealed, so the hub knows no commit ID of the session: the new head after the push stands for it, by record and time.
+- **The end without a run.**
+  A canary that had no device yet ends, and its task is closed, when the request is void, its merge was refused, the switch is off, the rollout opened a device of the request again, its session was ended, no rollout named a device within 24 hours, or the named device took no session within one hour.
+  Its stored instruction never runs later.
+- **The rules on runner devices.**
+  The canary is a single piece of work a platform operator's command places by hand (E-78 point 6); no kind of work is bound to a device, and nothing is stored or installed on it for the canary (E-62).
+  While no session of it had a device, it is offered to no other device, because it would prove nothing about the named one: it ends instead (`not_placed`).
+  Once a session of the task had a device the task is like every other: when the device fails, the hub moves it, and the canary counts as failed (`moved`).
+- **Audit.**
+  Each step writes `pr.release_approval` with the event `canary_created` (the person), `canary_bound`, `canary_passed`, `canary_failed` or `canary_ended` (the hub), the task and the device.
+- Not chosen: a task the hub creates itself (it would need a key that opens or seals content); a fixed technical account (a standing right to write that nobody uses); the runner's health check as the proof (it makes no commit).
+
 ## Settled points
 
 - **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).

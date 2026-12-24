@@ -446,8 +446,8 @@ def _placed(
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107), and the canary of a release (`waits`) gets no device before its rollout names one (ADR-1821 section
-    11, `agent_hub.scheduler.canary`). A pinned program that not every runner runs places only on a device that announces its runtime
-    (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
+    11, `agent_hub.scheduler.canary`). A pinned program that not every runner runs places only on a device that
+    announces its runtime (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
