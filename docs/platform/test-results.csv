@@ -86,7 +86,7 @@ hub/operations: records,2026-12-24T13:53:44Z,540.948,4,fail
 hub/operations: register and dispatch,2026-12-24T14:30:34Z,460.717,4,fail
 hub/organizations,2026-12-24T13:38:41Z,524.251,4,fail
 hub/outbox,2026-12-24T13:41:48Z,439.219,4,fail
-hub/placement,2026-12-24T13:34:17Z,234.897,4,fail
+hub/placement,2026-12-24T22:23:18Z,119.099,1,fail
 hub/platform,2026-12-24T14:04:18Z,206.279,4,fail
 hub/profiles and reports,2026-12-24T13:59:21Z,117.185,4,fail
 hub/pull request flow,2026-12-24T13:40:10Z,154.026,4,fail
@@ -95,9 +95,9 @@ hub/pulls: open counts and age filter,2026-12-24T13:45:13Z,231.272,4,fail
 hub/pulls: routes,2026-12-24T13:54:04Z,484.821,4,fail
 hub/records,2026-12-24T13:50:46Z,150.900,4,fail
 hub/requests,2026-12-24T13:34:43Z,151.296,4,pass
-hub/scheduler,2026-12-24T13:40:12Z,155.284,4,fail
+hub/scheduler,2026-12-24T22:25:02Z,213.916,1,fail
 hub/scheduler: occupancy,2026-12-24T14:27:25Z,138.125,4,fail
-hub/scheduler: placement and reach,2026-12-24T13:49:48Z,230.101,4,fail
+hub/scheduler: placement and reach,2026-12-24T22:28:56Z,213.893,1,fail
 hub/sessions,0,0,,
 hub/sessions: device state and recovery,2026-12-24T13:40:37Z,224.754,4,fail
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
@@ -164,7 +164,7 @@ runner/login,0,0,,
 runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass
 runner/mac,2026-12-24T14:06:05Z,53.033,4,pass
 runner/model,2026-12-24T13:45:13Z,294.000,4,pass
-runner/modes and profiles,2026-12-24T13:34:17Z,106.562,4,fail
+runner/modes and profiles,2026-12-24T22:32:37Z,84.934,1,fail
 runner/operations,2026-12-24T13:40:10Z,151.995,4,fail
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass
 runner/prompts,2026-12-24T13:34:30Z,212.640,4,fail
