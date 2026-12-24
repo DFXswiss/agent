@@ -212,16 +212,99 @@ def test_a_late_head_is_measured_and_named_as_an_error(replay: Replay, caplog: p
     assert _value(metrics.FACTS.lines(), metrics.FACTS_WAITING) == 0
 
 
-def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_are_built(replay: Replay) -> None:
+def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_only_changes_and_finished_ones_are_built(
+    replay: Replay,
+) -> None:
     """Fewer than `SLOW_BELOW` points remain (the guard's reconciliation stretches to 300 seconds): the builds of a pass
-    are the changes alone, one after another; the rebuilds of facts that merely aged wait for the budget."""
+    are the changes and then the aged facts of the finished pull requests, one after another; every other rebuild waits
+    for the budget. Red on the old state: a finished pull request was never rebuilt, so after `MAX_AGE_S` its merge
+    waited undecided until the budget came back."""
     guard = cast(Any, replay.scene.reader.app).guard
     setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
+    unfinished = support.NUMBER + 1  # its facts aged, and Review 2 is missing
+    _row(replay.scene, unfinished, review2_on_head=False, review2_result=None)
+    replay.scene.desk.execute(
+        "UPDATE hub.core_pull_facts f SET source_read_at = p.changed_at FROM hub.core_pull p"
+        " WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.number = %s",
+        unfinished,
+    )
     changed = set(replay.changes)
     replay.run()
     assert set(replay.started["urgent"]) == changed
-    assert replay.started["after"] == []
-    assert replay.most["urgent"] == 1
+    assert len(replay.started["after"]) == hubfacts.PER_PASS
+    assert unfinished not in replay.started["after"]
+    assert replay.most == {"urgent": 1, "after": 1}
+
+
+def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:
+    """A push to `develop` changes every open pull request at once (GitHub computes their mergeability anew): the head
+    without current facts is built first, though its last build is the newest."""
+    _row(replay.scene, moved := support.NUMBER + FINISHED_OPEN + 1, head_sha="e" * 40)
+    pushed = replay.scene.desk.hub.clock()
+    for number in range(support.NUMBER, support.NUMBER + FINISHED_OPEN):
+        _row(replay.scene, number, review2_on_head=False, review2_result=None)
+        replay.change(number, pushed)
+    replay.run()
+    first = replay.started["urgent"][: hubfacts.CONCURRENT]
+    assert {moved, support.NUMBER + FINISHED_OPEN} <= set(first), first
+
+
+def test_a_failure_of_the_take_ends_the_pass_after_the_builds_in_flight(
+    replay: Replay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second take fails (the database): the build in flight is kept, no other starts, and the failure is raised.
+    Red on the old state: it left the group of builds at once while the others ran on into the next pass."""
+    original, takes = hubfacts._take, 0
+
+    def failing(*args: Any, **named: Any) -> Any:
+        nonlocal takes
+        takes += 1
+        if takes == 2:
+            raise RuntimeError("the database")
+        return original(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "_take", failing)
+    with pytest.raises(RuntimeError, match="the database"):
+        replay.run()
+    assert len(replay.started["urgent"]) == 1
+    assert replay.flying == 0
+    [(kept,)] = replay.scene.desk.rows(
+        "SELECT count(*) FROM hub.core_pull_facts WHERE number = %s AND failure IS NULL AND head_sha = %s",
+        replay.started["urgent"][0],
+        HEAD,
+    )
+    assert kept == 1
+
+
+def test_what_waits_is_measured_while_the_reader_is_paused(replay: Replay) -> None:
+    """The budget is used up: nothing is built, and the gauges keep growing instead of keeping their last value."""
+    guard = cast(Any, replay.scene.reader.app).guard
+    setattr(guard, "paused_until", lambda at: at + 600)  # noqa: B010 - the stand-in's guard
+    for waited in (0, 200):
+        replay.scene.desk.hub.clock.advance(waited)
+        replay.scene.reader.loop.run_until_complete(replay.scene.reader._pass(replay.scene.context))
+        assert _value(metrics.FACTS.lines(), metrics.FACTS_WAIT) == waited
+    assert replay.started == {"urgent": [], "after": []}
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_WAITING) == 3
+
+
+def test_the_facts_of_a_pull_request_that_cannot_be_merged_age_later(replay: Replay) -> None:
+    """A red pull request whose build is seven minutes old is not due (`REBUILD_UNMERGEABLE_S`), one of nine is; a
+    finished one is due after `REBUILD_S`."""
+    red = support.NUMBER + 1
+    now = replay.scene.desk.hub.clock()
+    _row(replay.scene, red, ci="failure")
+    for minutes, expected in ((7, False), (9, True)):
+        replay.scene.desk.execute(
+            "UPDATE hub.core_pull_facts f SET source_read_at = p.changed_at, built_at = %s FROM hub.core_pull p"
+            " WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.number = %s",
+            now - timedelta(minutes=minutes),
+            red,
+        )
+        with replay.scene.desk.hub.pool.connection() as connection:
+            due = {pull.number for pull in hubfacts.due(connection, now, 100)}
+        assert (red in due) is expected, minutes
+        assert support.NUMBER in due
 
 
 def _value(lines: list[str], name: str) -> float:

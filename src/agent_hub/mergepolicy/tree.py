@@ -538,13 +538,16 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
+        judged = self.source.checks if overall.state == MET else ()
         if self.source.outdated and overall.state in DONE:
-            # a check changed since: the rule's word is of before, and no single check is excused by it
+            # something changed since: the rule's word is of before, and it excuses no check written after its facts
             overall = replace(overall, state=RUNNING, found="facts_waiting")
+            until = self.source.facts_at
+            judged = tuple(check for check in judged if until is not None and check.read_at <= until)
         missing = self.not_started()
         alone = check_nodes(
             self.source.checks,
-            passed=overall.state == MET,
+            judged=judged,
             now=self.source.now,
             details=self.source.details,
             missing=missing,
@@ -912,15 +915,18 @@ def _progress(check: Check, now: datetime) -> tuple[str, dict[str, str | int]]:
 def check_nodes(
     found: Sequence[Check],
     *,
-    passed: bool,
+    judged: Sequence[Check],
     now: datetime,
     details: Details | None = None,
     missing: Sequence[Node] = (),
 ) -> list[Node]:
     """Every check of the head and of GitHub's merge commit, open and running ones first, with the required ones that
-    never started (`missing`). A check of both commits is one entry with the worse state."""
+    never started (`missing`). A check of both commits is one entry with the worse state. `judged` are those the
+    passed rule of all checks read: one of them that did not pass is not needed."""
     entries: dict[str, Node] = {node.key: node for node in missing}
+    excused = frozenset(judged)
     for check in found:
+        passed = check in excused
         if _no_check(check, details, passed=passed):
             continue
         state, word = _check_state(check, passed=passed)

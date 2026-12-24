@@ -176,7 +176,9 @@ HOLDS: list[tuple[str, dict[str, Any], str]] = [
     ("assessment_unavailable", {"decision_blockers": ("assessment_unavailable",)}, tree.OPEN),
     ("assessment_failed", {"decision_blockers": ("assessment_failed",)}, tree.OPEN),
     ("decision_contradictory", {"decision_blockers": ("decision_contradictory",)}, tree.OPEN),
+    ("executor_unavailable", {"executor_ready": False}, tree.OPEN),
     ("github_refused", {"attempt": tree.Attempt(HEAD, "auto_merge", "refused", "github_refused", NOW)}, tree.OPEN),
+    ("not_found", {"attempt": tree.Attempt(HEAD, "auto_merge", "failed", "not_found", NOW)}, tree.OPEN),
     ("approvals", {"conditions": Conditions(github_approvals=2)}, tree.OPEN),
     ("named_checks", {"conditions": Conditions(checks=("tests",)), "named_state": "failure"}, tree.OPEN),
     ("quiet_time", {"conditions": Conditions(quiet_minutes=90)}, tree.RUNNING),
@@ -399,9 +401,60 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     assert path_of(found, "files")[-1]["found"]["values"] == {"done": 3, "total": 3}
 
 
-@pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN, tree.DIRECT])
+@pytest.mark.parametrize("stage", [tree.MAIN, tree.DIRECT])
 def test_a_release_waits_for_the_word_of_a_person_for_exactly_this_commit(stage: str) -> None:
     for attempt in (None, tree.Attempt(OTHER, "api", "queued", None, NOW)):
         found = answer(source(stage, attempt=attempt))
         assert path_of(found, "approval")[-1]["state"] == tree.OPEN
     assert path_of(answer(source(stage)), "approval")[-1]["state"] == tree.MET
+
+
+def test_a_release_into_staging_asks_for_no_approval() -> None:
+    found = answer(source(tree.STAGING, attempt=None))
+    assert "approval" not in {path[-1]["kind"] for path in walk(found["points"])}
+    assert found["done"] == len(found["points"])
+
+
+@pytest.mark.parametrize(
+    ("written", "conclusion", "state", "code"),
+    [
+        (1, "failure", tree.OPEN, "check_failed"),
+        (1, "success", tree.MET, "check_passed"),
+        (-1, "failure", tree.NOT_NEEDED, "check_ignored"),
+        (-1, "skipped", tree.NOT_NEEDED, "check_skipped"),
+    ],
+)
+def test_checks_that_changed_after_the_decision_are_never_shown_as_met(
+    written: int, conclusion: str, state: str, code: str
+) -> None:
+    """Red on the old state: the decision had passed, a check turned red after it, and the tree called the checks
+    fulfilled and the red one ignored until the next decision. A check the decision's facts already read stays as the
+    decision took it."""
+    one = replace(check("tests", conclusion), read_at=NOW + timedelta(seconds=written))
+    found = answer(source(outdated=True, checks=(one, check("lint"))))
+    assert_shape(found)
+    overall = path_of(found, "all_checks")[-1]
+    assert (overall["state"], overall["found"]["code"]) == (tree.RUNNING, "facts_waiting")
+    assert path_of(found, "checks")[-1]["state"] == (tree.OPEN if state == tree.OPEN else tree.RUNNING)
+    entry = named(found)["tests"]
+    assert (entry["state"], entry["found"]["code"]) == (state, code)
+    fresh = path_of(found, "fresh_facts")[-1]
+    assert (fresh["state"], fresh["found"]["code"]) == (tree.RUNNING, "facts_waiting")
+    assert found["done"] == len(found["points"]) - 2, "the checks and the hub, nothing else"
+
+
+def test_a_failing_rule_of_the_checks_stays_open_while_the_decision_is_outdated() -> None:
+    found = answer(source(outdated=True, rules=rules_of(tree.FEATURE, checks=("fail", "failure"))))
+    overall = path_of(found, "all_checks")[-1]
+    assert (overall["state"], overall["found"]["code"]) == (tree.OPEN, "checks_failed")
+
+
+def test_a_conflict_github_has_not_judged_is_unknown_and_never_open() -> None:
+    rules = rules_of(tree.FEATURE, not_mergeable=("fail", None))
+    entry = path_of(answer(source(rules=rules, mergeable="unknown")), "no_conflict")[-1]
+    assert (entry["state"], entry["found"]["code"]) == (tree.UNKNOWN, "conflict_unjudged")
+
+
+def test_the_verdict_of_a_repository_without_a_guard_is_the_reviews_themselves() -> None:
+    entry = path_of(answer(source(rules=rules_of(tree.FEATURE, guard=("pass", "by_reviews")))), "verdict")[-1]
+    assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "verdict_by_reviews")
