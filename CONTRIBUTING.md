@@ -108,11 +108,12 @@ The review does not change files.
   The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Default = 1 core when no size is given ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   The default of 1 core is the same for session, work, test, browser, subagent and pool VMs and CI runs.
-  A work VM, the test VM of `test.run` included, has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
+  A work VM has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
   A work VM has exactly 1 core while the hub says so ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
-  Every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and no larger work VM is offered anywhere.
+  Every work VM - task, session, subagent and browser VM - has 1 core, and no larger work VM is offered anywhere.
+  The test VM of `test.run` is no work VM of this rule and may have more cores: counting it in was a wrong reading of the owner's words, corrected on 2026-12-24.
   Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): the hub does not delete, as a general rule.
@@ -271,7 +272,8 @@ The review does not change files.
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
-  On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On feature PRs that change what they read, `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On every other feature PR it runs only ruff and mypy of the harness (section "Heavy test suites").
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
   `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
@@ -617,7 +619,10 @@ A dispatch on staging runs none of them, like the push run of staging (the amend
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On feature PRs and merge groups `check` runs them unconditionally, with the web consistency and UI tests.
+On merge groups `check` always runs them, with the web consistency and UI tests.
+On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
 On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
@@ -688,9 +693,9 @@ Required checks remain required even when run manually.
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
-- Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 5 for `check` and 3 for `static`.
+- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `main` — 6 for `check` and 2 for `static`.
 - Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.

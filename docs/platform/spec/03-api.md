@@ -4328,6 +4328,18 @@ judges only the newest of each device, the one with the highest `seq`.
 - Method and path: `POST /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
   - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
+- Method and path: `POST /v1/platform/image-builds` **(ML-05)**
+  - Auth, right: root; only while the feature `central_images` is on
+  - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (every waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes) (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
+    An unknown task is `404 not_found`, cores outside the catalogue or a time or size limit outside its range `400 request_invalid`.
+    An order without `cpus` gets 1 core, the hub's one default of a VM that names no size (`agent_hub.vm_size.DEFAULT_CPUS`, rule E-78).
+    While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
+    While a report or a pass of the job holds a waiting build of the kind, the order is `503 unavailable` with `Retry-After: 1`: it takes the waiting builds it supersedes without a wait and refuses whole, changing nothing.
+    The optional fields are left out or integers; a null is `400 request_invalid`.
+    Each order gets its place in the orders of its kind under that lock (`ordinal`), by which the images of the kind rank.
+- Method and path: `GET /v1/platform/images` **(ML-05)**
+  - Auth, right: root; only while `central_images` is on
+  - Answer: `{builds, images}`: the 50 newest builds and images, newest first, each image with its state `current`, `previous` or `retired` from one read (read resource `platform.images`)
 - Method and path: `GET /v1/device/central-secrets`
   - Auth, right: device:session
   - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
@@ -4947,7 +4959,7 @@ A refused client waits the
 - Frame: `task`
   - Data: task row after a change
 - Frame: `session`
-  - Data: session row + newest transition; after a `usage` item also the session's counter (`usage`) and the task's new `task_usage` (§4.6), computed once per item, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -5391,9 +5403,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
-    The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work`, or of the kind `run` of a placed test run (ADR-1776), above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
-    It is answered after the session check and before the size check, the poll without the placement lock and every lock (`starts.dispatch`, `work_cap.start_refused`); the caller's ticket is closed with it (a run's live attempt with it), and the kind `ci` never gets it.
-    A run whose attempt already started never gets it: it runs on, and an ended one answers its outcome (`starts._run_started`).
+    The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
+    A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
+    It is answered after the session check and before the size check, the poll without the placement lock and every lock (`starts.dispatch`, `work_cap.start_refused`); the caller's ticket is closed with it, and the kinds `ci` and `run` never get it.
     A work grant belongs to the session's device; a run's grant names the device its attempt is placed on until that device accepts it and holds its VM.
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
@@ -5479,6 +5491,36 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
     The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
+- Endpoint: `GET /v1/device/images` **(ML-05)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
+  - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
+    `images` are the current and previous image of each kind with their `address` and SHA-256 and, of the 16 newest retired ones, those the device may delete (none a queued start, a start ended since its launcher report or a live build on it still needs), without address, all from one read.
+    `builds` are the live builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
+    A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
+    `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
+    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment the device may carry out; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
+    A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
+    An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
+    The images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
+    The route serves today's runner during the transition; the launcher of ADR-2020 does not read it.
+  - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/start_image`; the launcher reads `params.image.address`).
+    The hub takes the image from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09), and the order's signature covers it; the images of a launcher's report (`$defs/image`) name no address.
+    No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
+    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
+- Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
+  - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
+  - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.
+    A report that does not fit the build's state, names another attempt than the build's `placements` or comes from an executor that no longer serves images changes nothing and answers the state.
+    A device's `failed` with `refused` sends a build that is still `placed` (its VM not started) back to wait without that device, and on its fourth placement ends it `failed` with `refused`; after `started` or `built` every `failed` of the device, `refused` too, ends the build `failed` with its reason.
+    Every device that refused the build stays out of its placements for the hub's refusal hold of the central builds (`AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the build loop), each counted from its own refusal, which no later try or placement moves; another eligible device takes the build at once, and a refusing one again once its hold ended (ADR-1774 §1.4).
+    A `built` report larger than the build's `max_bytes` ends it `failed` with `oversized`; the executor's `refused` ends a `built` build `failed` with its reason, its `stored` of another image `failed` with `image_mismatch`, and its `stored` of exactly the reported image publishes it (`hub.vm_image`).
+    A `built` report takes the device's launcher queue lock without a wait and looks for a queued delete of the image's digest: while the lock is held or such a delete is queued, it is answered `503 unavailable` with `Retry-After` and changes nothing, and the device sends the same attempt's report again.
+    The build's row is claimed only for its device or executor and never waited for: any other device is answered `404`, and while another transaction holds the row the report is answered `503 unavailable` with `Retry-After`.
+    A publication takes the kind's lock without a wait: while another transaction holds it, `stored` is answered `503 unavailable` with `Retry-After` and changes nothing, and the executor sends it again.
+    It takes the lock of its SHA-256 the same way, so two builds of different kinds with the same digest never both publish: the second is answered `503` while the first holds it, and ends `failed` after.
+    Whether the executor serves images comes from the record the job verified last (`hub.vm_image_executor`, at most 90 seconds old); the report verifies no certificate and no platform log itself.
+    A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
+    No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
@@ -5781,6 +5823,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Under the lock of the log query's admission the hub answers `granted: false` while a log query of the task answered or is open (the session stays on the permitted access), else it records the claim (`session.outside_claimed_at`, `outside_claim_position`) and `granted: true`;
     the admission then counts the session as outside until the hub applies a transition of it that changes its state, other than `resuming`, that the device wrote after the claim (a resync report of the current state closes nothing) (an outbox item above `position`).
     A claim the hub does not answer is tried again by the start or resume (a start up to 4 times, a resume up to 10), never answered by a start outside.
+    The hub takes the global audit lock while the claim holds no row and then the session row without waiting: while another writer holds that row (a transition of the session) the claim answers `503 unavailable` with `Retry-After: 1` at once and changes nothing (ADR-1191, `agent_hub.loki.claims`, "Locks").
     A session that is not the device's, unknown or ended is `404 not_found`
 - Endpoint: `POST /v1/device/host/request` **(ADR-904 stage S4a, §4 and decisions 5 and 13)**
   - Right: device:session
@@ -7017,6 +7060,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
+    behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
+    `hub.pull_record_pull` is decided from that row, its review records and the hub's own read instead of
+    `not_coordinated` (`agent_hub.records.outside_ready`, reasons also `guard_sets_ready`, `merge_blockers`,
+    `checks_not_green`, `conflict`, `mergeability_unknown`), and an accepted one marks the row, which the job
+    `records.outside_write` carries out;
     a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
     the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
     (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);

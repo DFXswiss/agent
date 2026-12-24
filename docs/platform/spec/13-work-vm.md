@@ -65,8 +65,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   - Result: `{released, workvm_id?, in_use?}`
   - Dedupe: none (idempotent: nothing to release is `released:false`)
 - Type: `test.run` (KOR-43, §12)
-  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus`, when named, is 1 (`work_vm_cpus`), any other value is `vm_size_invalid` with the sentence `work_vm.message`; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
-  - Declaration: one of `command` above 1 core is refused naming the rule while the hub caps the scope `run`, that is while `work_vm_one_core_all` is on (§12.0a, §12.0b); while it is off the run VM still takes the declared cores up to `WORKVM_MAX_CPUS`, the old behaviour that the switch ends
+  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus` is a size of a class table (`vm_cpus`), any other value is `vm_size_invalid`, naming the sizes; without either it or a declaration, 1 core, KONZEPT E-84 point 2)
+  - Size: the test VM is no work VM of the one-core rule (§12.0b); it takes the larger of `cpus` and the declaration of `command`; a size the device's class does not offer is `vm_size_invalid`, one above the limit of the device `limit_exceeded`, and one that is not free now waits in the admission
   - Result: `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0)
   - Dedupe: none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12)
 - Type: `browser.open` / `browser.close` (KOR-44, §13)
@@ -84,13 +84,14 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120 and 16/49152/240 (15 GiB of disk per core as on `M6`, ADR-1085 addendum of 2026-12-19).
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
   This rule does not touch the session VM of a workgroup (`session_vm_cpus`), a CI VM (which keeps its cores) or history; a work VM is offered in one size only, the work-VM view `work_vm` of the catalogue: exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, [KONZEPT E-97](../KONZEPT.md#e-97), owner decision of 2026-12-22).
-  No text, schema, example or error message offers a larger work VM: the inputs `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse` take only 1 (`common.json#/$defs/work_vm_cpus`), and a refused work VM size names the sentence `work_vm.message`.
+  No text, schema, example or error message offers a larger work VM: the inputs `cpus` of `workvm.request`, `workvm_exec` and `workvm_browse` take only 1 (`common.json#/$defs/work_vm_cpus`), and a refused work VM size names the sentence `work_vm.message`.
   The hub's cap enforces it at run time for every request and declaration (§12.0a, §12.0b).
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid size of a work VM is `vm_size_invalid` at once, whose message starts with the sentence `work_vm.message` (`vm_size.work_message`, never the sizes of a class) and ends with one reason.
-  An invalid size of a CI VM starts with the fixed sentence of `vm_size.SENTENCE` instead.
+  An invalid size of a CI VM or of the test VM of a `test.run` starts with the fixed sentence of `vm_size.SENTENCE` instead.
   The reasons: `cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`.
   More cores than the hub's limit of the device (`decisions.workvm.max_size`, 1-16, 8 by default; ADR-820) is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`, checked before the hub's cap (§2.1); without the hub's value the start fails visibly (`decision_missing workvm.max_size`).
+  For the test VM of a `test.run` that limit counts only where a person set it for this one device (`decisions.workvm.max_size_by_person`); otherwise the largest size the device physically has bounds it (ADR-2054, correction of 2026-12-24).
   The cores a job needs may come from the script itself (§2.1, ADR-390): a declaration of `command` may name 1 core (`agent-resources: cpus=1`), and one above 1 core is refused naming its file, line and the rule while the hub caps the request's scope (§12.0a, §12.0b); neither `cpus` nor a declaration gets the default of 1 core (below).
   Default = 1 core when no size is given ([KONZEPT E-84](../KONZEPT.md#e-84) point 2, owner decision of 2026-12-15; [ADR-1085 addendum](../adr/1085-vm-sizes-are-cpu-packages.md#addendum-2026-12-15-sessions-of-an-older-guest)): a `workvm.request`, a `test.run` or an implicit start that names neither `cpus` nor a declaration gets 1 core, for every guest.
   The hub names it in the device state (`default_cpus`) and the runner applies it; it never replaces a VM the scope already has, and without the hub's value the start fails visibly.
@@ -117,7 +118,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - No fixed number of VMs per task, task owner or organization (ADR-075 addendum 2; the former
   `WORKVM_MAX_PER_TASK`, `WORKVM_MAX_PER_OWNER` and `WORKVM_MAX_PER_ORG` are ignored): the device's free resources
   decide (§7).
-  Unchanged: the cores of one VM at most (`decisions.workvm.max_size`) and the time limits of one request.
+  Unchanged: the cores of one VM at most (`decisions.workvm.max_size`; for a test VM what the device physically has) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
 - Capacity (§7, WORK-START).
@@ -263,9 +264,11 @@ Cores of no table, a declaration without `cpus`, and a RAM or disk that does not
 A larger `cpus` is refused by the guest, never rounded (§12.0a); a larger declaration is refused, never rounded, while the hub caps the request's scope (`work_max_cpus` and `work_cap_scopes` of the device state, §12.0a, §12.0b).
 With neither, a VM that must start gets the default of 1 core the hub names (`default_cpus`, KONZEPT E-84 point 2, §2).
 The limit of the device (`decisions.workvm.max_size`, ADR-820) is reached by no work VM of 1 core, but it is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
-Then, while the hub caps the request's scope, the cap refuses a declaration above 1 core that is within the limit; a scope the hub does not cap (`run` while `work_vm_one_core_all` is off, every scope while the hub names no cap) is bounded by the limit alone, the old behaviour that the cap ends.
+Then, while the hub caps the request's scope, the cap refuses a declaration above 1 core that is within the limit; a scope the hub does not cap (every scope but `run` while the hub names no cap) is bounded by the limit alone.
+The test VM of a `test.run` (scope `run`) is bounded by what the device physically has instead, and by the limit only where a person set it for this one device.
 A declaration above the limit fails, also on a capped scope, with `params_invalid` of `workvm_exec` and `workvm_browse` and `limit_exceeded` of `workvm.request` and `test.run`, and the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
 The resource declaration <path:line> (<values>) needs <cores> CPU / <RAM>, more than this device gives one work VM." followed by the sentence `work_vm.message`.
+For a `test.run` both sentences say "test VM", and the second ends with the most cores the device gives one ("at most <n> CPU cores.").
 
 - **Implicit start** (`workvm_exec` or `workvm_browse` without a VM): the VM starts with 1 core, whether the call names `cpus: 1`, a declaration of 1 core or neither (the hub's default; without the hub's default the call is the tool error `vm_size_invalid`).
   A call that names more is refused before any VM is used (§12.0a); a call joins an implicit start of the scope in flight.
@@ -567,9 +570,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
   A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
-- `collect FILES BYTES` (helper version 8, ADR-2488; a JSON list of paths relative to `/workspace` on stdin): the pack tar of exactly the named files and folders, also git-ignored ones.
+- `collect FILES BYTES` (helper version 9, ADR-2488; a JSON list of paths relative to `/workspace` on stdin): the pack tar of exactly the named files and folders, also git-ignored ones.
   No link is followed, neither at the end nor on the way of a path; a link, a special file and a protected name are in `excluded`, a path with nothing there as well.
-  Beyond `FILES` files or `BYTES` bytes it ends with exit code 3 like `pack`.
+  Beyond `FILES` files and excluded entries together, or `BYTES` bytes, it ends with exit code 3 like `pack`.
 - `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
@@ -1372,7 +1375,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–5280,
   default 3600; 5280 is the work time of the run VM, §12.2b: a larger value is `params_invalid` with the sentence of
   `agent_guest.run_timeout`, which names the limit, at the guest and again at the runner, never cut),
-  `cpus` (optional and, when named, 1 (`work_vm_cpus`): the run VM is a work VM of 1 core, 2 GiB RAM and 15 GiB disk, §2 and §12.0b; any other value and a `size` are `vm_size_invalid` with the sentence `work_vm.message`; with neither it nor a declaration of `command` the run gets 1 core, §2), `vault` (ADR-904
+  `cpus` (optional, `vm_cpus`: the cores of the run VM, a size of the class table of the device it runs on, §12.0b; any other number and a `size` are `vm_size_invalid`, naming the sizes, never rounded; more than the device physically has is `limit_exceeded`; with neither it nor a declaration of `command` the run gets exactly 1 core, §2), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file),
   `files` and `files_from` (optional: result files, §12.2c).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
@@ -1429,10 +1432,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
 - The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps its cores,
   and this rule does not touch it or a login VM.
-- The test VM of one `test.run` (scope `run`) is capped at run time while `work_vm_one_core_all` is on (§12.0b); no
-  text, schema or example offers it a larger size in either case.
-- A `cpus` other than 1 is refused with `vm_size_invalid` before any VM is used, by the guest (`agent_guest.vmsize`,
-  the input schema `work_vm_cpus`).
+- The test VM of one `test.run` (scope `run`) is not capped (§12.0b).
+- A `cpus` other than 1 of a work VM is refused with `vm_size_invalid` before any VM is used, by the guest
+  (`agent_guest.vmsize`, the input schema `work_vm_cpus`).
 - The call of an older guest that names more is refused by the runner's cap (`params_invalid` of `workvm_exec` and
   `workvm_browse`, whose closed error list has no `vm_size_invalid`; `vm_size_invalid` of `workvm.request`).
 - A resource declaration above the cap of a capped request is refused naming its file, line and cores, before any VM
@@ -1446,31 +1448,30 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   their 15 minutes; a VM whose deletion failed (`deleting`) or whose runner went silent gets none and stays until then.
   The hub records test VMs in `hub.test_vm`.
 
-### 12.0b Every work VM at one core, test.run included (E-97, ADR-2054)
+### 12.0b Every work VM at one core (E-97, ADR-2054)
 - The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm
   erlaubt sein".
 - The owner sharpened it the same day, in the owner's words: "es sollen nur 1 core arbeits vm erlaubt sein, grössere
   arbeits vm dürfen gar nicht angeboten werden".
+- The words are about work VMs only.
+  #2054 counted the test VM of `test.run` among them, a wrong reading of the owner's words, corrected on 2026-12-24, in
+  the owner's words: "test vm sollen beliegib viele kerne haben dürfen".
 - No surface offers a larger work VM, whatever the switches say: the tool descriptions and input schemas, the operation
   contracts (`work_vm_cpus`), the harness rules, the guide of the agent tool, the error messages (`work_vm.message` of
   the catalogue) and the examples of §2.1.
-  The guest refuses a `cpus` other than 1 before it forwards a call; records keep the size their VM really had (E-66).
+  The guest refuses a `cpus` other than 1 of a work VM before it forwards a call; records keep the size their VM really
+  had (E-66).
 - While the switch `work_vm_one_core_all` is on, the device state names `work_max_cpus` 1 also when
-  `work_vm_one_core` is off, and `work_cap_scopes` names `task`, `session`, `browser` and `run`
-  (`agent_hub.sessions.work_cap`); never `ci` or `login`.
-- The runner holds the test VM of one `test.run` to that cap on the paths of section 12.0a (`size_for` of
-  `testrun._choice`, `obtain`): a larger `cpus` or resource declaration (`agent-resources`, also with `memory` or
-  `disk`) is refused with `vm_size_invalid` before the run's VM starts, naming each source and its cores and the rule.
+  `work_vm_one_core` is off; `work_cap_scopes` names `task`, `session` and `browser`
+  (`agent_hub.sessions.work_cap`); never `run`, `ci` or `login`.
 - The hub's admission of work starts (`POST /v1/device/work-start`, `agent_hub.capacity.starts`) answers a ticket of
   the kind `work` above one core with `impossible`, the reason `cap`, `cpus`, `max_cpus` and a message that names the
-  rule, whatever the device asks; the runner shows it as `workvm_unavailable` with that message, not retryable.
-  So does a ticket of the kind `run` of a placed test run (ADR-1776, `work_cap.CAPPED_KINDS`) none of whose attempts
-  started: the ticket closes and its live attempt ends with it; a run whose attempt started runs on and an ended one
-  answers its outcome, as the rule holds before the test VM starts.
-  A ticket of the kind `ci` is judged as before.
+  rule, whatever the device asks, except beside a running `test.run` (below); the runner shows it as `workvm_unavailable` with that message, not retryable.
+  A ticket of the kind `ci` or `run` (a placed test run, ADR-1776) is judged as before.
+  The start of a test VM on the session's own device has the kind `work` too: a ticket above one core is judged as
+  before while the session has an accepted or executing `test.run` that the asking device registered
+  (`starts.TEST_RUNNING`).
 - One core and a request without a size are unchanged; nothing is rounded down.
-- The context line `Work VM size: ...` names the rule and that `test.run` is capped too while the hub names `run`.
-- A test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch
@@ -1606,20 +1607,24 @@ it runs on the device whose controller holds its head archive.
   volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
 
 ### 12.2c Result files of a run (ADR-2488)
-- The hub names the policy in the device state (`test_run_files`, `agent_hub.sessions.run_files`) while the switch `test_run_files` is on (`src/agent_hub/features.json`): `max_files` (2000) and `max_bytes` (256 MiB) of one run, `task_bytes` (2 GiB) of one task on a device and `keep_seconds` (24 h); else null.
+- The hub names the policy in the device state (`test_run_files`, `agent_hub.sessions.run_files`) while the switch `test_run_files` is on (`src/agent_hub/features.json`): `max_files` (2000) and `max_bytes` (256 MiB) of one run, `task_bytes` (2 GiB) of one task and `device_bytes` (16 GiB) of all tasks on a device, and `keep_seconds` (24 h); else null.
   Without it a run that names `files` or `files_from` is refused `params_invalid`.
   A value the runner cannot read refuses it `workvm_unavailable` (`decision_missing test_run_files`); both before any VM is used.
 - `files`: 1 to 50 files or folders, relative to `/workspace` whatever `cwd` says.
-  An absolute path, `..` and `.git` are refused `params_invalid`.
+  An absolute path, an empty, `.` or `..` segment and `.git` are refused `params_invalid`.
 - After the command - passed, failed, timed out or ended by the lifetime of §12.2b - and after the tail, the runner takes them out of the VM (`workvm-job collect`, §5) and only then deletes the VM.
   With a lifetime this shares the window `finalize_seconds` with the tail; what does not fit into it is `not_collected`.
   A cancelled run and a run whose command never started hand nothing over.
 - The VM's answer is untrusted: the runner refuses a file nobody named, counts again and hashes every file itself.
-- All or none: beyond a limit no file is kept and `reason` says so.
+  The session's device holds the archive of a placed run's target to the same limits before it keeps it.
+- All or none: beyond a limit no file is kept and `reason` says so (`not_kept` when the device holds its `device_bytes`).
+  An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
-  A named path with nothing there is always in `missing`.
-  The hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
+  A named path with nothing there is always in `missing`, and so is every entry that was left out.
+  A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
+  Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
+  The paths a run names in `files` stay in the operation's stored parameters, like its `cwd`.
 - Kept: one archive per run on the device of the run's session, `<runner home>/run-files/<task>.<run>.tar`, sealed with the task's key; `runner.test_run_files` holds its size and times.
   It goes at `kept_until` (the round of the daemon task `workvm`) and with the task's wipe.
 - `files_from`: 1 to 32 earlier runs of the same task.
@@ -1630,7 +1635,8 @@ it runs on the device whose controller holds its head archive.
   The result's `files_from` names the same runs with `present`, `count`, `missing_count` and `reason`.
 - A placed run (§12.2a) gives the same: its target sends the archive after the result, in sealed parts on the same stream, and drops its copy when the source took both.
   So parts that ran on several devices are together on the device of their session.
-- Limit: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent.
+  Files that do not arrive - a full disk, or a stream that breaks until the hub closes the result - are `not_collected`, and the run keeps the result of its command.
+- Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 
 Example, two parts and their combination:

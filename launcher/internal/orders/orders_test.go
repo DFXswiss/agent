@@ -125,13 +125,27 @@ func decode(t *testing.T, text string) string {
 	return string(raw)
 }
 
-// A start whose image names an address, signed by the hub's own code (tests/platform/launcher/test_order_vectors.py),
-// is outside this revision's contract, which closes a start order's image to its digest and size: it is refused
-// `schema`. #2231 (ML-05 part 2) adds the address to the contract and the launcher together.
-func TestAStartWithAnImageAddressIsRefusedSchema(t *testing.T) {
+// A start whose image names the address to fetch it from, signed by the hub's own code
+// (tests/platform/launcher/test_order_vectors.py), is accepted with that address (`$defs/start_image`, ML-05); a start
+// without one has none, and an address of the longest length passes while one byte more is refused `schema`.
+func TestAStartWithAnImageAddressIsAcceptedWithIt(t *testing.T) {
 	f := load(t)
-	if start, fault := Parse(f.raw["start_with_address"], f.file.DeviceID, f.key, f.now); fault != Schema || start != nil {
+	start, fault := Parse(f.raw["start_with_address"], f.file.DeviceID, f.key, f.now)
+	want := "https://executor.example/archive/v1/images/" + strings.Repeat("ab", 32)
+	if fault != "" || start.Start.Image.Address != want || start.Start.VMID != "vm-0000abce" {
 		t.Fatalf("%v %q", start, fault)
+	}
+	if plain, fault := Parse(f.raw["start"], f.file.DeviceID, f.key, f.now); fault != "" || plain.Start.Image.Address != "" {
+		t.Fatalf("a start without an address read as %v %q", plain, fault)
+	}
+	for length, expected := range map[int]Fault{maxAddress: "", maxAddress + 1: Schema} {
+		address := "https://x/" + strings.Repeat("a", length-len("https://x/"))
+		raw := f.resign(t, "start", func(o map[string]any) {
+			o["params"].(map[string]any)["image"].(map[string]any)["address"] = address
+		})
+		if _, fault := Parse(raw, f.file.DeviceID, f.key, f.now); fault != expected {
+			t.Errorf("an address of %d bytes gave %q", length, fault)
+		}
 	}
 }
 
@@ -211,7 +225,10 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 		"boot not b64u":  {"start", params(func(p map[string]any) { p["boot"] = "a b" })},
 		"boot too long":  {"start", params(func(p map[string]any) { p["boot"] = strings.Repeat("A", 21848) })},
 		"image extra":    {"start", params(func(p map[string]any) { p["image"].(map[string]any)["url"] = "https://x" })},
-		"image address":  {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://x/i" })},
+		"address http":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "http://x/i" })},
+		"address null":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = nil })},
+		"address quote":  {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://x/\"" })},
+		"address empty":  {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://" })},
 		"both targets":   {"delete_vm", params(func(p map[string]any) { p["image_sha256"] = strings.Repeat("ab", 32) })},
 		"other device":   {"stop", func(o map[string]any) { o["device_id"] = "0193002d-0000-7000-8000-000000000999" }},
 		"bad time":       {"stop", func(o map[string]any) { o["created_at"] = "2026-12-23T12:00:00Z" }},

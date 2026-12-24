@@ -1326,7 +1326,11 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
 - Action: boards
-  - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
+  - Screen: screens/board (the status board of a topic, WM-20: `/o/:org/topics/:topic/board` with `?board=`, `?lane=` and `?qf=`, the full list of a column `/o/:org/topics/:topic/board/columns/:column` and the full list of the lanes `/o/:org/topics/:topic/board/lanes`;
+    the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes (`GET /v1/orgs/{org}/topics/{topic}/boards`, `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`,
+    the sealed names through `GET /v1/scopes/{scope}/events`, an epic of a lane not in the store through `GET /v1/tasks/{task}`), its quick filters applied as the hub part of a query (a key they name resolved through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`),
+    a card moved by drag and drop, the keyboard or its menu with `GET /v1/tasks/{task}/transitions` and `PUT /v1/tasks/{task}/fields` (status and rank) or `POST /v1/tasks/rank`;
+    the configuration of a board with its columns, status map, WIP limits, swimlane and quick filters stays agent only until the configuration page of WM-19; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3, 06-web.md §12.1h)
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
   - State: done
 - Action: sprints
@@ -1761,6 +1765,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/topics/{topic}/boards`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/view`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`
+  - Actions: boards
+- Route: `GET /v1/orgs/{org}/boards/{board}/lanes`
+  - Actions: boards
 - Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/sprints/{sprint}`
@@ -1924,7 +1936,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/recovery/finish`
   - Actions: recover
 - Route: `GET /v1/scopes/{scope}/events`
-  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation
+  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation, boards
 - Route: `GET /v1/scopes/{scope}/removed-events`
   - Actions: task-removed-events
 - Route: `POST /v1/session/end`
@@ -1944,13 +1956,13 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates, boards
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
-  - Actions: work-parts, task-hierarchy, work-navigation
+  - Actions: work-parts, task-hierarchy, work-navigation, boards
 - Route: `GET /v1/tasks/{task}/transitions`
-  - Actions: task-status
+  - Actions: task-status, boards
 - Route: `GET /v1/orgs/{org}/resolutions`
   - Actions: task-status, workflows
 - Route: `PUT /v1/orgs/{org}/resolutions/{resolution}`
@@ -1974,7 +1986,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Actions: workflows, issue-types
 - Route: `POST /v1/tasks/rank`
-  - Actions: task-rank
+  - Actions: task-rank, boards
 - Route: `POST /v1/tasks/{task}/links`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}/links`
@@ -1982,7 +1994,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation, boards
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`

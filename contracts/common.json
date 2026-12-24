@@ -281,7 +281,7 @@
       "enum": [
         1
       ],
-      "description": "the size of a work VM in CPU cores as a request names it (work_vm.cpus of the catalogue vm/packages.json): a work VM - task, session, subagent and browser VM and the test VM of test.run - has exactly 1 core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); a larger work VM is offered nowhere, kept only for compatibility as the one value 1, and any other value is refused with vm_size_invalid; the session VM of a workgroup and the VM of a CI check are not touched by this rule and keep vm_cpus"
+      "description": "the size of a work VM in CPU cores as a request names it (work_vm.cpus of the catalogue vm/packages.json): a work VM - task, session, subagent and browser VM, not the test VM of test.run - has exactly 1 core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); a larger work VM is offered nowhere, kept only for compatibility as the one value 1, and any other value is refused with vm_size_invalid; the session VM of a workgroup and the VM of a CI check are not touched by this rule and keep vm_cpus"
     },
     "vm_class": {
       "type": "string",

@@ -356,6 +356,12 @@ def _rollout_figures(desk: Desk, now: Any, online: int, figures: dict[str, list[
         assert rollout.pause(connection, device, commit, newer, now).done
         assert rollout.reopen(connection, device, commit, newer, now).text.startswith("The device is open")
 
+    # the connection of a runner of another release each time, with the history row it keeps (rule E-66)
+    old, commits = UUID(desk.scene.device.id), itertools.cycle(["a" * 40, "b" * 40])
+    with desk.hub.pool.connection() as connection:
+        figures["runner_version.record (connect, another release)"] = _slowest(
+            lambda: runner_version.record(connection, old, runner_version.Reported(None, next(commits)), now)
+        )
     figures["release.rollout pause, takeover and reopen"] = _slowest(lambda: rolled_back(pause_and_reopen))
     figures["release.rollout runs"] = _slowest(
         lambda: rolled_back(lambda connection: rollout.runs(connection, device, commit, now, online))
@@ -419,12 +425,6 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
         else:
             figures["runner_version.record (connect)"] = _slowest(
                 lambda: runner_version.record(connection, device, reported, now)
-            )
-        if not BASE:
-            # the write of a runner of another release each time, with the history row it keeps (rule E-66)
-            commits = itertools.cycle([runner_version.Reported(None, digit * 40) for digit in ("a", "b")])
-            figures["runner_version.record (connect, another release)"] = _slowest(
-                lambda: runner_version.record(connection, device, next(commits), now)
             )
         figures["rows.task_sessions"] = _slowest(lambda: rows.task_sessions(connection, task, 50))
         header = {"session": session, "task": task, "scope_id": desk.wg, "kind": "message", "ts": format_time(now)}

@@ -108,7 +108,10 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
                 assert "secrets" not in job, (path.name, job_name)
                 called.append(uses)
                 continue
-            assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
+            # by the called file name, without a ref (`owner/repo/.github/workflows/x.yml@v1`): the canceller's links
+            # (ci-cancel-<suite>.yml) only hold a suite's group
+            called_file = uses.split("@", 1)[0].rsplit("/", 1)[-1]
+            assert called_file not in (*HEAVY, "platform-guest-linux.yml"), (path.name, job_name)
     assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
     assert triggers(RELEASE_SUITES) == {"workflow_dispatch": None}
 
