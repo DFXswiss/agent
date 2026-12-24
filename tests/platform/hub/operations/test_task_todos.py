@@ -206,6 +206,39 @@ def test_a_session_never_drops_a_todo(ops: Ops) -> None:
     assert answer == {"state": "denied", "error_code": "rights_denied"}
 
 
+def _queued_again(ops: Ops, repo: str) -> bool:
+    """Whether the repository's row of the queue of the release count (`hub.release_todos_due`) is open; then marks it
+    counted, as the job does, for the next write."""
+    found = ops.desk.rows("SELECT counted_at IS NULL FROM hub.release_todos_due WHERE repo_id = %s", repo)
+    ops.desk.execute("UPDATE hub.release_todos_due SET counted_at = %s WHERE repo_id = %s", ops.hub.clock(), repo)
+    return found == [(True,)]
+
+
+def test_each_write_of_a_session_and_a_person_queues_the_release_count_of_a_linked_task(ops: Ops) -> None:
+    """The switch reads of the writers (`operations/register.py`, `records/routes.py`): with `task_todos` on, each write
+    of a linked task's to-dos opens its repository's row of the queue again (`agent_hub.records.contained.TASK`); off,
+    neither writer exists (`test_everything_is_as_before_while_the_switch_is_off`)."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    writer = ops.scene.writer
+    queued: list[bool] = []
+    first = _added(ops, session)
+    queued.append(_queued_again(ops, repo))
+    _done(ops, session, first["id"])
+    queued.append(_queued_again(ops, repo))
+    added = [writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}) for _ in range(2)]
+    assert [response.status_code for response in added] == [200, 200]
+    queued.append(_queued_again(ops, repo))
+    todos = [response.json()["todo"]["id"] for response in added]
+    done = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    assert writer.browser.post(f"/v1/tasks/{task}/todos/{todos[0]}/done", json=done).status_code == 200
+    queued.append(_queued_again(ops, repo))
+    assert writer.browser.post(f"/v1/tasks/{task}/todos/{todos[1]}/drop", json={}).status_code == 200
+    queued.append(_queued_again(ops, repo))
+    assert queued == [True] * 5
+    assert _queued_again(ops, repo) is False  # marked: nothing opened it since
+
+
 @pytest.mark.parametrize(
     ("op_type", "fields"),
     [
