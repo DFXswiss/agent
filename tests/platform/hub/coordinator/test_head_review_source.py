@@ -137,9 +137,7 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
         stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))), records=records)
         stale = stored[NUMBER].stale_source
         # a stale row is read again before anything of the list is compared (the list is not needed for it)
-        differs = (
-            reader._differs(stored[NUMBER], cast(Any, None), None, _no_model, records=records) if stale else None
-        )
+        differs = reader._differs(stored[NUMBER], cast(Any, None), None, _no_model, records=records) if stale else None
         columns = connection.execute(
             f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s", [repo]
         )

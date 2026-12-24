@@ -190,6 +190,9 @@ def page_reads(records: bool) -> dict[str, Read]:
         ),
         "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=records),
         "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=records),
+        "pull with its decision": lambda c: read.pull(
+            c, ORG, USER, "dfxswiss/repo-25", 500, decision=True, records=records
+        ),
         "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True), records=records),
     }
     found = {f"{name} (records_decide {state})": read_once for name, read_once in reads.items()}
