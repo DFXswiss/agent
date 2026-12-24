@@ -1,6 +1,6 @@
-# The heavy results check of the release pull request develop -> staging (ADR-2559): has every heavy test passed within
-# the limit (`max_age_hours` of tests/platform/heavy-suites.json)? Voluntary and by hand only, for a person who wants
-# to know before the release into main; no merge waits for its status:
+# The heavy results check of the release pull request develop -> staging (ADR-2559): has every heavy test run a
+# pass within the limit (`max_age_hours` of tests/platform/heavy-suites.json)? Voluntary and by hand only, for a person
+# who wants to know before the release into main; no merge waits for its status:
 # `gh workflow run platform-heavy-results-check.yml`, or Actions -> heavy results check -> Run workflow, branch develop.
 # No push, pull request, comment, schedule or other workflow starts it, and it starts no test: it reads
 # docs/platform/test-results.csv and the source of the tests at the head of that pull request.
