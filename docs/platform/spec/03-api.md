@@ -5773,6 +5773,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The review facts of the head `head` as the hub counts them from the review records (`agent_hub.pulls.device_reviews`), the one read of every place of a device that waits for Review 1 or Review 2 (docs/platform/pull-request-records.md).
     `records` false with `reason` `switch` while `records_decide` is off, `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository: the comments decide as before.
     Without `number` the answer is for the one pull request whose current head is `head`; `pull` null when there is none or more than one.
+    While `pull_records_all_repositories` is on as well (with `pull_records`), a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization (#2433).
+    The route names no task, so that is only a device of exactly one organization; a device of several, or an organization that lists the repository, answers `not_core`.
+    No row of the pull request, or without `number` no row at the head, stays `not_core`, so the comments decide as before.
+    One row answers `records` true with its number and head and the review records of exactly the row's head, null at another head; every Review 2 record counts there, because no approval policy names a model without a base.
+    Two rows at one head, read without `number`, answer `pull` null.
+    So the hold of the full suite and the facts of the label `ci` follow the Review 1 record there; with the switch off the answer stays as before.
     A device reads it while its device state names `limits.records_decide` true and before it read its first device state since its start, and holds what waits for the review when the read fails; once the state names the switch off it reads the comments without this call.
     A malformed owner, name or head is `404 not_found`, a malformed `number` `400 request_invalid`.
     Read audit `read.device.core_reviews`
@@ -6475,6 +6481,17 @@ comment, after `not_kept` the session rules say what follows; the verdict is dec
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.
 Every other reason is `rejected` with `params_invalid` and answers `review_record:{refused}` (`open_todos_limit` belongs
 to the to-dos from findings, a part of its own); nothing is stored.
+While `pull_records_all_repositories` is on as well, a repository the organization does not list at all is checked
+against the pull request's row of `hub.pull_record_pull`: without a row, and for a session of another task than the
+row's, the verdict is accepted and answers `review_record:{refused:"not_core"}`, storing nothing (the review stays a
+comment); another head than the row's is `stale_head`, and the session rules bound how often it is given again.
+While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
+row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
+task, as for a core repository; a row that names another task when it is held is `503 unavailable` with `Retry-After`.
+With `pull_records_all_repositories` off H3f sends exactly the statements of before, in the same order.
+On, it reads the repository's listing in the place of each statement that read the repository before
+(`agent_hub.records.review.RESPONSIBLE_LISTED`, `agent_hub.operations.review_records.REPO_LISTED`) and the row's task
+only when the listing names no repository, so a listed repository sends as many statements in the same order.
 H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the

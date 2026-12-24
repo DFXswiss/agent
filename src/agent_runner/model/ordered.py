@@ -21,7 +21,8 @@ This is the only way a session of this device gets a model access:
     organization's subscription, `shared`, opened with the organization's key on this device like the organization's
     first-program subscriptions, `_program_org`, ADR-1882 amendment of 2026-12-23);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
-    those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
+    those a live session is bound to or holds as its installed holder, `operator._installed` - a binding alone proves
+    no delivery -, whose sealed use is checked while its gateway may hold the token); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
@@ -276,40 +277,41 @@ async def _platform(env: Any, desired: Desired, choice: selection.Choice, *, sta
 
 def _missing(pool: operator.Pool, record: str, name: str) -> str:
     """Why the ordered record is no entry of the pool: its token expired, it does not verify, or it does not open."""
-    expiry = pool.expires.get(name)
-    if expiry is not None and pool.wall() >= expiry - operator.EXPIRY_MARGIN_S:
+    if pool.lapses(name):
         return orders.TOKEN_EXPIRED
     return orders.RECORD_INVALID if pool.reported.get(f"shared:{record}") == "invalid" else orders.UNREADABLE
 
 
 async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, operator.Identity]:
     """`(name, token, identity)` of the ordered subscription of the organization after the runner's own check (module
-    docstring); `Refused` with the reason when a check fails."""
+    docstring); `Refused` with the reason when a check fails. The token is read where it is handed out
+    (`operator.Pool.current`): one that lapsed while the refresh read other records is refused (`token_expired`) after
+    the release decisions of the verified record (Review 2 of #2371 at aadebc80, finding 3)."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
     orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
+    missing = orders.UNREADABLE
     if order.source == orders.FILE:
-        found = pool.files.get(name)
         if not any(pool.allows(org) for org in orgs):
             raise Refused(orders.NOT_RELEASED)
-        if found is None:
+        if name not in pool.files:
             raise Refused(orders.ABSENT)
     else:
-        record = str(order.subscription_id)
-        found = pool.shared.get(name)
+        missing = _missing(pool, str(order.subscription_id), name)
         released = [org for org in orgs if pool.lists(name, org)]
         if not released:
             raise Refused(orders.NOT_RELEASED)
-        if found is None or name not in pool.uses:
-            raise Refused(_missing(pool, record, name))
+        if name not in pool.shared or name not in pool.uses:
+            raise Refused(missing)
         if not any(pool.seals(name, org) for org in released):
             raise Refused(orders.SEALED_USE)
-    if found.token is None or found.identity is None:
-        raise Refused(orders.UNREADABLE)
-    return name, found.token, found.identity
+    current = pool.current(name)
+    if current is None:
+        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+    return name, current[0], current[1]
 
 
 async def _relayed(env: Any, desired: Desired) -> bool:

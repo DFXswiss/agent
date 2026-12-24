@@ -93,8 +93,10 @@ registration runs in one transaction:
      order of their IDs (`review_records.responsible`, `agent_hub.records.review.held_tasks`), and when the held row
      of the pull request then names another responsible task the registration is `503 unavailable` with `Retry-After`
      (`errors.busy`), stores nothing and is sent again by the runner; for a repository that is
-     no listed, coordinated core repository of the organization (`not_core`) or a pull request the hub keeps no row of
-     (`not_kept`) the verdict is accepted as without the field and answers that reason, storing nothing; an accepted
+     no listed, coordinated core repository of the organization (`not_core`; outside the core repositories, while
+     `pull_records_all_repositories` is on, a pull request without a row of `hub.pull_record_pull` or a session of
+     another task than the row's) or a pull request the hub keeps no row of (`not_kept`) the verdict is accepted as
+     without the field and answers that reason, storing nothing; an accepted
      one with a record stores it, its findings and, while both switches are on, the to-dos they open in the list of
      the task responsible for the pull request (step 5, `agent_hub.records.review.store_review`) and answers
      `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`), which a
