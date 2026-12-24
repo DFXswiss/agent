@@ -60,6 +60,10 @@ class Guarded:
     ready_hold: Mapping[str, Any] = field(default_factory=lambda: dict(draft_hold.UNREAD))
     """A person's draft hold as the hub's Ready rule reads it (`draft_hold.ready_hold`, ADR-1905 and ADR-1939), from
     the same timeline as `draft_hold`."""
+    held_at: str | None = None
+    """While the switch `records_decide` is on (`guarded` with `records`): the time a person set the pull request to
+    draft for a hold that holds (`draft_hold.held_since`), which the Review 1 record of exactly the head releases at the
+    decision; None otherwise."""
 
 
 @dataclass(frozen=True)
@@ -195,11 +199,14 @@ async def guarded(
     *,
     fell_back: bool = False,
     classes: bool = False,
+    records: bool = False,
 ) -> Guarded:
     """The facts `draft_hold`, `review1` and `review2` of `head` (module docstring); `fell_back`: a task of the pull
     request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so a Review 2 of that model counts as well; `classes`: the switch
-    `finding_classes` is on, so a v2 block counts `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
+    `finding_classes` is on, so a v2 block counts `merge_blockers` in place of `blocks_merge` (ADR-2294); `records`:
+    the switch `records_decide` is on, so no review comment releases a person's draft hold and the hold keeps its time
+    for the Review 1 record of exactly the head (`draft_hold.held_since`, `Guarded.held_at`)."""
     try:
         snap = snapshot_of(repo, pull)
     except ValueError:
@@ -228,6 +235,17 @@ async def guarded(
     except guard_reviews.RateLimited as limited:
         raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read
     events = await _timeline(read, repo, number)
+    if records:
+        hold, held_at = draft_hold.held_since(events, guard_user_id=NO_GUARD, draft=snap.draft)
+        return Guarded(
+            hold,
+            reviews.review1,
+            reviews.review2,
+            reviews.people,
+            reviews.bodies,
+            draft_hold.ready_hold(events),
+            held_at,
+        )
     hold = draft_hold.draft_hold(
         events,
         guard_user_id=NO_GUARD,

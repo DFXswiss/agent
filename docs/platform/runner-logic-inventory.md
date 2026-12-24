@@ -4237,6 +4237,7 @@ covers that.
   - Kind: retry-policy, threshold, policy-check, fallback
   - Where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._drop` (499), `Delivery._refuse` (659), `deliverable` (251)
   - Decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+    A held continuation of an early stop is refused instead, so the hub's next listing hands it over anew (#2335).
     The waits, the retry count and the refusal after them are GU-34.
   - Package: -
 - ID: GU-18
@@ -5924,7 +5925,7 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`)
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/notices/tasks.py`
@@ -6315,7 +6316,7 @@ covers that.
 - Module: `src/agent_runner/rules/op_prechecks.py`
   - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
 - Module: `src/agent_runner/rules/questions.py`
-  - Items: none - carries the hub's question rule of the device state to the guests, records what each start handed once the guest accepted it (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
+  - Items: none - carries the hub's question rule to the guests, keeps each start as an attempt with its rule (`runner.session_question_attempt`), records the rule of the accepted attempt (`runner.session_question_rule`) and refuses a question of a session whose start handed the rule when its reason is none of that rule's; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/rules/session_state.py`

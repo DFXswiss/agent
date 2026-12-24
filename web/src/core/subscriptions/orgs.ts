@@ -29,10 +29,11 @@ import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
 import {
   type AddressEntry,
-  type AddressesWritten,
+  type AddressOutcome,
   addressEntries,
   addressWrites,
   isAddress,
+  joinOutcomes,
   type OpenedAddress,
   type OpenedAddresses,
   PROGRAM_KIND,
@@ -215,20 +216,24 @@ async function programAddress(
  * organization's key - also its record of the second program, whose address its access token carries -, compares the
  * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
  * stores it under the version in the signed header of the record it opened - never the `version` of `addresses`, which
- * the hub reads apart from the records -, one request per record, each only while `live()`. No further read: the
- * requests are the writes alone. A verified record that names no address ends the stored ones; a record that does not
- * open is written nothing, and its rows keep saying why the address is missing. `stale` when the hub refused a version
- * a login replaced since the read; nothing for a non-admin or while the switch is off.
+ * the hub reads apart from the records -, in requests of at most `MAX_WRITE` addresses, each only while `live()`. No
+ * further read: the requests are the writes alone. A verified record that names no address ends the stored ones; a
+ * record that does not open is written nothing (`unreadable`), and its rows keep saying why the address is missing.
+ * Returns the outcome of every record with work (`stale` when the hub refused a record a login replaced since the
+ * read); nothing for a non-admin or while the switch is off. `opened` receives, by ID, every record that opened (its
+ * version, signature and the address it names), so the page titles the row of a record whose address was not stored
+ * by that address; a record with work that is not in it did not open.
  */
 export async function syncOrgAddresses(
   context: TasksContext,
   found: OrgSubscriptions,
   live: () => boolean,
-): Promise<AddressesWritten> {
+  opened: Map<string, OpenedAddress> = new Map(),
+): Promise<AddressOutcome[]> {
   const { org } = found;
-  if (!adminOrgIds(context.store.getState()).includes(org)) return { written: 0, stale: false };
+  if (!adminOrgIds(context.store.getState()).includes(org)) return [];
   const { entries, sealed, keys } = found.addresses;
-  const opened = new Map<string, OpenedAddress>(found.addresses.opened);
+  for (const [id, record] of found.addresses.opened) opened.set(id, record);
   for (const entry of entries) {
     if (opened.has(entry.id)) continue;
     const program = sealed.program.get(entry.id);
@@ -240,11 +245,11 @@ export async function syncOrgAddresses(
         opened.set(entry.id, opening(header, record, body.email));
       }
     } catch {
-      // not opened: nothing of it is written, and its rows keep the hub's reason
+      // not opened: nothing of it is written (`unreadable`), and its rows keep the hub's reason
     }
   }
-  const writes = await addressWrites(context.store.getState(), entries, opened);
-  return writeAddresses(context, writes, live);
+  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
+  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest

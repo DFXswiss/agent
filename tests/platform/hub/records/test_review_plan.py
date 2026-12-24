@@ -7,7 +7,8 @@ their order: which findings open or reopen what (`given`, `opens`, `todo_task_of
 would otherwise raise after the decision (`todo_refusal`), the four states of the switches `finding_classes` and
 `task_todos` (`classes`) and the record and its findings in them (`RecordFacts.new_record`), the lock order (the two
 task rows in the order of their IDs, `held_tasks` and `taskstate.lock_tasks`, read without a lock before, and the pull
-request's row after them), the statements of the decision and what `record` hands to `store_review`. The file is
+request's row after them), the statements of the decision and what `record` hands to `store_review`, and outside the
+core repositories the same path for the task of the pull request's row with the reasons of that row (#2434). The file is
 listed in `tests/platform/light-consistency.json`; the paths through PostgreSQL are
 `tests/platform/hub/records/test_review.py` and `tests/platform/hub/operations/test_review_records.py`.
 """
@@ -367,17 +368,170 @@ def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> 
     assert decided.record.findings == (Finding("task_todo"), Finding("hint"))
 
 
+def decide_outside(
+    connection: Connection, record: review_records.RecordFacts, *, todos: bool, held: UUID | None = TASK
+) -> review_records.Decision:
+    return review_records._decide_outside(
+        cast(Any, connection), record, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW, todos=todos, held=held
+    )
+
+
 @pytest.mark.parametrize(("todos", "reason"), [(True, "finding"), (False, None)])
 def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_findings_open_todos(
     todos: bool, reason: str | None
 ) -> None:
+    """The row's task holds no done to-do the finding names (its count of open to-dos is read, `DONE` finds none)."""
     connection = Connection({outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
-    decided = review_records._decide_outside(
-        cast(Any, connection), facts(REOPEN), org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW, todos=todos
-    )
+    decided = decide_outside(connection, facts(REOPEN), todos=todos)
     assert decided.reason == reason
     assert (decided.record is None) is todos
-    assert connection.sent == [outside.LISTED, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+    read = [review.OPEN_TODOS] if todos else []
+    assert connection.sent == [*read, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+
+
+def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() -> None:
+    """#2434, D5: the path of a core repository - the row's task held (`held`), its facts read before the row, the row
+    held after them - and the record names it as the task of its to-dos."""
+    connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    decided = decide_outside(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
+    assert (decided.reason, decided.todo_task) == (None, TASK)
+    assert decided.record is not None
+    assert (decided.record.outside, decided.record.repo) == (True, OUTSIDE_PULL)
+    assert decided.record.findings[0] == Finding("task_todo", None, DONE_TODO)
+    assert connection.sent == [review.OPEN_TODOS, review.DONE, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+
+
+def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_the_record() -> None:
+    connection = Connection({review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,), outside.HELD: (OUTSIDE_PULL, HEAD, TASK)})
+    decided = decide_outside(connection, facts(TODO), todos=True)
+    assert (decided.reason, decided.record) == ("open_todos_limit", None)
+
+
+@pytest.mark.parametrize("named", [OTHER_TODO, None])
+def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_sent_again(named: UUID | None) -> None:
+    """The held row names another task than the one read and held (a push of another task in between, or no row any
+    more): `errors.busy`, before any reason or write, as on a core repository."""
+    answers = {review.OPEN_TODOS: (0,), outside.HELD: None if named is None else (OUTSIDE_PULL, HEAD, named)}
+    connection = Connection(answers)
+    with pytest.raises(HubError) as raised:
+        decide_outside(connection, facts(TODO), todos=True)
+    assert (raised.value.code, raised.value.headers) == ("unavailable", {"Retry-After": "1"})
+    assert connection.sent == [review.OPEN_TODOS, outside.HELD]
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        (None, "not_core"),  # D1: no row of the pull request
+        ((OUTSIDE_PULL, HEAD, RESPONSIBLE), "not_core"),  # D2: a session of another task than the row's
+        ((OUTSIDE_PULL, "b" * 40, TASK), "stale_head"),  # D3: another head than the row's
+    ],
+)
+def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
+    """#2434: without a row and for a session of another task the verdict is accepted without a record (`not_core`,
+    `ACCEPTING`), another head stays refused (`stale_head`); none of them probes a review record."""
+    connection = Connection({outside.HELD: row})
+    decided = decide_outside(connection, facts(HINT), todos=True, held=None)
+    assert (decided.reason, decided.record) == (reason, None)
+    assert review_records.refusal(decided) == (None if reason == "not_core" else ("rejected", "params_invalid"))
+    assert connection.sent == [outside.HELD]
+
+
+OUTSIDE_ON = Switches(
+    "dev",
+    frozenset(
+        {
+            features.PULL_RECORDS,
+            features.PULL_RECORDS_ALL_REPOSITORIES,
+            features.TASK_TODOS,
+            features.FINDING_CLASSES,
+        }
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("switches", "row", "found"), [(OUTSIDE_ON, (TASK,), TASK), (OUTSIDE_ON, None, None), (ON, (TASK,), None)]
+)
+def test_the_task_of_the_row_is_read_only_for_a_repository_the_organization_does_not_list(
+    switches: Switches, row: Any, found: UUID | None
+) -> None:
+    """#2434, D5: for a repository the organization does not list at all (`RESPONSIBLE_LISTED` finds none) the task of
+    the row is read by keys without a lock (`RESPONSIBLE_OUTSIDE`) - only while `pull_records_all_repositories` is on;
+    off the registration reads `RESPONSIBLE_OF` alone, as on develop."""
+    assert "FOR " not in review.RESPONSIBLE_OUTSIDE
+    assert "FOR " not in review.RESPONSIBLE_LISTED
+    beyond = switches == OUTSIDE_ON
+    connection = Connection({review.RESPONSIBLE_OUTSIDE: row})
+    assert _responsible(connection, switches) == found
+    assert connection.sent == (
+        [review.RESPONSIBLE_LISTED, review.RESPONSIBLE_OUTSIDE] if beyond else [review.RESPONSIBLE_OF]
+    )
+    core = Connection({review.RESPONSIBLE_LISTED: (True, RESPONSIBLE), review.RESPONSIBLE_OF: (RESPONSIBLE,)})
+    assert _responsible(core, switches) == RESPONSIBLE
+    assert core.sent == [review.RESPONSIBLE_LISTED if beyond else review.RESPONSIBLE_OF]
+
+
+def _responsible(connection: Connection, switches: Switches) -> UUID | None:
+    return review_records.responsible(
+        cast(Any, connection), review_records.TYPE, facts(TODO), switches=switches, org=ORG
+    )
+
+
+OF, CORE = review.RESPONSIBLE_OF, review_records.REPO
+TODOS_HELD, HELD, RECORDED = review_records.PULL_RESPONSIBLE_HELD, review_records.PULL_HELD, store.REVIEW_RECORDED
+SWAPPED = {OF: review.RESPONSIBLE_LISTED, CORE: review_records.REPO_LISTED}
+"""The statements `pull_records_all_repositories` replaces on a listed repository, each at its place."""
+
+
+@pytest.mark.parametrize(
+    ("coordinated", "pull", "given", "develop"),
+    [
+        (True, (HEAD, True, None), TODO, [OF, CORE, TODOS_HELD, RECORDED]),  # a core pull request, no responsible task
+        (True, (HEAD, True, None), HINT, [CORE, HELD, RECORDED]),
+        (True, None, TODO, [OF, CORE, TODOS_HELD]),  # a core pull request without a row of `hub.core_pull`
+        (True, None, HINT, [CORE, HELD]),
+        (False, None, TODO, [OF, CORE]),  # a repository listed only for the overview, not coordinated
+        (False, None, HINT, [CORE]),
+    ],
+)
+def test_a_listed_repository_sends_develop_s_statements_with_the_switch_off(
+    coordinated: bool, pull: Any, given: dict[str, Any], develop: list[str]
+) -> None:
+    """#2434, Review 2: with `pull_records_all_repositories` off a listed repository sends exactly develop's statements
+    in develop's order (`REPO`, before it `RESPONSIBLE_OF` when a finding opens a to-do); on, the same count in the same
+    order, `REPO_LISTED` and `RESPONSIBLE_LISTED` each in the place of the statement it replaces, and no statement of
+    the outside path."""
+    assert _sent(coordinated, pull, facts(given), ON) == develop
+    switched_on = _sent(coordinated, pull, facts(given), OUTSIDE_ON)
+    assert switched_on == [SWAPPED.get(statement, statement) for statement in develop]
+    assert {review.RESPONSIBLE_OUTSIDE, outside.LISTED, outside.HELD}.isdisjoint(switched_on)
+
+
+def _sent(coordinated: bool, pull: Any, record: review_records.RecordFacts, switches: Switches) -> list[str]:
+    """The statements of one registration of `record` through `responsible` and `decide`, the order of `register`."""
+    answers: dict[str, Any] = {
+        CORE: (REPO,) if coordinated else None,
+        review_records.REPO_LISTED: (REPO, coordinated),
+        review.RESPONSIBLE_LISTED: (coordinated, None),
+        TODOS_HELD: pull,
+        HELD: pull,
+    }
+    connection = Connection(answers)
+    held = review_records.responsible(cast(Any, connection), review_records.TYPE, record, switches=switches, org=ORG)
+    review_records.decide(
+        cast(Any, connection),
+        review_records.TYPE,
+        record,
+        switches=switches,
+        org=ORG,
+        wg=WG,
+        task=TASK,
+        session=SESSION,
+        now=NOW,
+        held=held,
+    )
+    return connection.sent
 
 
 # ----------------------------------------------------------------------------------- what the record hands over

@@ -26,6 +26,11 @@ from typing import Any
 
 FIELD = "question_rule"
 """The field of the session's start request and meta that holds the hub's rule."""
+ATTEMPT = "question_attempt"
+"""The field of a main session's start request that names the runner's attempt of this start (guest change
+`WORK-THROUGH-HANDOVER`, #2335): the guest only names it again in the `sandbox_ready` of the start it accepted, and the
+runner takes the rule it stored with that attempt (`agent_runner.rules.questions`); the guest never names a rule
+back that the runner then trusts."""
 CODE = "question_needs_reason"
 """The operation error code of a refused question or approval."""
 REASON_RE = re.compile(r"^[a-z][a-z_]{0,31}$")

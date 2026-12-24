@@ -166,6 +166,7 @@ from agent_guest import (
     moved_target,
     orchestrator,
     profiles,
+    prompts,
     questions,
     registry,
     relay,
@@ -1086,6 +1087,10 @@ class SessionManager:
             }
             if data["depth"] == 0:
                 body[questions.FIELD] = data.get(questions.FIELD)
+                if questions.ATTEMPT in data:
+                    body[questions.ATTEMPT] = data[questions.ATTEMPT]
+            if type(data.get(prompts.TURNS)) is int:
+                prompts.started(db, session.id, data[prompts.TURNS])
             self.context.journal.insert(db, "session.state", body, session.id)
             if repos:
                 draftpr.seed(db, data["task_id"], repos)
@@ -1429,7 +1434,9 @@ class SessionManager:
                 self._hand_over(session_id, prompt, running)
                 return
             try:
-                accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+                # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
+                registry = PromptRegistry(self.context.journal, self.context.state)
+                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id)
             except StateError:
                 return
         if not accepted:
@@ -2262,6 +2269,7 @@ class SessionManager:
             for table in ("journal", "pending", "prompt_registry", "ping"):
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
+            prompts.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

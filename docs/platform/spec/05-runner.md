@@ -2399,9 +2399,10 @@ the turn now; no content, no sender), for a new registration at once and again a
 An
 `interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
 wakes its delivery for the next one.
-A credit or model pause interrupts and suspends the session within that time; a
-held prompt whose session stays suspended loses its unused registration without a refusal, and like a held prompt
-after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
+A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
+Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
+The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
 A `typed` row of a `resuming` session is the one its resume has just handed over and is not handed over again at
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
 database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the

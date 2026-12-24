@@ -18,6 +18,7 @@ from tests.platform.hub.cistart.support import (
     device_open,
     listed,
     other_workgroup,
+    review_row,
     reviewed,
     starts_path,
 )
@@ -62,7 +63,8 @@ def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Chec
 
 def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: Checkpoints) -> None:
     """The comment command's codes: `not_open`, `not_the_head`, `review1_missing`, and `duplicate` for an open start of
-    the head; each one audited `denied`, no start stored."""
+    the head; each one audited `denied`, no start stored. While `records_decide` is on (the test hub's state) a clean
+    Review 1 comment of the head counts for nothing: only its review record holds the column (`review_source.held`)."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     pull(checkpoints, 42)
     assert ask(checkpoints, writer, 42) == _refusal("review1_missing")
@@ -71,6 +73,9 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     set_pull(checkpoints, 42, review1_result="no_defect", review1_head_sha="d" * 40)
     assert ask(checkpoints, writer, 42) == _refusal("review1_missing")  # a Review 1 of another head
     set_pull(checkpoints, 42, review1_head_sha=HEAD)
+    review_row(checkpoints, 42, record=False)  # the clean Review 1 comment of the head, parsed before the activation
+    assert ask(checkpoints, writer, 42) == _refusal("review1_missing")
+    review_row(checkpoints, 42)
     assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("not_the_head")
     status, first = ask(checkpoints, writer, 42)
     assert status == 200, first
@@ -82,13 +87,14 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
+        ("refused", "review1_missing"),
         ("refused", "not_the_head"),
         ("requested", None),
         ("refused", "duplicate"),
         ("refused", "not_open"),
     ]
     results = desk.rows("SELECT result FROM hub.audit WHERE action = %s ORDER BY seq", store.AUDIT)
-    assert [row[0] for row in results] == ["denied"] * 4 + ["ok"] + ["denied"] * 2
+    assert [row[0] for row in results] == ["denied"] * 5 + ["ok"] + ["denied"] * 2
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(1,)]
 
 

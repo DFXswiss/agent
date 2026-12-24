@@ -117,7 +117,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
-from agent_hub.pulls import tasks
+from agent_hub.pulls import review_source, tasks
 from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import CLOSED, STOPPING
@@ -218,6 +218,9 @@ class Pull:
     records: str = kinds.OFF
     """The level of the records (`agent_hub.records.kinds.level`): from `STORE` on, each order and count of the
     pull request writes its notice record (module docstring, "Records")."""
+    decides: bool = False
+    """Whether the switch `records_decide` is on: the Review 2 of the head is then a review record, a comment otherwise
+    (`_REVIEW2`, `review_source.row`)."""
 
 
 NOTICE_CODES = {"notice": "told", "start": "started", "gave_up": "gave_up", "waits": "waits_for_person"}
@@ -286,14 +289,17 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
     return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4], str(row[5]))
 
 
-_REVIEW2 = (
-    "SELECT v.result, v.model, v.model_read, v.blocks_merge FROM hub.core_review v JOIN hub.core_pull p"
+_REVIEW2 = {
+    records: "SELECT v.result, v.model, v.model_read, v.blocks_merge FROM hub.core_review v JOIN hub.core_pull p"
     " ON p.repo_id = v.repo_id AND p.number = v.number WHERE v.repo_id = %s AND v.number = %s AND v.head_sha = %s"
-    " AND v.run = 2 AND v.result <> 'invalid' AND v.author = p.author ORDER BY v.at DESC, v.comment_id DESC LIMIT 1"
-)
+    f" AND v.run = 2 AND v.result <> 'invalid' AND v.author = p.author AND {review_source.row(records)}"
+    " ORDER BY v.at DESC, v.comment_id DESC, v.id DESC LIMIT 1"
+    for records in (False, True)
+}
 """The Review 2 record of the head the merge gate counts: the newest valid one of the pull request's author, as the
 guard selects the second run (`automerge.rules.guard_copy._second_run_selection`: only the author's comments, an
-invalid record skipped for an older valid one); by the index of `hub.core_review` on repository, number and time."""
+invalid record skipped for an older valid one), of the source the switch `records_decide` names (`Pull.decides`): a
+review record while on, a comment while off; by the index of `hub.core_review` on repository, number and time."""
 _TOLD_REVIEW2 = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND kind = ANY(%s) AND review2_model IS NOT NULL)"
@@ -329,7 +335,7 @@ def review2_due(connection: Connection, pull: Pull) -> str | None:
     model = decided_preferred(pull.repo, pull.base)
     if model is None:
         return None
-    row = connection.execute(_REVIEW2, (pull.repo_id, pull.number, pull.head_sha)).fetchone()
+    row = connection.execute(_REVIEW2[pull.decides], (pull.repo_id, pull.number, pull.head_sha)).fetchone()
     if row is None:
         return None
     result, named, read, blocks = row
@@ -621,11 +627,13 @@ def step(
     effects: Effects,
     supervision: bool = False,
     records: str = kinds.OFF,
+    decides: bool = False,
 ) -> Step:
     """The rule for one pull request in the caller's transaction (module docstring); `supervision` is whether the
-    switch `pull_supervision` is on (rule 5), `records` the level of the records (`kinds.level`, "Records")."""
+    switch `pull_supervision` is on (rule 5), `records` the level of the records (`kinds.level`, "Records"),
+    `decides` whether the switch `records_decide` is on (`Pull.decides`)."""
     pull = read_pull(connection, repo_id, number)
-    pull = None if pull is None else replace(pull, records=records)
+    pull = None if pull is None else replace(pull, records=records, decides=decides)
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found

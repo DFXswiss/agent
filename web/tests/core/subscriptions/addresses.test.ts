@@ -7,6 +7,8 @@
 // request names the record version of the load; a stale one is refused and the page loads again. A verified record that
 // names no address ends the stored ones; a record that did not open is never written. Every address is invented
 // (example.com).
+// Every record ends with an outcome the page shows, and a record due in more organizations is written in requests of at
+// most `MAX_WRITE` addresses.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -16,11 +18,15 @@ import { openAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   addressEntries,
+  type AddressOutcome,
   addressWrites,
   isAddress,
+  joinOutcomes,
+  MAX_WRITE,
   ownProgramAddress,
   PROFILE_CLAIM,
   programAddress,
+  reloadAfter,
   tokenAddress,
   writeAddresses,
 } from '../../../src/core/subscriptions/addresses';
@@ -31,6 +37,7 @@ import {
   syncOwnAddresses,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
+import { orgEntry } from '../../../src/core/store/slices/orgs';
 import { sealed } from '../github/identity-hub';
 import { actor } from '../log/world';
 import { memberKey, sealedAddress } from '../../ui/addresses-world';
@@ -119,13 +126,14 @@ function addressesHub(t: CredWorld) {
     t.client.on(route(id), (body) => {
       const sent = body as { version: number; sig: string; addresses: Item[] };
       puts.push({ id, version: sent.version, sig: sent.sig, addresses: sent.addresses });
-      return { written: sent.addresses.length };
+      return { written: sent.addresses.length, unchanged: 0 };
     });
   return { puts, take };
 }
 
-/** The outcome of `writeAddresses` that wrote `written` records and met no stale version. */
-const wrote = (written: number) => ({ written, stale: false });
+/** The status of each record's outcome, by record. */
+const statuses = (outcomes: readonly AddressOutcome[]) =>
+  Object.fromEntries(outcomes.map((outcome) => [outcome.id, outcome.status]));
 
 /** An own record of the page as `openSubscriptions` gives it. */
 const own = (key: string, email: string | null): SubscriptionRow => ({
@@ -240,8 +248,11 @@ describe('the address of a subscription sealed in its record', () => {
       { id: B, kind: 'claude_subscription', version: 4, sealed: [stale.sealed], due: [] },
       // missing (or cleared by a login, or of an older epoch): due; one organization whose key the browser lacks
       { id: C, kind: 'claude_subscription', version: 2, sealed: [], due: [t.org, OTHER_ORG] },
-      // a record that names no address and holds none stored: nothing to end
+      // a record that names no address and holds none stored: the due organization is written with `sealed` null
+      // (reason `absent`), so it is no longer due
       { id: D, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] },
+      // a record that did not open: nothing written, its outcome says so
+      { id: GONE, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] },
     ]);
     const opened = new Map([
       [A, { version: 1, sig: SIG, email: 'same@example.com' }],
@@ -249,9 +260,15 @@ describe('the address of a subscription sealed in its record', () => {
       [C, { version: 2, sig: SIG, email: 'seat@example.com' }],
       [D, { version: 1, sig: SIG, email: null }],
     ]);
-    expect(await addressWrites(t.store.getState(), entries, opened)).toEqual([
+    const { writes, outcomes } = await addressWrites(t.store.getState(), entries, opened);
+    expect(writes).toEqual([
       { id: B, version: 4, sig: SIG, email: 'new@example.com', orgs: [t.org] },
       { id: C, version: 2, sig: SIG, email: 'seat@example.com', orgs: [t.org] },
+      { id: D, version: 1, sig: SIG, email: null, orgs: [t.org] },
+    ]);
+    expect(outcomes).toEqual([
+      { id: C, status: 'unwritable' },
+      { id: GONE, status: 'unreadable' },
     ]);
   });
 
@@ -262,7 +279,7 @@ describe('the address of a subscription sealed in its record', () => {
     const t = await credWorld();
     memberKey(t.store, t.org);
     const entries = addressEntries([{ id: A, kind: 'claude_subscription', version: 4, sealed: [], due: [t.org] }]);
-    const writes = await addressWrites(
+    const { writes } = await addressWrites(
       t.store.getState(),
       entries,
       new Map([[A, { version: 3, sig: SIG, email: 'former@example.com' }]]),
@@ -274,14 +291,15 @@ describe('the address of a subscription sealed in its record', () => {
       sent.push([version, sig]);
       throw new HubError('version_conflict', 409);
     });
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual({ written: 0, stale: true });
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([{ id: A, status: 'stale' }]);
     // the write is bound to the exact record opened: its version and its signature
     expect(sent).toEqual([[3, SIG]]);
   });
 
   it('leaves out an organization whose verified log or key the browser no longer holds when it writes', async () => {
     // `writeAddresses` reads the epochs and keys again: an organization whose log is gone since `addressWrites` (here
-    // one whose log the browser never held) is left out, and a write left without an organization sends nothing
+    // one whose log the browser never held) is left out, and a write left without an organization sends nothing.
+    // Review 2 of #2372 at 3cc55cd, finding 4: such a record is named `unwritable`, never passed over in silence
     const t = await credWorld();
     const hub = addressesHub(t);
     hub.take(A);
@@ -290,8 +308,49 @@ describe('the address of a subscription sealed in its record', () => {
       { id: A, version: 1, sig: SIG, email: null, orgs: [OTHER_ORG] },
       { id: B, version: 1, sig: SIG, email: 'seat@example.com', orgs: [OTHER_ORG] },
     ];
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual(wrote(0));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: B, status: 'unwritable' },
+    ]);
     expect(hub.puts).toEqual([]);
+  });
+
+  it('names a record unwritable whose key of one organization went before sending, and writes the others', async () => {
+    // Review 2 of #2372 at 3cc55cd, finding 4: a partial loss between planning and sending stores the organizations
+    // the browser still holds a key of and names the record `unwritable` for the one it lost
+    const t = await credWorld();
+    const { epoch } = memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(A);
+    const writes = [{ id: A, version: 1, sig: SIG, email: null, orgs: [t.org, OTHER_ORG] }];
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: A, status: 'written' },
+    ]);
+    expect(hub.puts).toEqual([{ id: A, version: 1, sig: SIG, addresses: [{ org_id: t.org, epoch, sealed: null }] }]);
+  });
+
+  it('joins the outcomes of planning and sending, one record with one status named once', () => {
+    // a record `unwritable` in planning and again in sending (a second key went in between) is one item, so the keys
+    // of the page's list stay unique; its other statuses stay, in their order
+    expect(
+      joinOutcomes(
+        [
+          { id: A, status: 'unwritable' },
+          { id: B, status: 'unreadable' },
+        ],
+        [
+          { id: A, status: 'unwritable' },
+          { id: A, status: 'failed', code: 'forbidden' },
+          { id: C, status: 'written' },
+        ],
+      ),
+    ).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: B, status: 'unreadable' },
+      { id: A, status: 'failed', code: 'forbidden' },
+      { id: C, status: 'written' },
+    ]);
   });
 
   it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {
@@ -307,15 +366,16 @@ describe('the address of a subscription sealed in its record', () => {
       { id: B, kind: 'claude_subscription', version: 2, sealed: [kept.sealed], due: [] },
     ]);
     // A opened and names no address; B did not open (not in the map)
-    const writes = await addressWrites(
+    const { writes, outcomes } = await addressWrites(
       t.store.getState(),
       entries,
       new Map([[A, { version: 5, sig: SIG, email: null }]]),
     );
     expect(writes).toEqual([{ id: A, version: 5, sig: SIG, email: null, orgs: [t.org] }]);
+    expect(outcomes).toEqual([{ id: B, status: 'unreadable' }]);
     const hub = addressesHub(t);
     hub.take(A);
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual(wrote(1));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([{ id: A, status: 'written' }]);
     expect(hub.puts).toEqual([{ id: A, version: 5, sig: SIG, addresses: [{ org_id: t.org, epoch, sealed: null }] }]);
   });
 
@@ -333,9 +393,131 @@ describe('the address of a subscription sealed in its record', () => {
       { id: A, version: 1, sig: SIG, email: 'a-seat@example.com', orgs: [t.org] },
       { id: B, version: 7, sig: SIG, email: 'b-seat@example.com', orgs: [t.org] },
     ];
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual({ written: 1, stale: true });
+    const outcomes = await writeAddresses(t.context, writes, () => true);
+    expect(outcomes).toEqual([
+      { id: A, status: 'stale' },
+      { id: B, status: 'written' },
+    ]);
+    expect(reloadAfter(outcomes)).toBe(true);
+    expect(reloadAfter(outcomes.slice(1))).toBe(false);
     expect(hub.puts.map((put) => [put.id, put.version])).toEqual([[B, 7]]);
   });
+
+  it('names a refusal with its code and writes the next record all the same', async () => {
+    // Review 2 of #2312, finding 5: a failed record never stops the others, and its outcome names the hub's code
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(C);
+    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const writes = [B, C].map((id) => ({ id, version: 1, sig: SIG, email: 'seat@example.com', orgs: [t.org] }));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: B, status: 'failed', code: 'forbidden' },
+      { id: C, status: 'written' },
+    ]);
+    expect(hub.puts.map((put) => put.id)).toEqual([C]);
+  });
+
+  it('names a record whose address cannot be sealed with the code and writes the next record all the same', async () => {
+    // the sibling of finding 3 of Review 2 of #2372 at 4ca9ea6: sealing runs inside the error handling, so one record
+    // that cannot be sealed (here an ID that is no record's) never ends the write of the others
+    const t = await credWorld();
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(C);
+    const writes = ['no-record', C].map((id) => ({
+      id,
+      version: 1,
+      sig: SIG,
+      email: 'seat@example.com',
+      orgs: [t.org],
+    }));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: 'no-record', status: 'failed', code: 'header_invalid' },
+      { id: C, status: 'written' },
+    ]);
+    expect(hub.puts.map((put) => put.id)).toEqual([C]);
+  });
+
+  it('names a record unwritable in one organization and refused by the hub for the others, both', async () => {
+    // Review 1 of #2372 at d9b0e76: the outcomes of `addressWrites` and `writeAddresses` are joined, so one record may
+    // carry two; both are kept, each with its own status
+    const { t, answer } = await orgWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      addresses: [{ id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org, OTHER_ORG] }],
+    }));
+    memberKey(t.store, t.org);
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([
+      { id: A, status: 'unwritable' },
+      { id: A, status: 'failed', code: 'forbidden' },
+    ]);
+    // only the organization whose key the browser holds was sent
+    expect(t.client.of(`PUT /v1/subscriptions/${A}/addresses`)).toHaveLength(1);
+  });
+
+  it.each([null, 'seat@example.com'])(
+    'leaves out an organization whose verified log names no epoch, with email %s, and writes the other',
+    async (email) => {
+      // the sibling of finding 2 of Review 2 of #2372 at 1ac394b: the log state answers epoch 0 for a scope it does not
+      // know; neither form of item is prepared for such an organization, so only the writable one is sent and the
+      // record is named `unwritable` for the other
+      const t = await credWorld();
+      const { epoch } = memberKey(t.store, t.org);
+      const state = t.store.getState();
+      const unknown = { ...orgEntry(state.orgs, OTHER_ORG), log: { state: { epoch: () => 0 } } };
+      const store = {
+        getState: () => ({ ...state, orgs: { ...state.orgs, byId: { ...state.orgs.byId, [OTHER_ORG]: unknown } } }),
+      };
+      const hub = addressesHub(t);
+      hub.take(A);
+      const context = { client: t.context.client, store } as unknown as Parameters<typeof writeAddresses>[0];
+      const writes = [{ id: A, version: 1, sig: SIG, email, orgs: [t.org, OTHER_ORG] }];
+      expect(await writeAddresses(context, writes, () => true)).toEqual([
+        { id: A, status: 'unwritable' },
+        { id: A, status: 'written' },
+      ]);
+      expect(hub.puts.map((put) => put.addresses.map((item) => [item.org_id, item.epoch]))).toEqual([[[t.org, epoch]]]);
+    },
+  );
+
+  it.each([MAX_WRITE, MAX_WRITE + 1, 2 * MAX_WRITE + 1])(
+    'writes a record due in %i organizations in requests of at most MAX_WRITE addresses',
+    async (count) => {
+      // Review 2 of #2312, finding 6: the hub takes at most MAX_WRITE addresses per request
+      const t = await credWorld();
+      const orgs = Array.from(
+        { length: count },
+        (_, index) => `0190f000-0000-7000-8000-${(0xb00 + index).toString(16).padStart(12, '0')}`,
+      );
+      // a verified log of every organization that names its current epoch (the writer's only need for an ended one)
+      const state = t.store.getState();
+      const logs = Object.fromEntries(
+        orgs.map((org) => [org, { ...orgEntry(state.orgs, org), log: { state: { epoch: () => 3 } } }]),
+      );
+      const store = { getState: () => ({ ...state, orgs: { ...state.orgs, byId: { ...state.orgs.byId, ...logs } } }) };
+      const hub = addressesHub(t);
+      hub.take(A);
+      const context = { client: t.context.client, store } as unknown as Parameters<typeof writeAddresses>[0];
+      const outcomes = await writeAddresses(context, [{ id: A, version: 2, sig: SIG, email: null, orgs }], () => true);
+      expect(outcomes).toEqual([{ id: A, status: 'written' }]);
+      const sizes = Array.from({ length: Math.ceil(count / MAX_WRITE) }, (_, index) =>
+        Math.min(MAX_WRITE, count - index * MAX_WRITE),
+      );
+      expect(hub.puts.map((put) => put.addresses.length)).toEqual(sizes);
+      expect(hub.puts.flatMap((put) => put.addresses)).toEqual(
+        orgs.map((org) => ({ org_id: org, epoch: 3, sealed: null })),
+      );
+      // every request is bound to the same opened record
+      expect(new Set(hub.puts.map((put) => `${put.version} ${put.sig}`))).toEqual(new Set([`2 ${SIG}`]));
+    },
+  );
 
   it('seals each write with the current member key, one request per record, only while the load is live', async () => {
     const t = await credWorld();
@@ -347,7 +529,7 @@ describe('the address of a subscription sealed in its record', () => {
       { id: A, version: 1, sig: SIG, email: 'a-seat@example.com', orgs: [t.org] },
       { id: B, version: 1, sig: SIG, email: 'b-seat@example.com', orgs: [t.org] },
     ];
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual(wrote(2));
+    expect(statuses(await writeAddresses(t.context, writes, () => true))).toEqual({ [A]: 'written', [B]: 'written' });
     expect(hub.puts.map((put) => put.id)).toEqual([A, B]);
     for (const [index, put] of hub.puts.entries()) {
       expect(put.addresses.map((item) => [item.org_id, item.epoch])).toEqual([[t.org, epoch]]);
@@ -361,13 +543,16 @@ describe('the address of a subscription sealed in its record', () => {
     // (`writeAddresses` asks before sealing a record and again before sending it)
     const before = hub.puts.length;
     const stopping = () => hub.puts.length === before;
-    expect(await writeAddresses(t.context, writes, stopping)).toEqual(wrote(1));
+    expect(statuses(await writeAddresses(t.context, writes, stopping))).toEqual({ [A]: 'written' });
     expect(hub.puts).toHaveLength(3);
     // a refused write leaves the rows saying why; the next one goes on
     t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
       throw new HubError('forbidden', 403);
     });
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual(wrote(1));
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([
+      { id: A, status: 'failed', code: 'forbidden' },
+      { id: B, status: 'written' },
+    ]);
   });
 
   it("writes the owner's addresses from the list's own_addresses, the second program's from its record", async () => {
@@ -397,20 +582,26 @@ describe('the address of a subscription sealed in its record', () => {
     const rows = [own(PERSON_REC, 'mine@example.com')];
     // the records the load opened (`openSubscriptions`): each write names its record's version and signature
     const opened = new Map([[PERSON_REC, { version: 2, sig: SIG }]]);
-    expect(await syncOwnAddresses(t.context, list, rows, opened, () => true)).toEqual(wrote(2));
+    expect(statuses(await syncOwnAddresses(t.context, list, rows, opened, () => true))).toEqual({
+      [PERSON_REC]: 'written',
+      [programId]: 'written',
+    });
     expect(hub.puts.map((put) => [put.id, put.version, put.sig])).toEqual([
       [PERSON_REC, 2, SIG],
       [programId, (record.header as { version: number }).version, record.sig],
     ]);
-    // a row without the version of an opened record is never written
+    // a row without the version of an opened record is never written; its outcome says so
     hub.puts.length = 0;
-    expect(await syncOwnAddresses(t.context, list, rows, new Map(), () => true)).toEqual(wrote(1));
+    expect(statuses(await syncOwnAddresses(t.context, list, rows, new Map(), () => true))).toEqual({
+      [PERSON_REC]: 'unreadable',
+      [programId]: 'written',
+    });
     expect(hub.puts.map((put) => put.id)).toEqual([programId]);
     // a list without entries writes nothing and reads no record
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const reads = t.client.of('GET /v1/me/credentials/openai_subscription').length;
     const none = await listSubscriptions(t.context);
-    expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual(wrote(0));
+    expect(await syncOwnAddresses(t.context, none, [], new Map(), () => true)).toEqual([]);
     expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(reads);
   });
 
@@ -440,13 +631,21 @@ describe('the address of a subscription sealed in its record', () => {
     };
     const { epoch, key: member } = memberKey(t.store, t.org);
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(4));
+    // C does not open with the organization's key and GONE has no record: never written, never taken for a record
+    // that names no address
+    expect(statuses(await syncOrgAddresses(t.context, found, () => true))).toEqual({
+      [A]: 'written',
+      [B]: 'written',
+      [C]: 'unreadable',
+      [D]: 'written',
+      [GONE]: 'unreadable',
+      [PROGRAM_REC]: 'written',
+    });
     // ONE read of the list with every record sealed as stored, no read per record (finding 18 of pull request 2260)
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).map((call) => call.target)).toEqual([
       `/v1/orgs/${t.org}/subscriptions?records=sealed`,
     ]);
     expect(reads).toEqual([]);
-    // C does not open with the organization's key and GONE has no record: nothing written for them
     expect(hub.puts.map((put) => put.id).sort()).toEqual([A, B, D, PROGRAM_REC].sort());
     const opened = await Promise.all(
       hub.puts.map(async (put) => [
@@ -478,7 +677,10 @@ describe('the address of a subscription sealed in its record', () => {
       });
     }
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual({ written: 0, stale: true });
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([
+      { id: B, status: 'stale' },
+      { id: D, status: 'stale' },
+    ]);
     expect(sent).toEqual([
       [B, 1],
       [D, 1],
@@ -501,7 +703,7 @@ describe('the address of a subscription sealed in its record', () => {
     hub.take(B);
     const { epoch, key: member } = memberKey(t.store, t.org);
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(1));
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: A, status: 'written' }]);
     // A's record names another address than the stored one; B's names the stored one
     expect(hub.puts.map((put) => put.id)).toEqual([A]);
     const put = hub.puts[0]!;
@@ -556,11 +758,11 @@ describe('the address of a subscription sealed in its record', () => {
       written = await syncOrgAddresses(w.context, await loadOrgSubscriptions(w.context, w.org), () => true);
     }
     if (validity === 'invalid') {
-      expect(written).toEqual(wrote(0));
+      expect(written).toEqual([{ id, status: 'unreadable' }]);
       expect(hub.puts).toEqual([]);
       return;
     }
-    expect(written).toEqual(wrote(1));
+    expect(written).toEqual([{ id, status: 'written' }]);
     const body = content as { email?: unknown; token?: unknown };
     const address = program ? (typeof body.token === 'string' ? tokenAddress(body.token) : null) : body.email;
     const put = hub.puts[0]!;
@@ -617,7 +819,7 @@ describe('the address of a subscription sealed in its record', () => {
       }),
     );
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(0));
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: PROGRAM_REC, status: 'unreadable' }]);
     expect(hub.puts).toEqual([]);
   });
 
@@ -633,7 +835,7 @@ describe('the address of a subscription sealed in its record', () => {
       }),
     );
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(1));
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: PROGRAM_REC, status: 'written' }]);
     expect(hub.puts).toEqual([
       { id: PROGRAM_REC, version: 1, sig: record.sig, addresses: [{ org_id: t.org, epoch, sealed: null }] },
     ]);
@@ -664,7 +866,7 @@ describe('the address of a subscription sealed in its record', () => {
     memberKey(t.store, t.org);
     const found = await loadOrgSubscriptions(t.context, t.org);
     expect(found.addresses.sealed.program.size).toBe(0);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(0));
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: PROGRAM_REC, status: 'unreadable' }]);
     expect(hub.puts).toEqual([]);
   });
 
@@ -677,7 +879,7 @@ describe('the address of a subscription sealed in its record', () => {
     const hub = addressesHub(t);
     hub.take(A);
     const found = await loadOrgSubscriptions(t.context, t.org);
-    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual(wrote(0));
+    expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([]);
     expect(hub.puts).toEqual([]);
   });
 });

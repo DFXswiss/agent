@@ -295,6 +295,16 @@
       "description": "pull request #2194 (contracts/changes/EARLY-STOP.md): the hub's early-stop text rule (agent_hub.earlystop.rule.RULE, served by GET /v1/device/early-stop-rule while the switch work_through is on), which the guest applies to the final text of each turn of a main session and to the last instruction of a person, and names only by its version and the kind of the early stop in the session.state idle record (early_stop); absent: no check",
       "$ref": "objects.json#/$defs/early_stop_rule"
     },
+    "question_attempt": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): the runner's identity of this start of a main session, stored by the runner with the question rule it sends; the guest names it again in the sandbox_ready record of the start it accepted and keeps nothing else of it; absent: an older runner",
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "accepted_turns": {
+      "description": "#2335 (contracts/changes/WORK-THROUGH-HANDOVER.md): the runner's count of the session's accepted prompts at this start; the guest counts every acceptance on from it (or from its own count when that is larger) and registers a prompt with turn only while its count is that turn; absent: the guest keeps the count an earlier start of the same session gave it (a resumed session counts on), and a session that never got one takes no registration with turn",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
     "pull_repos": {
       "description": "contracts/changes/PULL-REPOS.md (guest change PULL-REPOS): the repositories, owner/name in lower case, in which the session's task has an open pull request the hub knows (pull_repos of the device state), sent only for a main session the hub names them for; the guest adds them to the task's known pull requests (agent_guest.draftpr), so the session's first change of such a repository is no change without a pull request; absent: the guest knows only what this VM learned",
       "type": "array",
