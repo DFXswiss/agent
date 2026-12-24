@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-links-same-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/pr-links/same request",
+  "description": "Body of POST /v1/workgroups/{wg}/pr-links/same (03-api.md section 4.6, contracts/changes/PR-LINK-SAME.md): the tags of one pull request under the workgroup's epochs, which a client that holds the keys computed (agent-platform pr same), at most one per epoch; the hub marks the links of the workgroup among them with the oldest one, so the workgroup's open list counts the pull request once.",
+  "type": "object",
+  "properties": {
+    "places": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 200,
+      "items": {
+        "$ref": "objects.json#/$defs/pr_link_place"
+      }
+    }
+  },
+  "required": [
+    "places"
+  ],
+  "additionalProperties": false
+}

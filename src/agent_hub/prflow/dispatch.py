@@ -1,0 +1,307 @@
+"""The hub's own start of the light checks while the review records decide (`prflow.dispatch`, step 1.2 of the
+activation of docs/platform/pull-request-records.md).
+
+While the switch `records_decide` is on, no comment starts the light checks any more: the gate workflow reads the
+Review 1 comment, auto-merge and the label `ci` order no gate start (pull request #2440). The planner plans the start
+itself (`ci_dispatch` on the Review 1 record, `jobs.plan_record`, and its one recovery `ci_recover`), marked with
+`plan.RECORDS` and recorded in the mode `live` (`plan.hub_starts`, `store.record_new`). This job carries exactly
+those intents out; nothing else of the orchestration follows the switch: the status, Ready, the draft hold, the re-run,
+the cancel and the approval stay behind `hub_pr_live` (`prflow.live`), and Ready keeps its own job (`prflow.ready`).
+The job never touches `live.WRITER`, whose registration of an organization would make Ready the hub's write
+(`readying.writes_for`) and give `prflow.live` every write.
+
+Every `INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `records_decide` are on, one pass reads the
+marked intents recorded within `store.LIVE_WINDOW` without any row in `hub.core_pull_intent_run`, oldest first, in pages
+of `LIMIT` after the last one it read (`_PENDING`, on the partial index `core_pull_intent_start`), at most `PAGES`
+pages, as `prflow.live` reads its own. Off, it reads and writes nothing.
+
+Each intent is first held without any record while the hub cannot write it (`Dispatcher.held`): the shared provider of
+DFX Agent's App is missing or not ready (`no_provider`), it acts for another organization than the intent's
+(`other_org`: the hub writes only for the organization whose installation the provider holds), or the merge executor's
+scope of the organization is not known yet (`scope_unknown`, `github_access.Scope.known`). A held intent is counted as
+`held:<code>` and logged, and tried again by every pass until `store.LIVE_WINDOW` ends; then the planner counts it as
+carried out at its record (`store.read_done`) and, as for a start that brought no run, plans the recovery and after it
+the question `ask` with `ci_lost` (`plan._light`), which the view of the intents shows
+(`GET /v1/orgs/{org}/pr-intents`).
+
+Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
+other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
+review columns (`facts.FactsAssessor` with `records`: a clean Review 1 and missing light checks, `live.RECHECK`), the
+claim committed before the call, the call outside every transaction and its outcome in a second transaction - so each
+intent is carried out at most once, also when `prflow.live` runs as well. The write (`Dispatcher.write`) refuses a
+repository outside the organization's scope (`refused:not_found`, `Scope.permits`, as the coordination executor does)
+and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the repository on the head branch
+with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the provider's role
+`coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents`
+read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or variable. A
+recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry`, GitHub's
+refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown with it.
+A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call happens
+in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
+
+One start never ends the pass: a failed read of the hold or of the trusted workflows (`Dispatcher.held`, `trusted_of`)
+is counted as `read_failed` of that start (`READ_FAILED`) and logged with its reason, the start keeps no record and
+waits for a later pass within `store.LIVE_WINDOW`, and the pass goes on with the next one. Neither a held start nor a
+`read_failed` counts towards the `LIMIT` outcomes that end a pass, since neither claimed anything. A failure inside
+`live._one` stays its `error` and counts, as in `prflow.live`: after a committed claim the start may have been sent
+and is never run again, so such errors keep the pass within `LIMIT` dispatches. A pass that stops before the
+last pending intent - after `LIMIT` outcomes or `PAGES` full pages - leaves its position for the next pass (`RESUME`),
+which goes on after it; a pass that reads to the end lets the next one start with the oldest again. So starts held or
+failing at the front never use up the pages of every pass and hide the newer ones. A broken connection still ends the
+pass at its next page read.
+
+The light workflows of a repository are those `light.LIGHT` names (DFXswiss/agent and DFXswiss/app, as the gate and
+`prflow.live` dispatch them), else those of the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
+which the hub's reader keeps with the facts of the head (`mergepolicy.inputs.config_subset`) and this job reads for
+exactly the intent's head (`trusted_of`, one statement by the primary keys of `hub.core_repo` and
+`hub.core_pull_facts`). A start for which neither names any is held as `held:no_light_workflows` like the starts
+above, so facts built before the reader kept the list do not spend it. Those are the workflows the CI controller
+dispatched after the Review 1 comment and starts no more while the records decide (`agent_runner.ci.controller`,
+`_gate`); every one of them declares the inputs `head` and `pr` today, and none `base`. The hub reads no workflow file
+(its operation `actions.dispatch` may only dispatch), so it sends `head` and `pr` (`live._inputs`) instead of the
+declared inputs the controller read; a workflow that declares neither is answered `422` by GitHub, recorded as
+`refused:github_422`, recovered once and asked about with `ci_lost`. A kept list with a path out of form starts none.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+from agent_hub.coordinator import light
+from agent_hub.coordinator.writes import RATE_LIMITED, Coordination
+from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.features import HUB_PR_ORCHESTRATION, RECORDS_DECIDE
+from agent_hub.jobs import Job
+from agent_hub.mergepolicy import inputs
+
+from . import live, store
+from .assessors import Assessor
+from .facts import FactsAssessor
+from .plan import RECORDS_WRITES
+
+LOG = logging.getLogger("agent_hub.prflow")
+INTERVAL_SECONDS = 30.0
+LIMIT = 100
+PAGES = 10
+"""The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`)."""
+ROLE, OPERATION = "coordinator", "actions.dispatch"
+"""The provider's role and operation of the dispatch (`dfx_app.json`, ADR-1759)."""
+_DISPATCH = re.compile(
+    r"/repos/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/actions/workflows/[A-Za-z0-9._-]{1,100}/dispatches"
+)
+"""The only request the job's call sends (`Dispatcher._call`)."""
+
+_PENDING = (
+    "WITH p AS MATERIALIZED (SELECT i.org_id, i.key, i.recorded_at, i.id FROM hub.core_pull_intent i"
+    " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND (i.detail ->> 'records') = 'true'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " ORDER BY i.recorded_at, i.id LIMIT %s)"
+    " SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id, i.mode FROM p"
+    " JOIN hub.core_pull_intent i ON i.org_id = p.org_id AND i.key = p.key ORDER BY p.recorded_at, p.id"
+)
+"""The next page of pending marked intents after a position (`recorded_at`, `id`) of the pass, as `ready._PENDING`
+reads its own: the page is found on the partial index `core_pull_intent_start` alone (`org_id` and `key` are included),
+so an intent that already ran is never fetched from the table; only the at most `LIMIT` rows of the page are read whole
+(`core_pull_intent_key`)."""
+_TRUSTED = (
+    "SELECT r.full_name, f.facts -> %s -> 'config' -> 'lifecycle' -> %s FROM hub.core_repo r"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = %s AND f.head_sha = %s WHERE r.id = %s"
+)
+"""The repository's name and the `lifecycle.light_workflows` of its trusted `.github/pr-guard.json` as the hub's reader
+kept it with the facts of exactly the intent's head (`mergepolicy.inputs.config_subset`), by the primary keys of
+`hub.core_repo` and `hub.core_pull_facts`."""
+NO_LIGHT = "no_light_workflows"
+"""Why a start is held while neither `light.LIGHT` nor the kept facts of its head name light workflows (`_one`)."""
+_WORKFLOW_PATH = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,100}\.ya?ml)")
+"""A path of `lifecycle.light_workflows` and the file name it is dispatched by."""
+
+
+def _code(code: str) -> str:
+    """A refusal code in lower case, at most 40 characters of `[a-z0-9_]` (`live.WriteRefused`)."""
+    return re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown"
+
+
+class Dispatcher:
+    """The job's writer (module docstring): the provider's role `coordinator`, operation `actions.dispatch`, for the
+    provider's own organization and the repositories of its scope; `coordination` answers whether and for whom the
+    hub writes (`coordinator.writes.Coordination`: the provider, its organization, the merge executor's scope),
+    `source` answers the process's provider."""
+
+    def __init__(
+        self,
+        coordination: Any = None,
+        source: Callable[[], DfxAppProvider | None] = shared.current,
+        workflows: Mapping[str, Sequence[str]] = light.LIGHT,
+    ) -> None:
+        self._coordination = Coordination() if coordination is None else coordination
+        self._source = source
+        self._workflows = workflows
+
+    def available(self) -> bool:
+        return bool(self._coordination.available())
+
+    def held(self, org: UUID) -> str | None:
+        """Why the hub cannot write an intent of `org` now (module docstring), from memory only; None when it can."""
+        if not self._coordination.available():
+            return "no_provider"
+        if str(org).lower() not in self._coordination.organizations():
+            return "other_org"
+        if not self._coordination.known():
+            return "scope_unknown"
+        return None
+
+    def lists(self, repo: str) -> bool:
+        """Whether `light.LIGHT` names light workflows of `repo` (`owner/name`, any case)."""
+        return bool(self._workflows.get(repo.lower()))
+
+    def bound(self, trusted: Sequence[str]) -> _Bound:
+        """This dispatcher for one intent whose repository's trusted file names the light workflows `trusted`."""
+        return _Bound(self, tuple(trusted))
+
+    def write(self, write: live.Write, trusted: Sequence[str] = ()) -> None:
+        """The dispatches of `write` (module docstring): the light workflows `light.LIGHT` names for its repository,
+        else those of its trusted file (`trusted`); `live.WriteRefused` with a code when nothing or not all of it could
+        be sent."""
+        if write.kind not in RECORDS_WRITES:
+            raise live.WriteRefused("unknown_kind")
+        org = str(write.org).lower()
+        if write.org is None or not self._coordination.permits(org, write.repo):
+            raise live.WriteRefused("not_found")
+        provider = self._source()
+        if provider is None:
+            raise live.WriteRefused(_code(shared.refusal()))
+        try:
+            client = provider.role(ROLE).client(OPERATION, write.repo, tenant=org)
+        except DfxAppError as error:
+            raise live.WriteRefused(_code(error.code)) from None
+        workflows = {**({write.repo.lower(): tuple(trusted)} if trusted else {}), **self._workflows}
+        live.GitHubWriter(self._call(client), workflows).write(write)
+
+    @staticmethod
+    def _call(client: Any) -> live.Call:
+        """The one call `live.GitHubWriter` makes for a dispatch, through the provider's scoped client: only the
+        `POST` of a workflow dispatch (`_DISPATCH`); GitHub's rate limit is its status, as every other answer of
+        GitHub, and any other failure of the provider its code."""
+
+        def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
+            if method != "POST" or _DISPATCH.fullmatch(path) is None:
+                raise live.WriteRefused("not_dispatch")
+            try:
+                answer = client.request(method, path, json=body)
+            except DfxAppError as error:
+                if error.code == RATE_LIMITED and error.status is not None:
+                    return int(error.status), None
+                raise live.WriteRefused(_code(error.code)) from None
+            return int(answer.status), answer.data
+
+        return call
+
+
+class _Bound:
+    """A dispatcher bound to the trusted light workflows of one intent (`Dispatcher.bound`), the writer `live._one`
+    calls."""
+
+    def __init__(self, dispatcher: Dispatcher, trusted: tuple[str, ...]) -> None:
+        self._dispatcher = dispatcher
+        self.trusted = trusted
+
+    def available(self) -> bool:
+        return self._dispatcher.available()
+
+    def write(self, write: live.Write) -> None:
+        self._dispatcher.write(write, self.trusted)
+
+
+DISPATCHER: list[Any] = [Dispatcher()]
+"""The writer of the passes (tests set a double)."""
+RESUME: list[tuple[Any, Any] | None] = [None]
+"""The position (`recorded_at`, `id`) after which the next pass of this process reads, when the last one stopped before
+the last pending intent; None: the next pass starts with the oldest (module docstring)."""
+READ_FAILED = "read_failed"
+"""The outcome of a start whose read before the claim failed (`_one`): no record, tried again by a later pass."""
+
+
+def names_of(found: object) -> tuple[str, ...]:
+    """The file names of the kept `lifecycle.light_workflows` (`_TRUSTED`), in their order; none for a value out of
+    form, whose start is then held as `held:no_light_workflows` unless `light.LIGHT` names its repository (`_one`)."""
+    if not isinstance(found, list):
+        return ()
+    names = [match.group(1) for path in found if isinstance(path, str) and (match := _WORKFLOW_PATH.fullmatch(path))]
+    return tuple(names) if len(names) == len(found) else ()
+
+
+def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
+    """The name of the intent's repository and the light workflows its trusted file names, as kept with the facts of
+    exactly its head (`_TRUSTED`); none without such facts."""
+    with transaction(pool) as connection:
+        found = connection.execute(_TRUSTED, (inputs.KEY, inputs.LIGHT_WORKFLOWS, row[2], row[3], row[1])).fetchone()
+    if found is None:
+        return "", ()
+    return str(found[0]), names_of(found[1])
+
+
+def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor: Assessor) -> str:
+    """One pending intent: `held:<code>` without a record while the hub cannot write it, else the claim, the write and
+    its outcome of `prflow.live` (`live._one`) with the light workflows of the repository's trusted file
+    (`trusted_of`); `ignored` for a marked row that is no start of the light checks in the mode `live`, which the
+    planner never records."""
+    if row[4] not in RECORDS_WRITES or row[9] != store.LIVE:
+        return "ignored"
+    try:
+        held = dispatcher.held(cast(UUID, row[0]))
+        if held is not None:
+            return f"held:{held}"
+        name, trusted = trusted_of(pool, row)
+    except Exception:  # one start's failed read is its error and never ends the pass; it keeps no record
+        LOG.exception("prflow.dispatch key=%s org=%s: the read before the claim failed", row[5], row[0])
+        return READ_FAILED
+    if not trusted and not dispatcher.lists(name):
+        return f"held:{NO_LIGHT}"  # facts without the trusted list yet: held, never spent on a refusal
+    return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
+
+
+def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:
+    """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
+    `refused:<code>`, `failed`, `error`, `read_failed`)."""
+    deciding = FactsAssessor(records=True) if assessor is None else assessor
+    counted: dict[str, int] = {}
+    start = now - store.LIVE_WINDOW
+    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window
+    after: tuple[Any, Any] = RESUME[0] or (start, UUID(int=0))
+    handled = 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
+        for row in rows:
+            name = _one(pool, row, now, dispatcher, deciding)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in (live.DEFERRED, "locked", READ_FAILED) and not name.startswith("held:")
+        if len(rows) < LIMIT:
+            RESUME[0] = None  # read to the end: the next pass starts with the oldest again
+            break
+        after = (rows[-1][7], rows[-1][8])
+        RESUME[0] = after
+        if handled >= LIMIT:
+            break
+    if counted:
+        LOG.info("prflow.dispatch %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
+    return counted
+
+
+def sweep(context: Any) -> dict[str, int]:
+    """The job: one pass while `hub_pr_orchestration` and `records_decide` are on (module docstring); off, nothing is
+    read or written."""
+    switches = context.config.features
+    if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(RECORDS_DECIDE)):
+        return {}
+    return run_pass(context.pool, context.clock(), DISPATCHER[0])
+
+
+JOBS = (Job("prflow.dispatch", INTERVAL_SECONDS, sweep),)

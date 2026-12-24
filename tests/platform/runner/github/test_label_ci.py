@@ -761,6 +761,25 @@ def test_a_fact_that_cannot_be_read_stays_unknown(store_dsn: str, failing: str, 
     with_github(store_dsn, github, body)
 
 
+def test_a_pull_request_github_does_not_know_leaves_the_facts_unknown(store_dsn: str) -> None:
+    """`text_gate.labelled` on a pull request GitHub answers `404` (`text_gate._pull_of` answers None): the facts stay
+    unknown, nothing more is read and nothing is written; the hub refuses on them (ADR-983)."""
+
+    class Unknown(GitHub):
+        def read(self, path: str) -> httpx.Response | None:
+            return None if path == PULL else super().read(path)
+
+    github = Unknown()
+
+    async def body(env: Env) -> None:
+        assert await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]}) == unknown()
+        assert github.seen.count(f"GET {PULL}") == 1
+        assert f"GET /repos/{REPO}/issues/1/comments" not in github.seen
+        assert github.writes == []
+
+    with_github(store_dsn, github, body)
+
+
 def test_a_pull_request_without_a_head_or_an_answer_without_an_object_is_unknown(store_dsn: str) -> None:
     github = GitHub()
     github.head = "not a sha"

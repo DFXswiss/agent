@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.early_stop.json",
+  "title": "audit detail session.early_stop",
+  "description": "detail of audit rows with action session.early_stop (pull request #2194, contracts/changes/EARLY-STOP.md): the hub decided a case of the early-stop check of a main session (the device's report session.stopped_early) - ordered: it continues the session, reason = the cause (question, announced, open), answers = the continuations since the last instruction of a person with this one; final: it leaves the case, reason = why (task_closed, superseded, newer_turn, orchestrator, analysis, monitor, unanswered - a mode on for the task answers no turn end, paused, stopped, legitimate, no_person, limit and no_progress - answers = the continuations counted); delivered: the device handed the continuation to the session (the device as actor). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "case_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "final",
+        "delivered"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "answers": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "case_id",
+    "step",
+    "reason",
+    "answers"
+  ],
+  "additionalProperties": false
+}

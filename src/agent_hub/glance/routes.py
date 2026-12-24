@@ -12,7 +12,7 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.features import TASK_GLANCE
+from agent_hub.features import RECORDS_DECIDE, TASK_GLANCE
 from agent_hub.glance import read
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -27,7 +27,8 @@ def answer(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         readable_task(connection, user, task_id)
-        return {"glance": read.glance(connection, task_id)}
+        records = context.config.features.enabled(RECORDS_DECIDE)
+        return {"glance": read.glance(connection, task_id, records=records)}
 
 
 @router.get(

@@ -169,6 +169,7 @@ describe('registration', () => {
     expect(routes.map((route) => route.path)).toEqual([
       '/github/:owner/:repo/pull/:number',
       '/github/:owner/:repo/pull/:number/all',
+      '/github/:owner/:repo/pull/:number/ci-starts/:wg',
     ]);
     expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
   });

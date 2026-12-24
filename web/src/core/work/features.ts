@@ -35,6 +35,11 @@ export const workManagementOn = (state: StoreState): boolean => featureOn(state.
 /** `hidden` of a navigation entry of work management: hidden while the hub has it switched off. */
 export const workManagementOff = (state: StoreState): boolean => !workManagementOn(state);
 
+/** An admin's private organization uses the accesses of the organizations its owner is an active admin of (ADR-1907):
+ *  on, the choice of the organizations a subscription is shared with says that a release to an organization also
+ *  serves the private organization of each of its admins (`AdminPrivateNote`). */
+export const ADMIN_PRIVATE_ACCESSES = 'admin_private_accesses';
+
 /** The token use per hour of a whole workspace on "My subscriptions" (ADR-896 section 8): on, the bar chart "Token use
  *  per hour" reads `GET /v1/orgs/{org}/usage/hours` of the active organization (`TokenUseChart`). */
 export const WORKSPACE_USAGE = 'workspace_usage';
@@ -69,6 +74,13 @@ export const MERGE_REQUESTS = 'merge_requests';
 
 /** Whether this hub has merge requests switched on. */
 export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
+
+/** The start of the heavy checks of a head as a platform action (pull-request-records.md, "The comments end"): the
+ *  pull request page offers it only while the hub has the switch on. */
+export const CI_START_ACTION = 'ci_start_action';
+
+/** Whether this hub has the start of heavy checks switched on. */
+export const ciStartOn = (state: StoreState): boolean => featureOn(state.config.config, CI_START_ACTION);
 
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
 export const MILESTONES = 'milestones';
@@ -189,6 +201,38 @@ export const COORDINATOR_DEFAULT = 'coordinator_default';
 
 /** Whether this hub has the coordinator as the chosen default of a new task switched on. */
 export const coordinatorDefaultOn = (state: StoreState): boolean => featureOn(state.config.config, COORDINATOR_DEFAULT);
+
+/** The records of a pull request (docs/platform/pull-request-records.md, "The page"): on, the page
+ *  `/github/:owner/:repo/pull/:number` shows per organization that links the pull request the reviews of its head, the
+ *  other records of the head and the earlier heads (`ui/records/PullRecords.tsx`). Off, the page is as before; no new
+ *  route is behind it. */
+export const PULL_RECORDS = 'pull_records';
+
+/** Whether this hub has the records of a pull request switched on. */
+export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.config.config, PULL_RECORDS);
+
+/** The records of the pull requests outside the core repositories (docs/platform/pull-request-records.md, "Order of the
+ *  work", last step): with `pull_records` on as well, the page of such a pull request shows its head, its counts, its
+ *  records and their findings from `GET …/pulls/{owner}/{name}/{number}/records`, whose first page carries the pull
+ *  request's row (`pull`). Off, the page of such a pull request is as before. */
+export const PULL_RECORDS_ALL_REPOSITORIES = 'pull_records_all_repositories';
+
+/** Whether this hub has the records of the pull requests outside the core repositories switched on: only together with
+ *  `pull_records`, as the hub takes them. */
+export const pullRecordsAllOn = (state: StoreState): boolean =>
+  pullRecordsOn(state) && featureOn(state.config.config, PULL_RECORDS_ALL_REPOSITORIES);
+
+/** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
+ *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
+ *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`); the full list of a task is the route
+ *  `/o/:org/t/:task/todos` (`TODOS_ROUTE`). Off, none of it is shown and the route is the not-found page. */
+export const TASK_TODOS = 'task_todos';
+
+/** Whether this hub has the to-do list of a task switched on. */
+export const taskTodosOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_TODOS);
+
+/** The `handle` of the route of the full to-do list of a task. */
+export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {

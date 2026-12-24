@@ -311,8 +311,14 @@ SAMPLE_COUNTS = {
 DYNAMIC: dict[str, dict[str, str]] = {}
 
 # Dispatches of one workflow file by another (dispatcher, target, branch): release suites starts the release gate on
-# main after each suite. The release gate starts no workflow (default CI budget, ADR-1065 section 11).
-DISPATCHES = (("platform-release-suites.yml", "platform-release-gate.yml", "main"),)
+# main after each suite; the release automation starts the release source check on the head branch of each release pull
+# request it opens, develop for the one into staging and staging for the one into main (ADR-943, addendum). The release
+# gate starts no workflow (default CI budget, ADR-1065 section 11).
+DISPATCHES = (
+    ("platform-release-suites.yml", "platform-release-gate.yml", "main"),
+    ("auto-release-pr.yaml", "platform-release-source.yml", "develop"),
+    ("auto-release-pr.yaml", "platform-release-source.yml", "staging"),
+)
 
 
 def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
@@ -332,18 +338,20 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     "ci-cancel.yml": {**OFF, "digest": "2ea50043d0ce52b6"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
+    # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
+    "platform-hub-volume.yml": {**OFF, "digest": "d6a0fac323d05299"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
         "digest": "ba0615a5522d7f25",
     },
-    "platform-release-source.yml": {**_cells("PR", "PR", NONE), "digest": "4bed79f870f699be"},
+    "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
     "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
-    "platform-runner.yml": {**SUITE, "digest": "cb7a8742fb857b62"},
+    "platform-runner.yml": {**SUITE, "digest": "75379a67c05c509e"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
-    "platform-web-e2e.yml": {**SUITE, "digest": "4dbc44c2d780180d"},
+    "platform-web-e2e.yml": {**SUITE, "digest": "8e74c21c7020c6ce"},
     "platform-web.yml": {**SUITE, "digest": "9838d89f4edec357"},
-    "test.yml": {**SUITE, "digest": "2be02f2d31243a24"},
+    "test.yml": {**SUITE, "digest": "416dddf008bb1f3c"},
 }
 
 # The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions

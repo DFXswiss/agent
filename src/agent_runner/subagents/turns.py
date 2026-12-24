@@ -181,8 +181,9 @@ class Turns:
 
     # -- instructions --------------------------------------------------------------------------------------------
 
-    async def record_request(self, operation: Any, child_id: str, parent_id: str) -> None:
-        """The `subagent.request` as the child's first instruction, handed over with the start."""
+    async def record_request(self, operation: Any, child_id: str, parent_id: str, model: str | None = None) -> None:
+        """The `subagent.request` as the child's first instruction, handed over with the start; `model`: the model the
+        child of a request that named one starts on (`instructions.requested_model`), None for any other."""
         async with store_session(self.env.db) as conn:
             await instructions.add(
                 conn,
@@ -192,6 +193,7 @@ class Turns:
                 actor_id=passed_on(operation),
                 created_at=operation.created_at,
                 delivered_at=operation.created_at,
+                requested_model=model,
             )
 
     async def instruct(self, ctx: OperationContext) -> dict[str, Any]:

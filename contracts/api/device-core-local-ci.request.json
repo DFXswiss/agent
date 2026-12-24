@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-local-ci.request.json",
+  "title": "GET /v1/device/core-local-ci/{owner}/{name}/{number} request",
+  "description": "query parameters: head, the head of the pull request whose local CI records are asked for (required)",
+  "type": "object",
+  "properties": {
+    "head": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    }
+  },
+  "required": [
+    "head"
+  ],
+  "additionalProperties": false
+}

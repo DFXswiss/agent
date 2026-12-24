@@ -1386,8 +1386,10 @@ PRO = "deepseek/deepseek-v4-pro"
     [
         (None, False, PRO),  # neither a requested nor a task model: the parent's model the hub lists
         (None, True, PRO),  # the task's model the hub lists, required, over the parent's
-        (FLASH, False, FLASH),  # a requested model wins over the parent's
-        (FLASH, True, FLASH),  # and over the task's
+        (FLASH, False, FLASH),  # a requested model wins over a listed model that is no decision of the hub
+        # a requested model with a required listed one: the hub's decision for the request (`requested_model`, the
+        # request's or the model it put in its place, ADR-1882 amendment of 2026-12-23) wins
+        (FLASH, True, PRO),
     ],
 )
 def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
@@ -1395,7 +1397,8 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
 ) -> None:
     """ADR-631 section 7 item 2, as a local child (`controller.child_desired`): the hub lists a child placed here with
     the task's model (required) or else its parent's (`agent_hub.sessions.device_state`); a `model_id` of its
-    request wins and is required."""
+    request wins and is required - unless the hub that decides the model access lists a required model, its decision
+    for that request (`remote.decided_model`; a hub of `subscriptions.api` 6 lists `session.requested_model` first)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1428,7 +1431,9 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
     ("requested", "expected"),
     [
         (None, PRO),  # no model of its own: the parent's binding the hub lists, over the listed preference
-        (FLASH, FLASH),  # a requested model: the listed binding to another model is its parent's and dropped
+        # a requested model: the model of the listed binding is the one the hub decided for it (a hub that decides
+        # lists a parent's binding only for a child without a model of its own); the binding itself is dropped
+        (FLASH, PRO),
         (PRO, PRO),  # a requested model the listed binding names: dropped as well, the hub binds the child to it
     ],
 )
@@ -1438,7 +1443,8 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
     """ADR-791 section 2 for a child whose parent runs on another device, as the hub binds a local child (ADR-818
     section 11): the hub lists the parent's binding as the child's `binding`
     (`agent_hub.sessions.device_state`); the child starts on that family and model and is bound to them. A `model_id`
-    of its request is one a person chose: the child runs on it, and the hub binds it to it."""
+    of its request is one a person chose: the child runs on the model the hub decided for it, which its entry lists as
+    a required model (`remote.decided_model`), and the hub binds it to it."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1483,6 +1489,57 @@ def test_a_child_placed_here_starts_bound_to_its_parents_binding_unless_it_reque
         )
 
     run(rig, body)
+
+
+def test_a_child_placed_here_runs_the_model_the_hub_put_in_place_of_the_requested_one(rig: Rig) -> None:
+    """The Review 2 fallback for a child placed here (ADR-1882 amendment of 2026-12-23): its request names the preferred
+    model, the hub decided its access for another and lists that one as the child's required model. The child starts
+    on the listed model and keeps it at a resume; before the fix the request's model won and the ordered access,
+    which does not serve it, was refused `model_not_served`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        state(found)
+        params = {"purpose": PURPOSE, "prompt": PROMPT, "model_id": "gpt-6.3-astra"}
+        event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+        item = main_desired(
+            1,
+            session_id=child,
+            parent_session_id=ELSEWHERE_PARENT,
+            depth=1,
+            model_access_pref="platform",
+            model_id_pref=PRO,
+            model_required=True,
+        )
+        found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        await found.service.idle()
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert created["model"]["model_id"] == PRO
+        assert "order_refused" not in "\n".join(found.lines)
+        senv = found.ops.kit.session_env
+        async with env.pool.connection() as conn:
+            assert await instructions.requested_model(conn, child) == PRO
+        kept = await child_model(senv, desired_of(senv, await found.stored(child)))
+        assert (kept.model_id_pref, kept.model_required) == (PRO, True)
+
+    run(rig, body)
+
+
+def test_the_model_of_a_child_placed_here_whose_request_named_one() -> None:
+    """`remote.decided_model`: the hub's listed required model towards a hub that decides the model access, else the
+    request's own; None for a request that named none."""
+    listed_required = main_desired(1, depth=1, model_id_pref=PRO, model_required=True)
+    listed_free = main_desired(1, depth=1, model_id_pref=PRO, model_required=False)
+    assert remote.decided_model(DECIDES, listed_required, FLASH) == PRO
+    assert remote.decided_model(DECIDES, listed_free, FLASH) == FLASH  # no decision of the hub for the request
+    older = {"subscriptions": {"api": 5, "shared": [], "duplicates": []}}
+    assert remote.decided_model(older, listed_required, FLASH) == FLASH  # an older hub lists the task's model
+    assert remote.decided_model(None, listed_required, FLASH) == FLASH
+    for unnamed in (None, "", 7):
+        assert remote.decided_model(DECIDES, listed_required, unnamed) is None
 
 
 def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None:

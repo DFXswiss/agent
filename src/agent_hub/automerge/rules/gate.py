@@ -70,7 +70,8 @@ GATE_UNDEFINED = (
 )
 GATE_NO_APP = (
     "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
-    " app that posts them yet; try again shortly or ask the operator."
+    " app that posts them yet; try again shortly, and while it stays so ask a person with human.question and the reason"
+    " missing_access (the operator names the app)."
 )
 
 

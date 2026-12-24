@@ -5,12 +5,16 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
 
 - `challenge`: a check for humans (a Cloudflare challenge or Turnstile widget, an hCaptcha or reCAPTCHA frame, the
   challenge titles "Just a moment", "Sicherheitsüberprüfung", "Verify you are human"), with `why` = `title`, `stage`,
-  `heading` or `widget`. Once the address was sent (the `check_email` state below), a widget left in the page that
-  is invisible (smaller than 16 CSS pixels) or already solved (a filled `cf-turnstile-response`,
-  `g-recaptcha-response` or `h-captcha-response` inside that widget's own container - its widget class, else its
-  parent, and only when that element holds no other widget and is not the body or the root; an answer elsewhere in
-  the page solves no widget) blocks nothing and the page is `check_email`; a challenge title, stage or heading, and any
-  visible unsolved widget, stay `challenge`;
+  `heading` or `widget`. A widget already solved (a filled `cf-turnstile-response`, `g-recaptcha-response` or
+  `h-captcha-response` inside that widget's own container - its widget class, else its parent, and only when that
+  element holds no other widget and is not the body or the root; an answer elsewhere in the page solves no widget)
+  blocks nothing on any page: the e-mail page with a solved widget is `email`, so the automation sends the address
+  after one answer of the owner (2026-12-22). The frame of a widget in its invisible mode (`size=invisible` in its
+  address) smaller than 16 CSS pixels blocks nothing on any page: the provider's sign-in page holds such an hCaptcha
+  for the sign-in mail on every visit, which runs by itself when the address is sent and shows a sized frame only when
+  it needs a person (2026-12-24). Once the address was sent (the `check_email` state below), every widget that is
+  invisible (smaller than 16 CSS pixels) blocks nothing either; a challenge title, stage or heading, a visible unsolved
+  widget, and another unsolved one before the address was sent stay `challenge`;
 - `code`: the code page of the OAuth callback (`code` = the shown `code#state`, else built from the address);
 - `authorize`: the OAuth authorize page with its allow button (marked `authorize`);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
@@ -24,7 +28,8 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
 - `error` (an error page) or `unknown`.
 
 The elements to act on carry `data-agent-login="<mark>"`, so the automation addresses them with `target`. `view` is
-the viewport in CSS pixels (a click into the owner's picture is scaled to it), `marks` the marks set. The answer
+the visual viewport in CSS pixels without scrollbars - the area the owner's picture shows (a click into the picture is
+scaled to it) -, `marks` the marks set. The answer
 comes from a page the provider controls: `parse` checks its form and maps anything else to `unknown`.
 """
 
@@ -60,7 +65,11 @@ CLASSIFY = r"""(() => {
   const body = text(document.body).slice(0, 20000);
   const title = document.title || '';
   const url = new URL(location.href);
-  const out = { kind: 'unknown', url: location.href, view: [innerWidth, innerHeight], code: null, boxes: [], marks };
+  // the area the picture shows (`Page.captureScreenshot` of the CSS visual viewport): without the scrollbars, so a
+  // click into the picture lands where it was given also on a page that scrolls
+  // (every login sandbox is Chromium, which always has a visual viewport)
+  const view = [visualViewport.width, visualViewport.height];
+  const out = { kind: 'unknown', url: location.href, view, code: null, boxes: [], marks };
   document.querySelectorAll('[data-agent-login]').forEach((el) => el.removeAttribute('data-agent-login'));
   const email = one('input[type=email], input[name=email], input[autocomplete=email], input[autocomplete=username]');
   const mailCode = one('input[autocomplete=one-time-code], input[name*=code i], input[id*=code i]');
@@ -76,6 +85,11 @@ CLASSIFY = r"""(() => {
     const box = el.getBoundingClientRect();
     return box.width >= 16 && box.height >= 16;
   };
+  // the frame of a widget in its invisible mode (`size=invisible` in its address: the provider's own attestation of
+  // the sign-in mail, an hCaptcha `checkbox-invisible`, 2026-12-24) asks nobody while it is that small; once it needs a
+  // person it shows a frame of its own, sized, which blocks like any other
+  const attestation = (el) => el.tagName === 'IFRAME' &&
+    /[?#&]size=invisible(&|$)/.test(el.getAttribute('src') || '') && !sized(el);
   // a widget is solved only by its own answer: a response field inside its own container, an element that holds no
   // other widget (never the body or the root element); an answer anywhere else solves nothing
   const solved = (el) => {
@@ -86,10 +100,13 @@ CLASSIFY = r"""(() => {
       Array.from(host.querySelectorAll('input[name="cf-turnstile-response"], ' +
         'textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"]')).some((field) => !!field.value);
   };
+  // a widget the owner already solved blocks nothing on any page: the e-mail page then is `email` and the automation
+  // sends the address itself, so one answer of the owner is enough (2026-12-22: the solved widget kept the e-mail page
+  // a check, every picture showed it again); after the address was sent an invisible widget blocks nothing either
+  const blocks = (el) => !solved(el) && !attestation(el) && (!waiting || sized(el));
   const why = challenge.test(title) ? 'title' : one('#challenge-form, #challenge-stage') ? 'stage'
     : challenge.test(text(one('h1, h2'))) ? 'heading'
-    // after the address was sent, a widget that is invisible or already solved blocks nothing (KOR-73)
-    : widgets.some((el) => !waiting || (sized(el) && !solved(el))) ? 'widget' : null;
+    : widgets.some(blocks) ? 'widget' : null;
   if (why) {
     out.kind = 'challenge';
     out.why = why;

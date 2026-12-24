@@ -19,7 +19,12 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
    background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
    fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
-   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
+   failed read is retried after `RECHECK` (logged with its kind, never with repository or number). A due pull request
+   whose state the hub served to this daemon's conflict watch (ADR-2032, the hub's switch `rounds_from_hub`;
+   `agent_runner.github.watch.served_outcome`: a merge with GitHub's time, or an open state, until the hub's
+   `served_until`) is taken from there with no read (`_served`); a close (a pull request may be reopened) and every pull
+   request without it - an older hub, the switch off, a link the hub does not cover or whose reader's row is not
+   current, a `served_until` that passed - is read as above;
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -220,12 +225,24 @@ async def _store_read(env: ContextEnv, pull: Pull, outcome: str | None, at: date
         )
 
 
+def _served(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None] | None:
+    """The state of the pull request as the hub served it to this daemon's conflict watch (module docstring, step 2;
+    `agent_runner.github.watch.served_outcome`), None when it must be read at GitHub: a link without its epoch and tag,
+    or one the hub served nothing current of."""
+    if pull.epoch is None or pull.tag is None:
+        return None
+    from agent_runner.github import watch  # noqa: PLC0415 - the watch imports the session area
+
+    return watch.served_outcome(env.sessions.context, (pull.wg_id, pull.epoch, pull.tag), env.now())
+
+
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
     """Step 2 of the module docstring: the work with the states read this round."""
     found = {pull.operation_id: pull for pull in pulls}
     for pull in due(pulls, env.now()):
         try:
-            outcome, at = await _read(env, pull)
+            served = _served(env, pull)
+            outcome, at = served if served is not None else await _read(env, pull)
         except Unread as unread:
             env.line(f"pr_outcome_unread operation_id={pull.operation_id} reason={unread}")
             await _store_read(env, pull, None, None)

@@ -6,7 +6,11 @@ rights profile, approving is no operation at all.
 
 1. `GET /repos/{r}/pulls/{n}`: `404` is `not_found` and nothing is changed; the answer gives the pull request's node
    id and its draft state.
-2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
+2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields; when the hub answered the
+   registration with the address of the pull request's page without its number (PR-2279, `pull_page`, kept with the
+   checks), the `body` sent has that address as its first line - every leading copy of it is taken off and it is put
+   first, whatever the session sent (`pull_page.put_first`). Without that answer the text is sent as the session wrote
+   it.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
    replaces every label, `[]` removes them all) - with the operation's own account when the pre-check found that it
    may label (`labeller.MAY_LABEL`). For an account that may not (the role read: GitHub drops its labels silently) the
@@ -27,29 +31,50 @@ rights profile, approving is no operation at all.
    acceptance (an older hub) the update is `rights_denied` with `ready_rule=hub_outdated` (`ready`,
    `ready_target.carried_out`), checked right after step 1, so nothing of the update is written then. The GitHub
    client refuses every Ready write of a runner anyway (`ready_shapes`).
-5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
-   1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
+5. `{number, url, title, state, draft, labels}` after the change from the writes' own answers, `GET
+   /repos/{r}/pulls/{n}` again only where an answer does not name its part (below; a title beyond 1024 characters is
+   cut, labels outside the contract are left out; the result has no `truncated`).
 6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
    change: `POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches {ref: <default branch>, inputs: {pr}}`
    (`start_gate`, ADR-1145). The hub lets `ci` through only once a defect-free Review 1 comment names the head
    (ADR-983), and the gate reads that comment itself, so the label set after the comment starts the light checks
    without a second comment. A repository without the gate answers `404` and gets nothing; any refusal is logged
-   (`runner.github gate ...`) and changes neither the labels nor the result.
+   (`runner.github gate ...`) and changes neither the labels nor the result. While the review records decide for the
+   repository (the pre-check's facts of the label, `records_decided`, switch `records_decide`) nothing is sent and
+   nothing is read for it (`gate=records`): the gate reads the comment, and the hub's flow starts the light checks on
+   the Review 1 record.
 
 An answer that does not fit the result contract is `upstream_error` (`ops.executor`).
+
+ADR-2032 pull request B, always: step 5 reads nothing where GitHub's own answers to the writes give the result
+completely - step 2's `PATCH /pulls/{n}` answers the whole pull request; step 3's issue `PATCH` answers number,
+address, title, state, `draft` and labels; the company App's `POST`/`DELETE …/labels` answer the label list only and
+the draft mutation `isDraft` only, so those two suffice only on top of step 2's answer. So an update of the title or
+text, a label replacement, both together and either with `draft` true read nothing after the write; an update of
+`draft` alone, the App's label steps without a text, an update that writes nothing, and an added `ci` whose gate needs
+a default branch no answer names (a label replacement without a text) read step 5 at GitHub. With the switch
+`hub_pull_facts`: the hub's facts are as old as its last read, and GitHub guards none of these writes with an expected
+state, so step 1 takes them (`hubpull.facts`) instead of GitHub only where no decision rests on them
+(`hub_may_answer`): on the first attempt (a retry must see what an earlier attempt wrote) of an update that sets no
+`draft` (the mutation and the Ready refusal decide on the current draft state) and writes labels, if any, as one
+replacement (the company App's label-by-label writes decide on the current labels; with a replacement only the gate's
+dispatch reads the old labels, and a skipped dispatch is started by the CI controller's later poll). Everywhere else,
+and without the hub's facts (the switch off, an older hub, stale or unkept facts), step 1 reads GitHub.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import labeller, ops, ready_rule, ready_target
+from agent_runner.github import hubpull, label_ci, labeller, ops, pull_page, ready_rule, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
 from agent_runner.github.pulls import MAX_TITLE, cut
+from agent_runner.operations import notice_record
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 LABELS_STEP = "Labels"
@@ -81,32 +106,85 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     params = ctx.params
     repo, number = str(params["repo"]), int(params["number"])
     path = f"/repos/{repo}/pulls/{number}"
-    current = ops.obj((await client.request("GET", path)).data)
+    # step 1 read once (GitHub, or the hub's facts only where no decision rests on them: ADR-2032 pull request B,
+    # module docstring); GitHub's own answers to the writes then make the result (`after`) where they suffice
+    held = await hubpull.facts(ctx, repo, number) if hub_may_answer(ctx, client) else None
+    current = held if held is not None else ops.obj((await client.request("GET", path)).data)
+    after: dict[str, Any] | None = None
     if params.get("draft") is False and ops.flag(current.get("draft")):
         ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
+    prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
+    if "body" in texts and prefix is not None:
+        # PR-2279: the hub's page address stays the first line, whatever the session sent
+        texts["body"] = pull_page.put_first(str(texts["body"]), pull_page.address(prefix, number))
     if texts:
-        await client.request("PATCH", path, body=texts)
+        after = ops.obj((await client.request("PATCH", path, body=texts)).data)  # the whole pull request
     if "labels" not in params:
-        return await _rest(ctx, client, repo, number, current, labels=None)
-    wanted, held = list(params["labels"]), current.get("labels")
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
+    wanted, held_labels = list(params["labels"]), current.get("labels")
     if client.company_app is not None or ctx.data.get(labeller.MAY_LABEL) is True:
-        await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})
-        return await _rest(ctx, client, repo, number, current, labels=(client, client.company_app or labeller.AUTHOR))
-    added, removed = difference(wanted, held)
+        labelled = (await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})).data
+        by = (client, client.company_app or labeller.AUTHOR)
+        return await _rest(ctx, client, repo, number, current, labels=by, after=_labelled(after, labelled))
+    added, removed = difference(wanted, held_labels)
     if not added and not removed:  # the account may not label, and the labels stay as they are: nothing is written
         ctx.context.log.write(f"runner.github labels operation_id={ctx.operation.id} pr={number} unchanged=true\n")
-        return await _rest(ctx, client, repo, number, current, labels=None)
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
     adds_ci = any(is_ci(name) for name in added)
     writes = order(added, removed)
-    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
+    # while the records decide no gate is started (`_rest`), so the company App's token needs no `actions: write`
+    gated = adds_ci and not records_decided(ctx)
+    async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=gated) as (writer, who):
         for done, (sign, name) in enumerate(writes):
             try:
-                await _one(writer, repo, number, sign, name)
+                answered = await _one(writer, repo, number, sign, name)
             except GitHubError as error:
                 marks = [f"{mark}{label}" for mark, label in writes]
                 raise labeller.refused(f"Label {name}", who, error, (marks[:done], marks[done:])) from None
-        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None)
+            after = _listed(after, answered)
+        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None, after=after)
+
+
+def hub_may_answer(ctx: OperationContext, client: GitHubClient) -> bool:
+    """Whether step 1 may take the hub's facts (module docstring): the first attempt of an update that sets no draft
+    state and writes its labels, if any, as one replacement - never where the facts decide a write (the draft state,
+    the difference of the company App's label writes) or a retry may follow an earlier attempt's own writes."""
+    params = ctx.params
+    replaces = client.company_app is not None or ctx.data.get(labeller.MAY_LABEL) is True
+    return ctx.attempt == 1 and "draft" not in params and ("labels" not in params or replaces)
+
+
+ISSUE_FIELDS = ("number", "html_url", "title", "state", "draft", "labels")
+"""What the issue `PATCH …/issues/{n}` of a pull request answers of the result (`draft` where GitHub names it)."""
+
+
+def _labelled(after: dict[str, Any] | None, answer: object) -> dict[str, Any] | None:
+    """The result after the issue `PATCH …/issues/{n}`: its answer's number, address, title, state, draft state and
+    labels over the text `PATCH`'s answer, if any; None - step 5 reads GitHub - when it does not name each of them."""
+    issue = answer if isinstance(answer, dict) else {}
+    found = {name: issue.get(name) for name in ISSUE_FIELDS}
+    if type(found["number"]) is not int or not isinstance(found["html_url"], str):
+        return None
+    if not isinstance(found["title"], str) or found["state"] not in ("open", "closed"):
+        return None
+    if type(found["draft"]) is not bool or not isinstance(found["labels"], list):
+        return None
+    return {**(after or {}), **found}
+
+
+def _listed(after: dict[str, Any] | None, answer: object) -> dict[str, Any] | None:
+    """The result after one of the company App's label steps: `POST` and `DELETE …/labels` answer the issue's label list
+    only, enough on top of the text `PATCH`'s whole answer; None - step 5 reads GitHub - without that answer."""
+    return {**after, "labels": answer} if after is not None and isinstance(answer, list) else None
+
+
+def _gate_base(pull: dict[str, Any]) -> bool:
+    """Whether `pull` names the default branch the gate's dispatch needs (`start_gate`)."""
+    base = pull.get("base")
+    found = base.get("repo") if isinstance(base, dict) else None
+    branch = found.get("default_branch") if isinstance(found, dict) else None
+    return isinstance(branch, str) and bool(branch)
 
 
 def order(added: list[str], removed: list[str]) -> list[tuple[str, str]]:
@@ -141,14 +219,14 @@ def _missing(names_of: list[str], other: list[str]) -> list[str]:
     return found
 
 
-async def _one(writer: GitHubClient, repo: str, number: int, sign: str, name: str) -> None:
+async def _one(writer: GitHubClient, repo: str, number: int, sign: str, name: str) -> object:
     """One label added (`+`: `POST …/labels {labels: [name]}`) or removed (`-`: `DELETE …/labels/{name}`) by the
-    writer; a refusal is raised to the caller, which names what was written and what not (`labeller.refused`)."""
+    writer, and GitHub's answer (the issue's labels after the write); a refusal is raised to the caller, which names
+    what was written and what not (`labeller.refused`)."""
     path = f"/repos/{repo}/issues/{number}/labels"
     if sign == "+":
-        await writer.request("POST", path, body={"labels": [name]})
-    else:
-        await writer.request("DELETE", f"{path}/{quote(name, safe='')}")
+        return (await writer.request("POST", path, body={"labels": [name]})).data
+    return (await writer.request("DELETE", f"{path}/{quote(name, safe='')}")).data
 
 
 async def _rest(
@@ -159,15 +237,34 @@ async def _rest(
     current: dict[str, Any],
     *,
     labels: tuple[GitHubClient, str] | None,
+    after: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate."""
+    """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate;
+    `after`: the pull request as GitHub's own answers to the writes leave it (ADR-2032 pull request B), else - and when
+    the gate needs a default branch they do not name - step 5 reads it at GitHub."""
     params, path = ctx.params, f"/repos/{repo}/pulls/{number}"
     if params.get("draft") is True and not ops.flag(current.get("draft")):
-        await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
-    after = ops.obj((await client.request("GET", path)).data)
-    if labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels")):
+        drafted = await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
+        after = None if after is None else _drafted(after, drafted)
+    gate = labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels"))
+    if gate and records_decided(ctx):
+        # the records decide: no gate, so no read of the default branch it would need either (`start_gate`)
+        ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate=records\n")
+        gate = False
+    if after is None or (gate and not _gate_base(after)):
+        after = ops.obj((await client.request("GET", path)).data)
+    if labels is not None and gate:
         await start_gate(ctx, labels[0], repo, number, after)
-    return result_of(after)
+    # check H3h: the reason the hub kept no notice record of this update, if any (`notice_record.result`)
+    return {**result_of(after), **notice_record.result(getattr(ctx.operation, "checked", None))}
+
+
+def _drafted(after: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any] | None:
+    """`after` with the draft state `convertPullRequestToDraft` answered; None - step 5 reads GitHub - without one."""
+    found = answer.get("convertPullRequestToDraft")
+    pull = found.get("pullRequest") if isinstance(found, dict) else None
+    draft = pull.get("isDraft") if isinstance(pull, dict) else None
+    return {**after, "draft": draft} if type(draft) is bool else None
 
 
 def ready(ctx: OperationContext) -> None:
@@ -186,7 +283,10 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     for its head (`GATE`, ADR-1145) - the gate itself checks the defect-free Review 1 comment of the current head among
     every comment of the pull request, so the label set after that comment starts the light checks without a second
     comment. A repository without the gate (`404`) gets nothing; any other refusal is logged and leaves the labels as
-    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b)."""
+    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b). While the
+    review records decide for the repository (`records_decided`) its only caller `_rest` does not call it: the gate
+    reads the Review 1 comment and starts nothing then, and the hub's flow starts the light checks on the Review 1
+    record."""
     base = pull.get("base")
     found = base.get("repo") if isinstance(base, dict) else None
     branch = found.get("default_branch") if isinstance(found, dict) else None
@@ -203,6 +303,16 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     else:
         outcome = "dispatched"
     ctx.context.log.write(f"runner.github gate operation_id={ctx.operation.id} pr={number} gate={outcome}\n")
+
+
+def records_decided(ctx: OperationContext) -> bool:
+    """The review records decide for the pull request's repository: the pre-check's facts of the label `ci` say so
+    (`label_ci.Facts.records`, the hub's answer of `review_records.read`, switch `records_decide`), kept with the
+    operation in the facts behind a refusal (`label_ci.DETAIL` of the pre-check's data, `ctx.data`, as
+    `labeller.MAY_LABEL`; `Facts.detail` - the registration's `label_ci` does not carry it). Without them - no label
+    `ci`, an older runner's operation - False."""
+    facts = ctx.data.get(label_ci.DETAIL) if isinstance(ctx.data, Mapping) else None
+    return isinstance(facts, Mapping) and facts.get("records") is True
 
 
 execute = ops.executor(update_pull_request)

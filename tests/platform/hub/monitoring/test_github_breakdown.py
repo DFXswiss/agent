@@ -9,8 +9,10 @@ the share of background work and what the response cache saved. The hub tells th
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
+from agent_hub.github_budgets import breakdown
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_budgets import PATH, item
@@ -117,6 +119,59 @@ def test_session_counts_of_only_unknown_sessions_keep_the_calls_and_count_for_no
     assert found.status_code == 200, found.text
     total = found.json()["total"]
     assert (total["tasks"], total["untasked"], total["outcomes"]["counted"]) == ([], 7, 7)
+
+
+class _Counted:
+    """A connection that keeps the text of every statement it runs."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        self.statements.append(statement)
+        return self.connection.execute(statement, params)
+
+
+def test_the_breakdown_reads_the_call_rows_once_and_ranks_per_hour_and_over_the_window(watch: Watch) -> None:
+    """V63 (release suites run 51277376431): `breakdown.read` reads `hub.github_call_hour` in one statement
+    (`breakdown.CALL_ROWS`) and still answers the outcomes per hour and the top endpoints and callers per hour and over
+    the window, ties broken by all requests. Red before: five statements read the same rows."""
+    now = watch.now()
+    end = now.replace(minute=0, second=0, microsecond=0)
+    before = end - timedelta(hours=1)
+    for hour, kind, endpoint, outcome, calls in (
+        (before, "keeper", PULL, "counted", 5),
+        (before, "keeper", PULL, "fresh", 9),
+        (before, "github.get_checks", CHECKS, "counted", 5),
+        (end, "github.comment", COMMENT, "counted", 7),
+        (end, "keeper", PULL, "counted", 2),
+    ):
+        watch.desk.execute(
+            "INSERT INTO hub.github_call_hour (identity, resource, hour, kind, endpoint, outcome, calls)"
+            " VALUES ('installation:31', 'core', %s, %s, %s, %s, %s)",
+            hour,
+            kind,
+            endpoint,
+            outcome,
+            calls,
+        )
+    with watch.hub.pool.connection() as connection:
+        counted = _Counted(connection)
+        found = breakdown.read(counted, "installation:31", "core", now=now, hours=2, top=1)
+    assert sum("hub.github_call_hour" in statement for statement in counted.statements) == 1
+    assert [hour for hour, _part in found.hours] == [before, end]
+    first, last = found.hours[0][1], found.hours[1][1]
+    assert (first.outcomes["counted"], first.outcomes["fresh"], last.outcomes["counted"]) == (10, 9, 9)
+    # a tie of counted requests goes to the one with more requests in all
+    assert (first.endpoints, first.callers) == ([breakdown.Ranked(PULL, 5, 14)], [breakdown.Ranked("keeper", 5, 14)])
+    assert (last.endpoints, last.callers) == (
+        [breakdown.Ranked(COMMENT, 7, 7)],
+        [breakdown.Ranked("github.comment", 7, 7)],
+    )
+    assert (found.total.outcomes["counted"], found.total.outcomes["fresh"]) == (19, 9)
+    assert found.total.endpoints == [breakdown.Ranked(PULL, 7, 16)]
+    assert found.total.callers == [breakdown.Ranked("keeper", 7, 16)]
 
 
 def test_only_platform_admins_read_the_breakdown_and_its_query_is_checked(watch: Watch) -> None:

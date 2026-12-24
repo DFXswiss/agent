@@ -203,6 +203,10 @@ COVERED = [
     *("telegram_out", "telegram_poll", "telegram_question", "telegram_update", "workvm", "workvm_mirror"),
     "relay_grant",
     *("remote_child", "remote_child_event", "auto_merge_attempt"),
+    "session_question_rule",  # ADR-2194: what a main session's start handed its guest of the question rule
+    "session_turn",  # #2310: the number of prompts a main session's guest accepted
+    "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
+    "placed_result",  # ADR-1776: the sealed result of a run placed on this device, kept until its source took it
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -531,6 +535,19 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ),
         ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
         ("INSERT INTO runner.session_profile (session_id, created_at) VALUES (%s, %s)", (ids.main, AT)),
+        ("INSERT INTO runner.session_question_rule (session_id, reasons) VALUES (%s, %s)", (ids.main, '["sign_in"]')),
+        ("INSERT INTO runner.session_turn (session_id, turn) VALUES (%s, 3)", (ids.main,)),
+        (
+            "INSERT INTO runner.session_question_attempt (attempt_id, session_id, reasons, ack_form)"
+            " VALUES (%s, %s, %s, 'attempt')",
+            (uuid7(), ids.main, '["sign_in"]'),
+        ),
+        # the result of the child's test run placed on this device (ADR-1776), sealed to its source and not taken yet
+        (
+            "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig, outcome,"
+            " kept_at) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s)",
+            (uuid7(), ids.op_child, ids.child, uuid7(), b"\x00" * 48, "s" * 86, AT),
+        ),
         (
             "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, from_access)"
             " VALUES (%s, 'wait', false, %s, 'platform')",
@@ -1811,6 +1828,67 @@ def test_the_sweep_wipes_the_attempt_of_an_unopened_link_of_a_task_the_device_ho
         assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "done"
         assert await rig.rows("SELECT task_id::text FROM runner.auto_merge_attempt") == [(other,)]
         assert len(await rig.audits()) == 2
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+async def placed_run(rig: Rig, task: str) -> str:
+    """What a device keeps of a test run the hub placed on it for a session of another device (ADR-1776,
+    `runplace.target`): the run VM's row with the task and the session (`WorkVms.obtain`, deleted with the run), the
+    task's key (the run's scratch is sealed with it) and the result sealed to the source, not taken yet
+    (`runner.placed_result`); no session, operation or test run of the task. Returns the run's session."""
+    session = uuid7()
+    await rig.execute(
+        "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, org_id, wg_id,"
+        " size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at, deleted_at, delete_reason)"
+        " VALUES (%s, %s, 7, 'run', %s, %s, %s, %s, %s, 'standard', 4, 8192, 50, 'img', 'deleted', %s, %s, %s,"
+        " 'run_ended')",
+        f"wvm-{session[-8:]}",
+        f"lima-{session}",
+        task,
+        session,
+        session,
+        uuid7(),
+        uuid7(),
+        AT,
+        AT,
+        AT,
+    )
+    assert taskkeys.current().key(task, create=True) is not None
+    await rig.execute(
+        "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig, outcome,"
+        " kept_at) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s)",
+        uuid7(),
+        uuid7(),
+        session,
+        uuid7(),
+        b"\x00" * 48,
+        "s" * 86,
+        AT,
+    )
+    return session
+
+
+def test_the_wipe_removes_the_result_of_a_run_placed_here_for_a_session_of_another_device(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A device a run was placed on holds no session row of the run's task (`placed_run`): the sweep learns the closed
+    task by its key (`Wiper.sweep`), `collect` finds the run's session by the run VM's row, and the wipe removes the
+    kept result with it, also one its source has not taken yet; the result of an open task's run stays."""
+
+    async def body(rig: Rig) -> None:
+        closed, still_open = uuid7(), uuid7()
+        await placed_run(rig, closed)
+        kept = await placed_run(rig, still_open)
+
+        async def ask(task_id: str) -> str | None:
+            return "closed" if task_id == closed else "open"
+
+        assert await wiper(rig).sweep(frozenset(), ask) == [closed]
+        assert await wiper(rig).attempt(await rig.row(closed), frozenset()) == "done"
+        assert await rig.rows("SELECT session_id::text FROM runner.placed_result") == [(kept,)]
+        assert await rig.rows("SELECT task_id::text FROM runner.workvm") == [(still_open,)]
+        assert taskkeys.current().key(closed, create=False) is None
 
     run(store_dsn, tmp_path / "home", body)
 

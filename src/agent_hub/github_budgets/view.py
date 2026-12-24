@@ -16,6 +16,13 @@ and, of the words of that window, the limit and remaining of the one that shows 
 the lowest remaining while the limit stays); the sessions are those of every daemon
 in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`, per hour.
 
+**The answer to a daemon** (`window_for`): the view of the window its own scheduler goes by. A daemon compares its own
+word with the hub's view and goes by the one that shows more used (`goes_by_own`, as
+`agent_runner.github.quota.Budget.basis`); when that is its own word of another window than the newest one, the hub
+answers the view of that window - its most used, its sessions, its floors and the floors that follow it - so the
+remaining the daemon compares and the floors it compares it with come from one window. Every other reader of the view
+(the platform's view, the monitoring) goes by the newest word's window.
+
 **The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
 below the floor of its lane; a write never waits.
 
@@ -23,6 +30,11 @@ below the floor of its lane; a write never waits.
   the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
   never use it, so writes never meet GitHub's 0.
+- `fair`: the read floor plus what the reads need until the reset at their measured rate, times
+  `FAIR_DEMAND_FACTOR` (ADR-1051 addendum of 2026-12-23). Below it a session that spent more than its even part of
+  the window waits (the fair share, `agent_runner.github.quota.Budget.hold`); above it the reads' own demand until the
+  reset is covered, so no session waits for another one. It is never below `read` and equals it while no read was
+  measured; it falls with the time left like the read floor.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
   `BACKGROUND_SHARE` (40 %) of the limit. Background work (the conflict watch, the outcome reads) only uses what the
   steps a person waits for leave over in the window, and it is paced: once what it counted in the window reached
@@ -72,6 +84,12 @@ BACKGROUND_PACE_SHARE = 0.25
 """Background work spends at most this share of the limit per window, paced over the window (`floors`): on
 2026-12-22 it took 1 852 and 2 679 requests within five minutes at the turn of a window, before the reads held to the
 reset got theirs."""
+FAIR_DEMAND_FACTOR = 1.25
+"""The reads' demand until the reset that the `fair` floor keeps (`floors`), as a multiple of their measured rate. The
+rate is measured over the last hour (`RATE_S`) and counts only the reads that were sent: a read the scheduler held is
+no demand of the rate until it goes. In the hour from 11:00 UTC on 2026-12-23 (DFX App installation, `core`, 7 850)
+365 reads were held next to about 2 300 sent, about 16 % on top of the rate; a quarter (575 on 2 300) covers that and
+leaves about 9 % of the rate (about 210 an hour) for a burst."""
 HELD_S = 900.0
 """The time over which holds are shown and alarmed."""
 BUCKET_S = 60.0
@@ -166,20 +184,23 @@ def floors(
     *,
     background_spent: int | None = None,
 ) -> dict[str, int]:
-    """The floors of the read and the background lane (module docstring). `background_spent` is what background work
-    counted in this window so far, the minute the window turned in counted in full: once it reached its paced share
-    (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that has passed, at least a minute's),
-    background waits (its floor is the limit) until the window has passed further, so it never takes the budget at the
-    turn of a window before the reads held to the reset."""
+    """The floors of the read and the background lane and the floor of the fair share (`fair`; module docstring).
+    `background_spent` is what background work counted in this window so far, the minute the window turned in counted
+    in full: once it reached its paced share (`BACKGROUND_PACE_SHARE` of the limit times the part of the window that
+    has passed, at least a minute's), background waits (its floor is the limit) until the window has passed further, so
+    it never takes the budget at the turn of a window before the reads held to the reset. Arithmetic only: no
+    statement."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
     margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
     read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
-    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
+    reads = rates.get("read", 0.0) * left
+    fair = read + math.ceil(reads * FAIR_DEMAND_FACTOR)
+    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(reads))
     if background_spent is not None:
         passed = max(1.0 - left, BUCKET_S / HOUR_S)
         if background_spent >= math.ceil(limit * BACKGROUND_PACE_SHARE * passed):
             background = max(background, limit)
-    return {"read": read, "background": background}
+    return {"read": read, "fair": fair, "background": background}
 
 
 def low(limit: int, remaining: int, reset: float, now: float) -> bool:
@@ -221,16 +242,59 @@ def limit_and_remaining(window: Sequence[Word]) -> tuple[int, int]:
     return newest.limit, newest.remaining
 
 
-def merge(
-    identity: str, resource: str, words: Sequence[Word], counts: Sequence[Count], *, sessions: int, now: float
-) -> View | None:
-    """The view of one identity and resource (module docstring) from the daemons' newest words and the counts of the
-    last `max(RATE_S, HELD_S)`; None while no daemon named a window that has not ended within `FRESH_S`."""
-    current = [item for item in words if 0 <= now - item.at <= FRESH_S and item.reset > now and item.limit > 0]
+def goes_by_own(own: Word, limit: int, remaining: int, now: float) -> bool:
+    """Whether a daemon's scheduler goes by its own word `own` rather than by a view of the hub with `limit` and
+    `remaining`, as `agent_runner.github.quota.Budget.basis` decides when the view has just arrived (nothing spent
+    since): its own word counts while its window has not ended and its limit is not 0 (its condition on the own word),
+    and the view's figures win only when they show more used, or as much with a higher limit (its comparison of the
+    two). A test pins both against one table of cases (`tests/platform/hub/test_github_budgets_one_window.py`)."""
+    if own.limit <= 0 or own.reset <= now:
+        return False
+    used, mine = limit - remaining, own.limit - own.remaining
+    return not (used > mine or (used == mine and limit > own.limit))
+
+
+def fresh(words: Sequence[Word], now: float) -> list[Word]:
+    """The words a view goes by: received within `FRESH_S`, of a window that has not ended and with a limit."""
+    return [item for item in words if 0 <= now - item.at <= FRESH_S and item.reset > now and item.limit > 0]
+
+
+def window_for(words: Sequence[Word], now: float, own: Word | None = None) -> float | None:
+    """The window of the view answered to a daemon whose own word is `own` (ADR-1051 addendum of 2026-12-24): the
+    window of the newest word (`window_of`), unless the daemon's scheduler would go by its own word of another window
+    against that view (`goes_by_own`) - then the window of its own word, so the remaining and the floors it compares
+    come from one window. None while no word is `fresh`; without `own` always the newest word's window."""
+    current = fresh(words, now)
     if not current:
         return None
-    reset = window_of(current)
+    newest = window_of(current)
+    if own is None or own.reset == newest:
+        return newest
+    limit, remaining = limit_and_remaining([item for item in current if item.reset == newest])
+    return own.reset if goes_by_own(own, limit, remaining, now) else newest
+
+
+def merge(
+    identity: str,
+    resource: str,
+    words: Sequence[Word],
+    counts: Sequence[Count],
+    *,
+    sessions: int,
+    now: float,
+    own: Word | None = None,
+) -> View | None:
+    """The view of one identity and resource (module docstring) from the daemons' newest words and the counts of the
+    last `max(RATE_S, HELD_S)`; None while no daemon named a window that has not ended within `FRESH_S`.
+    `own`: the word of the daemon the view is answered to (`window_for`); in its own window it counts with the other
+    words of that window, so the view carries the most used any daemon named there (`limit_and_remaining`)."""
+    current = fresh(words, now)
+    reset = window_for(current, now, own)
+    if reset is None:
+        return None
     window = [item for item in current if item.reset == reset]
+    if own is not None and own.reset == reset and own.limit > 0:
+        window.append(own)  # always counted in its window: the device's row may hold its other reporter's later word
     limit, remaining = limit_and_remaining(window)
     measured = rates(counts, now)
     start = reset - HOUR_S

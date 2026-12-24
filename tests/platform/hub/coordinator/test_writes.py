@@ -16,10 +16,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg.types.json import Jsonb
 
-from agent_hub import github_access
+from agent_hub import features, github_access
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.features import RECORDS_DECIDE, Switches
 from agent_hub.merging import jobs as merging_jobs
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -37,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _state,
     _sweep,
     _turn,
+    comments_decide,
 )
 from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, provider
 from tests.platform.hub.operations.support import Ops
@@ -45,6 +47,16 @@ from tests.platform.hub.tasks.support import audit_rows
 MODEL = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
 CATALOG = {"claude-opus-5-5": {"label": "Claude Opus 5.5"}, "claude-fable-5-2": {"label": "Claude Fable 5.2"}}
 """The models of the hub's catalog as `config.model_catalog.models()` names them, with their labels."""
+__all__ = ["comments_decide"]
+
+
+@pytest.fixture(autouse=True)
+def _comments(request: pytest.FixtureRequest) -> None:
+    """The hub writes of these suites are those of the switch `records_decide` off (the label `ci` and the review
+    comment, `comments_decide`); `test_while_the_record_decides_the_hub_writes_no_label_and_no_review_comment` turns
+    it on for the pass. Tests without a hub stay without one."""
+    if "ops" in request.fixturenames:
+        request.getfixturevalue("comments_decide")
 
 
 class Writer:
@@ -118,7 +130,35 @@ def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
     return task, session, repo
 
 
-def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops, writer: Writer) -> None:
+RECORDS_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
+"""Every feature on but the records: the closing as before the closing record."""
+RECORDS_STORED = Switches("local", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
+"""`pull_records` on, `records_decide` off: the closing record beside the closing comment."""
+CLOSING_OFF = Switches("local", frozenset(features.FEATURES) - {features.PULL_RECORDS_CLOSING})
+"""Every feature on but the kind's own `pull_records_closing`: the closing as before the closing record."""
+
+
+def _closings(ops: Ops) -> list[tuple[Any, ...]]:
+    return cast(
+        list[tuple[Any, ...]],
+        ops.desk.rows("SELECT kind, head_sha, session_id, codes, login FROM hub.pull_record WHERE kind = 'closing'"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("switches", "recorded"),
+    [(RECORDS_OFF, False), (CLOSING_OFF, False), (RECORDS_STORED, True)],
+    ids=["records-off", "closing-off", "records-stored"],
+)
+def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
+    ops: Ops, writer: Writer, recorded: bool
+) -> None:
+    """The states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice
+    records") in which the hub writes the label and the closing comment: off the closing is a comment alone; with
+    `pull_records` the hub's closing record is stored beside the comment. With `records_decide` on as well the hub
+    writes no label and the record alone counts; that state is tested by
+    `test_coordinator.py::test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records` and
+    `test_machine.py`, since this suite's hub writes are those of `records_decide` off (`_comments`)."""
     now = _now(ops)
     task, session, repo = _labelled(ops, now)
     state = _state(ops, task)
@@ -140,7 +180,8 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     state = _state(ops, task)
     assert state.order is not None
-    assert (state.order.kind, state.order.hub) == ("closing", True)
+    assert (state.order.kind, state.order.hub, state.order.recorded) == ("closing", True, False)
+    assert _closings(ops) == ([("closing", HEAD, None, ["finished"], None)] if recorded else [])
     closing = state.write_of(machine.CLOSING_COMMENT)
     assert closing is not None
     assert closing.comments == (501, 502)
@@ -148,7 +189,8 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     kind, target, body = writer.calls[-1]
     assert (kind, body) == ("comment", texts.hub_closing_comment(closing, REPO, NUMBER))
     # the job function takes the executor's writer of the process
-    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now)) == {}
+    off = SimpleNamespace(features=Switches("dev"))
+    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=off)) == {}
 
 
 def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops, writer: Writer) -> None:
@@ -283,6 +325,40 @@ def test_without_the_executor_nothing_is_recorded_or_written(ops: Ops) -> None:
     assert state.order is not None
     assert (state.order.labels, state.order.hub, state.writes) == (("ci",), False, ())
     assert writes.writes_for(UUID(str(ops.desk.org))) is False  # the process has no provider
+
+
+def test_while_the_record_decides_the_hub_writes_no_label_and_no_review_comment(ops: Ops, writer: Writer) -> None:
+    """The switch `records_decide` (docs/platform/pull-request-records.md, "When the comments end"): an open label write
+    recorded before the switch ends `stale` and is never written - also through the job's own pass, which reads the
+    switch from the hub's configuration -, and the hub records no review comment; off, the same write is made."""
+    now = _now(ops)
+    task, _session_id, _repo = _labelled(ops, now)
+    assert writes.run_pass(ops.hub.pool, now, writer, records=True) == {"stale": 1}
+    assert writer.calls == []
+    assert _state(ops, task).writes[0].outcome == machine.STALE_WRITE
+    assert _state(ops, task).writes[0].failed is False  # stale: never given back to the session
+    task, _session_id, _repo = _labelled(ops, now)
+    switches = SimpleNamespace(enabled=lambda name: name == RECORDS_DECIDE)
+    on = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+    assert writes.sweep(on) == {"stale": 1}
+    assert writer.calls == []
+    _labelled(ops, now)
+    assert writes.run_pass(ops.hub.pool, now, writer, records=False) == {"done": 1}  # off: as before
+    with transaction(ops.hub.pool) as connection:
+        found = writes.record_review(
+            connection,
+            UUID(task),
+            run=1,
+            head=HEAD,
+            session_id=UUID(str(uuid7())),
+            passes=1,
+            confirmed=None,
+            catalog=CATALOG,
+            now=now,
+            records=True,
+        )
+    assert found == "records_decide"
+    assert writes.REFUSALS[0] == "records_decide"
 
 
 def _child(ops: Ops, task: str, model: str) -> UUID:

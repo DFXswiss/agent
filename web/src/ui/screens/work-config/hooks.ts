@@ -7,7 +7,7 @@
 //
 // Invariant 16: a reader whose verified log gives no right on the organization's scope opens no sealed name and the
 // navigation hides the pages for that reader; such a reader who opens an address all the same reads nothing and is
-// told that the organization's configuration is not open to them (`scope` `none`), never "loading".
+// told that the organization's configuration is not open to them (`scope` `none`), never "loading", also after a read.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type ConfigName, configNames, readConfigNames } from '../../../core/work/config';
@@ -71,7 +71,8 @@ export function useConfigPage<T>(org: string, kind: string, load: (app: AppSessi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, org, kind, scope, round]);
   const reload = useCallback(() => setRound((value) => value + 1), []);
-  const mine = answer?.org === org ? answer : null;
+  // a reader who lost the scope after the read keeps none of it (invariant 16): no row stays shown or paged
+  const mine = answer?.org === org && scope !== 'none' ? answer : null;
   let read: ConfigRead<T>;
   if (mine === null || mine.round !== round) read = { status: 'loading', value: mine?.value ?? null };
   else if (mine.code !== null) read = { status: 'error', code: mine.code, value: mine.value };

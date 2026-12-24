@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by PR-LINK-SAME (contracts/changes/PR-LINK-SAME.md): a member names the tags of one pull request under the workgroup's epochs, which a client that holds the keys computed, so the workgroup's open list counts the pull request once; 03-api.md section 4.6.",
+  "rights": [
+    "wg:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/same",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

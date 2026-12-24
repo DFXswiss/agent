@@ -209,6 +209,14 @@
         "local": true
       }
     },
+    "pull_page_link": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,
@@ -337,6 +345,14 @@
         "local": false
       }
     },
+    "admin_private_accesses": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
     "pulls_one_page": {
       "environments": {
         "dev": true,
@@ -348,8 +364,16 @@
     "e93_agent_db_authority": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_decision_read": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -375,6 +399,14 @@
         "stg": false,
         "prd": false,
         "local": true
+      }
+    },
+    "child_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "coordinator_default": {
@@ -433,6 +465,14 @@
         "local": true
       }
     },
+    "github_delivery_redelivery": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "github_mirror": {
       "environments": {
         "dev": true,
@@ -442,6 +482,142 @@
       }
     },
     "pr_outcomes_compare": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "hub_pull_facts": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "rounds_from_hub": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_local_ci": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "task_todos": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "finding_classes": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "records_decide": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_closing": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_notice": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_release": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_visual_review": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "pull_records_all_repositories": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "work_through": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "github_mirror_checks_model": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "ci_start_action": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "guest_hub_link": {
       "environments": {
         "dev": true,
         "stg": false,

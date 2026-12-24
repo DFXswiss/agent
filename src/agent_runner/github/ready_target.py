@@ -140,7 +140,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "hub_writer_unavailable": (
         "The hub cannot write to this organization's repositories now (no pull request writer is registered for it),"
-        " so it marks nothing ready; ask a person."
+        " so it marks nothing ready; ask a person with human.question and the reason missing_access."
     ),
     "replayed": "The hub refused this request before; read the pull request again and ask anew.",
     "hub_outdated": (

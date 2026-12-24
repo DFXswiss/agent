@@ -7,8 +7,8 @@ item `operator_quota`, `wait_until`/`dfx_choice` of `session_transition` and the
 `model_fallback`; the runner then sends none of them (the hub would refuse them).
 
 `logs_read(desired, task_id)`: the hub's mark that the task has read production logs (`logs_read` of an entry of the
-task, ADR-775 section 3) - read by the runner's check of an order of DFX access (`model.ordered.outside`), never for
-a choice.
+task, ADR-775 section 3) - read by the runner's check of an order outside the permitted provider families
+(`model.ordered.outside`: DFX access), never for a choice.
 
 Nothing else is read here any more (KONZEPT E-73, ADR-818 section 10): the owner's access preference, the fallback
 settings and the task's consent of a session's entry, and the stand-ins for a session the hub does not list yet,

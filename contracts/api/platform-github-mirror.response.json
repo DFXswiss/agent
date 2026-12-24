@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-mirror.response.json",
   "title": "GET /v1/platform/github-mirror response",
-  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request and an import it asked for; the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery; while the switch github_mirror is on also the figures of the mirror (ADR-2032 S3a, `mirror`). Nothing of a delivery's body.",
+  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request, an import it asked for and its redelivery state (S1c); the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery; the redelivery budget of each identity (S1c); while the switch github_mirror is on also the figures of the mirror (ADR-2032 S3a, `mirror`). Nothing of a delivery's body.",
   "type": "object",
   "properties": {
     "as_of": {
@@ -116,6 +116,22 @@
               "at"
             ],
             "additionalProperties": false
+          },
+          "redelivery": {
+            "type": "object",
+            "description": "ADR-2032 S1c: where GitHub last named the hook's webhook posting (`ours`: this hub's address; `foreign_address`: elsewhere, nothing is asked), and until when a rate limit, a refusal or GitHub's own failure holds its redeliveries; each absent while unknown (`address` also after the last read of the address failed, which lets nothing be asked).",
+            "properties": {
+              "address": {
+                "enum": [
+                  "ours",
+                  "foreign_address"
+                ]
+              },
+              "held_until": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -168,6 +184,15 @@
           },
           "listed_at": {
             "$ref": "../common.json#/$defs/time"
+          },
+          "asks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ADR-2032 S1c: the redeliveries the hub asked for this gap as the gap's own (counted before the request; an answer that is the hook's takes its ask back), at most 5."
+          },
+          "ask_at": {
+            "$ref": "../common.json#/$defs/time",
+            "description": "ADR-2032 S1c: when the next redelivery of this gap is due; absent when none will be asked."
           }
         },
         "required": [
@@ -176,7 +201,8 @@
           "reason",
           "http_status",
           "delivered_at",
-          "listed_at"
+          "listed_at",
+          "asks"
         ],
         "additionalProperties": false
       }
@@ -184,6 +210,38 @@
     "truncated": {
       "type": "boolean",
       "description": "Older open gaps were left out of this answer."
+    },
+    "budgets": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "ADR-2032 S1c: per identity GitHub counts the redeliveries against (`app:<App ID>`, the App's JWT) the hour of the hub's clock of its last ask, the asks of that hour and of the hour before; the estimated rolling hour (this hour plus the hour before's share still inside it) is bounded at 240, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^app:[1-9][0-9]{0,19}$"
+          },
+          "hour": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "this_hour": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_hour": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "identity",
+          "hour",
+          "this_hour",
+          "last_hour"
+        ],
+        "additionalProperties": false
+      }
     },
     "mirror": {
       "type": "object",
@@ -245,7 +303,7 @@
         },
         "ties": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 7,
           "items": {
             "type": "object",
             "properties": {
@@ -254,7 +312,10 @@
                   "gh_repo",
                   "gh_pull",
                   "gh_label",
-                  "gh_comment"
+                  "gh_comment",
+                  "gh_check_run",
+                  "gh_status",
+                  "gh_workflow_run"
                 ]
               },
               "count": {
@@ -272,8 +333,8 @@
         },
         "reasons": {
           "type": "array",
-          "maxItems": 25,
-          "description": "Open reasons of the mirror's objects by kind and cause.",
+          "maxItems": 48,
+          "description": "Open reasons of the mirror's objects by kind and cause; `moved` (ADR-2032 S3b): another owner's hook named the repository with a newer fact, so this owner's row is no longer current until its own newer fact or a read.",
           "items": {
             "type": "object",
             "properties": {
@@ -283,7 +344,10 @@
                   "repository",
                   "pull",
                   "label",
-                  "comment"
+                  "comment",
+                  "check_run",
+                  "status",
+                  "workflow_run"
                 ]
               },
               "cause": {
@@ -292,7 +356,8 @@
                   "field_missing",
                   "unreadable",
                   "failed",
-                  "future"
+                  "future",
+                  "moved"
                 ]
               },
               "count": {
@@ -384,7 +449,8 @@
     "as_of",
     "hooks",
     "gaps",
-    "truncated"
+    "truncated",
+    "budgets"
   ],
   "additionalProperties": false
 }

@@ -94,6 +94,7 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
     async def base_for(slot: int, img: str) -> str:
         return img
 
+    unused: Any = None
     deps = Deps(
         start_request=None,
         db=db,
@@ -114,6 +115,10 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         log=lambda line: print(line, file=sys.stderr),
         emit=emit,
         scratch=tmp,
+        # no hub: `guest_links` stays off, so the guest link routes are never called
+        guest_link=unused,
+        guest_end=unused,
+        guest_states=unused,
     )
     vms = WorkVms(deps)
     measured: dict[str, Any] = {}

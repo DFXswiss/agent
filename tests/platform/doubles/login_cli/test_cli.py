@@ -415,7 +415,8 @@ def test_exchange_failures(answer: Any, message: str) -> None:
             raise answer
         return answer
 
-    with pytest.raises(cli.LoginError, match=re.escape(message)):
+    # each a technical failure of the exchange, not a refused code (the full login shows no refusal text for it)
+    with pytest.raises(cli.ExchangeFailed, match=re.escape(message)):
         exchange("https://127.0.0.1:1", "s", "code#" + codes.oauth_state("s"), None, urlopen)
 
 

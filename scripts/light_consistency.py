@@ -12,8 +12,9 @@ of every pull request, runs every test of `tests/platform/light-consistency.json
 develop.
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
-  (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
-  `web/` and skips `node_modules` only after reading its tree.
+  (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
+  scan walks `web/` and skips `node_modules` only after reading its tree (the job runs `npm ci` and the web parts in a
+  copy of the checkout, at the same time as these tests).
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
@@ -25,7 +26,7 @@ the test run, 2 for a missing file, a wrong argument or an unfit environment. `t
 keeps the list, this script and the workflow in step.
 
 The job runs `platform` in a git checkout, after `pip install -e ".[platform,platform-test]"` of that checkout into the
-Python whose `bin` is first in `PATH` (actions/setup-python). A run elsewhere - an agent's Work VM, a laptop - needs the
+Python whose `bin` is first in `PATH` (actions/setup-python). A run elsewhere - an agent's test VM, a laptop - needs the
 same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `release/test_components` read
 `git ls-files`, `release/test_components` resolves the platform modules inside this checkout's `src`, and
 `test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
@@ -109,8 +110,8 @@ def unfit(root: Path) -> list[str]:
         (root / ".git").stat()
     except FileNotFoundError:
         problems.append(
-            f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head; in an agent"
-            " Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
+            f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head; in a test"
+            " VM of `test.run` a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
         )
     src = (root / "src").resolve()
     for package in sorted(path.parent.name for path in (root / "src").glob("*/__init__.py")):

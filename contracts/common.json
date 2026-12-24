@@ -68,6 +68,11 @@
       "description": "ADR-1137 section 7: the number of a pull request in a path, 1 to 2147483647",
       "pattern": "^[1-9][0-9]{0,9}$"
     },
+    "git_sha": {
+      "type": "string",
+      "description": "pull request records: a commit of a core repository in a path, 40 (SHA-1) or 64 (SHA-256) lower-case hex digits",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
     "uuid": {
       "type": "string",
       "description": "UUIDv7, lower-case text with dashes (04-crypto.md section 1)",
@@ -446,7 +451,8 @@
         "vm_size_invalid",
         "merge_release_base",
         "runner_outdated",
-        "params_lost"
+        "params_lost",
+        "question_needs_reason"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -1071,6 +1077,7 @@
         "milestone.profile",
         "milestone.item",
         "task.worklog",
+        "task.todo",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1647,6 +1654,10 @@
             "expected": {
               "$ref": "#/$defs/seq"
             },
+            "transfer_id": {
+              "$ref": "#/$defs/uuid",
+              "description": "conflict with reason duplicate of POST /v1/orgs/{org}/subscription-transfers: the job whose pending item holds the program login, which the caller resumes (ADR-1882 amendment of 2026-12-23)"
+            },
             "candidates_available": {
               "type": "boolean"
             },
@@ -1735,6 +1746,7 @@
                 "orchestrator",
                 "device_short",
                 "exists",
+                "transfer_item_moved",
                 "bot_in_use",
                 "record_outdated",
                 "revoked",
@@ -2126,6 +2138,7 @@
             "milestone.profile",
             "milestone.item",
             "task.worklog",
+            "task.todo",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",

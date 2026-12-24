@@ -154,7 +154,9 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "model.admin_private",
     "ready.hub",
+    "review.ended",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -210,11 +212,17 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
-every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
-the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
-passes as before from version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's
-`policy.GATE_WORK_MINIMUM`)."""
+lists `retry_of` only for such a device; `model.admin_private` - it admits an order of a session of an admin's private
+organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
+while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
+such a session on such a subscription only on this device and an older runner never refuses (and bars) it;
+`ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
+`github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
+for such a device and refuses its registration without the target, while an older runner's passes as before from
+version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy.GATE_WORK_MINIMUM`);
+`review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
+the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
+session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

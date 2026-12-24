@@ -1,6 +1,7 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
+Amended by the addendum of 2026-12-23: sections 1 and 2 are withdrawn, `test.run` serves public repositories too.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a).
 Until then this decision holds as written.
 Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
@@ -235,3 +236,19 @@ Log excerpts hold source lines.
 The `operation.result` event of `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log`,
 `cut` and `excerpt_count` - never the excerpts, which the session gets with its answer from the device that ran the
 operation.
+
+## Addendum 2026-12-23: test.run serves public repositories too
+
+A session's own tests, lint and formatting checks of a public repository run in a test VM of `test.run`, never in the work VM.
+
+The ban left a session no place for its own checks of a public repository but its work VM or a run on GitHub that starts only after Review 1.
+A formatting error in this repository therefore showed late, and its correction needed another round.
+
+- Section 1 is withdrawn: the runner refuses neither `test.run` nor `agent a38 run` because a repository is public, and the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` no longer record `public`.
+- The exception of [ADR-1594](1594-agent-tests-run-in-test-vms.md) for public repositories is withdrawn with it: a `workvm_exec` of a test program is refused and names `test.run`, whatever the repository's visibility.
+- `agent a38 run` belongs in a test VM of `test.run` like every other test run.
+- Section 2 is replaced: the harness rules send every test, lint and formatting check of a session to `test.run`.
+- Unchanged: the required checks of a public repository's pull request run on GitHub Actions and stay the evidence, section 3 (the waiver of the local CI report), and the hold of the full suite before Review 1 ([ADR-655](655-full-suite-after-review-1.md)).
+- A test run of a public repository may execute code of a pull request from a fork.
+  It runs in the same fresh VM as every other test run: the VM is deleted after it and holds no platform credential, except the vault items a run names.
+- An older runner keeps the old behaviour until its device is updated (`runner_raises/PR-2265.json`).

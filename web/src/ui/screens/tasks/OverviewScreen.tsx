@@ -56,6 +56,9 @@ import {
   fieldOf,
   HUB_COLUMNS,
   hubOrder,
+  hubRangesFit,
+  leftToHub,
+  withTableQuery,
   isColumn,
   type TableConfig,
 } from '../../../core/tasks/table';
@@ -80,6 +83,7 @@ import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
 import { FirstTask } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
+import { useRangeMode } from './useRangeMode';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered } from './TicketFilters';
@@ -381,16 +385,26 @@ export function OverviewScreen() {
   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
   const queryText = personOn ? address[QUERY]! : '';
   const query = useQuery(org, queryText, userId, personOn);
+  // the ranges over the number, the creation and the last activity join the query's hub part while the hub has work
+  // management on (WM-25a): the hub lists and counts them, for the reader's zone - a day range only while that zone is
+  // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
+  // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
+  const rangeMode = useRangeMode();
   const key = withQuery(
     withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
-    query.hub,
+    withTableQuery(query.hub, table.filters, rangeMode, openOnly),
   );
+  // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
+  const rangesSent = hubRangesFit(query.hub, table.filters, rangeMode, openOnly);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
   const listFilters = useMemo(
-    () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
-    [labels, table.filters],
+    () => [
+      ...labelFilters(labels),
+      ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !leftToHub(item, rangeMode, rangesSent)),
+    ],
+    [labels, table.filters, rangeMode, rangesSent],
   );
   // the hub counts what the database holds (owner rule 2026-12-10): the chosen workgroups, or the organizations a view
   // chose, or every organization of the user – whether this browser has verified its log yet changes no counter
@@ -932,7 +946,12 @@ export function OverviewScreen() {
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
           {mode !== 'board' && groupBy === PERSON && (
-            <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+            <PeopleStatus
+              people={people.people}
+              failed={people.failed}
+              narrowed={narrowed}
+              counting={people.counting !== undefined}
+            />
           )}
           {mode === 'list' || mode === 'board' ? (
             <TaskTable
@@ -968,6 +987,7 @@ export function OverviewScreen() {
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
               query={query.part}
+              rangesSent={rangesSent}
               labelFilter={labels}
               onLabelFilter={setLabels}
               config={table}

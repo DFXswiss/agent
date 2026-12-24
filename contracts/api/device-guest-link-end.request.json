@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-guest-link-end.request.json",
+  "title": "POST /v1/device/guest-links/end request",
+  "description": "ML-06, first part (D-2020-9): the device deleted this work VM; every live link of it ends, so the VM's key reports no more",
+  "type": "object",
+  "properties": {
+    "vm_id": {
+      "$ref": "../common.json#/$defs/workvm_id"
+    }
+  },
+  "required": [
+    "vm_id"
+  ],
+  "additionalProperties": false
+}

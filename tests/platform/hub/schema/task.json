@@ -42,7 +42,9 @@
     ["points", "integer"],
     ["start_date", "date"],
     ["due_date", "date"],
-    ["spent_seconds", "integer"]
+    ["spent_seconds", "integer"],
+    ["count_xid", "bigint"],
+    ["open_todos", "integer"]
   ],
   "unique": [
     "org_id, number"
@@ -54,7 +56,9 @@
     "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)",
     "(wg_id, due_date) WHERE (due_date IS NOT NULL)",
     "(wg_id, start_date) WHERE (start_date IS NOT NULL)",
-    "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"
+    "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))",
+    "(count_xid) WHERE (count_xid IS NOT NULL)",
+    "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)"
   ],
   "checks": [
     ["task_rank_form", "CHECK ((rank ~ '^[0-9a-z]{0,39}[1-9a-z]$'::text))"]
@@ -66,7 +70,8 @@
   ],
   "defaults": [
     ["status", "'inProgress'::text"],
-    ["urgency", "'normal'::text"]
+    ["urgency", "'normal'::text"],
+    ["open_todos", "0"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
@@ -80,7 +85,8 @@
     ["task_tree_sprint", "A", ["row", "before", "update"], "task_tree_sprint"],
     ["task_reopen_sprint", "A", ["row", "update"], "task_reopen_sprint"],
     ["task_core_pull_claims", "O", ["row", "update"], "core_pull_claimed"],
-    ["task_core_pull_titles", "O", ["row", "insert"], "core_pull_claimed"]
+    ["task_core_pull_titles", "O", ["row", "insert"], "core_pull_claimed"],
+    ["task_zcount_mark", "O", ["row", "before", "insert", "update"], "task_count_mark"]
   ],
   "notes": {
     "columns": [
@@ -107,7 +113,8 @@
       "the sprint and the story points (ADR-906 section 4, migration 20261216091619_sprints)",
       "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)",
       "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
-      "20261222131500_task_spent_seconds)"
+      "20261222131500_task_spent_seconds)",
+      "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
     ],
     "unique": [
       "KOR-52"
@@ -116,7 +123,10 @@
       "KOR-52",
       "KOR-77, migration 0044 (ADR-107)",
       "ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,",
-      "the open tasks of a due day for the job, the due days in the order a rule reads them"
+      "the open tasks of a due day for the job, the due days in the order a rule reads them",
+      "(count_xid): the tasks marked since the watermark of the kept counts (20261223094946_task_counts_kept_index)",
+      "(wg_id, (count_xid + 0)), here and on hub.task_attention: the marks of the workgroups a counter request reads,",
+      "bounded before they are de-duplicated, by a key only that read names (20261224093005_task_counts_wg_xid_index)"
     ],
     "checks": [
       "ADR-906 section 3, migration 20261214072649_boards: the form of a rank, and the offset of an organization's",
@@ -149,7 +159,8 @@
       "4 = insert, 16 = update)",
       "and the stored responsible task of a core pull request: before an update of its title, after the insert",
       "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
-      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
+      "task_zcount_mark: the mark of a change of state, status or urgency, after every other BEFORE trigger (migration 20261223094944_task_counts_kept)"
     ]
   }
 }

@@ -1,0 +1,46 @@
+{
+  "description": "Endpoints added by the start of heavy checks as a platform action (docs/platform/pull-request-records.md, \"The comments end\"; contracts/changes/CI-START.md; feature ci_start_action): a person's start and the starts of a pull request (03-api.md section 4.5), and the hand-over of the open starts to the CI controller of a device (03-api.md section 6.1).",
+  "rights": [
+    "wg:read",
+    "wg:write",
+    "device:wg"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/ci-starts",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/ci-starts",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/ci-starts",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-starts/{start}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
