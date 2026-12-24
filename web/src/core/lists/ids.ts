@@ -56,8 +56,8 @@ export const LIST_IDS = [
   'topics',
   // every epic on the timeline of a topic, or every child of one epic, by rank (work management, WM-22; ADR-796 C4)
   'topic.timeline',
-  // every card of one column of a topic's status board, and every lane of its swimlane, by the hub's order (work
-  // management, WM-20; ADR-796 C4)
+  // every card of one column of the status board of a topic, and every lane of its swimlane, in the order of the hub
+  // (work management, WM-20; ADR-796 C4)
   'topic.board.cards',
   'topic.board.lanes',
   // every own issue type and every resolution of an organization, the archived ones too (work management, WM-19a;
