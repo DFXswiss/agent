@@ -137,6 +137,34 @@ def test_the_database_stores_a_pause_whole_or_not_at_all(watch: Watch) -> None:
     assert desk.rows(stored_now, device) == [(None, None)]
 
 
+def test_the_database_names_an_operator_or_a_release_request(watch: Watch) -> None:
+    """Migration `20261224093006_device_release_pause`: a closed device names exactly one of the two."""
+    desk = watch.desk
+    device = desk.scene.device.id
+    at = desk.hub.clock()
+    by = UUID(admin(watch).id)
+    request = "ab" * 32
+    update = (
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_paused_release = %s,"
+        " placement_pause_reason = %s WHERE id = %s"
+    )
+    refused: tuple[tuple[Any, Any, Any, Any], ...] = (
+        (at, by, request, REASON),
+        (None, None, request, None),
+        (at, None, request, None),
+        (at, None, request[1:], REASON),
+        (at, None, request.upper(), REASON),
+    )
+    for stored in refused:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            desk.execute(update, *stored, device)
+    desk.execute(update, at, None, request, REASON, device)
+    assert desk.rows("SELECT placement_paused_release FROM hub.device WHERE id = %s", device) == [(request,)]
+    for commit in ("0a" * 19, "0A" * 20):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", commit, device)
+
+
 def test_an_unknown_or_removed_device_is_not_found(watch: Watch) -> None:
     operator = admin(watch)
     removed = watch.world.device().id

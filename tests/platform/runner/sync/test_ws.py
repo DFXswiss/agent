@@ -483,6 +483,49 @@ def test_every_upgrade_names_the_runner_version_of_this_release(harness: Harness
     run(body)
 
 
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("commit", [COMMIT, None])
+def test_every_upgrade_names_the_release_commit(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, commit: str | None
+) -> None:
+    """ADR-075 addendum 12: every upgrade request, also a repeated one, names the commit of the release the daemon runs;
+    a runner outside a release directory sends no such header."""
+    monkeypatch.setattr(ws_module, "RELEASE_COMMIT", commit)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_commits == [commit, commit]
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    ("directory", "expected"),
+    [
+        (f"releases/{COMMIT}", COMMIT),
+        (f"checkouts/{COMMIT}", None),
+        ("releases/0123456789ab", None),
+        (f"releases/{COMMIT.upper()}", None),
+        ("releases/next", None),
+    ],
+)
+def test_the_release_commit_is_the_name_of_the_release_directory(
+    tmp_path: Path, directory: str, expected: str | None
+) -> None:
+    """The release layout of `scripts/release/runner_update.py`; also through the link `current` to it."""
+    package = tmp_path / directory / "src" / "agent_runner" / "sync"
+    package.mkdir(parents=True)
+    (package / "ws.py").touch()
+    assert ws_module.release_commit(package / "ws.py") == expected
+    (tmp_path / "current").symlink_to(tmp_path / directory)
+    assert ws_module.release_commit(tmp_path / "current/src/agent_runner/sync/ws.py") == expected
+
+
 @pytest.mark.parametrize("outcome", ["none", "error"])
 def test_the_upgrade_without_a_hardware_name(harness: Harness, outcome: str) -> None:
     async def body() -> None:

@@ -479,6 +479,34 @@ counts as "no limit" (the behaviour before this ADR).
 >   from the offline behaviour the owner asked for); a store on the device like addendum 10 (the hub decides placement
 >   and must know it without asking the device).
 
+> **Addendum 12 (2026-12-24): a production rollout closes and reopens devices, and proves the release they run.**
+> A rollout that runs without a person has to close each runner device before it changes it, open it again afterwards and know that the device really runs the new release.
+> Addendum 11 has only a person's switch, and the hub knew only the version number of a runner, which many releases share.
+>
+> - **Who.**
+>   The operator command `agent-hub release` on the hub's host, with the hub's environment and database, like every other operator command there: `pause <device> <commit> <request>`, `reopen <device> <commit> <request>`, `runs <device> <commit>` and `devices`.
+>   There is no route for it, so no session, agent or browser can close a device in the platform's name.
+> - **State at the hub.**
+>   `hub.device.placement_paused_release` holds the ID of the release request the platform closed the device for.
+>   A closed device names either an operator (`placement_paused_by`) or a release request, never both (migration `20261224093006_device_release_pause`); everything addendum 11 says about the effect of a closed device holds unchanged.
+>   The device row is the only state, so a restart of the hub between closing and reopening changes nothing.
+> - **Only its own pause.**
+>   `pause` leaves a device that is closed already as it is, whoever closed it, and is done.
+>   `reopen` opens a device only while its row names exactly this request; a device a person or another request closed stays closed, and the command is done as well.
+>   An operator who closes a device during a rollout takes the pause over: the time stays, the operator and the reason replace the request, and the rollout does not open the device any more.
+>   An operator may open a device a release closed, as every closed device.
+> - **Audit.**
+>   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
+> - **The release a device runs.**
+>   The runner names the commit of its release directory in the header `Agent-Runner-Commit` of every live-channel connection, read once when the daemon starts; the hub stores it in `hub.device.runner_commit`.
+>   `runs` is done only for a device that is connected now and whose stored commit is exactly the one asked for; the platform overview shows `runner_commit` per device.
+>   It is a statement of the runner about itself, like its version: the hub decides nothing by it, and it changes no placement.
+> - **Waiting sessions.**
+>   The command runs beside the hub's process and wakes no scheduler; the periodic rescheduling places the waiting sessions after a reopening.
+> - Open: a canary job of the platform on one named device (a signed commit GitHub verifies) is not built.
+>   The hub can neither seal a prompt nor sign a commit (ADR-003, ADR-538), and a closed device takes no job, so it needs a decision on the account, the repository and the right it would run with.
+> - Not chosen: a route with a machine credential (a new right for something only the hub's host does); a list of closed devices kept by the rollout (it would not see a person who closes a device meanwhile); the runner's version number as the proof (it names no release).
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the

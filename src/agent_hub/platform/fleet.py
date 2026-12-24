@@ -25,7 +25,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
   `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
   `runner_version` (KONZEPT E-89: the running and the expected runner version, `below_minimum_version` for a device
-  that gets no work, `agent_hub.device.runner_version.state_json`), `start_failures` (rule E-78 point 6, task
+  that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
+  named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
   `agent_hub.scheduler.health.state_json`), the capacity
   fields of
@@ -432,8 +433,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_SAMPLE = 15 + LOAD_WIDTH
-"""The first column of the sample in the device read (`_devices`): 15 device columns, the `LOAD_WIDTH` of
+_DEVICE_SAMPLE = 17 + LOAD_WIDTH
+"""The first column of the sample in the device read (`_devices`): 17 device columns, the `LOAD_WIDTH` of
 `LOAD_COLUMNS`."""
 
 
@@ -451,7 +452,8 @@ def _devices(
             " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
             " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS},"
+            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
+            f" d.runner_commit, {LOAD_COLUMNS},"
             f" {sample_select('s')}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f"{newest_sample('device', 'd.id::text')}"
@@ -481,11 +483,13 @@ def _devices(
                 "online": seen is not None and bool(row[12]) and seen > online,
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
-                "pause": pause_json(row[9], row[10], row[11]),
+                "pause": pause_json(row[9], row[10], row[11], row[15]),
                 # the stored class (derived once from the chip, set by an operator); None for a device without one
                 "vm_class": row[13],
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
+                # the release commit the runner named on its last connection; None: it named none
+                "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - LOAD_WIDTH : _DEVICE_SAMPLE]), now)),
@@ -499,12 +503,17 @@ def _devices(
     return devices, more
 
 
-def pause_json(at: datetime | None, by: UUID | None, reason: str | None) -> dict[str, Any] | None:
+def pause_json(
+    at: datetime | None, by: UUID | None, reason: str | None, release: str | None = None
+) -> dict[str, Any] | None:
     """The `pause` of a device (`agent_hub.platform.pause`): since when, which platform operator and why it is closed
-    for new sessions; None while it is open (the three columns are set together, migration
-    `0091_device_placement_pause`)."""
+    for new sessions; None while it is open. A device the platform closed for a release request
+    (`agent_hub.release.rollout`) has `by` null and names the request in `release` (the constraint
+    `device_placement_pause`: exactly one of the two)."""
     if at is None:
         return None
+    if release is not None:
+        return {"at": format_time(at), "by": None, "reason": reason, "release": release}
     return {"at": format_time(at), "by": str(by), "reason": reason}
 
 

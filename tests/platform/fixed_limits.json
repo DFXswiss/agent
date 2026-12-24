@@ -3018,6 +3018,10 @@
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
   },
+  "src/agent_hub/release/rollout.py": {
+   "commit[:12]": "size",
+   "running[:12]": "size"
+  },
   "src/agent_hub/coordinator/writes.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },

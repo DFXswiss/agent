@@ -322,6 +322,34 @@ In DEV and STG the host's timer switches the hub at the merge by itself (§0): t
 Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
 #1966 (ADR-820, WP-00) adds the raise file `runner_raises/ADR-820.json` (runner version 19, kind `vm`) and keeps `MINIMUM` at 6, and its runners need its hub's `decisions` (§0.2): its hub first, then its runners; an organisation's own device keeps working on its older runner until it updates itself.
 
+### 1.3 Closing the devices and proving their release
+
+A production rollout closes the runner devices for its release request, opens them again and proves what they run with the operator commands of the hub ([ADR-075 addendum 12](../adr/075-resource-choice.md)).
+They run on the hub's host with the hub's environment, like `agent-hub migrate`, and talk to the database directly:
+
+```sh
+agent-hub release devices                                  # one JSON line: every runner device
+agent-hub release pause  <device_id> <commit> <request>    # close it for new sessions
+agent-hub release runs   <device_id> <commit>              # prove that it runs this release
+agent-hub release reopen <device_id> <commit> <request>    # open it again
+```
+
+`<commit>` is the release commit (40 lower-case hex), `<request>` the ID of the release request (64 lower-case hex).
+`devices` prints `{"devices":[{"device_id","kind","state","online","runner_commit","pause"}]}`; the other three print one sentence.
+Every command may be repeated at any time, also in parallel.
+
+| Exit code | `pause` | `reopen` | `runs` |
+|---|---|---|---|
+| 0 | the device is closed, by this request or by somebody before | the device is open, or somebody else closed it and it stays closed | the device is connected and runs exactly this commit |
+| 1 | the hub knows no such runner device | the hub knows no such runner device | not connected, another release, no commit named, or no such runner device |
+| 2 | an argument or the hub's configuration is wrong | the same | the same |
+| 3 | the database is not reachable or refused the work: repeat the call | the same | the same |
+
+A rollout waits for `runs` by repeating it: exit 1 is normal until the new runner has connected.
+A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
+A device closed for new sessions keeps what runs on it (no drain, §2.2).
+After a rollout that ended early, open its devices with `reopen` and the same request, or as a platform operator with `agent-platform device resume` ([device-certification.md §5](device-certification.md#5-closing-a-device-for-new-sessions)).
+
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
