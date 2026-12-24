@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past pull_repos of the device state, so the guest of a new VM tells a main session to open a pull request its task already has"}

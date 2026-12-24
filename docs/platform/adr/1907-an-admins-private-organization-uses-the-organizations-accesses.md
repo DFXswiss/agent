@@ -32,7 +32,8 @@ The runner's and the relay's check of such an order against their own verified l
 
 ## The organization's own subscription of the second program
 
-The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key.
+The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key, and any further ones beside it.
+On a device that announced `model.program_records` a session of P takes the further records of P and of every X as a session of X does, each organization's own in the order of the choice among them (`access._further_steps`, `shared.ADMIN_FURTHER`); they count toward the volume bound of section 7a.
 It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
 Its readers are the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
 They read the session's own organization; for a session of P they also read the organizations X, as the scope above requires.
@@ -100,12 +101,13 @@ They read the session's own organization; for a session of P they also read the 
   - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
   - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
   - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
-  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access (`sessions.model_retry.after_credential`, V48 and V-PR2397);
-  - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42);
-  - `POST /v1/device/pr-watch`: a session started for a conflict (`contexts.watch._start`, V17, V-PR2397);
-  - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup placed again after the commit (`scheduler.reschedule`, V-PR2397).
+  - `POST /v1/me/telegram/test`: the owner's ended orchestrator session placed again (`monitorops.orchestrator.place`, V42).
+  The routes whose sessions the scheduler's worker places right after the answer since #2431 (ADR-2431; the rule is judged on the worker, by the same `load.choose_reaching`, not in the request):
+  - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access, at most `model_retry.IN_REQUEST` (5) created in the request and the others by `model_retry.continue_later` (`sessions.model_retry`, V48, M54);
+  - `POST /v1/device/pr-watch`: a session started for a conflict, at most `watch.STARTS_PER_REPORT` (5) per report (`contexts.watch._start`, V17);
+  - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup (the signal `sessions.waiting`, `scheduler.reschedule`, V-PR2431).
   The jobs that run it (no request path):
-  - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`);
+  - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`), the scheduler's worker among them;
   - `capacity.balance`, `capacity.rebalance` and `capacity.stuck` (`room.plan`);
   - `failover.sweep`, `failover.outdated`, `failover.keyless` (`load.monitor_holder`) and `failover.watchdog`;
   - `sessions.overflow`, `monitor.jobs.sweep` and `heal_orchestrators`;
@@ -113,12 +115,12 @@ They read the session's own organization; for a session of P they also read the 
   Measured with the switch on at the volume bound of 180 candidates, with a private-only device online beside a serving one and every placement judging both by the one rule: every request that places one session below 100 ms by the hub's measure.
   The figures are in the entries named above, in `tests/platform/hub/models/test_admin_private_access_timing.py` and in `tests/platform/hub/models/test_admin_private_placement_timing.py`.
   A whole placement of such a session took at most 10.6 ms (`load.decide`) and 6.1 ms (`load.elsewhere`) in the first file.
-  A route that places several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) pays a placement per session, as it pays the placement without the switch, and bounds their number only by the report's items (`contexts.watch.ITEMS_MAX`).
-  Driven in the second file, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` cross 100 ms from about four sessions in one request on; that is recorded as the open violation V-PR2397 of the hub-call inventory.
-  The second file drives each route also with the switch off, where the placement makes exactly the statements before #2397, and V-PR2397 holds the figures before and after (ADR-1191 section 6), develop 6b89102 among them.
-  One session per request, slowest of 20 (develop / switch off / switch on): the placement choice 29.3 / 14.9 / 35.3 ms, the credential write 23.5 / 19.2 / 31.0 ms, the conflict report 28.1 / 15.7 / 32.2 ms.
-  The heavy series cross 100 ms on develop and with the switch off as well (at most 293.3, 259.4 and 1,469.4 ms on develop), so the overrun is older than #2397; in the same run the rule adds about 10 to 14 ms per session placed (22.4, 21.1 and 21.1 against 12.6, 6.8 and 7.9 ms).
-  Its repair is the pull request V-PR2397 names, which places these sessions after the answer.
+  Before #2431 a route that placed several sessions in one request (`model_retry.after_credential`, `contexts.watch`, `scheduler.reschedule`) paid a placement per session in the request, as it paid the placement without the switch, and bounded their number only by the report's items (`contexts.watch.ITEMS_MAX`).
+  Driven in the second file on heads of #2397 before #2431 was merged, `PUT /v1/tasks/{task}/placement`, `PUT /v1/me/credentials/{kind}` and `POST /v1/device/pr-watch` crossed 100 ms from about four sessions in one request on; #2431 records those cells (V-PR2431, V48 and V17 of the hub-call inventory).
+  Those figures stay as the state before #2431 (ADR-1191 section 6), the switch off making exactly the statements before #2397; one session per request, slowest of 20 (develop 6b89102 / switch off / switch on): the placement choice 29.3 / 14.9 / 35.3 ms, the credential write 23.5 / 19.2 / 31.0 ms, the conflict report 28.1 / 15.7 / 32.2 ms.
+  The heavy series crossed 100 ms on develop and with the switch off as well (at most 293.3, 259.4 and 1,469.4 ms on develop), so the overrun was older than #2397; in the same run the rule added about 10 to 14 ms per session placed (22.4, 21.1 and 21.1 against 12.6, 6.8 and 7.9 ms).
+  The merged repair is #2431 (ADR-2431): these routes leave every placement to the scheduler's worker right after the answer, the credential write creates at most `model_retry.IN_REQUEST` (5) attempts in the request and the worker the others, and a report starts at most `watch.STARTS_PER_REPORT` (5).
+  Since that merge the second file measures each request by the hub's measure, drains the worker outside the measure and asserts that every waiting session is placed there by the rule, every request and every statement of the worker within 100 ms.
 - Every reader takes the switch from its own configuration and passes it on: a route the request's (`config.features`), a job the job's, the decision and the placement the configuration the hub bound (`agent_hub.scheduler.settings`, `Facts.admin_on`).
   Without that binding no decision is made and the placement judges as with the switch off; so right after a start the views answer by their configuration and no decision is made before the binding.
 
@@ -341,7 +343,6 @@ WITH pairs AS (
   SELECT s.private_org, c.id
   FROM served s
   JOIN hub.credential c ON c.owner_id = s.org AND c.kind = 'openai_subscription' AND c.owner_kind = 'org'
-    AND c.is_primary
 )
 SELECT private_org, count(DISTINCT id) AS candidates
 FROM (SELECT * FROM released UNION ALL SELECT * FROM program) found

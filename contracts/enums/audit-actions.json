@@ -298,6 +298,10 @@
       "group": "credential"
     },
     {
+      "action": "credential.reveal",
+      "group": "credential"
+    },
+    {
       "action": "subscription.transfer_start",
       "group": "credential"
     },
@@ -742,6 +746,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -819,6 +827,10 @@
     },
     {
       "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.kas",
       "group": "read"
     },
     {
@@ -1170,6 +1182,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.notices",
       "group": "read"
     },
@@ -1503,6 +1519,10 @@
     },
     {
       "action": "read.workgroup.merge_constraints",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_conditions",
       "group": "read"
     },
     {
@@ -2258,6 +2278,14 @@
       "group": "task"
     },
     {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2347,6 +2375,10 @@
     },
     {
       "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "rule.switch",
       "group": "settings"
     },
     {

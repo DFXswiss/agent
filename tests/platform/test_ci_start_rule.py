@@ -10,13 +10,14 @@ request's (develop -> staging or staging -> main, ADR-957; no review comments by
 job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of a pull request that enters it at its
 merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
-cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
-enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
-on staging, where a person's run on a newer head replaces it). A heavy suite starts only by hand, also on the newest
-staging head: a person starts the release suites there (`RELEASE_SUITES_FILE`, ADR-1065 sections 9 and 11), and no
-push and no gate starts one (`RELEASE_GATE_STARTS` is empty since the amendment of 2026-12-19, section 11, the default
-CI budget); the deploy workflows keep their serialization.
+cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: its one job starts a
+chain of links `ci-cancel-<target>.yml`, each entering the group of one light workflow or heavy suite of the branch and
+calling the next, ending in `ci-cancel-nothing.yml`, whose job is skipped by `if: false`; a heavy suite a person
+started by hand on develop, staging or main runs to its end, except on staging, where a person's run on a newer head
+replaces it). A heavy suite starts only by hand, also on the newest staging head: a person starts the release suites
+there (`RELEASE_SUITES_FILE`, ADR-1065 sections 9 and 11), and no push and no gate starts one (`RELEASE_GATE_STARTS` is
+empty since the amendment of 2026-12-19, section 11, the default CI budget); the deploy workflows keep their
+serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -27,6 +28,7 @@ examples, since this repository runs no guard any more, ADR-871 phase 3).
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -56,27 +58,58 @@ commit it started on), and on staging the gate's run on the newer head replaces 
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
-"""The canceller (ADR-957): one run per push or closed pull request; its job `<target stem>` enters the group of
-`<target>` on that branch and cancels its running or waiting run (no runner)."""
+"""The canceller (ADR-957): one run per push or closed pull request; its one job `cancel` starts the chain of
+`CANCEL_CHAIN`, whose link of each target enters the group of `<target>` on that branch and cancels its running or
+waiting run (no runner, ADR-957, addendum "One canceller row")."""
 CANCEL_NOTHING = "ci-cancel-nothing.yml"
-"""The workflow every job of the canceller calls: one job, skipped by `if: false`, so no job of a canceller run takes a
-runner."""
+"""The end of the canceller's chain: one job, skipped by `if: false`, so no job of a canceller run takes a runner and
+only this job lists a check."""
 CANCEL_USES = f"./.github/workflows/{CANCEL_NOTHING}"
-CANCELLERS = frozenset({CANCEL_FILE, CANCEL_NOTHING})
+CANCEL_JOB = "cancel"
+"""The one job of the canceller and of each link of its chain."""
+CANCEL_CHAIN = (
+    "test.yml",
+    "platform-runner.yml",
+    "platform-web.yml",
+    "platform-web-e2e.yml",
+    "platform-static.yml",
+    "platform-pr-check.yml",
+)
+"""The targets in the order of the chain: the heavy suites first, so a light run the hub dispatches in the seconds the
+chain runs, which cancels the link that holds its group and the links after it, never keeps a heavy suite's older run
+going; its own group cancels the older light run."""
+
+
+def stem(target: str) -> str:
+    """The canceller link's name of a target (`platform-static.yml` -> `platform-static`)."""
+    return target.rsplit(".", 1)[0]
+
+
+def link(target: str) -> str:
+    """The workflow file of the chain's link of `target` (`test.yml` -> `ci-cancel-test.yml`)."""
+    return f"ci-cancel-{stem(target)}.yml"
+
+
+CANCEL_LINKS = {link(target): target for target in CANCEL_CHAIN}
+"""Each link of the chain and the target whose group it holds."""
+CANCEL_CALLS = dict(
+    zip(
+        (CANCEL_FILE, *(link(target) for target in CANCEL_CHAIN)),
+        (*(f"./.github/workflows/{link(target)}" for target in CANCEL_CHAIN), CANCEL_USES),
+        strict=True,
+    )
+)
+"""What the job of the canceller and of each link calls: the next link, the last one `ci-cancel-nothing.yml`."""
+CANCELLERS = frozenset({CANCEL_FILE, CANCEL_NOTHING, *CANCEL_LINKS})
 CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 ADR_957 = "957-fewer-ci-runs-per-head.md"
 """The ADR of one canceller run per push, the release pull requests' light results from the push runs of their heads
 and the guard's filtered `workflow_run`."""
 
 
-def stem(target: str) -> str:
-    """The canceller's job ID of a target (`platform-static.yml` -> `platform-static`)."""
-    return target.rsplit(".", 1)[0]
-
-
 def canceller_job(workflows: dict[str, dict[Any, Any]], target: str) -> dict[str, Any]:
-    """The job of the canceller that cancels `target`."""
-    job: dict[str, Any] = workflows[CANCEL_FILE]["jobs"][stem(target)]
+    """The job of the canceller's chain that cancels `target`: the one job of its link."""
+    job: dict[str, Any] = workflows[link(target)]["jobs"][CANCEL_JOB]
     return job
 
 
@@ -173,8 +206,14 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
-    f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
-    f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
+    f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
+    f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
+    f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
+    f"{WF}ci-cancel-platform-web.yml": "d8124c2f3d0c79615fd7d147c20f607faf43bc784eb927b9b2a2cc1b96ea656c",
+    f"{WF}ci-cancel-platform-web-e2e.yml": "a305b9817f482e288dcde794d9dea792509caf8f5f8531fd9884dfc0f682d195",
+    f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
+    f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
+    f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
@@ -278,6 +317,8 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
     # every run and attempt ends within its minute and reports on its own head
     "platform-release-source.yml": None,
+    # one run at a time on every branch: two runs would enter results in the same file next to each other
+    "heavy-results.yml": "heavy-results",
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
@@ -596,8 +637,11 @@ def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
     return _matches(include, name)
 
 
-HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
-"""A heavy suite: by hand, or called by the release suites a person started (`RELEASE_SUITES_FILE`)."""
+CALL_TRIGGER = {"inputs": ["commit"]}
+"""The call of a heavy suite; the input is the commit of develop that `heavy-results.yml` tests."""
+HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": CALL_TRIGGER}
+"""A heavy suite: by hand, or called by a workflow a person started, the release suites (`RELEASE_SUITES_FILE`) or
+`heavy-results.yml`."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
@@ -605,9 +649,13 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "ci-after-review-1.yml": {"issue_comment": {"types": ["created"]}, "workflow_dispatch": {"inputs": ["pr"]}},
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
-    "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
-    # the volume run of the hub: by hand only, with the ref it measures; no heavy suite of the release suites
-    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}},
+    **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
+    # by hand only: every heavy suite on one commit of develop, and the pull request with their results
+    "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
+    "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
+    # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`; no heavy suite of
+    # the release suites
+    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
         "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},
@@ -807,11 +855,12 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
 
 
 def _takes_no_runner(job: dict[str, Any]) -> bool:
-    """A job that is skipped by `if: false`, or that only calls `ci-cancel-nothing.yml` (whose own job is skipped by
-    `if: false`, `_canceller_breaches`) with no `if`, `needs`, `strategy` or `with` of its own (ADR-957)."""
+    """A job that is skipped by `if: false`, or that only calls a link of the canceller's chain or its end
+    `ci-cancel-nothing.yml` (whose own job is skipped by `if: false`, `_canceller_breaches`) with no `if`, `needs`,
+    `strategy` or `with` of its own (ADR-957)."""
     if job.get("if") is False:
         return True
-    return job.get("uses") == CANCEL_USES and set(job) <= {"name", "concurrency", "uses"}
+    return job.get("uses") in set(CANCEL_CALLS.values()) and set(job) <= {"name", "concurrency", "uses"}
 
 
 def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str]:
@@ -961,14 +1010,15 @@ def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newe
 
 
 def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902() -> None:
-    """Review 2: the gate, the six jobs of the canceller and the job it calls are exclusions of `.github/a38.json` with
-    their reasons, and the reason of `platform-pr-check` states ADR-902, not the label rule of ADR-889
-    (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
+    """Review 2: the gate, the job of the canceller, the job of each link of its chain and the job at its end are
+    exclusions of `.github/a38.json` with their reasons, and the reason of `platform-pr-check` states ADR-902, not the
+    label rule of ADR-889 (`tests/test_a38_policy_manifest.py` proves the inventory complete)."""
     manifest = json.loads((ROOT / ".github" / "a38.json").read_text(encoding="utf-8"))
     reasons = {(entry["workflow"], entry["job"]): entry["reason"] for entry in manifest["exclusions"]}
     assert "part of the review process" in reasons[(f"{WF}{GATE_FILE}", GATE_JOB)]
-    for target in sorted(CANCEL_TARGETS):
-        assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_FILE}", stem(target))]
+    assert set(CANCEL_CHAIN) == CANCEL_TARGETS
+    for name in sorted({CANCEL_FILE, *CANCEL_LINKS}):
+        assert "skipped by if: false" in reasons[(f"{WF}{name}", CANCEL_JOB)]
     assert "skipped by if: false" in reasons[(f"{WF}{CANCEL_NOTHING}", "nothing")]
     check = reasons[(f"{WF}platform-pr-check.yml", "check")]
     assert "ADR-902" in check
@@ -1318,33 +1368,44 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         return _nothing_breaches(name, data)
     found: list[str] = []
     on = triggers(data)
-    if set(on) != {"push", "pull_request"} or on.get("push") != CANCEL_PUSH or on.get("pull_request") != CANCEL_CLOSE:
-        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
+    if name == CANCEL_FILE:
+        if (
+            set(on) != {"push", "pull_request"}
+            or on.get("push") != CANCEL_PUSH
+            or on.get("pull_request") != CANCEL_CLOSE
+        ):
+            found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
+    elif trigger_set(data) != {"workflow_call": {}}:
+        found.append(f"{name}: canceller trigger {trigger_set(data)} is not workflow_call alone")
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     if "concurrency" in data:
         found.append(f"{name}: canceller with a workflow-level group (one run would cancel only one target)")
     jobs = data.get("jobs") or {}
-    wanted = {stem(target): target for target in CANCEL_TARGETS}
-    for job_name in sorted(set(jobs) - set(wanted)):
+    for job_name in sorted(set(jobs) - {CANCEL_JOB}):
         found.append(f"{name}/{job_name}: cancels {job_name}, which is no light workflow or heavy suite")
-    for job_name, target in sorted(wanted.items()):
-        job = jobs.get(job_name)
-        if not isinstance(job, dict):
-            found.append(f"{name}/{job_name}: {target} has no canceller job")
-            continue
-        found += _canceller_job_breaches(f"{name}/{job_name}", job, target, workflows.get(target))
+    job = jobs.get(CANCEL_JOB)
+    target = CANCEL_LINKS.get(name, CANCEL_CHAIN[0])
+    if not isinstance(job, dict):
+        found.append(f"{name}/{CANCEL_JOB}: {target} has no canceller job")
+    elif name == CANCEL_FILE:
+        # the start of the chain holds no group: it only calls the first link
+        if job != {"name": "cancel older runs", "uses": CANCEL_CALLS[name]}:
+            found.append(f"{name}/{CANCEL_JOB}: canceller job runs (keys {sorted(job)}, uses {job.get('uses')!r})")
+    else:
+        found += _canceller_job_breaches(f"{name}/{CANCEL_JOB}", job, target, workflows.get(target), CANCEL_CALLS[name])
     return found
 
 
-def _canceller_job_breaches(where: str, job: dict[str, Any], target: str, target_data: Any) -> list[str]:
-    """One job of the canceller: its exact keys, the call of `ci-cancel-nothing.yml`, its name, `cancel-in-progress`
-    and its group, which is the target's group with the canceller key."""
+def _canceller_job_breaches(where: str, job: dict[str, Any], target: str, target_data: Any, uses: str) -> list[str]:
+    """The one job of a link of the canceller's chain: its exact keys, the call of the next link (`uses`, the last one
+    `ci-cancel-nothing.yml`), its name, `cancel-in-progress` and its group, which is the target's group with the
+    canceller key."""
     found: list[str] = []
-    if set(job) != {"name", "concurrency", "uses"} or job.get("uses") != CANCEL_USES:
+    if set(job) != {"name", "concurrency", "uses"} or job.get("uses") != uses:
         found.append(f"{where}: canceller job runs (keys {sorted(job)}, uses {job.get('uses')!r})")
-    if job.get("name") != f"cancel older runs ({stem(target)})":
-        found.append(f"{where}: canceller job name {job.get('name')!r} is not 'cancel older runs ({stem(target)})'")
+    if job.get("name") != stem(target):
+        found.append(f"{where}: canceller job name {job.get('name')!r} is not {stem(target)!r}")
     concurrency = job.get("concurrency")
     if not isinstance(concurrency, dict) or concurrency.get("cancel-in-progress") is not True:
         found.append(f"{where}: canceller without cancel-in-progress: true")
@@ -1632,8 +1693,8 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     # K) the workflow's group decides what a newer commit cancels: a job's own group would keep the older run. Only the
-    # canceller's jobs have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
-    if "concurrency" in job and name != CANCEL_FILE:
+    # jobs of the canceller's links have one each, exactly their target's group (`_canceller_job_breaches`, ADR-957)
+    if "concurrency" in job and name not in CANCEL_LINKS:
         found.append(f"{where}: job-level concurrency")
     # c) the exact light gate on every light job
     if light:
@@ -1916,7 +1977,8 @@ def test_every_allowlisted_workflow_exists() -> None:
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
-    """By hand, or called by the release suites, which start only by hand as well (ADR-1065 section 11)."""
+    """By hand, or called by the release suites (ADR-1065 section 11) or by `heavy-results.yml`, which start only by
+    hand as well."""
     for name in sorted(HEAVY_SUITES):
         assert set(triggers(load(WORKFLOWS / name))) == MANUAL, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
@@ -1926,9 +1988,10 @@ def test_the_heavy_suites_start_only_by_hand() -> None:
         for job in data["jobs"].values()
         if _workflow_file(str(job.get("uses") or "")) in HEAVY_SUITES
     }
-    assert set(callers) == {RELEASE_SUITES_FILE}, callers
+    assert set(callers) == {RELEASE_SUITES_FILE, "heavy-results.yml"}, callers
     assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"workflow_dispatch": {}}
-    assert set(triggers(load(WORKFLOWS / RELEASE_SUITES_FILE))) == {"workflow_dispatch"}
+    for name in callers:
+        assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
 
 
 def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> None:
@@ -2644,25 +2707,25 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"concurrency": {"group": "gate", "cancel-in-progress": True}}),
         "serialized workflow got a concurrency group",
     ),
-    # X) the canceller (ADR-957): one run per push, one job per target, each in exactly its target's group
+    # X) the canceller (ADR-957): one run per push, one chain of links, each link in exactly its target's group
     (
         "X-group-differs",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"]["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
         "canceller group",
     ),
     (
         "X-heavy-group-differs",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["test"]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
+        link("test.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
         "canceller group",
     ),
     # the push-only guard of the former key is redundant since the trigger leaves those pushes out: one key for all
     *[
         (
             f"X-keeps-the-push-guard-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
+            link(f"{job}.yml"),
+            lambda d, job=job: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
             "canceller group",
         )
         for job in (
@@ -2676,22 +2739,22 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ],
     (
         "X-two-targets-share-a-group",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web-e2e"]["concurrency"].update(
-            {"group": d["jobs"]["platform-web"]["concurrency"]["group"]}
+        link("platform-web-e2e.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
+            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("platform-web-e2e-", "platform-web-", 1)}
         ),
         "canceller group",
     ),
     (
         "X-no-cancel",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update({"cancel-in-progress": False}),
+        link("platform-pr-check.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"cancel-in-progress": False}),
         "without cancel-in-progress",
     ),
     (
         "X-no-group",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"].pop("concurrency"),
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].pop("concurrency"),
         "without cancel-in-progress",
     ),
     (
@@ -2702,32 +2765,56 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-target-missing",
-        CANCEL_FILE,
-        lambda d: d["jobs"].pop("platform-web-e2e"),
+        link("platform-web.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": f"./.github/workflows/{link('platform-static.yml')}"}),
+        "canceller job runs",
+    ),
+    (
+        "X-link-without-its-job",
+        link("platform-web-e2e.yml"),
+        lambda d: d["jobs"].pop(CANCEL_JOB),
         "has no canceller job",
+    ),
+    (
+        "X-start-holds-a-group",
+        CANCEL_FILE,
+        lambda d: d["jobs"][CANCEL_JOB].update({"concurrency": {"group": "x", "cancel-in-progress": True}}),
+        "canceller job runs",
+    ),
+    (
+        "X-start-skips-the-chain",
+        CANCEL_FILE,
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": CANCEL_USES}),
+        "canceller job runs",
+    ),
+    (
+        "X-link-on-push",
+        link("test.yml"),
+        lambda d: d[True].update({"push": None}),
+        "is not workflow_call alone",
     ),
     (
         "X-unknown-target",
         CANCEL_FILE,
-        lambda d: d["jobs"].update({"lint": dict(d["jobs"]["test"])}),
+        lambda d: d["jobs"].update({"lint": dict(d["jobs"][CANCEL_JOB])}),
         "which is no light workflow or heavy suite",
     ),
     (
         "X-job-runs-on-a-runner",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["test"].update({"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}),
+        link("test.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}),
         "canceller job runs",
     ),
     (
         "X-job-calls-another-workflow",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"].update({"uses": "./.github/workflows/platform-runner.yml"}),
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": "./.github/workflows/platform-runner.yml"}),
         "canceller job runs",
     ),
     (
         "X-job-with-a-condition",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"].update({"if": "github.event_name == 'push'"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"if": "github.event_name == 'push'"}),
         "canceller job runs",
     ),
     (
@@ -2756,8 +2843,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-required-name",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"].update({"name": "static"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"name": "static"}),
         "carries the required check name",
     ),
     (
@@ -2768,8 +2855,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-other-name",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web"].update({"name": "cancel older runs (test)"}),
+        link("platform-web.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"name": "test"}),
         "canceller job name",
     ),
     (
@@ -2858,10 +2945,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     *[
         (
             f"X-release-close-cancels-nothing-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update(
+            link(f"{job}.yml"),
+            lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
                 {
-                    "group": d["jobs"][job]["concurrency"]["group"].replace(
+                    "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                         "github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) ||",
                         "github.head_ref) || format('closed-{0}', github.run_id)) ||",
                     )
@@ -2874,10 +2961,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     *[
         (
             f"X-release-close-cancels-develop-{job}",
-            CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update(
+            link(f"{job}.yml"),
+            lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
                 {
-                    "group": d["jobs"][job]["concurrency"]["group"].replace(
+                    "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                         "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && ",
                         "",
                     )
@@ -3315,16 +3402,16 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-key-is-the-merge-ref",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-static"]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.ref }}"}),
         "canceller group",
     ),
     (
         "X-closed-fork-joins-a-branch",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-runner"]["concurrency"].update(
+        link("platform-runner.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
             {
-                "group": d["jobs"]["platform-runner"]["concurrency"]["group"].replace(
+                "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
                     "github.event.pull_request.head.repo.full_name == github.repository && ", ""
                 )
             }
@@ -3333,13 +3420,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-release-pr-cancels-develop",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update(
-            {
-                "group": d["jobs"]["platform-pr-check"]["concurrency"]["group"].replace(
-                    "github.head_ref != 'develop' && ", ""
-                )
-            }
+        link("platform-pr-check.yml"),
+        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
+            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("github.head_ref != 'develop' && ", "")}
         ),
         "canceller group",
     ),
@@ -6515,8 +6598,35 @@ def test_a_feature_push_starts_one_canceller_run_without_a_runner() -> None:
         return "push" in on and not long_lived_only
 
     assert [name for name, data in sorted(workflows.items()) if feature_push(data)] == [CANCEL_FILE]
-    assert all(_takes_no_runner(job) for job in workflows[CANCEL_FILE]["jobs"].values())
+    for name in (CANCEL_FILE, *CANCEL_LINKS):
+        assert all(_takes_no_runner(job) for job in workflows[name]["jobs"].values()), name
     assert all(job.get("if") is False for job in workflows[CANCEL_NOTHING]["jobs"].values())
+
+
+def test_the_canceller_lists_one_check_through_its_chain() -> None:
+    """ADR-957, addendum "One canceller row": the canceller's run follows one chain of calls from `ci-cancel.yml`
+    through one link per target, heavy suites first, to `ci-cancel-nothing.yml`; only that skipped job lists a check, so
+    a head shows one canceller row (shown on #2526 at 1bc6fda0) instead of one per target, and the chain stays within
+    the ten workflows GitHub nests."""
+    workflows = committed()
+    name, order, rows = CANCEL_FILE, [], []
+    while name != CANCEL_NOTHING:
+        job = workflows[name]["jobs"][CANCEL_JOB]
+        rows.append(job["name"])
+        if name in CANCEL_LINKS:
+            order.append(CANCEL_LINKS[name])
+        name = job["uses"].removeprefix("./.github/workflows/")
+    assert order == list(CANCEL_CHAIN)
+    assert [target for target in order if target in HEAVY_SUITES] == order[: len(HEAVY_SUITES)]
+    assert len(rows) + 1 <= 10
+    leaves = list(workflows[CANCEL_NOTHING]["jobs"].values())
+    assert len(leaves) == 1
+    assert leaves[0]["if"] is False
+    row = " / ".join([*rows, leaves[0]["name"]])
+    assert row == (
+        "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / "
+        "platform-pr-check / nothing to run"
+    )
 
 
 GATE_PIN_RULE = (
@@ -6956,27 +7066,82 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
-# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
-# platform-web.yml runs the same commands on the release head.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
+# every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998), and so does a dispatch on
+# staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
+# same commands on the release head.
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks and
-then the release build checks, so the job keeps its limit. Each part is a shell function of the step's script
+"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web
+checks, then the launcher check and then the release build checks, so the job keeps its limit. Each part
+is a shell function of the step's script
 (`_part`); the rest of the script runs them, and tests/platform/test_light_consistency.py runs the whole step with
 stand-ins (a failing part fails the step, each output has a group of its own)."""
 PARTS_END = "# The parts end here; the rest runs them.\n"
 """The line of the step's script after the last part."""
 PRIORITIES = {
-    "the platform tests beside the web lane": "nice -n 10",
+    "the platform tests beside the launcher check and the web parts": "nice -n 10",
     "lint, format and types of the web client and the E2E harness": "nice -n 19",
+    "the Python checks of the E2E harness alone (`WEB_STATIC_PATHS`)": "nice -n 19",
     "the release build checks": "nice -n 19",
 }
-"""Who steps back while both lanes share the runner's few cores, by how tight a part's own time limits are.
+"""Who steps back while the lanes share the runner's few cores, by how tight a part's own time limits are.
 `nice` changes no limit and no check. The web and UI tests (Vitest: hooks and tests with limits of seconds) and
-`npm ci`, which they wait for, keep the normal priority. The platform tests (180 s per test) step back behind
-them, and what has no limit of its own steps back behind both. Before, a hook of `web/tests/ui/setup.ts` ran into
-its 10 s beside the four workers of the platform tests at the same priority (run 51523928787)."""
+`npm ci`, which they wait for, keep the normal priority, and so does the launcher check (its Go tests bound their
+calls by a second or two). The platform tests (180 s per
+test) step back behind them, and what has no limit of its own steps back behind both. Before, a hook of
+`web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
+(run 51523928787), and again beside the launcher check in a lane of its own at the normal priority (run
+51547383463), so the launcher check starts only after the web part ended (`LAUNCHER_START`)."""
+ALONE_RULE = [
+    "alone=no",
+    'if [ "$GITHUB_EVENT_NAME" = push ]; then alone=yes; fi',
+    'if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/staging ]; then',
+    "  alone=yes",
+    "fi",
+]
+"""The lines of the parts step that say which runs take the platform tests alone, without the web parts and the
+launcher check: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging`
+(amendment of 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and
+the release gate counts it as the head's `check`; the gate requires the jobs of platform-web.yml, which run the
+commands of the parts left out, at the same head before main (tests/platform/test_release_gate.py). No gate
+requires them at a head of develop or main, so a dispatch there, like a feature run and the merge queue, runs every
+part (tests/platform/test_light_consistency.py runs the step for each)."""
+LAUNCHER_STEP_RUN = "make launcher-check"
+"""The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step in a
+feature run and in the merge queue. It was a step of its own before the parts (#2230), on every event, and added its
+68 to 87 s to the job, which then ran into its limit on a push to staging (run 51534817605) and to main (run
+51534931486). No push runs it any more (ADR-1998, amendment of 2026-12-24): the release head gets it in the job
+`e2e static` of platform-web.yml (tests/platform/test_release_gate.py)."""
+LAUNCHER_GUARD_RUN = "python3 -I scripts/light_consistency.py launcher"
+"""The guard of tests/platform/launcher that reads the launcher's build, which the launcher part runs right after
+the check wrote that build (`run_launcher` of scripts/light_consistency.py). The platform tests of the job skip it
+(`LAUNCHER_CHECK=skipped`): they end before the launcher check, which starts after the web part."""
+LAUNCHER_CHECK_PATHS = (
+    "launcher",
+    "scripts/launcher",
+    "images/launcher",
+    "tests/platform/launcher",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""What the launcher part reads, in the order of the step. A feature dispatch whose head equals develop in all of
+them runs no launcher check, as the release build part does for `WEB_CHECK_PATHS`:
+
+- `launcher`: the Go module `scripts/launcher/check.sh` formats, vets, tests and builds;
+- `scripts/launcher`: `check.sh` itself and `go.sh`, the pinned toolchain it calls;
+- `images/launcher`: the hub roots a Go test reads (`../../../images/launcher/hub-roots.pem` in
+  `launcher/cmd/agent-launcher/main_test.go`);
+- `tests/platform/launcher`: the guard of the build and the helper it reads the build with;
+- `scripts/light_consistency.py`: the script that runs that guard (`LAUNCHER_GUARD_RUN`);
+- `Makefile`: the target `launcher-check`;
+- the workflow: the part itself.
+
+`test_the_launcher_paths_cover_what_the_launcher_check_reads` derives the list from those files, so a path the
+check starts to read and the list does not name is noticed. The pins of the step in this file and in
+tests/platform/test_light_consistency.py are not in the list: they describe the workflow, which is, and they
+change with every pull request that touches another part of the job."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
@@ -7015,7 +7180,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
-        "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 5 || github.event_name == 'push' && 6 || 7 }}"
     )
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -7044,8 +7209,8 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
         assert path in lines[0]
     # the step starts the part, after the web checks in the copy of the checkout, on every event but a push
     runner = step["run"].partition(PARTS_END)[2].split("\n")
-    start = runner.index('  ( cd "$tree" && { part web_static; part web_build; } ) &')
-    assert runner[start - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    start = runner.index('  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &')
+    assert runner[start - 1] == 'if [ "$alone" = no ]; then'
     assert runner[-5:] == ["wait", "trap - INT TERM", "show", 'exit "$failed"', ""]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
@@ -7092,6 +7257,55 @@ WEB_STATIC_RECIPES = {
 `platform-e2e`, nothing else; the target itself has only these five as prerequisites and no recipe."""
 
 
+WEB_STATIC_PATHS = (
+    "web",
+    "e2e/platform",
+    "contracts",
+    "src/agent_platform/guide.md",
+    "docs/platform/calm-pages-work-packages.md",
+    "tests/platform/light-consistency.json",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""What the web part reads, in the order of the step (ADR-2546). A feature dispatch whose branch changes none of them
+since its merge base with develop runs only the Python checks of the E2E harness (`platform-static-e2e-py`):
+
+- `web`: the web client, its tests, its lock file and the configurations of ESLint, Prettier, tsc and Vitest;
+- `e2e/platform`: the E2E harness, whose TypeScript ESLint, Prettier and tsc check;
+- `contracts`: the fixtures and vectors the tests import or read;
+- `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`: what two listed tests read;
+- `tests/platform/light-consistency.json` and `scripts/light_consistency.py`: which tests run, and how;
+- `Makefile`: the targets of the static checks;
+- the workflow: the part itself.
+
+The Python checks of the harness are not left out, since mypy follows the harness's imports into `src/`.
+`test_the_web_paths_cover_what_the_web_checks_read` of tests/platform/test_light_consistency.py, a light test, derives
+the reads from the code."""
+WEB_STATIC_E2E_PY = "make --output-sync=target PYTHON=python3 platform-static-e2e-py"
+"""The one command of a web part whose branch changes nothing the web checks read."""
+WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Python checks of the E2E harness run\n"
+"""The one line such a part prints before that command."""
+WEB_STATIC_SKIP = (
+    "web_paths=(web e2e/platform contracts src/agent_platform/guide.md\n"
+    "  docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json\n"
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
+    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
+    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
+    "  && git fetch --quiet --unshallow --no-tags --filter=blob:none \\\n"
+    "    origin +refs/heads/develop:refs/remotes/origin/develop \\\n"
+    '  && git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then\n'
+    f'  echo "{WEB_STATIC_EQUAL.rstrip()}"\n'
+    f"  nice -n 19 {WEB_STATIC_E2E_PY}\n"
+    "  exit\n"
+    "fi\n"
+)
+"""How the web part decides. It compares with the merge base (`...`), not with the tip of develop as the launcher and
+the release build part do: develop moves in `web/` all the time, and what it changed there was checked with the pull
+request that brought it. It names develop by the full ref, which no branch or tag of a head can stand for
+(`test_no_name_of_a_branch_or_tag_stands_for_develop`). `exit` hands on the code of the command before it."""
+
+
 def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
     """The prerequisites and the recipe lines of `target`, up to the next blank line."""
     rest = makefile.partition(f"\n{target}:")[2]
@@ -7107,7 +7321,9 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The part runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A push run skips it: only light
+    install (ruff, mypy), beside the platform tests and in a copy of the checkout. A feature run whose branch changes
+    nothing these checks read runs only the Python checks of the E2E harness (`WEB_STATIC_SKIP`,
+    `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips it: only light
     checks run automatically (owner decision of 2026-12-22, ADR-1998), and the release head gets these checks in
     platform-web.yml of the release suites, which the release gate requires before main
     (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types alone, the same work as
@@ -7115,7 +7331,7 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     steps = _pr_check_steps()
     step = _web_static_step()
     # `part` takes the exit code with `||`, so `set -e` does not act inside a part: every command is joined with `&&`
-    assert _part(step["run"], "web_static") == (
+    assert _part(step["run"], "web_static") == WEB_STATIC_SKIP + (
         "npm ci --prefix web \\\n"
         "  && python3 -I scripts/light_consistency.py web \\\n"
         "  && python3 -I scripts/light_consistency.py ui \\\n"
@@ -7127,14 +7343,18 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     runner = step["run"].partition(PARTS_END)[2].split("\n")
     # a push names and starts the platform tests alone; `npm ci` writes only into the copy of the checkout
     names = runner.index("names=(platform_tests)")
-    # `PRIORITIES`: the platform tests step back only while the web lane runs beside them, never on a push
+    # `PRIORITIES`: the platform tests step back only while the other lanes run beside them, never on a push
     assert runner[names - 1 : names + 4] == [
         "platform_nice=()",
         "names=(platform_tests)",
-        'if [ "$GITHUB_EVENT_NAME" != push ]; then',
-        "  names+=(web_static web_build)",
+        'if [ "$alone" = no ]; then',
+        "  names+=(web_static web_build launcher)",
         "  platform_nice=(nice -n 10)",
     ]
+    # Which runs take the platform tests alone (`ALONE_RULE`): a push, and a dispatch on staging.
+    assert runner[names - 6 : names - 1] == ALONE_RULE
+    assert step["run"].count("alone=") == 3
+    assert step["run"].count('[ "$alone" = no ]') == 2
     assert step["run"].count("nice -n ") == len(PRIORITIES)
     assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
     assert runner.index("part platform_tests &") > runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
@@ -7177,6 +7397,365 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
     _pr_check_steps(workflows).remove(_web_static_step(workflows))
     with pytest.raises(AssertionError):
         _web_static_step(workflows)
+
+
+LAUNCHER_START = '  ( cd "$tree" && { part web_static; part launcher; part web_build; } ) &'
+"""The line of the parts step that starts the lane beside the platform tests, in the copy of the checkout: the
+web part, then the launcher check, then the release build part. The launcher check never runs beside the web
+part: in a lane of its own it took the processor from the web and UI tests, whose hook of `web/tests/ui/setup.ts`
+then ran into its 10 s (run 51547383463: the web part red after 68 s, the launcher check 120 s, the release build
+part 111 s, the platform tests 357 s, the job 402 s of its 420 s). It starts after them, so nothing waits for its
+build: the part runs the guard of the build itself (`LAUNCHER_GUARD_RUN`)."""
+LAUNCHER_PART = (
+    "launcher_paths=(launcher scripts/launcher images/launcher tests/platform/launcher\n"
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml)\n"
+    'if [ "$EVENT" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/develop" ] \\\n'
+    '  && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ] \\\n'
+    "  && git fetch --no-tags --depth=1 origin refs/heads/develop \\\n"
+    '  && git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then\n'
+    '  echo "the launcher and what its check reads equal develop: no launcher check needed"\n'
+    "  exit 0\n"
+    "fi\n"
+    f"{LAUNCHER_STEP_RUN} && {LAUNCHER_GUARD_RUN}\n"
+)
+"""The part `launcher` of the parts step. It decides as the release build part does (`web_build`): only a dispatch
+on a branch that is not develop, staging or main compares, with the tip of develop and over `LAUNCHER_CHECK_PATHS`,
+and only a comparison that succeeds and finds no difference skips the check, with one line. Every other case runs
+the check and then the guard of its build, joined with `&&` (`part` takes the exit code with `||`, so `set -e`
+does not act inside a part)."""
+
+
+def _launcher_starts(run: str) -> list[str]:
+    """The lines of the step's script from the condition that keeps a push out to the end of that condition, which
+    hold the start of the part `launcher`."""
+    runner = run.partition(PARTS_END)[2].split("\n")
+    start = runner.index(LAUNCHER_START)
+    return runner[start - 1 : start + 2]
+
+
+def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -> None:
+    """ADR-1998, amendment of 2026-12-24: the push run of `check` on develop, staging and main no longer runs the
+    check of the launcher, as it runs no web part: no step of the job runs it outside the parts step, and the parts
+    step names and starts the part only inside the condition that keeps a push out. A feature run and the merge
+    queue keep it there, as the same command as the step it replaces and at the normal priority, after the web part
+    in the lane beside the platform tests and in the copy of the checkout, so its build never appears in the
+    checkout while the platform tests run and it never runs beside the web and UI tests. A feature dispatch whose
+    head equals develop in everything the check reads skips it, as the release build part does
+    (`test_the_launcher_check_runs_for_its_paths_and_fails_closed` runs the part). The release head gets it in
+    the release suites (tests/platform/test_release_gate.py)."""
+    steps = _pr_check_steps()
+    step = _web_check_step()
+    part = _part(step["run"], "launcher")
+    assert part == LAUNCHER_PART
+    listed = part.partition("launcher_paths=(")[2].partition(")")[0].split()
+    assert tuple(listed) == LAUNCHER_CHECK_PATHS
+    # the same decision as the release build part, word for word, over its own paths
+    build = _part(step["run"], "web_build").split("\n")
+    assert part.replace("launcher_paths[@]", "paths[@]").split("\n")[2:6] == build[5:9]
+    assert part.split("\n")[7:9] == build[10:12] == ["  exit 0", "fi"]
+    assert [other for other in steps if "launcher-check" in str(other.get("run"))] == [step]
+    assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
+    # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
+    assert not any("setup-go" in str(other.get("uses", "")) for other in steps)
+    assert _launcher_starts(step["run"]) == [
+        'if [ "$alone" = no ]; then',
+        LAUNCHER_START,
+        "fi",
+    ]
+    assert step["run"].count("part launcher") == 1
+    runner = step["run"].partition(PARTS_END)[2].split("\n")
+    # one lane beside the platform tests: no other line starts anything in the background
+    assert [line for line in runner if line.endswith("&")] == ["part platform_tests &", LAUNCHER_START]
+    # required only where it runs: named among the parts inside the same condition, never for a push
+    names = runner.index("  names+=(web_static web_build launcher)")
+    assert runner[names - 1] == 'if [ "$alone" = no ]; then'
+    assert step["run"].count("launcher)") == 2  # that line and the part's title
+    # The guard of tests/platform/launcher that reads the launcher's build: the platform tests are told in every
+    # run to skip it, before they start, and the launcher part runs it itself after the check.
+    between = runner[names : runner.index("trap 'show; exit 1' INT TERM")]
+    copy = between.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
+    assert between[copy + 1 :] == [
+        "fi",
+        "# the platform tests never read the launcher's build: the launcher part, where it runs, runs that guard",
+        "export LAUNCHER_CHECK=skipped",
+    ]
+    assert step["run"].count("LAUNCHER_") == 1
+    assert step["run"].count(LAUNCHER_GUARD_RUN) == 1
+    assert 'logs="$RUNNER_TEMP/check-parts"' in runner
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    assert recipe == "\tscripts/launcher/check.sh"
+    assert not HEAVY_COMMAND.search(LAUNCHER_STEP_RUN)
+    assert not HEAVY_COMMAND.search(LAUNCHER_GUARD_RUN)
+
+
+def test_without_the_launcher_part_the_pin_fails() -> None:
+    """Mutation: a parts step that neither holds nor starts the launcher check, that starts it on every event (a
+    push too), in a lane of its own beside the web part or before the web part, is refused by the test above."""
+    run = _web_check_step()["run"]
+    body = "launcher() {\n" + "".join(f"  {line}\n" for line in LAUNCHER_PART.splitlines()) + "}\n"
+    assert run.count(body) == 1
+    with pytest.raises(AssertionError):
+        _part(run.replace(body, ""), "launcher")
+    assert run.count(LAUNCHER_START + "\n") == 1
+    web_lane = '  ( cd "$tree" && { part web_static; part web_build; } ) &\n'
+    for mutated in (
+        "",
+        web_lane + "fi\npart launcher &\nif true; then\n",
+        web_lane + '  ( cd "$tree" && part launcher ) &\n',
+        '  ( cd "$tree" && { part launcher; part web_static; part web_build; } ) &\n',
+    ):
+        with pytest.raises(ValueError, match="is not in list"):
+            _launcher_starts(run.replace(LAUNCHER_START + "\n", mutated))
+
+
+DISPATCH = "workflow_dispatch"
+_GO_RELATIVE = re.compile(r'["`]((?:\.\./)+[\w./-]*)["`]')
+"""A Go string that is a path out of its own directory (`"../../../images/launcher/hub-roots.pem"`)."""
+_CHECK_ROOT = re.compile(r'"\$root/([\w./-]+)')
+"""A path of the repository scripts/launcher/check.sh names below its `$root`."""
+
+
+def _launcher_reads() -> dict[str, str]:
+    """The paths of the repository the launcher part reads, each with where that is said: what the Makefile target
+    runs, what scripts/launcher/check.sh names below the repository's root, every path a Go file of the launcher
+    names out of its own directory, the guard of the build with its helper, and the script that runs the guard."""
+    found: dict[str, str] = {"Makefile": "the target launcher-check"}
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
+    found[recipe.strip()] = "Makefile: launcher-check"
+    check = (ROOT / recipe.strip()).read_text(encoding="utf-8")
+    assert 'root=$(cd "$(dirname "$0")/../.." && pwd)' in check
+    for path in _CHECK_ROOT.findall(check):
+        found[path] = "scripts/launcher/check.sh"
+    for source in sorted((ROOT / "launcher").rglob("*.go")):
+        for relative in _GO_RELATIVE.findall(source.read_text(encoding="utf-8")):
+            target = os.path.normpath(source.parent / relative)
+            found.setdefault(Path(target).relative_to(ROOT).as_posix(), source.relative_to(ROOT).as_posix())
+    guard = light_tool().LAUNCHER_GUARD.split("::")[0]
+    found[guard] = "scripts/light_consistency.py: LAUNCHER_GUARD"
+    found[Path(guard).with_name("source.py").as_posix()] = guard
+    found[LAUNCHER_GUARD_RUN.split()[2]] = "the launcher part"
+    return found
+
+
+def _outside(reads: dict[str, str], listed: tuple[str, ...]) -> dict[str, str]:
+    """The read paths that are neither one of `listed` nor below one of them."""
+    return {
+        path: where
+        for path, where in reads.items()
+        if not any(path == entry or path.startswith(f"{entry}/") for entry in listed)
+    }
+
+
+def test_the_launcher_paths_cover_what_the_launcher_check_reads() -> None:
+    """The comparison with develop may skip the launcher check only when nothing the check reads changed. So every
+    path the check reads is one of `LAUNCHER_CHECK_PATHS` or lies below one, read from the code: a Go test that
+    starts to read a file outside the listed paths, or a check script that calls one, fails this test. Every
+    listed path exists and is needed: without any one of them, something the check reads is not compared."""
+    reads = _launcher_reads()
+    assert _outside(reads, LAUNCHER_CHECK_PATHS) == {}
+    # what the derivation finds outside the Go module: the scripts, and the hub roots a Go test reads
+    assert reads["scripts/launcher/go.sh"] == "scripts/launcher/check.sh"
+    assert reads["launcher"] == "scripts/launcher/check.sh"
+    assert reads["images/launcher/hub-roots.pem"] == "launcher/cmd/agent-launcher/main_test.go"
+    for path in reads:
+        assert (ROOT / path).exists(), path
+    for entry in LAUNCHER_CHECK_PATHS:
+        assert (ROOT / entry).exists(), entry
+    workflow = ".github/workflows/platform-pr-check.yml"
+    for entry in LAUNCHER_CHECK_PATHS:
+        rest = tuple(other for other in LAUNCHER_CHECK_PATHS if other != entry)
+        # the workflow file holds the part itself; nothing else names it as read
+        assert bool(_outside(reads, rest)) is (entry != workflow), entry
+
+
+def light_tool() -> Any:
+    """scripts/light_consistency.py as a module (`scripts/` is no package)."""
+    spec = importlib.util.spec_from_file_location("ci_start_rule_light", ROOT / "scripts" / "light_consistency.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LAUNCHER_FILES = (
+    "launcher/internal/a.go",
+    "scripts/launcher/go.sh",
+    "images/launcher/hub-roots.pem",
+    "tests/platform/launcher/source.py",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""One file per path of `LAUNCHER_CHECK_PATHS`, in its order: a change of each must run the launcher check."""
+LAUNCHER_EQUAL = "the launcher and what its check reads equal develop: no launcher check needed\n"
+"""The one line of a launcher part that runs no check."""
+
+
+def run_launcher_check(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str,
+    changed: str,
+    ref: str = "refs/heads/feature",
+    origin: bool = True,
+    diff_error: bool = False,
+) -> bool:
+    """Runs the part `launcher` of the step's `run` text alone, as `part` calls it, in a shallow clone of a
+    repository whose develop holds `LAUNCHER_FILES`, after a commit that changes `changed`, for the event `event`
+    on the ref `ref` (`run_web_check` does the same for the release build part). True when it called
+    `make launcher-check` and then the guard of the build (stand-ins record the calls); False when it called
+    neither. What it printed is left in the file `stdout`. `origin` False makes the fetch fail, `diff_error` makes
+    `git diff` fail with exit 128."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*LAUNCHER_FILES, "docs/a.md", "web/src/a.ts", "scripts/other.py", "tests/platform/test_a.py"):
+        _commit(source, path, "one\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"file://{remote}", str(work))
+    _commit(work, changed, "two\n")
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "called"
+    for name in ("make", "python3"):
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{called}"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    script = tmp_path / "step.sh"
+    script.write_text(parts + "launcher\n", encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "REF": ref, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    (tmp_path / "stdout").write_text(result.stdout, encoding="utf-8")
+    if not called.exists():
+        return False
+    assert called.read_text(encoding="utf-8").splitlines() == [LAUNCHER_STEP_RUN, LAUNCHER_GUARD_RUN]
+    return True
+
+
+QUEUE_REF = "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        # a head that changes nothing the launcher check reads: one line, no check
+        ({"event": DISPATCH, "changed": "docs/a.md"}, False),
+        ({"event": DISPATCH, "changed": "web/src/a.ts"}, False),
+        # beside a listed path is not below it
+        ({"event": DISPATCH, "changed": "scripts/other.py"}, False),
+        ({"event": DISPATCH, "changed": "tests/platform/test_a.py"}, False),
+        *(({"event": DISPATCH, "changed": path}, True) for path in LAUNCHER_FILES),
+        # a new file below a listed path
+        ({"event": DISPATCH, "changed": "launcher/cmd/new/main.go"}, True),
+        # fail closed: develop cannot be fetched, so nothing is compared and the check runs
+        ({"event": DISPATCH, "changed": "docs/a.md", "origin": False}, True),
+        # fail closed: `git diff` fails (exit above 1), which is no "equal", so the check runs
+        ({"event": DISPATCH, "changed": "docs/a.md", "diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares: on develop it would compare the tip with itself (the
+        # step starts no launcher part at all for a dispatch on staging; the part alone would still run the check)
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/staging"}, True),
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
+        # every run of the merge queue of develop runs it on the merge result: it is no dispatch, so it never
+        # compares and never skips
+        ({"event": "merge_group", "changed": "docs/a.md", "ref": QUEUE_REF}, True),
+    ],
+)
+def test_the_launcher_check_runs_for_its_paths_and_fails_closed(
+    tmp_path: Path, case: dict[str, Any], expected: bool
+) -> None:
+    """The launcher part of a feature dispatch runs the check only when the head differs from develop in what the
+    check reads, and whenever that cannot be told; the merge queue and a dispatch on develop or main always run it
+    (tests/platform/test_light_consistency.py runs the whole step: a push and a dispatch on staging start no
+    launcher part). A part that runs no check says so in one line."""
+    assert run_launcher_check(tmp_path, _web_check_step()["run"], **case) is expected
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ("" if expected else LAUNCHER_EQUAL)
+
+
+def _in_part(run: str, name: str, old: str, new: str) -> str:
+    """`run` with the first `old` of its part `name` replaced by `new`."""
+    head, mark, rest = run.partition(f"\n{name}() {{\n")
+    assert mark
+    assert old in rest.split("\n}\n", 1)[0], old
+    return head + mark + rest.replace(old, new, 1)
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        # the fail-closed branch removed: a failed fetch skips the check
+        (
+            "fetch-failure-skips",
+            "launcher_paths=(",
+            "git fetch --no-tags --depth=1 origin refs/heads/develop || exit 0\n  launcher_paths=(",
+            {"event": DISPATCH, "changed": "docs/a.md", "origin": False},
+        ),
+        # a diff error taken as "equal": only exit 0 may skip
+        (
+            "diff-error-skips",
+            'git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}"; then',
+            '{ git diff --quiet FETCH_HEAD HEAD -- "${launcher_paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
+        ),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {"event": "merge_group", "changed": "docs/a.md", "ref": QUEUE_REF},
+        ),
+        # the ref conditions removed: a dispatch on develop or main compares and skips
+        (
+            "develop-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/develop" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/develop"},
+        ),
+        (
+            "main-dispatch-compares",
+            '&& [ "$REF" != "refs/heads/main" ]',
+            "",
+            {"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"},
+        ),
+        # each path dropped from the comparison: a change of it is no longer noticed
+        ("module-dropped", "launcher_paths=(launcher ", "launcher_paths=(", {"changed": LAUNCHER_FILES[0]}),
+        ("scripts-dropped", " scripts/launcher", "", {"changed": LAUNCHER_FILES[1]}),
+        ("roots-dropped", " images/launcher", "", {"changed": LAUNCHER_FILES[2]}),
+        ("guards-dropped", " tests/platform/launcher", "", {"changed": LAUNCHER_FILES[3]}),
+        ("script-dropped", "scripts/light_consistency.py ", "", {"changed": LAUNCHER_FILES[4]}),
+        ("makefile-dropped", " Makefile", "", {"changed": LAUNCHER_FILES[5]}),
+        ("workflow-dropped", " .github/workflows/platform-pr-check.yml", "", {"changed": LAUNCHER_FILES[6]}),
+    ],
+)
+def test_the_launcher_check_tests_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the part makes one case of the test above take the wrong way (the check is skipped)."""
+    mutated = _in_part(_web_check_step()["run"], "launcher", old, new)
+    assert run_launcher_check(tmp_path, mutated, **{"event": DISPATCH, **case}) is False, label
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -7251,9 +7830,6 @@ def run_web_check(
         return False
     assert called.read_text(encoding="utf-8").split() == ["platform-web-check"]
     return True
-
-
-DISPATCH = "workflow_dispatch"
 
 
 @pytest.mark.parametrize(
@@ -7345,8 +7921,251 @@ def test_the_web_check_tests_catch_each_mutation(
     tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
 ) -> None:
     """Each mutation of the step makes one case of the test above take the wrong way (the checks are skipped)."""
-    run = _web_check_step()["run"]
-    assert old in run, label
-    mutated = run.replace(old, new, 1)
-    assert mutated != run, label
+    mutated = _in_part(_web_check_step()["run"], "web_build", old, new)
     assert run_web_check(tmp_path, _web_build_script(mutated), **case) is False, label
+
+
+# The web checks of a feature run that changes nothing they read (ADR-2546). `check` ran into its 7 minutes on pull
+# requests that change only Python, with every part green, while the web part took 356 s beside the platform tests.
+
+WEB_STATIC_FILES = (
+    "web/src/a.ts",
+    "e2e/platform/specs/a.spec.ts",
+    "contracts/common.json",
+    "src/agent_platform/guide.md",
+    "docs/platform/calm-pages-work-packages.md",
+    "tests/platform/light-consistency.json",
+    "scripts/light_consistency.py",
+    "Makefile",
+    ".github/workflows/platform-pr-check.yml",
+)
+"""One file per path of `WEB_STATIC_PATHS`, in its order: a branch that changes one of them runs every web check."""
+WEB_STATIC_CALLS = [
+    "npm ci --prefix web",
+    "python3 -I scripts/light_consistency.py web",
+    "python3 -I scripts/light_consistency.py ui",
+    WEB_STATIC_STEP_RUN,
+]
+"""The commands of a web part that runs everything, in their order."""
+DEVELOP_REF = "refs/remotes/origin/develop"
+"""Where the web part fetches develop to, and the name it compares with."""
+
+
+def run_web_static(
+    tmp_path: Path,
+    run: str,
+    *,
+    event: str = DISPATCH,
+    changed: str = "docs/a.md",
+    branch: str = "feature",
+    tag: str | None = None,
+    ref: str | None = None,
+    origin: bool = True,
+    diff_error: bool = False,
+    moved: str | None = None,
+    unrelated: bool = False,
+    fail: str = "",
+) -> tuple[bool, int]:
+    """Runs the part `web_static` of the step's `run` text alone, as `part` calls it, in a shallow clone (one commit,
+    as actions/checkout makes it, with a local branch of the same name) of the branch `branch`, whose last two commits
+    change `changed` and then `docs/b.md`, for a run on `ref` (without it, on that branch). `tag` is a tag of the head
+    in the clone. `moved` is a file develop changes after the branch left it, `unrelated` gives the branch a history
+    without a merge base,
+    `origin` False makes the fetch fail, `diff_error` makes `git diff` fail with exit 128, and a command whose call
+    holds `fail` ends with 7. Returns whether every web check was called (False: only the Python checks of the E2E
+    harness) and the part's exit code. What it printed is left in the file `stdout`."""
+    source = tmp_path / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "develop")
+    for path in (*WEB_STATIC_FILES, "docs/a.md", "src/agent_hub/a.py", "scripts/other.py", "webhooks/a.py"):
+        _commit(source, path, "one\n")
+    if branch != "develop":
+        _git(source, "checkout", "-q", *(["--orphan"] if unrelated else ["-b"]), branch)
+    _commit(source, changed, "two\n")
+    _commit(source, "docs/b.md", "two\n")
+    if moved is not None:
+        _git(source, "checkout", "-q", "develop")
+        _commit(source, moved, "three\n")
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(source), str(remote))
+    _git(remote, "config", "uploadpack.allowFilter", "true")
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", "--depth=1", f"--branch={branch}", f"file://{remote}", str(work))
+    if tag is not None:
+        _git(work, "tag", tag)
+    if not origin:
+        _git(work, "remote", "set-url", "origin", f"file://{tmp_path / 'missing.git'}")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "called"
+    for name in ("make", "python3", "npm"):
+        (bin_dir / name).write_text(
+            f'#!/bin/sh\necho "{name} $*" >> "{called}"\n'
+            'if [ -n "$FAIL" ]; then case "$*" in *"$FAIL"*) exit 7 ;; esac; fi\n',
+            encoding="utf-8",
+        )
+        (bin_dir / name).chmod(0o755)
+    if diff_error:
+        real_git = shutil.which("git")
+        (bin_dir / "git").write_text(
+            f'#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec "{real_git}" "$@"\n', encoding="utf-8"
+        )
+        (bin_dir / "git").chmod(0o755)
+    parts, found, _rest = run.partition(PARTS_END)
+    assert found, PARTS_END
+    script = tmp_path / "step.sh"
+    script.write_text(parts + "code=0\n( web_static ) || code=$?\nexit $code\n", encoding="utf-8")
+    env = {
+        **os.environ,
+        "EVENT": event,
+        "REF": ref or f"refs/heads/{branch}",
+        "FAIL": fail,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        check=False,
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    (tmp_path / "stdout").write_text(result.stdout, encoding="utf-8")
+    calls = called.read_text(encoding="utf-8").splitlines()
+    if calls == [WEB_STATIC_E2E_PY]:
+        return False, result.returncode
+    assert calls == WEB_STATIC_CALLS[: len(calls)], result.stderr
+    assert fail or len(calls) == len(WEB_STATIC_CALLS)
+    return True, result.returncode
+
+
+@pytest.mark.parametrize(
+    ("case", "every_check"),
+    [
+        # a branch that changes nothing the web checks read: the Python checks of the E2E harness alone
+        ({"changed": "docs/a.md"}, False),
+        ({"changed": "src/agent_hub/a.py"}, False),
+        # beside a listed path is not below it
+        ({"changed": "scripts/other.py"}, False),
+        ({"changed": "webhooks/a.py"}, False),
+        # develop moved on in a listed path after the branch left it: not the branch's change
+        ({"changed": "src/agent_hub/a.py", "moved": "web/src/a.ts"}, False),
+        ({"changed": "web/src/a.ts", "moved": "docs/a.md"}, True),
+        # a change of an earlier commit of the branch counts as well (the last commit changes docs/b.md)
+        *(({"changed": path}, True) for path in WEB_STATIC_FILES),
+        # a new file below a listed path
+        ({"changed": "contracts/api/new.json"}, True),
+        # fail closed: develop cannot be fetched, there is no merge base, or `git diff` fails
+        ({"origin": False}, True),
+        ({"unrelated": True}, True),
+        ({"diff_error": True}, True),
+        # a dispatch on a long-lived branch never compares (the step starts no web part for a dispatch on staging)
+        ({"ref": "refs/heads/develop"}, True),
+        ({"ref": "refs/heads/staging"}, True),
+        ({"ref": "refs/heads/main"}, True),
+        # bash compares with case, as the first step does: `Develop` is compared like any feature branch
+        ({"ref": "refs/heads/Develop"}, False),
+        # every run of the merge queue of develop runs them on the merge result
+        ({"event": "merge_group", "ref": QUEUE_REF}, True),
+    ],
+)
+def test_the_web_checks_run_for_their_paths_and_fail_closed(
+    tmp_path: Path, case: dict[str, Any], every_check: bool
+) -> None:
+    """The web part of a feature dispatch runs every check when the branch itself changed something they read, and
+    whenever that cannot be told; the merge queue and a dispatch on develop or main always run them. Otherwise it runs
+    the Python checks of the E2E harness and says so in one line."""
+    assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 0)
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ("" if every_check else WEB_STATIC_EQUAL)
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"branch": "origin/develop"},
+        {"branch": "develop"},
+        {"branch": "remotes/origin/develop"},
+        {"tag": "develop"},
+        {"tag": "origin/develop"},
+        {"tag": "remotes/origin/develop"},
+        {"tag": "refs/remotes/origin/develop"},
+    ],
+)
+def test_no_name_of_a_branch_or_tag_stands_for_develop(tmp_path: Path, named: dict[str, Any]) -> None:
+    """The checkout makes a local branch of the head's name, and git reads a short name as a tag or a local branch
+    before a remote one. A head that changes `web/` runs every web check, whatever its branch or a tag is called."""
+    run = _web_static_step()["run"]
+    assert run_web_static(tmp_path, run, changed="web/src/a.ts", **named) == (True, 0)
+    assert (tmp_path / "stdout").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize(
+    ("case", "every_check"),
+    [
+        ({"fail": "platform-static-e2e-py"}, False),
+        *(({"changed": "web/src/a.ts", "fail": call.split(" ", 1)[1]}, True) for call in WEB_STATIC_CALLS),
+    ],
+)
+def test_a_failing_command_fails_the_web_part_on_both_ways(
+    tmp_path: Path, case: dict[str, Any], every_check: bool
+) -> None:
+    assert run_web_static(tmp_path, _web_static_step()["run"], **case) == (every_check, 7)
+
+
+@pytest.mark.parametrize(
+    ("label", "old", "new", "case"),
+    [
+        (
+            "fetch-failure-skips",
+            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    && git diff",
+            "--filter=blob:none \\\n      origin +refs/heads/develop:refs/remotes/origin/develop \\\n    || ! git diff",
+            {"origin": False},
+        ),
+        (
+            "diff-error-skips",
+            'git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "${web_paths[@]}"; then',
+            "{ git diff --quiet --no-renames refs/remotes/origin/develop...HEAD -- "
+            '"${web_paths[@]}" || [ $? -gt 1 ]; }; then',
+            {"diff_error": True},
+        ),
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {"event": "merge_group", "ref": QUEUE_REF},
+        ),
+        ("develop-compares", '&& [ "$REF" != "refs/heads/develop" ]', "", {"ref": "refs/heads/develop"}),
+        ("main-compares", '&& [ "$REF" != "refs/heads/main" ]', "", {"ref": "refs/heads/main"}),
+        # only the last commit compared: an earlier change of the branch is not noticed
+        ("last-commit-only", f"{DEVELOP_REF}...HEAD", "HEAD~1 HEAD", {"changed": "web/src/a.ts"}),
+        # develop by its short name: git takes the branch or the tag of that name, which is the head itself
+        *(
+            (label, f"{DEVELOP_REF}...HEAD", "origin/develop...HEAD", {"changed": "web/src/a.ts", **named})
+            for label, named in (
+                ("short-name-branch", {"branch": "origin/develop"}),
+                ("short-name-tag", {"tag": "origin/develop"}),
+            )
+        ),
+        # each path dropped from the comparison: a change of it is no longer noticed
+        ("web-dropped", "web_paths=(web ", "web_paths=(", {"changed": WEB_STATIC_FILES[0]}),
+        *(
+            (f"{path}-dropped", f"{path}{end}", end.strip(" "), {"changed": file})
+            for path, end, file in zip(
+                WEB_STATIC_PATHS[1:], (" ", " ", "\n", " ", "\n", " ", " ", ")"), WEB_STATIC_FILES[1:], strict=True
+            )
+        ),
+    ],
+)
+def test_the_tests_of_the_web_checks_catch_each_mutation(
+    tmp_path: Path, label: str, old: str, new: str, case: dict[str, Any]
+) -> None:
+    """Each mutation of the part makes one case of the test above take the wrong way (the web checks are skipped)."""
+    mutated = _in_part(_web_static_step()["run"], "web_static", old, new)
+    assert run_web_static(tmp_path, mutated, **case)[0] is False, label
+
+
+def test_a_comparison_with_the_tip_of_develop_runs_the_web_checks_for_nothing(tmp_path: Path) -> None:
+    """Why the part compares with the merge base: against the tip, a change develop took meanwhile counts as the
+    branch's (run 51560514332 of a pull request that changes two Python tests)."""
+    mutated = _in_part(_web_static_step()["run"], "web_static", f"{DEVELOP_REF}...HEAD", f"{DEVELOP_REF} HEAD")
+    assert run_web_static(tmp_path, mutated, changed="src/agent_hub/a.py", moved="web/src/a.ts") == (True, 0)

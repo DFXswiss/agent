@@ -156,19 +156,18 @@ starting services and containers are allowed there without asking.
 4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered (the owner's
    decision of 2026-12-22: "es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht
    angeboten werden", KONZEPT E-97, ADR-2054).
-   That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM, the platform
-   browser and the test VM of `test.run`.
-   Name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`, `large`,
-   `xlarge`) is refused at once with `vm_size_invalid`.
-   A resource declaration (`agent-resources`) in a script, a `package.json` or a Makefile needs no more than
+   That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the platform
+   browser.
+   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run` below).
+   For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`,
+   `large`, `xlarge`) is refused at once with `vm_size_invalid`.
+   A resource declaration (`agent-resources`) of a script that runs in a work VM needs no more than
    `agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line
-   (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`, and of `test.run`
-   when your context names it): lower it to `cpus=1` or remove it.
+   (`params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`): lower it to `cpus=1`
+   or remove it.
    One above the limit of the device is refused first, by that limit, also where the platform caps work VMs
    (`params_invalid` of `workvm_exec` and `workvm_browse`, `limit_exceeded` of `workvm.request` and `test.run`).
    The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.
-   A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner: report it instead of looking
-   for a larger VM.
    The result's `resources` says which size you got and why.
    A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
    `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
@@ -439,18 +438,31 @@ Operation types and parameter examples:
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
-  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
-  for `workvm_exec` below - optional).
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
+  to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
+  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
+  limit; split a longer suite into several runs.
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
-  `lifetime`; split a longer suite into several runs.
-  Its test VM has exactly 1 core like every work VM, and a larger size is refused with `vm_size_invalid` (section
-  "Your work VM", point 4):
+  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
+  `timed_out` with the reason `lifetime`.
+  Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
+  script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
+  number a suite needs, and more only for a suite that uses them.
+  Not every device class offers every one of these sizes: a number the class of the device does not offer is refused
+  with `vm_size_invalid`, one above what the device physically has with `limit_exceeded` and the largest it gives, and
+  one that is not free right now waits:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
+  takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
+  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: run the parts of a split suite apart and
+  combine their coverage in a last run.
+  Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
+  VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
+  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`
@@ -934,9 +946,9 @@ A new head needs a new Review 1 comment before its next full run.
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
-  ADR-1478 amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on
-  push with `github.workflow_dispatch` when its Review 1 job names them, in parallel with Review 1 and without the
-  label `ci` (section "Working mode: coordinator").
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect as well
+  (ADR-1478 as amended on 2026-12-24); only a Review 1 job that names them, which the hub gives only while the switch
+  `coordinator_light_on_push` is on, asks for an earlier start (section "Working mode: coordinator").
   A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
   defect either.
@@ -1536,9 +1548,11 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
    names the reason).
-   A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
-   parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
-   task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
+   The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as
+   amended on 2026-12-24).
+   Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
+   `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise, and
+   the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
    repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of

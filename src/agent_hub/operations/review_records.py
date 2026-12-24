@@ -66,7 +66,10 @@ stored, in the same transaction (`store.decide_review`, only in a listed coordin
 `hub.core_review` with the record as its source, the review columns of `hub.core_pull` from the records of the current
 head and their change rows, and for a clean Review 1 the dispatch of the head's light checks as the flow's intent (only
 while `hub_pr_orchestration` is on and the repository has a release chain); the frame `pulls` of the organization goes
-out after the commit when the review columns changed. The reader then parses no review comment into them
+out after the commit when the review columns changed, and the pull request goes into the reader's queue after the
+commit when the review row was written (`agent_hub.pulls.signals.RECORDED`): the row moved its `changed_at`, nothing
+on GitHub changed, and only the reader's next read lets the kept facts of the head be built fresh again, so the
+sweep and the Ready decision no longer wait for a read by chance. The reader then parses no review comment into them
 (`agent_hub.pulls.store.write_pull`). Off, the record writes no row of `hub.core_review` and no review column, which the
 review comment alone keeps writing.
 
@@ -109,10 +112,9 @@ with the session's task, the decision reads its facts before the row and a row t
 `errors.busy`. An accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same
 transaction (`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
-pull requests: the switch stays off until the second, #2399 (the prompts of the sessions), is merged and the owner has
-decided the hub's access to those repositories or that the step goes without it, so until then a review stays a
-comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its
-comment. While the switch is off such a repository answers `not_core` as before.
+pull requests, the second being #2399 (the prompts of the sessions); the owner decided that it goes first without the
+hub's own access to those repositories, so a person marks Ready and merges there, and the hub's own way follows later
+behind a switch of its own. While the switch is off such a repository answers `not_core` as before.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -145,7 +147,8 @@ from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
-from agent_hub.records import hub_records, kinds, lists, outside, review, store
+from agent_hub.pulls import signals as pull_signals
+from agent_hub.records import hub_records, kinds, lists, outside, outside_light, review, store
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -691,8 +694,9 @@ def record(
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
     record, its findings, the to-dos they open while findings open to-dos (`records.review.store_review`,
     "To-dos from findings") and the counts, and while `records_decide` is on the record decides (`store.decide_review`):
-    the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed;
-    nothing compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
+    the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed, and the
+    signal `pulls.recorded` puts the pull request into the reader's queue when its review row was written; nothing
+    compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
     and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
     if decision is None:
         return
@@ -712,13 +716,19 @@ def record(
     if found.outside:
         # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record only: no
         # decision of the hub (`store.decide_review` coordinates nothing there) and no frame - `pulls` carries the
-        # core pull requests only, and the page of such a pull request reads its records anew. This step lands in two
-        # pull requests; the switch stays off until the second, #2399, is merged and the owner has decided the hub's
-        # access to those repositories or that the step goes without it; while it is on before then, on a test hub,
-        # the review is still posted as a comment as well
+        # core pull requests only, and the page of such a pull request reads its records anew. By the owner's decision
+        # the step goes first without the hub's own access to those repositories: a person marks Ready and merges
+        # there, and the hub's own way follows later behind a switch of its own. With the switch
+        # `pull_records_outside_hub` a clean Review 1 record of the row's head marks the hub's start of its light checks
+        # (`outside_light.mark`, one statement by the row's primary key); off it writes nothing
+        outside_light.mark(connection, found, switches=switches, now=now)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
     decided = store.decide_review(connection, stored, switches=switches, now=now)
     if decided.changed:
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})
+    if decided.read:
+        # the review row made the kept facts of the head stale and nothing on GitHub changed: after the commit the
+        # pull request goes into the central reader's queue, nothing more in this request (`pulls.signals.RECORDED`)
+        effects.signal(pull_signals.RECORDED, repo_id=found.repo, number=found.number)

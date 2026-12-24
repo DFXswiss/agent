@@ -4,13 +4,17 @@
 // code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches). An expired
 // subscription token says why the platform cannot renew it (the section's login then reads "Log in again"). The Telegram
 // bot is named only, with a link to its one place, the section "Telegram" on "Connections", which disconnects it.
+// While the hub has `org_kas` on, the KAS login belongs to the organization (ADR-418 and ADR-1892 as amended on
+// 2026-12-23): a user's record from before says that it must be moved and offers the move (`KasMove`).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { orgKasOn } from '../../../../core/credentials/orgkas';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
-import { relativeTime } from '../../../../core/calm/time';
 import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
+import { TimeSentence } from '../../../calm/TimeSentence';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { DialogActions } from '../../../responsive/Sheet';
@@ -19,6 +23,7 @@ import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
 import { section as telegram } from '../telegram';
 import { BUTTON } from './DevicePicker';
+import { KasMove } from './OrgKas';
 import { useUnverifiable } from './unverifiable';
 // the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
 import '../../../../core/i18n/lazy/telegram-bot';
@@ -142,15 +147,20 @@ function SubscriptionOrigin({
 export function CredentialList({
   entries,
   onChanged,
+  onMoved = onChanged,
   now,
 }: {
   readonly entries: readonly CredentialEntry[];
   readonly onChanged: () => void;
+  /** The user's KAS login moved to an organization (`KasMove`); default `onChanged`. */
+  readonly onMoved?: () => void;
   /** The section's running clock (ms): an expiry turns into "Expired" while the page is open. */
   readonly now: number;
 }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  // the KAS login belongs to the organization while the hub has `org_kas` on: the user's record from before says so
+  const kasOrgOwned = useStore((state) => orgKasOn(state), app.store);
+  const { t } = useI18n();
   const reason = useReason();
   const detail = useDetail();
   const why = useUnverifiable();
@@ -165,7 +175,6 @@ export function CredentialList({
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const confirm = async (kind: CredentialKind) => {
     setBusy(true);
     setFailure(null);
@@ -209,10 +218,13 @@ export function CredentialList({
                   </span>
                 )}
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
-                  {t('credentials.list.version', {
-                    version: entry.version,
-                    time: relativeTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
-                  })}
+                  {/* the time of the last change as the kit's label: the exact local time on demand (ADR-796 C7) */}
+                  <TimeSentence
+                    text={(time) => t('credentials.list.version', { version: entry.version, time })}
+                    at={Date.parse(entry.updatedAt)}
+                    now={now}
+                    testId={`credentials.item.${entry.kind}.time`}
+                  />
                 </span>
               </div>
               {entry.kind === 'telegram_bot' ? (
@@ -233,6 +245,17 @@ export function CredentialList({
                 >
                   {t('credentials.list.delete')}
                 </button>
+              )}
+              {entry.kind === 'kas' && kasOrgOwned && (
+                // every own KAS login from before must move (also one that does not open here, which then cannot):
+                // a block of its own below the row and its "Delete" (ADR-796 C13)
+                <div className="basis-full border-t border-gray-200 pt-2">
+                  <KasMove
+                    opens={entry.status === 'verified'}
+                    code={entry.status === 'unverifiable' ? String(entry.code) : null}
+                    onMoved={onMoved}
+                  />
+                </div>
               )}
             </li>
           );

@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import tarfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -155,13 +156,13 @@ def test_commit_on_an_existing_branch_takes_its_head_as_parent(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        await checked_out(r, sid)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "topic"})).state == "succeeded"
+        (r.guest.work(sid) / "repos" / "octo-org" / "hello" / README).write_text("on topic\n")
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "refs/heads/topic", "message": "M."})
         assert op.result is not None, op.answer
         assert op.result["parent_sha"] == topic
         after = files_of(github, op.result["commit_sha"])
-        assert "docs/a.md" not in after  # not in the workspace: deleted
-        assert after == files_of(github, repo(github).refs["refs/heads/main"])
+        assert after == {**files_of(github, topic), README: (gitobj.FILE_MODE, b"on topic\n")}
         assert repo(github).refs["refs/heads/topic"] == topic
 
     run10(store_dsn, github, tmp_path, body)
@@ -204,19 +205,41 @@ async def pushed(r: R10, sid: str, branch: str, sha: str) -> None:
     assert op.state == "succeeded", op.answer
 
 
+async def forgotten(r: R10, sid: str) -> None:
+    """The runner holds no state of the session's directories, as for a session restored without its references: a
+    commit goes on as before, with the log line `commit_base_unknown` (`commit.on_base`)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
+
+
+def logged(r: R10, monkeypatch: pytest.MonkeyPatch) -> Callable[..., bool]:
+    """Whether the daemon's log stream, which a pre-check writes into (`merge_base.line_writer`), holds a line with
+    every part given, from now on."""
+    stream = io.StringIO()
+    monkeypatch.setattr(r.ok.env.context, "log", stream, raising=False)
+
+    def holds(*parts: str) -> bool:
+        return any(all(part in line for part in parts) for line in stream.getvalue().splitlines())
+
+    return holds
+
+
 def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub, which the runner need not
-    have recorded (here `topic`, while the session checked out `main`). The commit's tree is recorded all the same -
-    the parent's listing at GitHub with the commit's changes, without links -, so the push makes it the base with the
-    session's branch and the tree a checkpoint counts against is the workspace's."""
+    have recorded (here `topic`, while the session checked out `main` and the runner holds no state of the directory).
+    The commit's tree is recorded all the same - the parent's listing at GitHub with the commit's changes, without
+    links -, so the push makes it the base with the session's branch and the tree a checkpoint counts against is the
+    workspace's."""
     github = start_github(world=world())
     topic = repo(github).refs["refs/heads/topic"]
 
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
+        holds = logged(r, monkeypatch)
         (root / README).write_text("on topic\n")
         start = len(r.journal())
         made = await committed(r, sid, "topic", topic)
@@ -227,15 +250,13 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "topic")
-        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
-        assert "link" not in found.tree
-        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
+        assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
         await pushed(r, sid, "topic", made)
         found = await tip_of(r, sid)
         assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "topic", None, True)
-        assert dict(found.tree) == workspace_tree(root)
+        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
+        assert "link" not in found.tree
+        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -245,7 +266,8 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
 ) -> None:
     """Review 2 of #1042 at b3ccd0dc: when GitHub does not list the parent at the commit, the commit is recorded with
     an unknown tree - the directory's reference all the same, which the push makes the base with the session's branch
-    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again."""
+    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again. The
+    runner holds no state of the directory before (`forgotten`), so the parent is no row of it."""
     github = start_github(world=world())
     feature = repo(github).refs["refs/heads/feature"]
     real, calls = commit._parent_files, []
@@ -259,12 +281,10 @@ def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_
     async def body(r: R10) -> None:
         sid = await r.session()
         root = await checked_out(r, sid)
+        await forgotten(r, sid)
         monkeypatch.setattr(commit, "_parent_files", parent_files)
         made = await committed(r, sid, "feature", feature)
         assert calls == [feature, feature]
-        found = await tip_of(r, sid)
-        assert head_of(found) == (made, "feature")
-        assert (found.known, dict(found.tree)) == (False, {})
         assert any("commit_tree_unknown operation_id=" in line and "error=GitHubError" in line for line in r.ok.lines)
         await pushed(r, sid, "feature", made)
         found = await tip_of(r, sid)
@@ -745,6 +765,57 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
         assert any("kind=invalid_response at=" in line for line in said)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+class ParentListing:
+    """A client whose every answer is `data`, the listing of the parent commit's tree."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self.data = data
+
+    async def request(self, _method: str, _path: str, **_: Any) -> Any:
+        return SimpleNamespace(data=self.data)
+
+
+def test_the_parent_listing_is_flattened_outside_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`commit._parent_files` flattens the parent's listing in the `bulkio` pool, never in the event loop's thread (a
+    whole repository's listing blocks it for tens of milliseconds), with the same outcomes as before: the tree and the
+    files, a cut listing `size_exceeded` with its sentence, a listing outside the git format `upstream_error`."""
+    real = gitobj.flatten
+    threads: list[int] = []
+
+    def flatten(items: Any, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        threads.append(threading.get_ident())
+        return real(items, fmt)
+
+    monkeypatch.setattr(gitobj, "flatten", flatten)
+    blob = gitobj.blob_sha(b"x\n")
+    entries = [{"path": "a", "mode": gitobj.FILE_MODE, "type": "blob", "sha": blob}]
+    files = {"a": (gitobj.FILE_MODE, blob)}
+
+    async def body() -> None:
+        loop = threading.get_ident()
+        whole: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": entries})
+        assert await commit._parent_files(whole, REPO, PARENT) == (gitobj.build_tree(files), files)
+        assert threads
+        assert loop not in threads
+        cut: Any = ParentListing({"sha": PARENT, "truncated": True, "tree": entries})
+        with pytest.raises(CheckFailed) as caught:
+            await commit._parent_files(cut, REPO, PARENT)
+        assert caught.value.code == "size_exceeded"
+        assert caught.value.message == "The parent tree is too large to compare."
+        threads.clear()
+        unknown: Any = ParentListing({"sha": PARENT, "truncated": None, "tree": entries})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(unknown, REPO, PARENT)
+        assert threads == []  # refused by `merge_base.listed_entries` before any walk of the listing
+        outside: Any = ParentListing({"sha": PARENT, "truncated": False, "tree": [{**entries[0], "mode": "100600"}]})
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await commit._parent_files(outside, REPO, PARENT)
+        assert threads
+        assert loop not in threads
+
+    asyncio.run(body())
 
 
 # -- the executor directly -------------------------------------------------------------------------------------

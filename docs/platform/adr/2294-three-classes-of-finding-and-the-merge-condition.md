@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-23).
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) while the switch `finding_classes` is on (a merge needs no open merge blocker instead of a Review 2 with zero defects).
 It amends [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) (the rule `merge_blockers` of the feature stage) and [ADR-1869](1869-e93-agent-db-authority-implementation.md) (the stored decision names it).
+For merges into `develop` of DFXswiss/agent its condition on Review 2 is replaced by the [amendment of 2026-12-24 of ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent).
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

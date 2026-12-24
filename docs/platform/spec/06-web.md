@@ -250,7 +250,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every conversation, read page by page from the hub (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member`
-  - Screen: one conversation: the newest ten messages and the composer (§6.3)
+  - Screen: one conversation: the newest five messages (`MESSAGES_SHOWN`, C2) and the composer (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member/all`
   - Screen: its full list: every message of the conversation, newest first (§6.3)
@@ -382,7 +382,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time with "Load more", search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
 - Route: `/subscriptions/usage`
-  - Screen: who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
+  - Screen: who used how much of the user's subscriptions: the figures of the people and the eight people who consumed most (`PEOPLE_SHOWN`, C2), the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
   - Right: user
 - Route: `/subscriptions/usage/people`
   - Screen: its full list: every person of the period with search and order (§4.0, ADR-796)
@@ -400,7 +400,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
   - Right: user
 - Route: `/subscriptions/access`
-  - Screen: model access, credentials, model access of the organization (§8.2)
+  - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
   - Right: user
 - Route: `/o/:org/billing`
   - Screen: credit and usage of the organization (12-billing.md §9)
@@ -1252,7 +1252,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     For a chosen
     span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
     all tokens.
-    Then the ten people who consumed most, in the hub's order, one row each (`subusage.people.person`): the
+    Then the eight people who consumed most, in the hub's order, one row each (`subusage.people.person`;
+    `PEOPLE_SHOWN` of `UsageOverview.tsx`: with ten rows of long display names the volume gate measured the page
+    1 390 px high on the desktop, over C2 of §12.3c): the
     name (oneself "you", a colleague by the member names of the user's organizations, an agent as its own row "Agent
     of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
     (a dash without a measured window), and quieter the tokens and sessions.
@@ -1983,6 +1985,11 @@ counter sets that filter, a second click clears it (the tiles are also a filter 
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
+The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
+It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), in the head of Home's cards "Waiting for you" and "My tasks" (`home.card.waiting.counting`, `home.card.mine.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
+The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
+The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
@@ -3150,7 +3157,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
   (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
   hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
-  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  after a reconnect) and `task_usage` of the `session` frame after a push with usage items (one per session and push) and of the frame that creates a new
   main session (the context share then becomes unknown until that session's first request).
   The strip reads nothing itself and
   never the consumption answer; the newer totals win when an answer and a frame cross.
@@ -3439,8 +3446,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
-  `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  `enums/auto-merge-reasons.json` in the user's language (for example "pull request from a fork, a person merges it",
+  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "the checks are not green, or the hub could not read them at GitHub") and the refused attempts of the head.
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
@@ -3652,7 +3659,12 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
-  Each blocker is said in the words of the merge requests (§5.6, `merge.reason.<code>`; a code without words of its own reads "another reason"), its code on request; the first ten stand on the page, the others folded ("The other {n} blockers").
+  The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
+  A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
+  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
+  The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
+  `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
+  The first ten blockers stand on the page, the others folded ("The other {n} reasons").
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
@@ -3757,7 +3769,7 @@ The pages
 exist only while the hub has the feature `direct_messages` switched on (`GET /v1/config`); otherwise neither the routes
 nor the navigation entry nor the link in the member list exist, and a `message.direct` notification only marks itself
 read.
-Both pages are calm pages (ADR-796): a landing page with the newest ten and "Show all {n}", and a full list.
+Both pages are calm pages (ADR-796): a landing page (the newest ten conversations, or the newest five messages of one conversation) and "Show all {n}", and a full list.
 
 - **Conversations** (`/o/:org/messages`): the hub's figures (unread messages, conversations), the newest ten
   conversations (the other person's name, the hub's unread count, the number of messages, the time of the newest one,
@@ -3766,16 +3778,19 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   The full list (`/o/:org/messages/all`) reads every page from the hub with "Load more" and has a
   search by name and an order.
 - **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
-  newest ten messages in the order of a chat, "Show all {n}", and the composer (the shared text composer: Enter sends,
-  Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it).
+  newest five messages in the order of a chat (`MESSAGES_SHOWN`: ten message cards made the page 1 493 px high on the
+  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c), "Show all {n}", and the composer (the
+  shared text composer: Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message
+  answers it).
   A message shows who wrote it
   ("You" or the other person's name, marked when an agent of the person signed it), "New" while the signed-in person has
   not read it, its time, the message it answers and its text; a long text shows its beginning in the line of its
-  sender and opens whole on request.
+  sender and opens whole on request; the beginning breaks into lines inside the message on a narrow phone, never wider
+  than it (C12).
   Every message is verified before it is opened (§5 of ADR-1050); one that fails
   shows "Message could not be verified", never its content.
   While the page is visible, the read position moves to the
-  newest unread message of the other person among the ten shown; the hub marks it and every older one as read.
+  newest unread message of the other person among those shown; the hub marks it and every older one as read.
   A
   refused send keeps the text; a repeat after an unknown outcome sends the same sealed message again.
   The full list
@@ -4086,6 +4101,12 @@ all still shown, in these places:
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
+  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
+  Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
+  While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
+  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
+  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  A line the hub does not send (an older hub) is absent, never zero.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
@@ -4148,6 +4169,9 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
+  A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
+  Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
   An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
   Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
@@ -4484,7 +4508,8 @@ German addresses the person as "du" and says "Session".
   of the page "My subscriptions" with its windows on the third level; `/settings#quotas` leads there.
   OpenRouter/API-key
   spend is in monitoring (§9).
-- Credentials list with version and "Delete".
+- Credentials list with version, the time of the last change and "Delete".
+  Every row says "Version {version}, changed {time}" with the kit's time label (`TimeSentence`, ADR-796 C7: a relative time, the exact local time on demand).
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
@@ -4496,6 +4521,88 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has `org_kas` on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+  - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
+  - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
+  - A record that does not open here cannot be moved from here, because the move opens it with the user's key; deleting it is never the only step named.
+    `resign-first` for `author_not_writer` (the code of the row goes into `KasMove`): an earlier, replaced agent of the user may have written it, so `agent-platform credentials rotate --force` signs it again first and the move follows here.
+    That is the error catalog's repair beside it and the tool's `kas_resign_first`; only when no agent of the user wrote it is it deleted and an admin stores the organization's KAS login.
+    `unopened` for any other code: it moves with `agent-platform credentials move-kas` on a computer of the user where it opens; only otherwise is it deleted and an admin stores the organization's KAS login.
+    Both only while the user is an active admin of an organization (a move target); without one the user moves nothing, here or with the agent tool.
+    Then `resign-first-no-admin` for `author_not_writer` (the repair first, then the path of `no-admin`) and `no-admin` for any other code.
+  - "Move to the organization" moves it without the password being typed again (`moveKasToOrg`).
+    The browser opens it with the user's `CK` and seals the same body again under the organization's newest key epoch, with the same record ID and the version + 1 (`POST /v1/orgs/{org}/kas/move`).
+  - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
+    The only team organization is preselected and no choice is shown.
+    Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
+    The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
+    A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
+    A chosen organization that stops being a target before "Move to the organization" (a refreshed membership) is no fallback to the preselected one: the choice is shown again with none chosen, and the move waits for a new choice.
+    The target is named beside "Move to the organization" at all times (`credentials.list.kas.move.target`, "Moves to: {org}", a private organization marked), also while a search of the choice hides its radio or no row matches, so the move never goes to an organization the page does not show.
+    A preselected organization that was shown and then changes or disappears with a refreshed membership is never replaced silently: the choice is shown with none chosen, `credentials.list.kas.move.changed` says that the organization changed, and the move waits for an explicit choice.
+  - A refusal: `move-exists` for `409 conflict` `exists` ("This organization held a KAS login of its own when you moved yours, so nothing was moved.", in the past tense, so it stays true once that login is deleted; the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
+    A refusal belongs to the organization the move was tried for: it and its rotation command (below) show only while that organization is the target.
+    Another choice, or another organization preselected by a refreshed membership, ends both, choosing it again does not bring them back, and an answer that arrives after another organization became the target shows nothing; without any target left (the user lost the role it was tried with) the words stay and the command does not.
+    After a move the list and the organization's cards are read again.
+
+**The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
+Below the credentials list, "KAS login of your organizations" lists the organizations the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
+It is the shared overview of a calm landing page (`Overview` with `OverviewList`, calm rules C2 to C4): a compact row per organization for the first `OVERVIEW_LIMIT` (ten), each with its name and "Open" ("Close" while open).
+"Open" shows its card "KAS login of the organization – {organization}" below the row; a card reads its record only while it is open, and a user's only organization is its card alone, shown directly without "Open" or "Close" (a control that could not close the only card would do nothing).
+With more organizations "Show all {n}" leads to the full list `/subscriptions/access/kas` (`OrgKasAllPage`, the shared `FullListPage` with the windowed list `settings.kas`, the way back "Model access").
+It has the same rows in a window of 50 that shows the further ones on request ("{n} more entries – show") and "Search organizations" over the names: every organization is reachable in the window and by its name, since the names of every organization are read, not only of the rows shown.
+It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
+The full list is a route only then: `/subscriptions/access/kas` is a route of `org_subscriptions` whose one page names `org_kas` (`ORG_SUBSCRIPTIONS_ROUTE`, `ORG_KAS_ROUTE` of `core/work/features.ts`), and the router leaves out a route without an element of its own whose children were all left out (`servedRoutes`),
+so with either switch off its address is the not-found page and its chunk is never loaded.
+The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
+The organization is named from its verified log, a private organization marked as the user's private one.
+The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+- Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
+  - "Loading the KAS login…";
+  - "No KAS login is stored.";
+  - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7) and the version in the locale's format (C10: "12,345", German "12.345");
+  - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
+  - a record under an epoch above every one this admin holds (`ORG_KEY_MISSING`): "The KAS login could not be loaded:" with the text `credentials.orgkas.key-missing` (below), not "Replace or delete it.";
+  - a failed read: "The KAS login could not be loaded: {reason}" with "Reload", which reads the card again; a failed request of the hub after the record was read (its key wraps or the log not answered, or a key answer without its list of wraps, `HubError` `unavailable`) is such a failed read, never a record that does not open, and a store or delete after it sends nothing.
+    So is a context the opening cannot have (`kasTrust`, `kasLogCurrent` of `orgkeys.ts`): no verified log of the organization, a platform device without a verified platform log, a context that changed during the read.
+    And a verified log behind the head of the hub's `GET /v1/me`, read again at every opening since the page's profile can predate a promotion or a rotation: a record of an admin the page's log does not know yet is never deleted or called unreadable.
+- Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
+- "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
+  A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
+  It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
+  A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
+  A record that does not open here keeps none; a failed request of the hub while the stored record is opened fails the store, which then sends nothing.
+  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." only when the card's first read after the store shows the record and version just written, and only while the card shows them (it ends with another one, as the note of a refused delete).
+  A first read that finds no login, another record or version, or fails drops the note unshown, and a later read does not bring it back.
+- An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
+- "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.
+  The revealed password carries the ID and version it was asked for, and a password of another record or version is left out of the very render that shows the replacement (and its "Copy password" with it), not only by the effect that ends the reveal afterwards.
+  The browser first reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; the hub writes `credential.reveal` without the value).
+  Only after that answered does it show the password, on this page alone: "Password (hidden again after {seconds} seconds and when you leave the page):", the password (wrapping, ADR-796 C12, with every space, tab and line break kept: `whitespace-pre-wrap`, as the vault's `VaultReveal`) and "Copy password".
+  It is hidden again after 30 s, when the page is hidden, when the user leaves the page, and before "Replace KAS login" or "Delete"; an answer that arrives after that shows nothing.
+  A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
+- "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
+  It deletes the record the card showed when the dialog opened, by its ID and version (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`; also a record that does not open here, by the ID and version its header names).
+  Another record or version stored meanwhile is refused before anything is sent (and by the hub): the card reads the record again and the dialog closes.
+  When the card's first read after it shows a record (stored, or one that does not open here), the card says `credentials.orgkas.delete.conflict` (another admin changed the login meanwhile, so it was not deleted; the card now shows the stored login, and "Delete" again deletes it).
+  A first read that shows none or fails says `credentials.orgkas.delete.conflict-unread` instead, true in every state (it was not deleted; check what the card shows before deleting again).
+  A record that holds a live reservation of a takeover of the agent tool is not deleted: the card reads the record again, the dialog closes and the card says `credentials.orgkas.delete.running` with the time of `until` as the kit's time label.
+  Its text says that the login was not deleted because the agent tool was taking subscription mailboxes over with it when "Delete" was chosen, that its reservation currently runs until that time and a running takeover extends it (`Reservation.renew`; the renewals and the release write new versions), and to delete the login again once the run has ended, if it is still stored.
+  So the dialog never sends a record it was opened for again after such a refusal; "Delete" opened anew names the record the card shows then.
+  `404` counts as done; any other failure is "Deleting failed: {reason}" in the open dialog, which deletes the same record on another try, and its note closes with the dialog.
+  The card's note of such a refusal shows from the card's first read after it and only while the card shows that read's record, version and state: it ends once a later read shows another one (a replacement, a deletion or a newer version), and with "Delete" or "Replace".
+  The takeover's note also ends once the card's clock reaches `until`, as the reservation no longer holds then (a run that ended without its release leaves the version unchanged), and "Delete" deletes that version.
+- The failure texts name their cases:
+  - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
+  - `credentials.orgkas.delete.conflict` beside it for a delete refused for that reason (`version_conflict`): "Another admin changed the KAS login meanwhile, so it was not deleted.", with the card's stored login and "Delete" again (above);
+  - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
+    Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
+    The text names both and the safe order in words (calm rule C11): "an admin who stays rotates the organization's key with the agent tool before another admin is removed or loses the admin role; the command is behind "Copy the rotation command"."
+    Beside the failure (load, show, store and the move of an own record), the card offers the command `agent-platform subscriptions org-rotate --org <org>` only behind the shared copy control `CopyButton` ("Copy the rotation command", `subscription-login.org.rotation-copy`), as "My subscriptions" offers it for a rotation that is due (`RotateCommand` in `OrgKas.tsx`);
+  - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;
+  - every other code the text of the error catalog.
+- The password lives only in the card's state (never a store, the address, a log or an error).
+  The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
@@ -4757,6 +4864,7 @@ The core is
   browser opens the item and shows that value until "Hide", another field or closing the panel.
   The value lives only in
   the panel's state; it is never stored, logged, put into the address or sent.
+  The panel uses the shared reveal hook `useReveal` (`ui/hooks/useReveal.ts`, also the KAS login's of §8.2) without a time limit: choosing another field, "Hide" or closing the panel ends a reveal, so an answer still on its way shows nothing.
   No other view shows a value of an item.
 
 The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
@@ -4913,8 +5021,12 @@ the client shows nothing of this section and sends no `handling`.
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
-  "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
+  "show older" or loaded page, at most 100 rendered; "Load more" (hub cursor) appears when the window reaches the
   loaded end.
+  An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
+  the target with its short ID and copy control, the task, the device, the workgroup and "Details"), so the window is
+  two pages of 50 (`MAX_ROWS` of `AuditView.tsx`, ADR-086 §1 "Weight, not only rows"): with 200 rendered the volume gate
+  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35).
   Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
@@ -4975,7 +5087,10 @@ task by its number and, where the caller reads it, its title.
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link).
   From
-  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3:
+  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3.
+  Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand side by side from `lg`
+  as well, above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`): stacked in the
+  full width the volume gate measured 2 160 px on the desktop, over C2:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
@@ -5002,17 +5117,21 @@ task by its number and, where the caller reads it, its title.
      conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.
-  4. "By person": the first five of the hub's `by_person` (the hub sends at most 10; five keep the overview within the
-     calm page height, criterion C2 of §12.3c), each with name, the number of tasks, real and computed amount and the
+  4. "By person": the first three of the hub's `by_person` (`OVERVIEW_ROWS`; the hub sends at most 10; three keep the
+     overview within the calm page height, criterion C2 of §12.3c - with five the volume gate measured 2 882 px on the
+     phone, over its 2 532), each with name, the number of tasks, real and computed amount and the
      hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page.
      "Show all
      {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
-  5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
+  5. "Most expensive tasks": the first three of the hub's `top_tasks` (C2 as above), each with number, title where
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
      (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
      readable for you", without a title and without a link.
      "Show all {n}" (n = the hub's `totals.tasks`) leads to
      `/o/:org/costs/tasks`.
+  The cards of 4 and 5 stand side by side from `lg` and leave out their columns of kind `extra` at every width - the
+  person's share and the task's responsible person, which the tables leave out up to 1 180 px anyway - so the names
+  keep their room at half the width; both stand on the full lists one link away.
 - **Search and order of the full lists** (C4 of §12.3c).
   The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
@@ -5664,8 +5783,10 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
-  The change of the workflow and the start of the numbers are not offered: the hub answers both over 100 ms
-  (hub-call inventory `V-PR2182`, `V-PR2182-b`), so they stay the agent tool's until its repair.
+  The change of the workflow and the start of the numbers are not offered and stay the agent tool's: the change of the
+  workflow moves no task in its request since #2190 (hub-call inventory `V-PR2190-b`, which replaced `V-PR2182`, until
+  a run of CI measures it within 100 ms) and is offered by the later work package WM-19c; the start of the numbers is
+  over 100 ms (`V-PR2182-b`) until its repair.
   A member reads the view and is told that only an admin changes a topic's settings.
 - **The writes.**
   The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
@@ -5687,6 +5808,43 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
+
+### 12.1f The boards of a topic in its settings (WM-19d; [ADR-906](../adr/906-work-management.md) §§3, 4, 10)
+
+The section "Boards" of the view "Settings" of a topic (§12.1e), below its types, with no address of its own.
+Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads and writes `web/src/core/work/boards.ts`, which also holds the form of a board and of its sealed profile for every part of the web client that reads a board.
+
+- **What it shows.**
+  The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
+  A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
+  The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
+- **What an admin does.**
+  "Add a board" (while the topic has fewer than ten live boards) opens a dialog with the name, the mode (Scrum or Kanban), the swimlanes (none, by assignee, by epic, by urgency) and the unit (points, time, tasks).
+  The new board starts with one column per status the topic's boards show, the first ten, and takes an ID the client chose once, so a save repeated after a lost answer is the same board.
+  A board's row menu offers "Name and mode", "Columns" and "Quick filters".
+  "Columns" edits the live columns in their order - name, limit (empty or 1 to 9999), up, down, remove - adds a column (at most ten live) and sets the column each live status stands in, or none.
+  A removed column is archived and stays named in the body, as the hub requires; it is never restored.
+  "Quick filters" edits at most ten filters, each a name, a query of the query language and "Pinned"; a query the client's parser cannot read is said with its place, and one with an order is refused, because the board takes none.
+  Column names and quick filters are kept with the board's name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, column names and filters unchanged.
+  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`board archive`, `board unarchive`, `board save --mode`).
+  The change of a Kanban board to Scrum is offered.
+- **The writes.**
+  A new board is named first: its sealed `board.profile` (`{name, columns, quick_filters}`) goes before its row (`PUT /v1/orgs/{org}/boards/{board}` with `expected_version` 0), so no reader ever sees the stored board without its name; a reader sees nothing of the board until its row is stored, and a name whose row never comes names no board anyone is shown.
+  A repeat after a lost answer sends the same board under the same ID; the hub's `409 version_conflict` then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+  When the settings of that repeat differ from those of an unanswered `PUT`, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+  Every other write is the hub's row first (the whole configuration with every stored column), then the sealed profile over the newest profile read first, as the agent tool's `board save` writes them.
+  A change sends the version the section read (`expected_version`); the hub raises a board's version with every change of its row, its columns, their limits and its map (also by another writer, by a status that goes and by the board's archive).
+  The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
+  The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
+  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
+- **The reads.**
+  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
+- **The switch** (invariants 10 and 11).
+  The section is part of the view of §12.1e: with `work_management` off (`src/agent_hub/features.json`) it is not offered and nothing of it is read; a reader without the organization's scope reads nothing (invariant 16).
 
 ### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
 
@@ -5826,6 +5984,55 @@ a condition `web/src/core/work/rule-text.ts`.
   the scope or the admin right.
   The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
   name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
+
+### 12.1h The status board of a topic (WM-20; [ADR-906](../adr/906-work-management.md) §§3, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the overview's third mode keeps its label "Board", and nothing of it is read.
+The board is the hub's (`core/work/board.ts`): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The board.**
+  `/o/:org/topics/:topic/board` is the view `board` of a topic's shell (§12.1a, the first view after the summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
+  With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
+  The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
+  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+- **The columns.**
+  Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
+  A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
+  From `md` the columns stand side by side, as wide as each other, without scrolling sideways; on a phone one column at a time, chosen with the column switch.
+- **Swimlanes.**
+  A board with a swimlane (person, epic or urgency) shows the heads of its columns and its first ten lanes, each with its name and the hub's count, closed by default (C6) and opened on request with its own columns, read with `lane=`.
+  The lane of the cards without a value is named "Nobody", "No epic" or "No urgency".
+  A lane of a person is named by the person's name, of an urgency by its name, and of an epic by the epic's key and title.
+  Where the store does not hold the epic's row, it is read with `GET /v1/tasks/{task}` once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then reads "An epic you cannot open" and names nothing of it (invariant 2).
+  A lane's count reads "1 card" or "{n} cards".
+  "Show all {n} lanes" leads to the list of the lanes; `?lane=` shows one lane as the board, with "Show every lane".
+- **Quick filters.**
+  The board's pinned quick filters stand as switches, the others behind "More filters ({n})"; the ones switched on are kept in `?qf=`.
+  They are one query - each in parentheses, joined by `AND` -, resolved and split by the query module of §5.1a (WM-11), and only its hub part goes with every read of the board as `query`.
+  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the board and both of its lists say so, and read without it.
+  A switch that is on stays pressed while its query is not applied, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by that notice.
+  An address with `?qf=` reads nothing of the board or of its lists until the board's profile is read, so no part is read without the filters first; a list whose query changes starts again from its first page.
+  The quick filters are edited on the configuration of a board (WM-19); this page links no configuration while that page does not exist.
+- **Moving a card** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the columns as its places: the handle, by pointer, touch and keyboard, or "Move to …" moves a card to another column, the arrows "Move up" and "Move down" move it in its column.
+  A move to another column is one `PUT /v1/tasks/{task}/fields`: the column's first status in its order that a move of the task leads to (`GET /v1/tasks/{task}/transitions`), else the column's first status, which the hub judges, with the card's place before the column's first card (`rank`).
+  A move in its column is `POST /v1/tasks/rank` before or after its neighbour.
+  "Move down" of the last card shown in a column with more cards stays off and says why ("the cards below it are on the full list of the column"): the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
+  The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
+  Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
+  The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
+  A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
+  It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
+  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
+  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).
+- **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
+- **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
+- **The situation board.**
+  While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
 
 ### 12.2 Performance budget
 

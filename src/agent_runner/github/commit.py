@@ -5,7 +5,13 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
-   (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
+   (`checkout.base_sha`; none -> `not_found`). Outside a merge commit the head must be a commit the workspace
+   directory stands on (`on_base`: its newest checkout or pushed commit, or an own commit made on it and not pushed
+   yet, `gittree.stands_on`), else `non_fast_forward` naming both commits, with or without `paths`: the plan below is
+   the workspace against the head, so a head moved past it would be undone - also the head of `github.rebase`, until
+   a checkout of it, the next step the refusal names; while the runner recorded none
+   of them the commit goes on as before, with the log line `commit_base_unknown`. A merge commit's workspace stands on
+   its preparation's head (`merge_outdated` else). `GET /repos/{r}/git/trees/{parent}?recursive=1` -> its tree (the
    one the listed entries make, every subtree as listed, `gitobj.listing_root`; GitHub names the commit in the answer's
    `sha`, and one that is neither the commit nor that tree is `upstream_error`) and the parent's files (a truncated
    listing is `size_exceeded`); the
@@ -211,6 +217,12 @@ MERGE_OUTDATED = (
     "No prepared merge of this pull request's branch is current in this session (the branch moved or nothing was"
     " prepared): call github.merge_base again."
 )
+MOVED = (
+    "The branch {branch} is at {head} at GitHub, but the workspace directory {directory} stands on {base}: a commit"
+    " would be built against a head the workspace does not hold, so nothing was written. Next step: copy your changes"
+    " aside, check that head out (github.checkout with ref {head}) and make them there; github.checkout replaces the"
+    " directory."
+)
 
 
 INLINE_BYTES = 2 * 1024 * 1024
@@ -339,21 +351,57 @@ def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
             raise CheckFailed("secret_detected", message=f"A secret ({found}) was found in a changed file.")
 
 
-async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, branch: str) -> str:
+async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, branch: str) -> tuple[str, bool]:
     """The head of `branch` in `source` (the repository or the identity's fork), else the commit of the session's
-    latest checkout of the repository."""
+    latest checkout of the repository; and whether it is the head."""
     try:
         answer = await github.request("GET", f"/repos/{source}/git/ref/heads/{quote(branch, safe='/')}")
     except GitHubError as error:
         if error.kind != "not_found":
             raise
     else:
-        return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+        return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE), True
     async with store_session(request.context.pool) as conn:
         found = await checkout.base_sha(conn, request.session.id, str(request.params["repo"]))
     if found is None:
         raise CheckFailed("not_found", message="The branch does not exist and the repository was not checked out.")
-    return found
+    return found, False
+
+
+async def on_base(
+    request: PrecheckRequest,
+    repo: str,
+    branch: str,
+    head: str,
+    *,
+    prep: merge_prep.Prep | None,
+    named: bool,
+    log: Callable[[str], None] | None,
+) -> None:
+    """The branch's `head` at GitHub must be a commit the session's workspace directory stands on (module docstring,
+    step 1; `gittree.stands_on`), else `non_fast_forward` before anything is written: the commit would be built against
+    a head the workspace does not hold. A checkout of that head by its SHA (the step the refusal names) records it as
+    the directory's base on both routes, also for a commit of a fork (GitHub answers it through the repository by its
+    SHA). Without a recorded state of the directory the commit goes on, with a log line. A merge commit's
+    workspace stands on its preparation's head (`merge_outdated` else); the parent of a branch that does not exist yet
+    (`named` false) is the checkout's commit itself."""
+    if prep is not None:
+        if head != prep.head_sha:
+            raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        return
+    if not named:
+        return
+    directory = checkout.directory(repo)
+    async with store_session(request.context.pool) as conn:
+        found = await gittree.stands_on(conn, request.session.id, directory)
+    if not found:
+        if log is not None:
+            log(f"runner.github commit_base_unknown operation_id={request.operation.id} head={head}")
+        return
+    if head not in found:
+        raise CheckFailed(
+            "non_fast_forward", message=MOVED.format(branch=branch, head=head, directory=directory, base=found[-1])
+        )
 
 
 async def _parent_files(
@@ -363,7 +411,9 @@ async def _parent_files(
     `fmt` is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an
     invalid answer (`upstream_error`). The tree is the one the listed entries make, every subtree as listed
     (`merge_base.listing_tree`): a commit without a changed file keeps that tree, so an answer that names another one is
-    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
+    invalid as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`). The walks of the
+    whole listing (`gitobj.flatten`, `gitobj.listing_root`) run in the `bulkio` pool, never in the event loop's
+    thread."""
     if fmt is None:
         fmt = gitobj.object_format(parent)
     elif gitobj.object_format(parent) != fmt:
@@ -373,7 +423,7 @@ async def _parent_files(
     if items is None:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     try:
-        files = gitobj.flatten(items, fmt)
+        files = await bulkio.run(gitobj.flatten, items, fmt)
     except ValueError:
         raise ops.invalid() from None
     return await merge_base.listing_tree(named, items, parent, fmt), files
@@ -845,11 +895,10 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         # the branch lives where the commit goes: the fork of an identity that may only read (HOT-33), the
         # repository itself while that fork is still to be created
         source = repo if routed is None or routed["repo"] is None else str(routed["repo"])
-        parent = await _parent(github, request, source, branch)
+        parent, named = await _parent(github, request, source, branch)
         # the repository's object format (SHA-1 or SHA-256) is the one of its commits: blobs and trees are hashed so
         fmt = gitobj.object_format(parent)
-        if prep is not None and parent != prep.head_sha:
-            raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
+        await on_base(request, repo, branch, parent, prep=prep, named=named, log=progress.log)
         parent_tree, base = await _parent_files(github, source, parent)
         theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha, fmt))[1]
         # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
@@ -1106,12 +1155,12 @@ async def _record(
     entries: Sequence[Mapping[str, Any]],
 ) -> None:
     """The commit's tree when the runner has none of its parent - the parent is the branch head at GitHub (`_parent`),
-    which no checkout or commit of this session need have recorded (the base moved before the branch was made, a
-    branch of another ref, a push of another session or a rebase): the parent's leaf entries, read again as the
-    pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied. When GitHub does
-    not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a checkpoint naming it
-    is uncounted, its reference still names the branch - never are pushed files reported as lost (log line
-    `commit_tree_unknown`)."""
+    which no checkout or commit of this session need have recorded (the head a merge commit's preparation took, a
+    directory without a recorded state, `on_base`, or a commit recorded without its tree): the parent's leaf entries,
+    read again as the pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied.
+    When GitHub does not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a
+    checkpoint naming it is uncounted, its reference still names the branch - never are pushed files reported as lost
+    (log line `commit_tree_unknown`)."""
     branch = str(ctx.params["branch"])
     try:
         files: dict[str, str] | None = gittree.checked_out((await _parent_files(github, repo, parent))[1])

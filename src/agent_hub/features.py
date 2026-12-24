@@ -185,12 +185,12 @@ test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts
 touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
 behind it."""
 WORK_VM_ONE_CORE_ALL = "work_vm_one_core_all"
-"""Every work VM has exactly one core, the test VM of one `test.run` included (ADR-2054, the owner's decision of
-2026-12-22, `agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is
-off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work starts (`POST /v1/device/work-start`)
-refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
-device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
-the cap is that of `work_vm_one_core` alone. No route is behind it."""
+"""Every work VM has exactly one core, held by the hub as well (ADR-2054, the owner's decision of 2026-12-22,
+`agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is off; the hub's
+admission of work starts (`POST /v1/device/work-start`) refuses a ticket of the kind `work` above one core with the
+final answer `impossible` and the reason `cap`, whatever the device asks. The rule does not touch the test VM of one
+`test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of one CI check (kind
+`ci`) or the login VMs. Off, the cap is that of `work_vm_one_core` alone. No route is behind it."""
 CI_CHECK_ANYWHERE = "ci_check_anywhere"
 """A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
 room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
@@ -258,6 +258,11 @@ device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
 and the runner ends the setup and the job of a `test.run` or a CI
 check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
 names it null and the runner works as before. No route is behind it."""
+TEST_RUN_FILES = "test_run_files"
+"""A `test.run` hands over named result files and takes those of earlier runs of its task (ADR-2488,
+`agent_hub.sessions.run_files`): the device state names `test_run_files` (the limits and the time they are kept) and
+the runner takes the files out of the run's VM before it deletes it. Off, the device state names it null and a run
+that names files is refused. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
@@ -334,9 +339,9 @@ other with no preference and no fallback, and with none it waits without a devic
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
 `workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
 that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
-sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
-runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
-(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows. `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself, with the switch on or off (ADR-2431): it queues it on the scheduler's signal
+thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`) and does not wait for it.
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
@@ -423,6 +428,18 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+PR_OUTCOMES_BOOK = "pr_outcomes_book"
+"""The outcomes of covered links booked from the hub's own state (ADR-1316 P8, second slice,
+`agent_hub.tasks.hub_booking`): on, the pass of `contexts.pr_outcomes_compare` runs (also while `pr_outcomes_compare`
+is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
+/v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
+differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
+the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
+row shows it.
+On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
+(`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
+booked from the hub's state, no link is named covered and every device report books and every device reads as before;
+the bookings kept while it was on stay, and the device's report takes those links again."""
 HUB_PULL_FACTS = "hub_pull_facts"
 """The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
@@ -524,6 +541,33 @@ against that row (`agent_hub.operations.review_records`), without a comparison w
 the overview (`hub.core_repo.coordinated` false) keeps its review comments (`not_core`). Off, a pull request outside the
 core repositories behaves exactly as before: its review stays a comment, the device names nothing more and the routes
 answer `404` for it."""
+PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
+"""The hub acts itself for the pull requests outside the core repositories (docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
+only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
+rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
+such a pull request from that read and its review records instead of `not_coordinated`, the job
+`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
+its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
+start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
+before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
+writer is registered."""
+ORG_KAS = "org_kas"
+"""The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
+ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
+reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
+record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
+`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
+deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
+admins the organization's key: without it they answer `404 not_found`. Off, nothing new is stored, moved or shown: the
+routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
+stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
+sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
+is held), refuses a company write of a new epoch while its author left (`org_rotate_first`, `records._new_org_epoch`),
+and no device reads it. A person switches it on for an environment in `features.json` only once every admin's agent
+tool and the web client carry this change (ADR-418 as amended) - a tool from before knows only the rule of the current
+readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -555,6 +599,21 @@ its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows
 true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
+CENTRAL_IMAGES = "central_images"
+"""The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
+of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
+build of an image of a commit (`POST /v1/platform/image-builds`), the job `images.loop` places its build VM on an
+eligible runner device and names the central executor that keeps the image, the device and the executor read their
+part (`GET /v1/device/images`) and report it (`POST /v1/device/image-builds/{id}/report`), and a stored image becomes
+the current one of its kind, fetched by its address and SHA-256; the job retires all but the two newest of a kind and
+queues the launcher's delete of a retired image a device still holds, and the scheduler's occupancy counts every live
+build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of the four routes exists, the job reads
+and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
+stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
+went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
+only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
+are not measured."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -595,6 +654,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
     RUN_VM_LIFETIME,
+    TEST_RUN_FILES,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
@@ -629,11 +689,15 @@ FEATURES = (
     PULL_RECORDS_RELEASE,
     PULL_RECORDS_VISUAL_REVIEW,
     PULL_RECORDS_ALL_REPOSITORIES,
+    PULL_RECORDS_OUTSIDE_HUB,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,
     GITHUB_OWNER_MAP,
     GUEST_HUB_LINK,
+    PR_OUTCOMES_BOOK,
+    CENTRAL_IMAGES,
+    ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

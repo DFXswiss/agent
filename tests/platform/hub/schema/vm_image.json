@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["sha256", "text"],
+    ["kind", "text"],
+    ["size_bytes", "bigint"],
+    ["build_id", "uuid"],
+    ["source_commit", "text"],
+    ["executor_id", "uuid"],
+    ["ordinal", "bigint"],
+    ["published_at", "timestamp with time zone"],
+    ["retired_at", "timestamp with time zone"]
+  ],
+  "unique": ["build_id"],
+  "indexes": [
+    "(kind, ordinal DESC) WHERE (retired_at IS NULL)",
+    "(retired_at DESC, sha256 DESC) WHERE (retired_at IS NOT NULL)",
+    "(published_at DESC, sha256 DESC)"
+  ],
+  "closed": [
+    ["kind", ["golden", "work"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the published images of the VMs by their SHA-256; the image itself lies with a central executor, never in the",
+      "hub's database (ADR-2020 D-2020-8, ML-05, migration 20261223114500_vm_images)"
+    ],
+    "indexes": [
+      "ML-05, migration 20261223114500_vm_images: the newest images of a kind that are not retired, the newest",
+      "retired ones and the newest of all, each one probe in the order of its query with a fixed bound"
+    ],
+    "writer": [
+      "a retired image stays (E-66, migration 20261223114500_vm_images)"
+    ]
+  }
+}

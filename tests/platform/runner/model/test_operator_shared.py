@@ -1345,6 +1345,8 @@ def test_an_expired_token_is_never_handed_out_from_the_device_copy(
         listing(monkeypatch, [(record, ALICE)])
         pool = await operator.refreshed(context)
         assert pool is not None
+        # a fixed clock before the first fetch for an expiry: `uptime + 60 - uptime` may be just below 60 as a float
+        pool.clock = clock = Clock()
         name = "sub-" + record
         assert pool.current(name) == (VALID, (0, 0, 1, 0))
         # renewed at the hub; no hint reaches this device
@@ -1358,9 +1360,7 @@ def test_an_expired_token_is_never_handed_out_from_the_device_copy(
         await operator.refreshed(context)
         assert pool.current(name) == (renewed, (0, 0, 2, 0))
         # the hub has nothing newer and that token expired as well: no entry, asked again only after FETCH_RETRY_S
-        clock = Clock()
-        clock.now = pool.clock() + operator.FETCH_RETRY_S  # past the fetch for the first expiry, whatever the uptime
-        pool.clock = clock
+        clock.now += operator.FETCH_RETRY_S  # past the fetch for the first expiry
         pool.wall = lambda: now + 7200
         asked = hub.asked.count(record)
         await operator.refreshed(context)

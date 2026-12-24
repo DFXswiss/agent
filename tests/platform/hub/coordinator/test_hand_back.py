@@ -210,6 +210,7 @@ NEVER: dict[str, str] = {
     "turn_open": "a wait while the session's turn runs",
     "no_change_yet": "a head without change waits for the session's own push (ADR-1417 addendum of #2149)",
     "merge_unknown": "a wait of a pull request the machine drives for GitHub's merge state (addendum of 2026-12-23)",
+    "review_running": "a wait of a pull request the machine drives for a review that runs already (test (a))",
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
 }

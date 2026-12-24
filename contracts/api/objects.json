@@ -7312,14 +7312,63 @@
         },
         "people": {
           "$ref": "#/$defs/task_count_people"
+        },
+        "counting": {
+          "$ref": "#/$defs/task_counts_counting"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "the figures, without counting; each field is checked by the properties above",
+          "properties": {
+            "by_status": {},
+            "by_urgency": {},
+            "by_overview": {},
+            "by_situation": {},
+            "by_work_state": {},
+            "done_today": {},
+            "total": {},
+            "groups": {},
+            "people": {}
+          },
+          "required": [
+            "by_status",
+            "by_urgency",
+            "by_overview",
+            "by_situation",
+            "total"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "counting alone, never a figure",
+          "properties": {
+            "counting": {}
+          },
+          "required": [
+            "counting"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "additionalProperties": false
+    },
+    "task_counts_counting": {
+      "type": "object",
+      "description": "contracts/changes/KEPT-COUNTS.md (Review 2 of #2239 at b4948d6, finding 1): the answer instead of every figure while the counts the hub keeps cannot answer the request exactly and its workgroups hold more tasks than the hub reads within a request (agent_hub.tasks.kept.PRESENT_MAX); never a figure. reason building: the counts of a counted workgroup are being built or start again (GET /v1/orgs/{org}/tasks/counts/status names it building); marked: more tasks were written since the job's last round than a request corrects (marked of the same route). A client shows that the tasks are being counted and asks again.",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "building",
+            "marked"
+          ]
         }
       },
       "required": [
-        "by_status",
-        "by_urgency",
-        "by_overview",
-        "by_situation",
-        "total"
+        "reason"
       ],
       "additionalProperties": false
     },
@@ -9346,6 +9395,21 @@
             }
           ],
           "description": "the start of the topic's keys (ADR-906 section 2), null before; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
+        },
+        "move_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "running",
+                "done",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the state of the move of the topic's tasks that a change of its workflow or an archive left to the job (ADR-906 section 1, inventory V-PR2190-b; GET /v1/orgs/{org}/topics/{topic}/workflow/move), null when it never had one and for a caller who is no admin of the organization (an admin alone changes a workflow or retries a move, and reads every workgroup, ADR-058) (invariant 2 of ADR-906 section 12): while it is running or failed a task of the topic may hold a status that is no live status of the topic's workflow; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
         }
       },
       "required": [
@@ -9963,6 +10027,12 @@
           "minimum": 0,
           "maximum": 104,
           "description": "the hub's number of the types it hides"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647,
+          "description": "the version of the topic's list (hub.topic_type_list), counted up by every change of the list; 0: no list stored yet. A PUT of the list may name it as expected_version"
         }
       },
       "required": [
@@ -9970,7 +10040,8 @@
         "listed",
         "types",
         "offered",
-        "hidden"
+        "hidden",
+        "version"
       ],
       "additionalProperties": false
     },
@@ -12748,7 +12819,7 @@
       "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     },
     "release_approval_request": {
-      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
+      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the approval that completes the count (one, ADR-1821 section 4) ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
       "type": "object",
       "properties": {
         "request_id": {

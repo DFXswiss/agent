@@ -1,0 +1,5 @@
+{
+  "kind": "unit",
+  "command": "true",
+  "files_from": ["../tr-0123456789ab"]
+}

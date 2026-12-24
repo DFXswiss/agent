@@ -57,6 +57,8 @@ const MOBILE_SPECS = [
   'topic-settings.spec.ts',
   // the automation rules (ADR-906 section 8, WM-15a): their pages, the rule's page and its dialogs on a phone
   'automation.spec.ts',
+  // the status board of a topic and its sub-pages (ADR-906 sections 3 and 10, WM-20): one column at a time on a phone
+  'board.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [
@@ -122,6 +124,7 @@ const SUITE: Project[] = [
     testMatch: VOLUME_SPECS,
     // live load and scaling run on the desktop only (`PHONE_EXEMPT` of e2e/volume/completeness.ts, ADR-086 §4)
     testIgnore: '**/volume/live.spec.ts',
+    grepInvert: / scale:/,
     workers: 1,
     timeout: 600_000,
     expect: { timeout: 120_000 },

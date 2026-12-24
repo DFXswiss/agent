@@ -25,6 +25,8 @@ from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDED, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
+from agent_hub.errors import HubError
+from agent_hub.workitems import store as workitems_store
 from tests.platform.hub.backup.support import LAUNCHER_ORDER, Estate, lines, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, start_hub
 from tests.platform.hub.orgs.support import new_id
@@ -37,12 +39,14 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
         ('(compare_review,0,,,,f,,,,,,t,0,0,"")',),
         ('(projector,0,,,,f,,,,,,t,0,0,"")',),
     ],
+    "subscription_step_fill": [("(1,,,f,,,,,f)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
 at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
-`cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`)."""
+`cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
+cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
@@ -118,7 +122,15 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
-    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
+    changed_on_export = {
+        "agent",
+        "ceremony",
+        "device_presence",
+        "device_vm_queue",
+        "launcher_order",
+        "row_history",
+        "topic_type_list",
+    }
     for rule in RULES:
         if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
@@ -383,6 +395,60 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
             "SELECT id FROM hub.task WHERE org_id = %s ORDER BY rank DESC LIMIT 2", (scene.org,)
         ).fetchall()
     assert [str(row[0]) for row in last] == [oldest[1], oldest[0]]
+
+
+LIST_VERSIONS = "SELECT org_id::text, topic_id::text, version FROM hub.topic_type_list ORDER BY 1, 2"
+LIST_ROWS = "SELECT topic_id, org_id, version, xact FROM hub.topic_type_list ORDER BY org_id, topic_id"
+
+
+@pytest.fixture
+def versioned(estate: Estate) -> Estate:
+    """The estate with two lists of topic types at different versions before the export: the estate's list changed in
+    two more transactions (version 3) and a second topic's list stored once (version 1)."""
+    [(listed,)] = estate.rows("SELECT DISTINCT topic_id::text FROM hub.topic_type WHERE org_id = %s", estate.org)
+    with estate.hub.pool.connection() as connection:
+        for position in (1, 2):
+            with connection.transaction():
+                connection.execute(
+                    "UPDATE hub.topic_type SET position = %s WHERE org_id = %s AND topic_id = %s",
+                    (position, estate.org, listed),
+                )
+        with connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+                " VALUES (%s, %s, %s, 'bug', NULL, 0)",
+                (new_id(), new_id(), estate.org),
+            )
+    return estate
+
+
+def test_a_restored_list_keeps_its_version_and_refuses_a_stale_write(
+    versioned: Estate, exported: list[bytes], target_hub: HubHarness
+) -> None:
+    """The version of a topic's list of types is restored as it was exported (`hub.topic_type_list`, its `xact`
+    exported as 0, which no transaction has): the check of `PUT …/topics/{topic}/types` still refuses a caller holding
+    an earlier version (the estate's topics are rows only, no topic the route knows, so the check is called itself),
+    the version of the restored list is never handed out again for another list, and the list's next write counts on
+    from it."""
+    source = versioned.rows(LIST_VERSIONS)
+    assert len({version for _org, _topic, version in source}) >= 2, source
+    with target_hub.pool.connection() as connection:
+        assert connection.execute(LIST_VERSIONS).fetchall() == source
+        restored_rows = connection.execute(LIST_ROWS).fetchall()
+    assert restored_rows == [(*row[:3], 0) for row in versioned.rows(LIST_ROWS)]
+    for org, listed, version in source:
+        with target_hub.pool.connection() as connection, connection.transaction():
+            with pytest.raises(HubError) as refused:
+                workitems_store._checked_version(connection, UUID(org), UUID(listed), version - 1)
+            assert (refused.value.code, refused.value.detail) == ("version_conflict", {"expected": version})
+            assert workitems_store._checked_version(connection, UUID(org), UUID(listed), version) == version
+            connection.execute(
+                "UPDATE hub.topic_type SET hidden_at = now() WHERE org_id = %s AND topic_id = %s", (org, listed)
+            )
+        with target_hub.pool.connection() as connection:
+            assert connection.execute(
+                "SELECT version FROM hub.topic_type_list WHERE org_id = %s AND topic_id = %s", (org, listed)
+            ).fetchone() == (version + 1,)
 
 
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:

@@ -1,7 +1,8 @@
 // The two cards of Home below "Model availability" in the DFX Work design (the prototype's `pages/home.js`), both the
 // hub's task list of the organization's readable workgroups as the card table of the Tasks page, the ten with the
-// newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows) and the way to
-// the Tasks page filtered by them:
+// newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows; while the hub
+// counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks page filtered
+// by them:
 //
 // - "Waiting for you" (the prototype's `forMe`: the reader's tasks that wait, or wait for the merge): the hub's filter
 //   "My tasks" (`mine=1`) with the overview `waiting`, exactly the tasks whose state is "Waiting" or "Waiting for merge"
@@ -24,7 +25,7 @@ import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useTaskCounts } from '../tasks/TaskCounters';
+import { CountingNote, type Loaded, useTaskCounts } from '../tasks/TaskCounters';
 import { WAITING_KEY } from './waiting';
 import { TaskTable } from '../tasks/TaskTable';
 
@@ -65,8 +66,10 @@ export function HomeCards({ org, state, userId, now: _now }: HomeCardsProps) {
   const openOnly = useStore(workManagementOn, app.store);
   const mineKey = openOnly ? MINE_OPEN_KEY : MINE_KEY;
   // the hub's numbers of both lists (rule E-58: never a count of the loaded rows)
-  const waiting = useTaskCounts([org], WAITING_KEY, [], wgs).counts;
-  const mine = useTaskCounts([org], mineKey, [], wgs).counts;
+  const waitingLoaded = useTaskCounts([org], WAITING_KEY, [], wgs);
+  const mineLoaded = useTaskCounts([org], mineKey, [], wgs);
+  const waiting = waitingLoaded.counts;
+  const mine = mineLoaded.counts;
   const number = (value: number) => formatNumber(value, locale);
   return (
     <>
@@ -76,6 +79,7 @@ export function HomeCards({ org, state, userId, now: _now }: HomeCardsProps) {
         listKey={WAITING_KEY}
         title={t('home.card.waiting')}
         count={waiting === null ? null : number(waiting.total)}
+        loaded={waitingLoaded}
         total={waiting?.total ?? null}
         to={`${tasks}?mine=1&overview=waiting`}
         empty={t('home.card.waiting.empty')}
@@ -88,6 +92,7 @@ export function HomeCards({ org, state, userId, now: _now }: HomeCardsProps) {
         listKey={mineKey}
         title={t('home.card.mine')}
         count={mine === null ? null : openOnly ? t('home.org.open', { count: number(mine.total) }) : number(mine.total)}
+        loaded={mineLoaded}
         total={mine?.total ?? null}
         to={openOnly ? `${tasks}?mine=1&open=1` : `${tasks}?mine=1`}
         empty={t('home.card.mine.empty')}
@@ -104,6 +109,7 @@ function TaskCard({
   listKey,
   title,
   count,
+  loaded,
   total,
   to,
   empty,
@@ -115,6 +121,9 @@ function TaskCard({
   readonly listKey: string | null;
   readonly title: string;
   readonly count: ReactNode;
+  /** The card's counters as read (`useTaskCounts`): while the hub counts the tasks the head says so instead of a
+   *  number (`CountingNote`). */
+  readonly loaded: Loaded;
   readonly total: number | null;
   readonly to: string;
   readonly empty: string;
@@ -138,6 +147,7 @@ function TaskCard({
             {count}
           </span>
         )}
+        <CountingNote loaded={loaded} testId={`${testId}.counting`} />
         <span className="ml-auto flex items-center gap-2">
           <Link
             className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 md:min-h-8"

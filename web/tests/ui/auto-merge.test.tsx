@@ -89,7 +89,7 @@ describe('the auto-merge of a linked pull request', () => {
     // the settings stand in the row's dialog with the line
     details();
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveTextContent(
-      /^Auto-merge: waiting – the checks are not green$/,
+      /^Auto-merge: waiting – the checks are not green, or the hub could not read them at GitHub$/,
     );
     expect(opened().getByTestId('pulls.auto-merge.reason')).toHaveClass('sm:hidden');
     // "Details" stands with the pull request, before the responsible person of the column "Author"

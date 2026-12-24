@@ -394,6 +394,13 @@ HEAD_REVIEWS = (
 """The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
 records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
 record and is never read here: it stays as history and authorizes nothing."""
+HEAD_REVIEWS_OF_ROW = (
+    "SELECT w.run, w.head_sha, w.result, w.defects, w.model, w.at FROM hub.pull_record x"
+    " JOIN hub.core_review w ON w.record_id = x.id WHERE x.repo_id = r.id AND x.number = p.number"
+    " AND x.head_sha = %(head)s AND x.kind = 'review'"
+)
+"""`HEAD_REVIEWS` as the lateral of a statement that names the repository `r`, the pull request `p` and the head
+`%(head)s` (`agent_hub.pulls.device_reviews.BY_NUMBER`, `BY_HEAD`): the same rows by the same unique indexes."""
 RECORD_COUNTS = (
     "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
     " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"

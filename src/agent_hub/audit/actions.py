@@ -64,6 +64,7 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.central_secrets",
         "build_rule.put",
         "read.platform.build_rules",
+        "read.platform.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.central_secrets",
         "renewal_handover.put",
         "renewal_handover.confirm",
@@ -199,6 +200,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.topic.key",
         "read.task.follow",
         "task.follow_retry",
+        "read.org.topic.move",
+        "topic.move_retry",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -220,6 +223,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.sprint.health",
         "rule.put",
         "rule.archive",
+        "rule.switch",
         "task.offer",
         "task.offer_answer",
         "read.org.rule_catalog",
@@ -312,9 +316,11 @@ AUDIT_ACTIONS = frozenset(
         "credential.delete",
         "credential.put",
         "credential.rotate",
+        "credential.reveal",
         "subscription.transfer_start",
         "subscription.transfer_item",
         "read.org.subscriptions",
+        "read.org.kas",
         "read.org.subscription_transfers",
         "read.org.subscription_transfer",
         "vault.put",
@@ -429,6 +435,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
+        "read.device.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.notices",  # ADR-1316 P4
         "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.device.early_stop_rule",  # #2194
@@ -568,6 +575,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.org.pr_intents",  # ADR-1661: the read-only view of the orchestration's intents
         "read.workgroup.merge_constraints",  # ADR-1316 D-7, amendment of 2026-12-19
+        "read.workgroup.merge_conditions",  # HUB-MERGE-REQUESTS.md "The tree of the merge conditions"
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",

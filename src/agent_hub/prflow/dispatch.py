@@ -61,6 +61,13 @@ dispatched after the Review 1 comment and starts no more while the records decid
 (its operation `actions.dispatch` may only dispatch), so it sends `head` and `pr` (`live._inputs`) instead of the
 declared inputs the controller read; a workflow that declares neither is answered `422` by GitHub, recorded as
 `refused:github_422`, recovered once and asked about with `ci_lost`. A kept list with a path out of form starts none.
+
+A repository whose light checks the platform runs itself (`light.PLATFORM`, DFXswiss/backend) gets no GitHub workflow,
+whatever its trusted file names: the CI controller holds its own light checks of `.agent/ci.json` until the clean
+Review 1 record and then starts them (`agent_runner.ci.controller`, `BY_RECORD`), and no runner takes that repository's
+GitHub Actions jobs. The planner plans no start for it (`plan._light`); a start recorded before is held as
+`held:platform_ci` without a record (`PLATFORM`), and the writer refuses a start or re-run of its workflows as
+`platform_ci` before any request (`live.GitHubWriter.write`, also for `prflow.live`).
 """
 
 from __future__ import annotations
@@ -119,6 +126,10 @@ kept it with the facts of exactly the intent's head (`mergepolicy.inputs.config_
 `hub.core_repo` and `hub.core_pull_facts`."""
 NO_LIGHT = "no_light_workflows"
 """Why a start is held while neither `light.LIGHT` nor the kept facts of its head name light workflows (`_one`)."""
+PLATFORM = live.PLATFORM_CI
+"""Why a start is held, and its write refused (`live.GitHubWriter.write`), for a repository whose light checks the
+platform runs itself (`light.PLATFORM`): the CI controller starts them on the record, and no GitHub workflow of it is
+sent (module docstring)."""
 _WORKFLOW_PATH = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,100}\.ya?ml)")
 """A path of `lifecycle.light_workflows` and the file name it is dispatched by."""
 
@@ -262,6 +273,8 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     except Exception:  # one start's failed read is its error and never ends the pass; it keeps no record
         LOG.exception("prflow.dispatch key=%s org=%s: the read before the claim failed", row[5], row[0])
         return READ_FAILED
+    if light.platform_runs(name):
+        return f"held:{PLATFORM}"  # the platform's own light checks start on the record: no workflow is sent
     if not trusted and not dispatcher.lists(name):
         return f"held:{NO_LIGHT}"  # facts without the trusted list yet: held, never spent on a refusal
     return live._one(pool, row, now, dispatcher.bound(trusted), assessor)

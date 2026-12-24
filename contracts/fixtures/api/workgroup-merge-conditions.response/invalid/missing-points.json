@@ -1,0 +1,11 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+  "base": "develop",
+  "state": "open",
+  "stage": "feature",
+  "judged": true,
+  "assessed_at": "2026-12-24T09:00:00.000Z",
+  "done": 0
+}

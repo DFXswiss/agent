@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-image-builds.request.json",
+  "title": "POST /v1/platform/image-builds request",
+  "description": "ML-05: the operator's order of the build of an image of kind golden or work of source_commit of this repository, its build VM belonging to and billed to the fixed task task_id; cpus a size of the package catalogue (default 1, the hub's one default of a VM that names no size, E-78), timeout_seconds (default 3600) and max_bytes (default 16 GiB), the time limit and both ranges those of a build rule",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "golden",
+        "work"
+      ]
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cpus": {
+      "$ref": "../common.json#/$defs/vm_cpus"
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 21600
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 1048576,
+      "maximum": 68719476736
+    }
+  },
+  "required": [
+    "kind",
+    "source_commit",
+    "task_id"
+  ],
+  "additionalProperties": false
+}

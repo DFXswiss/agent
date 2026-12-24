@@ -8,9 +8,17 @@ the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the de
 (`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then the same
 re-scheduling, both on the one background thread. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
-the billing area (credit used up or added, KOR-31, ADR-062). A changed choice of a task's device queues its
-workgroup the same way while the hub switch `child_anywhere` is on (`on_workgroup`, `agent_hub.placement.routes`), so
-that request never runs the pass itself. Signals carry
+the billing area (credit used up or added, KOR-31, ADR-062). `sessions.waiting` (`wg_id`) is the signal of a request
+that left the placement of waiting sessions of that workgroup for right after its answer (`core.after_answer`,
+ADR-2431): `PUT /v1/tasks/{task}/placement` (whether the hub switch `child_anywhere` is on or off, so that request
+never runs the pass itself; with the switch on rule E-92 asks the same, Review 2 of #2046 at 0420519e, finding 4), the
+attempts after a stored model credential and the starts of `POST /v1/device/pr-watch`; those routes bind the context
+themselves, as the tasks routes do. Its subscriber `on_waiting` queues the workgroup with `on_workgroup`, the one entry
+per workgroup below, so a request and the signals of the same workgroup share one pending pass. `sessions.model_retry`
+(`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
+itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker creates them
+(`continue_later`, one pending entry per owner, at most `RETRY_BATCH` tasks per entry; the owner is signalled again
+while more remain), then places them. Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
@@ -39,6 +47,7 @@ from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.http import timing
+from agent_hub.scheduler.core import RETRY_SIGNAL, WAITING_SIGNAL
 from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, waiting_wgs
 
 type Work = Callable[[str, tuple[Any, ...]], None]
@@ -125,11 +134,40 @@ def on_log(_name: str, ids: Mapping[str, Any]) -> None:
 
 
 def on_workgroup(wg_id: UUID) -> None:
-    """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself
-    (`PUT /v1/tasks/{task}/placement` while the hub switch `child_anywhere` is on, `agent_hub.placement.routes`): only
-    queued on the one background thread, like a signal; nothing before a hub context is bound (the job's sweep places
-    them at its next run). The request does not wait for the pass: it may run before or after the request answers."""
+    """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself (ADR-2431; rule E-92
+    while the hub switch `child_anywhere` is on): only queued on the one background thread, like a signal, one pending
+    entry per workgroup; nothing before a hub context is bound (the job's sweep places them at its next run). The
+    request does not wait for the pass. Called by `on_waiting`, the subscriber of `sessions.waiting`, which such a
+    request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the attempts after a model credential, the
+    starts of `POST /v1/device/pr-watch`), so the pass runs after the request's commit."""
     _queue(run, BY_WG, (wg_id,))
+
+
+def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
+    """`sessions.waiting` (`core.after_answer`, ADR-2431): a request left waiting sessions of the workgroup for this
+    worker, which places them right after its answer (`on_workgroup`)."""
+    on_workgroup(UUID(str(ids["wg_id"])))
+
+
+def model_retry(_where: str, params: tuple[Any, ...]) -> None:
+    """The attempts a credential write left for after its answer for the owner `params[0]`
+    (`sessions.model_retry.continue_later`), logged on failure; their placements follow on this thread (their
+    `sessions.waiting`). `_where` is unused: an entry of the queue names its work, a restriction and its parameters."""
+    from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        retry.continue_later(context, params[0])
+    except Exception:
+        LOG.error("the attempts after a model credential could not be created", exc_info=True)
+
+
+def on_model_retry(_name: str, ids: Mapping[str, Any]) -> None:
+    """`sessions.model_retry` (`core.RETRY_SIGNAL`, ADR-2431): a credential write left attempts of the owner's tasks
+    for this worker, which creates them right after its answer; one pending entry per owner (`_queue`)."""
+    _queue(model_retry, "", (UUID(str(ids["owner_id"])),))
 
 
 def wait() -> None:
@@ -146,4 +184,6 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "device.retired": [on_retired],
     "log.appended": [on_log],
     "credit.changed": [on_log],
+    WAITING_SIGNAL: [on_waiting],
+    RETRY_SIGNAL: [on_model_retry],
 }
