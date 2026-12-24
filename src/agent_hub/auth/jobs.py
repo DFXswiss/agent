@@ -42,7 +42,7 @@ USER_ROWS = (
     "DELETE FROM hub.subscription_use WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_account WHERE owner_id = %(user)s",
     "DELETE FROM hub.subscription_need WHERE owner_id = %(user)s",
-    # the backfill's cursor first (20261224093005_subscription_step_fill): a step of it holds the row until it commits
+    # the backfill's cursor first (20261224093006_subscription_step_fill): a step of it holds the row until it commits
     # and may have read the user's samples, so the deletion waits for that step (one step, a few ms) and then sees
     # its rows; later steps skip while the deletion holds the row and find no samples of the user afterwards
     "SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE",

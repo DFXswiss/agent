@@ -32,7 +32,7 @@ the read cuts at `until` will be the same function at `until` (slice 3).
   their length keeps of the next `batch` records after `credential` and devices after `device` (each found by one
   probe of the primary key), so a subscription no longer measured loses them too; the place to go on from.
 - `fill(connection, now, samples=FILL_SAMPLES)`: one step of the backfill, the job `subscriptions.fill_steps`
-  (migration 20261224093005_subscription_step_fill): the steps of the samples kept before the write path existed, from
+  (migration 20261224093006_subscription_step_fill): the steps of the samples kept before the write path existed, from
   the oldest step any length keeps at `now` on. A step reads, forwards through the primary key, the sample of one
   record the cursor `hub.subscription_step_fill` names (the one done last), the next `samples` and the one after them
   (every record first, then every token file of a device), and gives each sample the rows the write path gives it
