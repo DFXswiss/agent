@@ -7,11 +7,12 @@
     ["assigned_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"]
   ],
-  "primary_key": ["topic_id", "number"],
+  "primary_key": ["org_id", "topic_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "primary_key": [
-      "every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)"
+      "every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)",
+      "a topic ref is unique only within its organization (ADR-906 section 1, migration 20261223193552_topic_per_org)"
     ]
   }
 }

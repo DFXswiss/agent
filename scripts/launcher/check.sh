@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# The light check of the launcher (`make launcher-check`, the job `check` of platform-pr-check.yml; ADR-2020 ML-04):
+# The light check of the launcher (`make launcher-check`; ADR-2020 ML-04), run by the job `check` of
+# platform-pr-check.yml in the merge queue and for a pull request that changes what it reads (the part `launcher`
+# of that job names the paths; a path this script starts to read belongs there) and by the job `e2e static` of
+# platform-web.yml on the release head:
 # format, vet (Linux and the darwin target), its Go tests, the drop and main's way after it once more as root where root
 # is available without a password, and the darwin/arm64 build the Python guards of tests/platform/launcher read
 # (launcher/build/agent-launcher-darwin-arm64). No service, no database, no network beyond the pinned toolchain.
