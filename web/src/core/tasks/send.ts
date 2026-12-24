@@ -532,6 +532,13 @@ async function readOwn(
   for (const [scope, items] of byScope) await context.ingest(org, scope, items);
 }
 
+/** The sealed `events` of a request with the results the answer's list `results` gave them, by position: a result the
+ *  answer lacks is `undefined`, which `readOwn` skips. */
+function ownResults(events: readonly unknown[], results: unknown): { events: unknown[]; results: unknown[] } {
+  const list: readonly unknown[] = Array.isArray(results) ? results : [];
+  return { events: [...events], results: events.map((_, index) => list[index]) };
+}
+
 async function postTask(context: TasksContext, prepared: PreparedTask): Promise<Record<string, unknown>> {
   const answer = await context.client.request('POST', '/v1/tasks', { body: prepared.body });
   if (!isRecord(answer) || !isTaskRow(answer.task) || !isRecord(answer.session)) throw new HubError('unavailable', 200);
@@ -565,10 +572,12 @@ export async function sendTask(
     estimateMs,
     assignedMs,
   });
-  await readOwn(context, prepared.org, prepared.body.events, Array.isArray(answer.events) ? answer.events : []);
-  // the texts of the order's to-dos, with the positions the answer's `todos` gave them (`orderTodos.ts`)
-  const todos = prepared.body.todos ?? [];
-  if (todos.length > 0) await readOwn(context, prepared.org, todos, Array.isArray(answer.todos) ? answer.todos : []);
+  // the task's own events and the texts of the order's to-dos (`orderTodos.ts`) with the positions of the answer's
+  // `events` and `todos`, in one ingestion under the generation checked above: a sign-out while it runs adds no event
+  // of this session to the next one's store
+  const own = ownResults(prepared.body.events, answer.events);
+  const todos = ownResults(prepared.body.todos ?? [], answer.todos);
+  await readOwn(context, prepared.org, [...own.events, ...todos.events], [...own.results, ...todos.results]);
   return sent;
 }
 

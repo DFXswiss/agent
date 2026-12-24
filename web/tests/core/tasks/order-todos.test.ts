@@ -12,7 +12,7 @@ import { MAX_ORDER_TODOS, orderTodosProblem, sameTodos, withOrderTodos } from '.
 import { todoMeta } from '../../../src/core/tasks/handling';
 import { prepareTask, sendTask } from '../../../src/core/tasks/send';
 import { prepareCapture, sendCapture } from '../../../src/core/tasks/tickets';
-import { taskRow, taskWorld } from './world';
+import { taskRow, type TaskWorld, taskWorld } from './world';
 
 type Sealed = { header: Record<string, unknown> };
 
@@ -23,6 +23,19 @@ async function rejects(promise: Promise<unknown>): Promise<string> {
     return (error as { code?: string }).code ?? 'other';
   }
   return 'resolved';
+}
+
+/**
+ * Records each reading of own events into the store with the store's generation at its start and its positions, and
+ * signs out (the store is reset) during the first one, as a sign-out while the reader enters the events does.
+ */
+function signOutWhileReading(t: TaskWorld): { generation: number; seqs: number[] }[] {
+  const reads: { generation: number; seqs: number[] }[] = [];
+  t.context.ingest.mockImplementation(async (_org: string, _scope: string, items: readonly { scope_seq: number }[]) => {
+    reads.push({ generation: t.store.generation, seqs: items.map((item) => item.scope_seq) });
+    if (reads.length === 1) t.store.reset();
+  });
+  return reads;
 }
 
 describe('the list of an order', () => {
@@ -111,6 +124,51 @@ describe('the list of an order', () => {
       { scope_seq: 5, received_at: null, event: prepared.body.events[1] },
       { scope_seq: 6, received_at: null, event: prepared.body.todos![0] },
     ]);
+  });
+
+  it('adds no to-do text of the session to the store a sign-out reset during the reading of an agent start', async () => {
+    const t = await taskWorld();
+    const prepared = await withOrderTodos(
+      t.context,
+      await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'Build it' }),
+      ['Write the tests'],
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    t.client.on('POST /v1/tasks', () => ({
+      task: taskRow(t, { task_id: prepared.taskId }),
+      session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 2500 },
+      events: [
+        { id: 'a', scope_id: t.wg, scope_seq: 4, replayed: false },
+        { id: 'b', scope_id: t.wg, scope_seq: 5, replayed: false },
+      ],
+      todos: [{ id: 'c', scope_id: t.wg, scope_seq: 6, replayed: false }],
+    }));
+    const before = t.store.generation;
+    const reads = signOutWhileReading(t);
+    await sendTask(t.context, prepared);
+    // one reading, under the session that sent the task: nothing reaches the store of the next sign-in
+    expect(reads).toEqual([{ generation: before, seqs: [4, 5, 6] }]);
+    expect(t.store.generation).toBe(before + 1);
+  });
+
+  it('adds no to-do text of the session to the store a sign-out reset during the reading of a capture', async () => {
+    const t = await taskWorld();
+    const prepared = await withOrderTodos(
+      t.context,
+      await prepareCapture(t.context, { org: t.org, wg: t.wg, meta: todoMeta('Review it'), handling: 'todo' }),
+      ['Read the invoices'],
+    );
+    t.client.on('POST /v1/tasks', () => ({
+      task: taskRow(t, { task_id: prepared.taskId, main_session_id: null }),
+      session: null,
+      events: [{ id: 'a', scope_id: t.wg, scope_seq: 7, replayed: false }],
+      todos: [{ id: 'b', scope_id: t.wg, scope_seq: 8, replayed: false }],
+    }));
+    const before = t.store.generation;
+    const reads = signOutWhileReading(t);
+    await sendCapture(t.context, prepared);
+    expect(reads).toEqual([{ generation: before, seqs: [7, 8] }]);
+    expect(t.store.generation).toBe(before + 1);
   });
 
   it('sends the list with a captured task and reads the texts with the positions of the answer', async () => {
