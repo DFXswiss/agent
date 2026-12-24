@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +25,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import ClientConnection
 
+from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.runplace import stream
@@ -115,7 +117,9 @@ def test_the_source_opens_the_target_is_hinted_and_the_frames_pass(
         ("run.paired", PHASE, "target"),
     ]
     _send(target, "run.credit", placement, "target", phase=PHASE, n=stream.WINDOW)
-    assert _next(source, "run.")["n"] == stream.WINDOW
+    credit = _next(source, "run.")
+    found = (credit["type"], credit["role"], credit.get("n"), credit.get("reason"))
+    assert found == ("run.credit", "source", stream.WINDOW, None)
     _send(source, "run.data", placement, "source", phase=PHASE, data="c2VhbGVk", more=False)
     received = _next(target, "run.")
     assert (received["type"], received["role"], received["data"]) == ("run.data", "target", "c2VhbGVk")
@@ -149,28 +153,33 @@ def test_an_end_the_placement_does_not_name_is_not_found(hub: HubHarness, live: 
     _send(source, "run.close", placement, "source", phase=PHASE)
 
 
-def test_a_placement_that_ended_or_whose_lease_ran_out_takes_no_end(
-    hub: HubHarness, live: LiveHub, scene: Moves
-) -> None:
+def test_a_placement_whose_lease_ran_out_takes_no_end(hub: HubHarness, live: LiveHub, scene: Moves) -> None:
     placement = _running(scene)
     source = _socket(live, _key(scene, scene.short))
     hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
     _send(source, "run.open", placement, "source", phase=PHASE)
     assert _next(source, "run.")["reason"] == "not_found"
-    other = _running(scene)
-    cancelled = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": other, "reason": "released"})
+
+
+def test_a_placement_that_ended_takes_no_end(hub: HubHarness, live: LiveHub, scene: Moves) -> None:
+    """A cancelled placement: its source's end is `not_found` (one placement per scene: the session's device `A` is
+    full after the first, so a second working session of the scene would not run on `A`)."""
+    placement = _running(scene)
+    source = _socket(live, _key(scene, scene.short))
+    cancelled = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": placement, "reason": "released"})
     assert cancelled.json()["state"] == "cancelled"
-    _send(source, "run.open", other, "source", phase=PHASE)
+    _send(source, "run.open", placement, "source", phase=PHASE)
     assert _next(source, "run.")["reason"] == "not_found"
 
 
 def _closed_code(socket: ClientConnection, timeout: float = 10) -> int | None:
     """The close code the hub ended `socket` with (frames before the end are skipped)."""
     deadline = time.monotonic() + timeout
-    with pytest.raises(ConnectionClosed) as ended:  # noqa: PT012 - the frames before the end are read in the loop
-        while True:
+    while True:
+        try:
             socket.recv(timeout=max(deadline - time.monotonic(), 0.01))
-    return None if ended.value.rcvd is None else ended.value.rcvd.code
+        except ConnectionClosed as ended:
+            return None if ended.rcvd is None else ended.rcvd.code
 
 
 def _types_within(socket: ClientConnection, seconds: float) -> list[str]:
@@ -278,10 +287,6 @@ def test_the_phase_calls_parses_only_with_the_switch_on(calls: bool) -> None:
 def test_the_check_of_a_work_placement_takes_only_the_phase_calls(phase: str, role: str) -> None:
     """`workstream.admitted` refuses another phase or role before it reads anything, and a run's check
     (`stream.admitted`) refuses the phase `calls` the same way: neither table answers for the other."""
-    from datetime import UTC, datetime  # noqa: PLC0415
-
-    from agent_hub.errors import HubError  # noqa: PLC0415
-
     device, placement, now = UUID(int=1), UUID(int=2), datetime.now(UTC)
     with pytest.raises(HubError) as raised:
         workstream.admitted(None, device, placement, phase=phase, role=role, now=now)
@@ -297,5 +302,6 @@ def test_waiting_ends_hold_up_no_call_of_the_hub(hub: HubHarness, live: LiveHub,
     source = _socket(live, _key(scene, scene.short))
     _send(source, "run.open", placement, "source", phase=PHASE)
     timings = _timed_calls(live, _key(scene, scene.short), 20)
+    print(f"CALLS-STREAM GET /v1/device/state while an end waits: {max(timings) * 1000:.1f} ms at the client")
     assert (UUID(placement), PHASE) in stream.CHANNELS.transfers
     assert max(timings) < BOUND, timings

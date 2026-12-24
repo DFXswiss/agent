@@ -202,19 +202,22 @@ def test_the_stream_closes_when_idle_and_the_next_call_opens_it_again(tmp_path: 
         hub = Hub()
         vm = SimVm(tmp_path / "vm")
         shell = hub.placed(vm, tmp_path, idle=0.05)
-        assert jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)) == 7
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
         assert hub.target.calls is not None
         first = hub.target.calls.server(PLACEMENT)
         await asyncio.sleep(0.3)
         assert hub.channels.transfers == {}
-        assert jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)) == 7
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
         second = hub.target.calls.server(PLACEMENT)
         await shell.close()
         await asyncio.sleep(0.05)
         return hub, vm, first, second
 
     hub, vm, first, second = asyncio.run(scene())
-    assert first is not None and first is second
+    assert first is not None
+    assert first is second
     assert first.executions == 2
     assert [call[3] for call in vm.calls] == ["version", "version"]
     assert hub.hints == 2
@@ -322,7 +325,9 @@ def test_an_end_the_hub_refuses_busy_is_opened_again(monkeypatch: pytest.MonkeyP
         return sent
 
     sent = asyncio.run(opened(["busy"] * (calls.BUSY_TRIES - 1)))
-    assert len(sent) == 1 and isinstance(sent[0], bytes) and sent[0][:1] == calls.KEY
+    assert len(sent) == 1
+    assert isinstance(sent[0], bytes)
+    assert sent[0][:1] == calls.KEY
     for refusals in (["busy"] * calls.BUSY_TRIES, ["not_found"]):
         with pytest.raises(stream.StreamBroken):
             asyncio.run(opened(list(refusals)))

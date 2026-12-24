@@ -231,7 +231,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             for name, call, expected in steps:
                 measured(name, call, expected)
                 if name == "report started":  # the placement runs: its calls stream may open
-                    _admitted(hub, figures, client, answers, placement, scene.device.id)
+                    _admitted(hub, figures, client, answers, placement=placement, source=scene.device.id)
             return
         before = _waiting(hub)
         with hub.pool.connection() as holder, holder.transaction():
@@ -262,6 +262,7 @@ def _admitted(
     figures: dict[str, list[float]],
     client: dict[str, list[float]],
     answers: dict[str, list[str]],
+    *,
     placement: str,
     source: str,
 ) -> None:
