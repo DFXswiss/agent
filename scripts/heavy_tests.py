@@ -411,9 +411,7 @@ def outline(source: str) -> tuple[dict[int, re.Match[str]], dict[int, int]]:
     return calls, ends
 
 
-def other_forms(
-    source: str, places: set[int], calls: Mapping[int, re.Match[str]], ends: Mapping[int, int]
-) -> None:
+def other_forms(source: str, places: set[int], calls: Mapping[int, re.Match[str]], ends: Mapping[int, int]) -> None:
     """Refuses a file that calls `it` or `test` in a form `CALL` does not follow, or under another name."""
     for word in WORD.finditer(source):
         if word.start() not in places or word.start() in calls:
