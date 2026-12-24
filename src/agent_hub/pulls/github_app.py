@@ -458,8 +458,11 @@ class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
         return len(self._entries)
 
     def move_to_end(self, key: EtagKey) -> None:
-        """Mark `key` as the most recently used (an answer of GitHub's `304`)."""
-        self._entries.move_to_end(key)
+        """Mark `key` as the most recently used (an answer of GitHub's `304`). An answer of another call kept while this
+        one waited for GitHub may have dropped it (`keep`): then nothing is marked, and the caller answers from the
+        entry it read before."""
+        if key in self._entries:
+            self._entries.move_to_end(key)
 
     def keep(self, key: EtagKey, value: tuple[str, Any, str], size: int, max_count: int, max_bytes: int) -> None:
         """Keep `value` (ETag, JSON, `Link`) of an answer of `size` bytes under `key` as the newest entry, then drop the

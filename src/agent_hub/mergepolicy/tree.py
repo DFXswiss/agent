@@ -120,6 +120,7 @@ PLACES: Mapping[str, str] = {
     "grant_revoked": "last_attempt",
     "order_ended": "last_attempt",
     "github_refused": "last_attempt",
+    "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
     "refused": "last_attempt",
@@ -134,6 +135,7 @@ ATTEMPT_REASONS = frozenset(
         "grant_revoked",
         "order_ended",
         "github_refused",
+        "not_found",
         "attempts_exhausted",
         "read_failed",
         "cancelled",
@@ -244,6 +246,11 @@ class Source:
     decided_head: str | None = None
     decision_blockers: tuple[str, ...] = ()
     policy_current: bool = False
+    outdated: bool = False
+    """The pull request or its checks changed after the stored decision read them: what it says of the checks may be
+    old, so nothing that rests on it is met until the hub decided again."""
+    executor_ready: bool = True
+    """The hub can hand a merge of the organization to its executor now (`agent_hub.merging.policy`)."""
     facts_at: datetime | None = None
     assessed_at: datetime | None = None
     checks_read: bool = False
@@ -356,7 +363,8 @@ FOUND: frozenset[str] = frozenset(
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
-        "policy_changed", "assessor_ready", "assessor_unavailable", "assessor_failed", "base_idle", "base_busy",
+        "policy_changed", "assessor_ready", "assessor_unavailable", "assessor_failed", "executor_unavailable",
+        "base_idle", "base_busy",
         "no_failed_attempt", "attempt_failed", "approval_given", "approval_missing",
     }
 )  # fmt: skip
@@ -530,6 +538,9 @@ class Tree:
             "missing": "checks_none",
         }
         overall = self.rule(code, "checks_green", "checks_failed", words=words, link=CHECKS_TAB)
+        if self.source.outdated and overall.state in DONE:
+            # a check changed since: the rule's word is of before, and no single check is excused by it
+            overall = replace(overall, state=RUNNING, found="facts_waiting")
         missing = self.not_started()
         alone = check_nodes(
             self.source.checks,
@@ -710,7 +721,7 @@ class Tree:
 
     def hub(self) -> Node:
         source = self.source
-        fresh = self.current and "facts" not in self.rules and bool(self.rules)
+        fresh = self.current and "facts" not in self.rules and bool(self.rules) and not source.outdated
         return group(
             "hub",
             [
@@ -739,6 +750,8 @@ class Tree:
             return Node("assessor", OPEN, "assessor_unavailable", read_at=source.assessed_at)
         if "assessment_failed" in blockers or "decision_contradictory" in blockers:
             return Node("assessor", OPEN, "assessor_failed", read_at=source.assessed_at)
+        if not source.executor_ready:
+            return Node("assessor", OPEN, "executor_unavailable", read_at=source.now)
         return Node("assessor", MET, "assessor_ready", read_at=source.assessed_at)
 
     def last_attempt(self) -> Node:
@@ -750,7 +763,8 @@ class Tree:
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 
     def approval(self) -> Node:
-        """The word of a person every merge into a release base needs: a request a person started for this commit."""
+        """The word of a person every merge into `main` needs: a request a person started for this commit. A release into
+        `staging` needs none (contracts/changes/HUB-MERGE-REQUESTS.md)."""
         attempt = self.source.attempt
         given = (
             attempt is not None
@@ -797,8 +811,9 @@ class Tree:
                 self.files(),
                 self.workgroup(),
                 self.hub(),
-                self.approval(),
             ]
+            if self.stage == MAIN:
+                points.append(self.approval())
         return tuple(points)
 
 

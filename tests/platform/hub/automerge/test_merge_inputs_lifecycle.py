@@ -260,7 +260,7 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     _kept(scene, failed, built=now - timedelta(minutes=1), changed=False, failure="not_found")
     with scene.desk.hub.pool.connection() as connection:
         order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
-        urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
+        urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, up_to=hubfacts.URGENT_RANK)]
     assert order == [readied, support.NUMBER, changed, first, aged, red]
     [(failed_at,)] = scene.desk.rows(
         "SELECT built_at FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s", str(scene.repo.id), failed
@@ -285,14 +285,14 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     with scene.desk.hub.pool.connection() as connection:
         assert len(hubfacts.due(connection, now, limit=MANY + 10)) == MANY + 1  # every one is due
         assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [finished]
-        hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)  # warm
+        hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, up_to=hubfacts.URGENT_RANK)  # warm
         started = time.perf_counter()
-        urgent = hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)
+        urgent = hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, up_to=hubfacts.URGENT_RANK)
         elapsed = time.perf_counter() - started
         taken = {(pull.repo_id, pull.number) for pull in urgent}
-        hubfacts.due(connection, now, 1, repos=[scene.repo.id], urgent=True, skip=taken)  # warm
+        hubfacts.due(connection, now, 1, repos=[scene.repo.id], up_to=hubfacts.URGENT_RANK, skip=taken)  # warm
         started = time.perf_counter()
-        following = hubfacts.due(connection, now, 1, repos=[scene.repo.id], urgent=True, skip=taken)
+        following = hubfacts.due(connection, now, 1, repos=[scene.repo.id], up_to=hubfacts.URGENT_RANK, skip=taken)
         took = time.perf_counter() - started
         hubfacts.waiting(connection, now, [scene.repo.id])  # warm
         started = time.perf_counter()
