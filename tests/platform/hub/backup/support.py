@@ -1104,7 +1104,7 @@ class Estate:
                 (org, now, now),
             ),
             (
-                # a failed canary of that request, every column filled that its state allows (ADR-1821 section 12):
+                # a failed canary of that request, every column filled that its state allows (ADR-1821 section 13):
                 # `head_sha` belongs to a passed one alone
                 "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, reason,"
                 " device_id, commit_sha, bound_at, base_sha, base_read_at, stopped_at, created_at, updated_at) VALUES"

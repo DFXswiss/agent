@@ -10,6 +10,6 @@ request `staging` -> `main` is the single merge order.
 - `approvals`, `routes`, `models`, `jobs`: the routes `/v1/workgroups/{wg}/release-approvals` (feature
   `merge_requests`) and the job (feature `merge_requests`, with the shared credential provider of DFX Agent's App).
 - `rollout`, `cli`: the runner devices in the rollout of a release (ADR-075 addendum 12), `agent-hub release ...`.
-- `canary`: the canary task of a rollout on one closed device (section 12, feature `release_canary`); its hold in the
+- `canary`: the canary task of a rollout on one closed device (section 13, feature `release_canary`); its hold in the
   scheduler is `agent_hub.scheduler.canary`.
 """

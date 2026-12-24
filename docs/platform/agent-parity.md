@@ -53,7 +53,7 @@ The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-ta
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
 The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
-The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 12, switch `release_canary`, off) has no screen yet, so no row names it; the tool cannot approve a release, so it creates none.
+The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 section 13, switch `release_canary`, off) has no screen yet, so no row names it; the tool cannot approve a release, so it creates none.
 The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
 
 ## Actions

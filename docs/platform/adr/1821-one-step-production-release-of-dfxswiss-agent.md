@@ -221,7 +221,7 @@ It never calls a rollout a success in which a step failed or was not permitted.
 Without records it says that the target has not reported a rollout yet.
 The steps are a report for people; neither the hub nor the page decides anything from them.
 
-### 12. The canary task of a rollout
+### 13. The canary task of a rollout
 
 A rollout that runs without a person needs a proof that a device works after its update, not only that its runner names the new release ([ADR-075 addendum 12](075-resource-choice.md)).
 The proof is one real task on one named device: it makes a commit GitHub reports as verified.

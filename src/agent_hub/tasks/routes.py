@@ -32,7 +32,7 @@ While the switch `task_todos` is on, `POST /v1/tasks` also takes `todos`, the se
 of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`); while it is off the body is the form
 without it, so the field is refused as every unknown field.
 While the switch `release_canary` is on, it takes `release_request`: the task is the canary of that release request
-(ADR-1821 section 12, `agent_hub.release.canary`); while it is off the field is refused.
+(ADR-1821 section 13, `agent_hub.release.canary`); while it is off the field is refused.
 """
 
 from __future__ import annotations
@@ -136,7 +136,7 @@ class CreateTaskRequest(BaseModel):
     """The task's combination (ADR-1027, `agent_hub.agents.pinning`): all three or none, only while the feature
     `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
     release_request: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
-    """The release request whose canary the task is (ADR-1821 section 12), only while the switch `release_canary` is
+    """The release request whose canary the task is (ADR-1821 section 13), only while the switch `release_canary` is
     on. Null is no release request."""
 
     def combination(self) -> pinning.Requested:

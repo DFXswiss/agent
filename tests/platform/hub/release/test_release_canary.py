@@ -1,4 +1,4 @@
-"""U-HUB-release (ADR-1821 section 12): the canary of a production rollout is one ordinary task of a person whose
+"""U-HUB-release (ADR-1821 section 13): the canary of a production rollout is one ordinary task of a person whose
 approval of exactly this release request counts. It waits without a device until the rollout names the device this
 request closed and that runs exactly the merged commit; it starts only there, no other task does, and it passes only
 with a new commit on the canary branch that GitHub reports as verified. Every other end has one reason and one sentence,

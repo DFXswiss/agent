@@ -1,4 +1,4 @@
-"""The canary task of a production rollout (ADR-1821 section 12, switch `release_canary`): one ordinary task of an
+"""The canary task of a production rollout (ADR-1821 section 13, switch `release_canary`): one ordinary task of an
 approving person proves on one named runner device, closed for the release, that a task still makes a signed commit
 there.
 

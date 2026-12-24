@@ -1,5 +1,5 @@
 """Operator CLI of a production rollout: `agent-hub release pause|reopen|runs|canary|devices` (ADR-075 addendum 12,
-ADR-1821 section 12).
+ADR-1821 section 13).
 
 Run on the hub host with the hub's environment (like `agent-hub ghmirror rebuild`); it talks to the hub database
 directly, so it works whether or not the hub serves. The rules are in `agent_hub.release.rollout` and, for the canary,

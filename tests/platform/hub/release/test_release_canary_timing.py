@@ -1,4 +1,4 @@
-"""U-HUB-release (timing, ADR-1821 section 12, ADR-1191): every single request, command and pass of the canary stays
+"""U-HUB-release (timing, ADR-1821 section 13, ADR-1191): every single request, command and pass of the canary stays
 below 100 ms on a real PostgreSQL. `GET .../release-approvals` with `canary` is measured by `test_release_timing.py`.
 
 Volume: `CANARIES` ended canaries of other release requests and `OPERATIONS` operations of other sessions, beside the

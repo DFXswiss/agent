@@ -17,7 +17,7 @@
   (`agent_hub.github_budgets.hub_meter`, lane `read`), and an answer of GitHub's rate limit is a held read, a recorded
   defect, not only a `read_error` that later shows as `facts_missing`.
 - **The canary branch** (`Reader.read_head`): the same reader reads the head of `CANARY_BRANCH`, its parents and whether
-  GitHub reports its signature as valid, only while a canary waits (`agent_hub.release.canary`, section 12).
+  GitHub reports its signature as valid, only while a canary waits (`agent_hub.release.canary`, section 13).
 """
 
 from __future__ import annotations
@@ -258,7 +258,7 @@ class Reader:
         return parse_answer(self._post(org, QUERY, {"number": number, "main": "refs/heads/main"}))
 
     def read_head(self, org: str) -> Head | None:
-        """The head of the canary branch of `dfxswiss/agent` for `org` (ADR-1821 section 12); None when there is no
+        """The head of the canary branch of `dfxswiss/agent` for `org` (ADR-1821 section 13); None when there is no
         such branch."""
         return parse_head(self._post(org, HEAD_QUERY, {"branch": f"refs/heads/{CANARY_BRANCH}"}))
 

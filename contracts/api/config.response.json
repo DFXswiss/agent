@@ -485,7 +485,7 @@
         },
         "release_canary": {
           "type": "boolean",
-          "description": "ADR-1821 section 12: the canary task of a production rollout - POST /v1/tasks takes release_request from a person whose approval of that release request counts, GET /v1/workgroups/{wg}/release-approvals answers canary, and the hub places the task only on the runner device the rollout names; off, the field is refused, canary is absent and every waiting canary ends; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1821 section 13: the canary task of a production rollout - POST /v1/tasks takes release_request from a person whose approval of that release request counts, GET /v1/workgroups/{wg}/release-approvals answers canary, and the hub places the task only on the runner device the rollout names; off, the field is refused, canary is absent and every waiting canary ends; absent from a hub older than the feature, which a client reads as off"
         },
         "pr_outcomes_book": {
           "type": "boolean",

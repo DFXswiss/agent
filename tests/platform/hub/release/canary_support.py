@@ -1,4 +1,4 @@
-"""Helpers of the canary suites (ADR-1821 section 12): a release request with the writer's approvals, the canary task
+"""Helpers of the canary suites (ADR-1821 section 13): a release request with the writer's approvals, the canary task
 the release page creates for it, its merge, the closed device that runs the release, and GitHub's answer for the
 canary branch."""
 

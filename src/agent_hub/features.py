@@ -352,7 +352,7 @@ most the batch of index entries), and ends each `stopped` - with the reason `cap
 ADR-1774 section 6 on two devices is the condition for switching it on where it is off - #2036 reverted the change
 without a switch (#1845) because that acceptance had not run. No route is behind it."""
 RELEASE_CANARY = "release_canary"
-"""The canary task of a production rollout on one named runner device (ADR-1821 section 12, `agent_hub.release.canary`):
+"""The canary task of a production rollout on one named runner device (ADR-1821 section 13, `agent_hub.release.canary`):
 on, `POST /v1/tasks` takes `release_request`, the scheduler may place that one task on the device the operator command
 `agent-hub release canary` named, and `GET /v1/workgroups/{wg}/release-approvals` answers `canary`. Off, the field is
 refused, the command fails, a canary task that waits is held and ended by the job `release.facts`, and the answer names

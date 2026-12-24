@@ -132,7 +132,7 @@
     },
     "release_request": {
       "$ref": "../common.json#/$defs/sha256_hex",
-      "description": "ADR-1821 section 12: the ID of the release request the new task is the canary of; only while the feature release_canary is on (400 request_invalid at /release_request otherwise), only from a person whose stored approval of that request in this workgroup counts now (403 forbidden with reason release_approval_required), 404 not_found for a request the workgroup does not have, 409 conflict with reason request_void or exists (one canary per request); never captured, with start, analysis or orchestrator, a device in placement or handling orchestrator (400 request_invalid with the pointer); the task waits device_offline until the rollout names its device; a repetition names the same (409 id_conflict otherwise); optional"
+      "description": "ADR-1821 section 13: the ID of the release request the new task is the canary of; only while the feature release_canary is on (400 request_invalid at /release_request otherwise), only from a person whose stored approval of that request in this workgroup counts now (403 forbidden with reason release_approval_required), 404 not_found for a request the workgroup does not have, 409 conflict with reason request_void or exists (one canary per request); never captured, with start, analysis or orchestrator, a device in placement or handling orchestrator (400 request_invalid with the pointer); the task waits device_offline until the rollout names its device; a repetition names the same (409 id_conflict otherwise); optional"
     }
   },
   "required": [
