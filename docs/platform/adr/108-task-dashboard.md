@@ -125,7 +125,7 @@ Kept counts of another cluster - another identifier, or a watermark, a round or 
 A data-only copy of the tables into another cluster (the volume cache) and a `pg_upgrade` bring another identifier; a point-in-time recovery and a promoted replica keep the cluster and its numbers, with kept counts of the data they recovered; the hub's export carries no kept count.
 
 **Bounds** ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 3): the job holds no lock a request waits for - it reads tasks and records without locks and writes only its own tables; a step is at most `FOLD_BATCH` tasks (the fold and the catch-up of a backfill), `BUILD_STEP` tasks (the backfill's counting) or `ZERO_PAGE` kept rows (the zeroing of a new generation), one transaction sized to end within 100 ms, which also bounds how long it holds its own row locks; the job runs every second.
-A job is no call of ADR-1191 (section 3): a step holds only the job's own rows, which no request writes or locks, so a slower step makes no request wait; #2239 measured two single steps over 100 ms on one core with a writer beside them (V67), named there and not hidden.
+A job is no call of ADR-1191 (section 3): a step holds only the job's own rows, which no request writes or locks, so a slower step makes no request wait; #2239 measured a few single counting steps over 100 ms (up to 114.1 ms) on one core with a writer beside them (V67), named there and not hidden.
 The figures are in the inventory ([V67](../hub-call-inventory/V67.md) and the entries of #2196).
 
 **Part 2: per person and per topic (#2239, amendment of 2026-12-23):**
