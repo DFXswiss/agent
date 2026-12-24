@@ -132,7 +132,8 @@ def test_a_replayed_fact_writes_its_rows_and_its_event_once_and_opens_no_reason(
     with writer.transaction():
         for payload in (one_way, gh.through_app(one_way, 1), other, future):
             found = facts.read("pull_request", payload)
-            assert store.apply(writer, found, store.Delivery(1, NOW), NOW, record=False).ties == []
+            delivery = store.Delivery(1, NOW, "invented-org")
+            assert store.apply(writer, found, delivery, NOW, record=False).ties == []
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
     events = "SELECT action, at FROM hub.gh_pull_event ORDER BY at, action"
     assert [row[0] for row in writer.execute(events).fetchall()] == ["labeled", "edited"]  # one copy over two hooks
@@ -349,18 +350,106 @@ def test_a_replayed_older_fact_repairs_its_object_though_it_writes_nothing(
     assert one(writer, "SELECT as_of FROM hub.gh_pull WHERE id = 1212")[0].timestamp() == 3000
 
 
-def test_a_later_failure_supersedes_the_open_reason_and_an_earlier_one_keeps_it(writer: Connection) -> None:
-    """The open reason names the newest failing delivery: a later failure supersedes it (closed by that delivery, one at
-    it opened, the total unchanged), an earlier one - a replay's - leaves it."""
-    subject = store.Subject("pull", 77, 7)
+def test_a_later_failure_supersedes_the_open_reason_and_an_earlier_one_gets_its_own(writer: Connection) -> None:
+    """A later failure supersedes the open reason (closed by that delivery, one at it opened, the total unchanged).
+    An earlier one - a replay's, which fails again before the replay reaches the later delivery - leaves it and gets
+    a reason of its own beside it, once; the next later failure supersedes both."""
+    subject = store.Subject("pull", 77, 7, "invented-org")
+    total = "SELECT count FROM hub.gh_total WHERE figure = 'reason' AND name = 'failed'"
     store.note_reason(writer, subject, "failed", 3, NOW, detail="RuntimeError")
     store.note_reason(writer, subject, "failed", 5, NOW, detail="KeyError")
-    store.note_reason(writer, subject, "failed", 4, NOW, detail="ValueError")
     rows = "SELECT seq, detail, closed_seq FROM hub.gh_sync_reason ORDER BY seq"
     assert writer.execute(rows).fetchall() == [(3, "RuntimeError", 5), (5, "KeyError", None)]
-    assert one(writer, "SELECT count FROM hub.gh_total WHERE figure = 'reason' AND name = 'failed'") == (1,)
+    store.note_reason(writer, subject, "failed", 5, NOW, detail="KeyError")  # its own reason: no row added
+    assert writer.execute(rows).fetchall() == [(3, "RuntimeError", 5), (5, "KeyError", None)]
+    assert one(writer, total) == (1,)
+    beside = [(3, "RuntimeError", 5), (4, "ValueError", None), (5, "KeyError", None)]
+    for _ in range(2):  # the second time it meets its own reason: no row added
+        store.note_reason(writer, subject, "failed", 4, NOW, detail="ValueError")
+        assert writer.execute(rows).fetchall() == beside
+        assert one(writer, total) == (2,)
     store.note_reason(writer, subject, "field_missing", 6, NOW, detail="pull_request.labels")  # another cause: its own
-    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 77, "failed", 5), ("pull", 77, "field_missing", 6)]
+    assert writer.execute(OPEN_REASONS).fetchall() == [
+        ("pull", 77, "failed", 4),
+        ("pull", 77, "failed", 5),
+        ("pull", 77, "field_missing", 6),
+    ]
+    store.note_reason(writer, subject, "failed", 7, NOW, detail="TypeError")
+    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 77, "field_missing", 6), ("pull", 77, "failed", 7)]
+    assert one(writer, total) == (1,)
+
+
+def test_a_replayed_label_created_that_inserts_nothing_repairs_only_its_own_delivery(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2432: a label is created, an `edited` of it fails and keeps failing, and a delayed copy of the
+    creation arrives last. In a rebuild the copy's insert changes nothing, so it repairs only its own delivery's
+    reasons and the reason of the failing `edited` stays open, over two rebuilds."""
+    payload = gh.label(double(), "ready", "created")
+    label_id = int(payload["label"]["id"])
+    deliver(writer, [Sent("label", payload)], NOW)
+    edited = stored(writer, Sent("label", gh.label(double(), "ready", "edited", color="00ff00")), NOW)
+    _failing_for(monkeypatch, {edited})
+    project_all(writer, NOW)
+    deliver(writer, [Sent("label", payload)], NOW)
+    expected = [("label", label_id, "failed", edited)]
+    assert writer.execute(OPEN_REASONS).fetchall() == expected
+    for when in (NOW, NOW + timedelta(minutes=1)):
+        rebuilt(writer, when)
+        assert one(writer, "SELECT count(*) FROM hub.gh_label WHERE id = %s", label_id) == (1,)
+        assert writer.execute(OPEN_REASONS).fetchall() == expected
+
+
+def test_a_replayed_failure_gets_its_reason_beside_a_later_delivery_s(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2432: an `edited` and a delayed older `opened` of one pull request both fail, so the open reason
+    names the later `opened`. After only that one's error is fixed, a rebuild replays the `edited`, which fails again
+    and gets a reason of its own, and then the `opened`, which changes nothing and repairs only its own delivery: the
+    reason of the `edited` stays open, over two rebuilds."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "labeled", 2500))], NOW)
+    edited = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(draft=True), "edited", 3000)), NOW)
+    opened = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
+    _failing_for(monkeypatch, {edited, opened})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed", "failed"]
+    assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 1212, "failed", opened)]
+    monkeypatch.undo()
+    _failing_for(monkeypatch, {edited})  # only the later delivery's error is fixed
+    for when in (NOW, NOW + timedelta(minutes=1)):
+        rebuilt(writer, when)
+        assert writer.execute(OPEN_REASONS).fetchall() == [("pull", 1212, "failed", edited)]
+        assert one(writer, "SELECT draft FROM hub.gh_pull WHERE id = 1212") == (False,)
+
+
+def test_a_replayed_earlier_failure_leaves_the_reason_of_a_later_delivery_that_ends_in_a_tie(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2432 at its second head: an `opened` fails, a newer fact at T is written and closes its reason,
+    and a different fact at T with the smaller digest fails too, so the open reason names that last delivery. After
+    only the last one's error is fixed, a rebuild replays the `opened`, which fails again and gets a reason of its
+    own, the newer fact, which closes it, and the last delivery, which loses the tie: a replayed tie of S3a opens no
+    reason, so the reason of that delivery stays open as before, with its total, over two rebuilds."""
+    payloads = [gh.pull_request(double(), pull(labels=[name]), "labeled", 2000) for name in ("a", "b")]
+    larger, smaller = sorted(
+        payloads, key=lambda payload: facts.fact_digest(facts.read("pull_request", payload).pull), reverse=True
+    )
+    opened = stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 1500)), NOW)
+    _failing_for(monkeypatch, {opened})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed"]
+    monkeypatch.undo()
+    deliver(writer, [Sent("pull_request", larger)], NOW)
+    assert writer.execute(OPEN_REASONS).fetchall() == []
+    losing = stored(writer, Sent("pull_request", smaller), NOW)
+    _failing_for(monkeypatch, {losing})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed"]
+    monkeypatch.undo()
+    expected = [("pull", 1212, "failed", losing)]
+    assert writer.execute(OPEN_REASONS).fetchall() == expected
+    _failing_for(monkeypatch, {opened})  # only the last delivery's error is fixed
+    for when in (NOW, NOW + timedelta(minutes=1)):
+        rebuilt(writer, when)
+        assert writer.execute(OPEN_REASONS).fetchall() == expected
+        assert one(writer, "SELECT count FROM hub.gh_total WHERE figure = 'reason' AND name = 'failed'") == (1,)
 
 
 def test_an_open_tie_stays_open_through_a_rebuild_and_the_comparison_reads_it(
@@ -415,7 +504,9 @@ def test_the_future_margin_is_measured_from_the_arrival_also_in_a_replay(writer:
     assert writer.execute(taken).fetchall() == [(12,)]
 
 
-PROGRESS = "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'"
+PROGRESS = (
+    "SELECT clear_table, cleared_through, cleared_attempt, cleared_owner FROM hub.gh_position WHERE name = 'projector'"
+)
 
 
 def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the_next_table_from_its_start(
@@ -424,22 +515,48 @@ def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the
     digest = b"\x00" * 32
     for number in range(1, 6):
         owner.execute(
-            "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-            " VALUES (%s, 7, %s, %s, 1, now(), 'delivery')",
+            "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+            " VALUES (%s, 'invented-org', 7, %s, %s, 1, now(), 'delivery')",
             (number, f"l{number}", digest),
         )
     deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=[]), "opened", 2000))], NOW)
     writer.execute(rebuild.START, (NOW,))
     with writer.transaction():
-        assert rebuild.clear_step(writer, NOW, "gh_label", 3) == "gh_label"
+        assert rebuild.clear_step(writer, NOW, "gh_label", (3, 0, "invented-org")) == "gh_label"
     assert writer.execute("SELECT id FROM hub.gh_label ORDER BY id").fetchall() == [(1,), (2,), (3,)]
-    assert one(writer, "SELECT clear_table, cleared_through FROM hub.gh_position WHERE name = 'projector'") == (
-        "gh_label",
-        5,
-    )
-    with writer.transaction():
-        assert rebuild.clear_step(writer, NOW, "gh_label", 5) == "gh_pull"  # the next table from its start
+    assert one(writer, PROGRESS) == ("gh_label", 5, 0, "invented-org")
+    with writer.transaction():  # the next table from its start
+        assert rebuild.clear_step(writer, NOW, "gh_label", (5, 0, "invented-org")) == "gh_pull"
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (0,)
+
+
+def test_a_batch_of_the_clearing_deletes_at_most_its_bound_however_many_owners_hold_one_id(
+    writer: Connection, owner: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five owners' rows of one repository ID (ADR-2032 S3b) and a bound of two rows: each step deletes at most two, by
+    the whole primary key, and goes on behind the last key it deleted, so no step takes an ID's rows whole."""
+    monkeypatch.setattr(rebuild, "BATCH", 2)
+    logins = [f"owner-{number}" for number in range(1, 6)]
+    for login in logins:
+        owner.execute(
+            "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+            " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (7, %s, 70, %s, %s, false, false,"
+            " false, 'main', %s, 1, now(), now(), 'delivery')",
+            (login, login, f"{login}/mirror", b"\x00" * 32),
+        )
+    writer.execute(rebuild.START, (NOW,))
+    left: list[tuple[int, tuple[int, int, str]]] = []
+    cursor = rebuild.START_KEY
+    for _ in logins:  # more steps than the rows need
+        with writer.transaction():
+            name = rebuild.clear_step(writer, NOW, "gh_repo", cursor)
+        if name != "gh_repo":
+            break
+        found = one(writer, PROGRESS)
+        cursor = (int(found[1]), int(found[2]), str(found[3]))
+        left.append((int(one(writer, "SELECT count(*) FROM hub.gh_repo")[0]), cursor))
+    assert name == "cleared"
+    assert left == [(3, (7, 0, "owner-2")), (1, (7, 0, "owner-4")), (0, (7, 0, "owner-5"))]
 
 
 def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
@@ -463,9 +580,9 @@ def test_the_clearing_goes_forward_by_key_while_another_snapshot_is_held(
                 break
             progress.append(one(writer, PROGRESS))
         reader.rollback()
-    assert progress[0][1] > 0  # the last cleared ID is kept from the first batch on
+    assert progress[0][1] > 0  # the last cleared key is kept from the first batch on
     for table in rebuild.TABLES:
-        through = [after for name, after in progress if name == table]
+        through = [tuple(row[1:]) for row in progress if row[0] == table]
         assert through == sorted(through), table  # each batch starts behind the one before
     project_all(writer, NOW)
     assert digests(writer) == before
@@ -494,13 +611,14 @@ def test_a_rebuild_repairs_a_damaged_mirror(writer: Connection, owner: Connectio
     owner.execute("UPDATE hub.gh_pull SET draft = NOT draft")
     owner.execute("DELETE FROM hub.gh_label")
     owner.execute(
-        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-        " VALUES (77, 7, 'stale', %s, 1, now(), 'delivery')",
+        "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+        " VALUES (77, 'invented-org', 7, 'stale', %s, 1, now(), 'delivery')",
         (b"\x00" * 32,),
     )
     owner.execute(
-        "INSERT INTO hub.gh_comment (id, repository_id, number, target, created_at, text_digest, fact_digest, seq,"
-        " as_of, written_at, source) VALUES (99, 7, 1, 'issue', now(), %s, %s, 1, now(), now(), 'delivery')",
+        "INSERT INTO hub.gh_comment (id, owner, repository_id, number, target, created_at, text_digest, fact_digest,"
+        " seq, as_of, written_at, source) VALUES (99, 'invented-org', 7, 1, 'issue', now(), %s, %s, 1, now(), now(),"
+        " 'delivery')",
         (b"\x00" * 32, b"\x00" * 32),
     )
     owner.execute("UPDATE hub.gh_repo SET written_at = now()")

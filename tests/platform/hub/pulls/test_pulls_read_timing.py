@@ -1,7 +1,16 @@
-"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each, their task
-links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; the p95 of 200 calls of each read of the
-routes (`agent_hub.pulls.read`, the one statement each route runs), `task=none` included, stays below 100 ms in the
-hub's process, on a real PostgreSQL."""
+"""U-HUB-pulls-read (timing, ADR-1137 section 7, ADR-1191 section 2): 50 core repositories with 1,000 open pull requests
+each, their task links (`timing_links`) and 500,000 changes, a reader who ignores 500 of them; each of 200 calls of
+each read of the routes (`agent_hub.pulls.read`, the one statement each route runs), `task=none` included, stays below
+100 ms in the hub's process, on a real PostgreSQL.
+
+Every pull request holds a defect-free Review 1 and Review 2 of its head in its review columns, and the rows of
+`hub.core_review` that hold them are only of the source the switch `records_decide` does not count
+(`agent_hub.pulls.review_source`): review comments for the switch on, review records for the switch off (`SOURCES`). So
+each row of a page takes both lookups of `review_source.hidden` per run - the counted source finds nothing, the other
+one finds its row - the most a page reads for its reviews; each read of a page is also measured with the switch in its
+other state, where the first lookup finds the row. Beside them the statements of the hub's sweeps that #2437 changed
+(`SWEEPS`: the coordinator, the guard of the open pull requests, the supervision, the reader's reconciliation and the
+mirror's comparison), each with `records_decide` on, below 100 ms in each of 200 calls."""
 
 from __future__ import annotations
 
@@ -15,7 +24,13 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.coordinator import carry
+from agent_hub.coordinator import store as coordinator_store
+from agent_hub.ghmirror import compare
+from agent_hub.openpulls import store as openpulls_store
 from agent_hub.pulls import read, tasks
+from agent_hub.pulls import store as pulls_store
+from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
@@ -27,9 +42,12 @@ CHANGES, IGNORED = 10, 10
 LATE_MS = 100_000_000
 """The changes of the ignored pull requests come after every other one: the feed of only them (`ignored=1`) that
 walked the organization's changes in time order read all 495,000 others first."""
-P95_SECONDS = 0.100
+BOUND_SECONDS = 0.100
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
 USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
+TASK = UUID("01a2742f-0002-7000-8000-000000000002")
+"""Task 2 of `timing_links`, open, with links of every role to pull requests of every repository (the supervision's
+sweep reads those that move the head)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 CLASSES = "ARRAY['waiting','draft','conflict','red','merge_ready','superseded','release']"
 SEED = f"""
@@ -39,13 +57,16 @@ INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci)
 SELECT {V7}, %(org)s, r.id, b, %(now)s, repeat('a', 40), 'success'
 FROM hub.core_repo r CROSS JOIN unnest(ARRAY['develop', 'staging', 'main']) b WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
-  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
+  created_at, updated_at, changed_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at,
+  written_by, review1_count, review1_result, review1_head_sha, review1_on_head, review2_count, review2_result,
+  review2_head_sha, review2_on_head)
 SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), c.class = 'draft', ARRAY['label'],
   'open', CASE WHEN c.class = 'release' THEN 'staging' ELSE 'develop' END,
-  CASE WHEN c.class = 'release' THEN 'develop' ELSE 'feature-' || n END, repeat('b', 40), %(now)s, %(now)s,
+  CASE WHEN c.class = 'release' THEN 'develop' ELSE 'feature-' || n END, repeat('b', 40), %(now)s, %(now)s, %(now)s,
   CASE WHEN c.class = 'conflict' THEN 'conflict' ELSE 'clean' END, repeat('b', 40),
   CASE WHEN c.class = 'red' THEN 'failure' ELSE 'success' END, c.class, c.class <> 'release',
-  c.class = 'merge_ready', c.class = 'release', %(now)s, 'reconcile'
+  c.class = 'merge_ready', c.class = 'release', %(now)s, 'reconcile', 1, 'no_defect', repeat('b', 40), true, 1,
+  'no_defect', repeat('b', 40), true
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n
 CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
@@ -60,67 +81,79 @@ WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
 {LINKS}
+"""
+COMMENTS = f"""
+INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, p.number * 10 + k, k, p.head_sha, 'no_defect', 0, p.author, %(now)s, %(now)s
+FROM hub.core_pull p CROSS JOIN generate_series(1, 2) k WHERE p.org_id = %(org)s;
+"""
+"""A defect-free review comment of each run at the head of every pull request."""
+RECORDS = f"""
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(org)s, p.repo_id, p.number, 'review', p.head_sha, {V7}, {V7}, %(now)s, k, 1,
+  ARRAY['model-a'], 0, 0, 0
+FROM hub.core_pull p CROSS JOIN generate_series(1, 2) k WHERE p.org_id = %(org)s;
+INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha, 'no_defect', 0, p.author, x.at, x.at
+FROM hub.pull_record x JOIN hub.core_pull p ON p.repo_id = x.repo_id AND p.number = x.number
+WHERE x.org_id = %(org)s AND x.kind = 'review';
+"""
+"""A defect-free review record of each run at the head of every pull request with its review row, as
+`agent_hub.records.store.decide_review` writes it."""
+SOURCES = {True: COMMENTS, False: RECORDS}
+"""The review rows of the source `records_decide` does not count, by the switch's state."""
+ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore;
+  hub.core_pull_ignore, hub.core_review, hub.pull_record;
 """
 SEEDED = (
     "hub.core_repo",
     "hub.core_branch",
     "hub.core_pull",
+    "hub.core_review",
+    "hub.pull_record",
     "hub.core_check",
     "hub.core_pull_change",
     "hub.core_pull_task",
     "hub.core_pull_ignore",
     "hub.task",
 )
-"""The tables `SEED` fills (with the tasks of `LINKS`), quieted before the first timed read
+"""The tables `SEED` and `SOURCES` fill (with the tasks of `LINKS`), quieted before the first timed read
 (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+Read = Callable[[psycopg.Connection[Any]], object]
 
 
-def p95(
-    connection: psycopg.Connection[Any],
-    read_once: Callable[[psycopg.Connection[Any]], object],
-    kept: list[float] | None = None,
-) -> float:
-    """The 95th percentile in seconds of `CALLS` reads; with `kept` the time of each read added to it."""
-    durations = []
+def durations(connection: psycopg.Connection[Any], read_once: Read) -> list[float]:
+    """The time in seconds of each of `CALLS` reads, each in its own transaction."""
+    found: list[float] = []
     for _ in range(CALLS):
         started = time.perf_counter()
         with connection.transaction():
             read_once(connection)
-        durations.append(time.perf_counter() - started)
-    if kept is not None:
-        kept.extend(durations)
-    return statistics.quantiles(durations, n=100)[94]
+        found.append(time.perf_counter() - started)
+    return found
 
 
-@pytest.mark.timing
-def test_every_read_stays_below_100_ms_at_the_95th_percentile(
-    owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
-    for statement in SEED.split(";"):
+def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool) -> None:
+    """The volume of the module docstring with the review rows of the source `records_decide` does not count while it
+    is `records` (`SOURCES`)."""
+    for statement in (SEED + SOURCES[records] + ANALYZE).split(";"):
         if statement.strip():
             owner.execute(statement, {"org": ORG, "user": USER, "now": FIXED_NOW} if "%(" in statement else None)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
-    # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
-    # feed without them read from where only their changes follow walks those 5,000 and finds none
-    late = FIXED_NOW + timedelta(milliseconds=LATE_MS)
-    reads: dict[str, Callable[[psycopg.Connection[Any]], object]] = {
-        "summary": lambda c: read.summary(c, ORG, USER),
-        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter()),
-        "pulls of one repository and class": lambda c: read.pulls(
-            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict")
-        ),
-        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True)),
-        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500),
-        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True)),
-        "changes": lambda c: read.changes(c, ORG, USER),
-        "changes ignored=1": lambda c: read.changes(c, ORG, USER, ignored=True),
-        "changes ignored=0 where only ignored ones follow": lambda c: read.changes(c, ORG, USER, since=late),
-    }
-    summary = read.summary(owner, ORG, USER)
+
+
+def check_volume(owner: psycopg.Connection[Any], records: bool) -> None:
+    """The seed is there before the measurement, and the reads answer what they answer at this volume."""
+    summary = read.summary(owner, ORG, USER, records=records)
     assert len(summary["repos"]) == REPOS
+    # the rows of the source that does not count authorize nothing; in the other state they do
+    assert summary["totals"]["merge_ready"] == 0
+    assert read.summary(owner, ORG, USER, records=not records)["totals"]["merge_ready"] > 0
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
     assert summary["totals"]["open"] == REPOS * counted
     assert summary["ignored"] == REPOS * IGNORED
@@ -139,14 +172,84 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(
     first = read.changes(owner, ORG, USER, ignored=True)
     assert (len(first["changes"]), first["more"]) == (read.CHANGES_MAX, True)
     assert {item["number"] for item in first["changes"]} <= set(range(1, IGNORED + 1))
-    assert read.changes(owner, ORG, USER, since=late)["changes"] == []
+    assert read.changes(owner, ORG, USER, since=FIXED_NOW + timedelta(milliseconds=LATE_MS))["changes"] == []
     assert len(read.changes(owner, ORG, USER)["changes"]) == read.CHANGES_MAX
     assert len(read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)["checks"]) == 20
-    durations: dict[str, list[float]] = {name: [] for name in reads}
-    measured = {name: p95(owner, read_once, durations[name]) for name, read_once in reads.items()}
-    print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})
-    # the measure of ADR-1191 section 2 is each read: its maximum per read, also in the job summary of the run
-    maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
-    print("per read, the maximum in ms:", maxima)
-    job_summary(f"`test_pulls_read_timing.py` (read functions), per read the maximum in ms: {maxima}")
-    assert all(value < P95_SECONDS for value in measured.values()), measured
+
+
+def page_reads(records: bool) -> dict[str, Read]:
+    """Each read of the pages with the switch `records`: the rows of the other source make it the expensive one, the
+    rows of the counted source the other (module docstring)."""
+    late = FIXED_NOW + timedelta(milliseconds=LATE_MS)
+    state = "on" if records else "off"
+    reads: dict[str, Read] = {
+        "summary": lambda c: read.summary(c, ORG, USER, records=records),
+        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(), records=records),
+        "pulls of one repository and class": lambda c: read.pulls(
+            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), records=records
+        ),
+        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=records),
+        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=records),
+        "pull with its decision": lambda c: read.pull(
+            c, ORG, USER, "dfxswiss/repo-25", 500, decision=True, records=records
+        ),
+        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True), records=records),
+    }
+    found = {f"{name} (records_decide {state})": read_once for name, read_once in reads.items()}
+    if records:  # the feed reads no review: measured once
+        found["changes"] = lambda c: read.changes(c, ORG, USER)
+        found["changes ignored=1"] = lambda c: read.changes(c, ORG, USER, ignored=True)
+        found["changes ignored=0 where only ignored ones follow"] = lambda c: read.changes(c, ORG, USER, since=late)
+    return found
+
+
+def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
+    """The statements of the hub's sweeps that #2437 changed, each with `records_decide` on, for one pull request of the
+    seed, the task `TASK` and the repository of that pull request (module docstring); `comments` is whether the review
+    rows of the seed are comments (`SOURCES`). `cistart.store.PULL` is measured by its route
+    (`tests/platform/hub/cistart/test_routes_timing.py`)."""
+    found = owner.execute("SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/repo-25'", (ORG,))
+    row = found.fetchone()
+    assert row is not None
+    repo_id = UUID(str(row[0]))
+    pull = (repo_id, 500, "b" * 40)
+    repo = pulls_store.Repo(
+        repo_id, ORG, "dfxswiss/repo-25", None, "develop", None, "ok", 60, None, ("develop", "staging", "main")
+    )
+    supervised = (True, TASK, list(facts.HEAD_ROLES), FIXED_NOW - timedelta(days=1))
+    assert owner.execute(facts._PULLS[True], supervised).fetchall()  # the task's open pull requests
+    # with the comments only, every pull request's runs rest on the source that does not count, and the reconciliation
+    # reads each again (`review_source.stale`, both lookups per run); with the records none
+    stale = {stored.stale_source for stored in pulls_store.stored_pulls(owner, repo, records=True).values()}
+    assert stale == {comments}
+    return {
+        "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
+        "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
+        "openpulls.store._REVIEW2": lambda c: c.execute(openpulls_store._REVIEW2[True], pull).fetchall(),
+        "supervision.facts._PULLS": lambda c: c.execute(facts._PULLS[True], supervised).fetchall(),
+        "pulls.store.stored_pulls (the reader's reconciliation)": lambda c: pulls_store.stored_pulls(
+            c, repo, records=True
+        ),
+        "ghmirror.compare.REVIEWS": lambda c: c.execute(compare.REVIEWS, (compare.FIRST, compare.PAGE)).fetchall(),
+    }
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
+def test_every_read_and_sweep_statement_stays_below_100_ms_in_each_call(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool
+) -> None:
+    seed(owner, migrated_db, records)
+    check_volume(owner, records)
+    # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
+    # feed without them read from where only their changes follow walks those 5,000 and finds none
+    measured = {**page_reads(records), **page_reads(not records), **sweeps(owner, records)}
+    times = {name: durations(owner, read_once) for name, read_once in measured.items()}
+    print("p95 seconds:", {name: round(statistics.quantiles(values, n=100)[94], 4) for name, values in times.items()})
+    # the measure of ADR-1191 section 2 is each call: its maximum per read and statement, also in the job summary
+    maxima = {name: round(max(values) * 1000, 1) for name, values in times.items()}
+    print("per call, the maximum in ms:", maxima)
+    rows = "comments" if records else "records"
+    job_summary(f"`test_pulls_read_timing.py` (reads and sweeps, review rows of {rows}), per call the maximum in ms:")
+    job_summary(str(maxima))
+    assert all(max(values) < BOUND_SECONDS for values in times.values()), maxima

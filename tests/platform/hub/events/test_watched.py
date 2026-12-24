@@ -9,7 +9,7 @@ from typing import Any
 from agent_hub.device import pull
 from agent_hub.events import notify, watched
 from agent_hub.log.events import KIND_RULES
-from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_hub.stream.publish import UNCONSUMED, Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
 
 
@@ -54,20 +54,25 @@ def test_the_announcement_follows_the_list(
     scene: Scene, published: MemoryPublisher, emitted: list[tuple[str, dict[str, Any]]]
 ) -> None:
     _task, session = scene.start_session()
-    action, state = scene.append(
+    action, state, output = scene.append(
         scene.device,
         scene.session_event(scene.device, session, "browser.action"),
         scene.session_event(scene.device, session, "browser.state"),
+        scene.session_event(scene.device, session, "session.output"),
     )
-    notify.announce([action, state])  # what the outbox and the events route do after their commit
+    notify.announce([action, state, output])  # what the outbox and the events route do after their commit
     items = published.items()
     org = Audience("org", uuid.UUID(scene.org))
     assert [(item.audience, item.frame, item.data["scope_seq"]) for item in items if item.audience == org] == [
         (org, "browser_action", action.scope_seq),
         (org, "event", state.scope_seq),
+        (org, "event", output.scope_seq),
     ]
-    hinted = {item.data["scope_seq"] for item in items if item.audience.kind == "device"}
-    assert hinted == {state.scope_seq}  # no device hint for a watched kind
-    assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state"]
+    devices = [item for item in items if item.audience.kind == "device"]
+    hinted = {(item.frame, item.data["scope_seq"], UNCONSUMED in item.data) for item in devices}
+    # no device hint for a watched kind; `browser.state`, which no device consumes (`notify.HINTED_KINDS`), marked with
+    # the internal field, so it reaches only runners without `wait.self_pull`
+    assert hinted == {("events", output.scope_seq, False), ("events", state.scope_seq, True)}
+    assert [ids["kind"] for _name, ids in emitted] == ["browser.action", "browser.state", "session.output"]
     parsed = notify.parse(notify.payload(action))
     assert (parsed.kind, parsed.session_id) == ("browser.action", uuid.UUID(session))

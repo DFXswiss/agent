@@ -23,6 +23,10 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   more (`Idle`) hands the echo the relay's position its one read found (`store.next_step`), and a position past the
   echo's last `seq` means another process relayed deliveries (`unseen`). Each call of the echo is guarded (`_echo`):
   no failure of it reaches the step, the queue or the pass. In memory, without a statement of its own.
+- while the switch `pull_page_link` is on (read at the pass's start), a `pull_request` delivery of the actions `opened`
+  and `edited` that is handed to the pull reader is also noted for the job `pulls.page_link` (PR-2319,
+  `agent_hub.pulls.page_link.PENDING`), in memory, without a statement, guarded (`_note`): the job puts the address of
+  the pull request's page first in its text when it is not.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -52,8 +56,9 @@ from uuid import UUID
 
 from agent_hub import github_echo
 from agent_hub.db.pool import transaction
-from agent_hub.features import GITHUB_WRITE_ECHO
-from agent_hub.pulls import handoff
+from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
+from agent_hub.pulls import handoff, page_link
+from agent_hub.records import contained
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -120,11 +125,11 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 
 
 def _hand_on(
-    connection: Any, stored: store.Stored, now: datetime
+    connection: Any, stored: store.Stored, now: datetime, *, count_contained: bool = False
 ) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
-    not."""
+    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
     if stored.event not in deliveries.EVENTS:
         return False, [], None
     payload = _payload(stored.body)
@@ -138,7 +143,32 @@ def _hand_on(
     if stored.kind == store.APP and not APP_HOOK_HANDOFF:  # stored and fed, never read by the pull reader before S5
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
-    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now), arrival
+    _note(stored, payload, now)
+    reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    return True, reads, arrival
+
+
+def _page_switch(context: Any) -> None:
+    """The page line's switch of this pass (`pull_page_link`); off - also for a context without the switches - notes
+    nothing."""
+    try:
+        on = bool(context.config.features.enabled(PULL_PAGE_LINK))
+    except AttributeError:
+        on = False
+    page_link.PENDING.switch(on)
+
+
+def _note(stored: store.Stored, payload: dict[str, Any], now: datetime) -> None:
+    """The page line's note of a `pull_request` delivery handed to the pull reader (PR-2319, `pulls.page_link.PENDING`,
+    in memory, while its switch is on), noted at the step's `now` with the delivery's arrival; guarded: a failure is
+    logged and never reaches the step. A step rolled back and relayed again notes the same `seq` again, which changes
+    nothing."""
+    if stored.kind not in page_link.noted_kinds():  # the one definition of what the job notes (`page_link.NOTED_ROWS`)
+        return
+    try:
+        page_link.PENDING.note(stored.event, payload, stored.seq, now, received=stored.received_at)
+    except Exception as error:
+        LOG.warning("webhooks.relay seq=%d page_link note failed (%s)", stored.seq, type(error).__name__)
 
 
 BUSY = Step(0, False)
@@ -152,16 +182,16 @@ class Idle:
     position: int
 
 
-def relay_one(connection: Any, now: datetime) -> Step | Idle:
+def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) -> Step | Idle:
     """Hand on the next stored delivery in the caller's transaction; `Idle` with the position when none waits, `BUSY`
-    when another relay runs."""
+    when another relay runs. `count_contained`: the switch `task_todos` (`_hand_on`)."""
     if not store.relay_lock(connection):
         return BUSY
     position, stored = store.next_step(connection)
     if stored is None:
         return Idle(position)
     try:
-        fed, reads, arrival = _hand_on(connection, stored, now)
+        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
@@ -187,11 +217,13 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     end, in memory, without a statement and guarded (`_echo`, `agent_hub.github_echo`, ADR-2032 S1b)."""
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
+    _page_switch(context)
+    counted = contained.on(getattr(getattr(context, "config", None), "features", None))  # none: off, as `_page_switch`
     relayed = unhinted = 0
     position: int | None = None
     while relayed < limit:
         with transaction(context.pool) as connection:
-            step = relay_one(connection, now_of())
+            step = relay_one(connection, now_of(), count_contained=counted)
         if isinstance(step, Idle):
             position = step.position
             break

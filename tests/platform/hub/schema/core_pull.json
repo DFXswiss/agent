@@ -53,16 +53,21 @@
     ["changed_files_head", "text"],
     ["open_blockers", "integer"],
     ["todos_left", "integer"],
-    ["contained_open_todos", "integer"]
+    ["contained_open_todos", "integer"],
+    ["record_agreed", "integer"],
+    ["record_differed", "integer"]
   ],
   "defaults": [
     ["open_blockers", "0"],
     ["todos_left", "0"],
-    ["contained_open_todos", "0"]
+    ["contained_open_todos", "0"],
+    ["record_agreed", "0"],
+    ["record_differed", "0"]
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
-    "(repo_id, number) WHERE (state = 'open'::text)"
+    "(repo_id, number) WHERE (state = 'open'::text)",
+    "(repo_id, number) WHERE (release AND (state = 'open'::text))"
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -89,7 +94,9 @@
       "GitHub's node ID, which the hub's Ready write needs (WP-29b, migration 20261221230824_core_pull_node_id)",
       "the responsible task of ADR-1137 section 6, kept by the database (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)",
       "the counts of the records: merge blockers at the head, to-dos left, open to-dos of the contained tasks",
-      "(docs/platform/pull-request-records.md, migration 20261223134000_pull_records)"
+      "(docs/platform/pull-request-records.md, migration 20261223134000_pull_records)",
+      "retired, kept with their values and never dropped: the former comparisons of review records with review comments",
+      "(migration 20261223190000_pull_record_agreement; contract change PULL-RECORDS-NO-COMPARISON)"
     ],
     "defaults": [
       "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns"

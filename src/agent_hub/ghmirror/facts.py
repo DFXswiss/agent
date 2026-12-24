@@ -414,14 +414,19 @@ def _pull(action: str, payload: Mapping[str, Any], repo: RepoFact) -> tuple[Pull
     return pull, event, labels
 
 
-def _review(body: str | None) -> ReviewFact | None:
-    found = a38_reviews.read_comment_once(body)
+def _review(body: str | None, *, classes: bool = False) -> ReviewFact | None:
+    """The review a comment carries, read as the hub's reader of pull requests reads it (`agent_hub.pulls.reader`):
+    with `classes`, the switch `finding_classes` (ADR-2294), a Review 2 by its `merge_blockers`, so the comparison with
+    the core (`agent_hub.ghmirror.compare`) finds no difference the reading made."""
+    named = {"classes": True} if classes else {}
+    found = a38_reviews.read_comment_once(body, **named)
     if found is None:
         return None
-    return ReviewFact(found.run, found.head, found.result, found.defects, found.model, blocks_merge_of(body, found))
+    blocks = blocks_merge_of(body, found, **named)
+    return ReviewFact(found.run, found.head, found.result, found.defects, found.model, blocks)
 
 
-def _comment(action: str, payload: Mapping[str, Any], repo: RepoFact) -> CommentFact:
+def _comment(action: str, payload: Mapping[str, Any], repo: RepoFact, *, classes: bool = False) -> CommentFact:
     item, issue = _obj(payload.get("comment")), _obj(payload.get("issue"))
     comment_id = _need(_id(item.get("id")), "comment.id")
 
@@ -442,7 +447,7 @@ def _comment(action: str, payload: Mapping[str, Any], repo: RepoFact) -> Comment
         need(_time(item.get("created_at")), "comment.created_at"),
         deleted,
         digest(text),
-        None if deleted else _review(text),
+        None if deleted else _review(text, classes=classes),
         need(_time(item.get("updated_at")), "comment.updated_at"),
     )
 
@@ -465,8 +470,9 @@ def named(event: str, payload: Mapping[str, Any]) -> tuple[str, int | None, int 
     return (kind, object_id, repository_id) if object_id is not None else ("delivery", None, repository_id)
 
 
-def read(event: str, payload: Mapping[str, Any]) -> Facts:
-    """The facts of one delivery (module docstring); `Missing` for a known event without a field it needs."""
+def read(event: str, payload: Mapping[str, Any], *, classes: bool = False) -> Facts:
+    """The facts of one delivery (module docstring); `Missing` for a known event without a field it needs; `classes`:
+    the switch `finding_classes` (ADR-2294), with which a comment's review is read (`_review`)."""
     action = payload.get("action")
     known = ACTIONS.get(event)
     deleted = event == "repository" and action == "deleted"
@@ -483,6 +489,6 @@ def read(event: str, payload: Mapping[str, Any]) -> Facts:
         pull, pull_event, labels = _pull(action, payload, found)
         return Facts(repo=found, pull=pull, pull_event=pull_event, labels=labels)
     if event == "issue_comment":
-        return Facts(repo=found, comment=_comment(action, payload, found))
+        return Facts(repo=found, comment=_comment(action, payload, found, classes=classes))
     entry = _need(label(_obj(payload.get("label")), found.id, deleted=action == "deleted"), "label")
     return Facts(repo=found, labels=(entry,)) if action == "created" else Facts(repo=found, label=entry)

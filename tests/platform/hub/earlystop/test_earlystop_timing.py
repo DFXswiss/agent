@@ -16,7 +16,9 @@ whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each
 - `GET /v1/device/notices` listing the `LISTED` continuations;
 - `POST /v1/device/notices/{id}` `delivered`, each call for a new ordered continuation (appended outside the timer)
   and `held`;
-- `POST /v1/device/outbox` with one `session.stopped_early`;
+- `POST /v1/device/outbox` with one `session.stopped_early` of a turn that ended just before it, its matching `idle`
+  transition seeded outside the timer, each call storing a new `found` case (#2310, Review 2 of #2194 finding 9);
+- the same report replayed for a turn end whose case is stored, measured on its own: it stores nothing;
 - `GET /v1/device/early-stop-rule`.
 
 Each decision (`store.decide`, one case in its own transaction) is timed on its own connection, and the plans of the
@@ -164,16 +166,55 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
         return ok(client.post(f"/v1/device/notices/{current[0]}", json=body))
 
     seq = [ops.outbox.position()]
+    turns = [0]
+    ended: list[Any] = [now - timedelta(minutes=4)]  # the measured session's turn before the measurement
 
-    def report(ended: Any = None) -> Any:
-        """The report of the turn that ended at `ended` (`_turn`: a minute after it began; by default the measured
-        session's turn before the measurement), bound to that turn end; the measured calls repeat the first one, which
-        stores its case, so the later ones store nothing (a replay)."""
+    last: list[dict[str, Any]] = []
+
+    def push(detail: dict[str, Any]) -> Any:
+        """The report with `detail` under a fresh outbox sequence; the item's own status in the answer is `ok`."""
         seq[0] += 1
-        at = now - timedelta(minutes=4) if ended is None else ended
-        detail = {"rule": 1, "cause": "open", "at": format_time(at)}
         item = ops.outbox.audit(seq[0], "session.stopped_early", detail, session_id=session)
-        return ok(ops.outbox.push(item))
+        answer = ok(ops.outbox.push(item))
+        assert [(result["origin_seq"], result["status"]) for result in answer["results"]] == [(seq[0], "ok")]
+        return answer
+
+    def report(at: Any = None) -> Any:
+        """The report of the turn that ended at `at` (`_turn`: a minute after it began; by default the newest turn end
+        `fresh_turn` seeded), with the runner's number of that turn (#2310)."""
+        turns[0] += 1
+        last[:] = [{"rule": 1, "cause": "open", "at": format_time(ended[-1] if at is None else at), "turn": turns[0]}]
+        return push(last[0])
+
+    def found_cases() -> int:
+        count = ops.desk.rows(
+            "SELECT count(*) FROM hub.early_stop_event WHERE session_id = %s AND event = 'found'", session
+        )
+        return int(count[0][0])
+
+    def fresh_turn() -> None:
+        """A new turn of the measured session, ended (untimed): the matching `idle` transition the next measured
+        report binds to, its own millisecond, among the session's newest transitions (#2310, Review 2 of #2194
+        finding 9)."""
+        began = now - timedelta(minutes=3) + timedelta(milliseconds=10 * len(ended))
+        _turn(ops, session, began)
+        ended.append(began + timedelta(minutes=1))
+
+    def report_fresh() -> Any:
+        """A report of the newest turn end: it stores a new `found` case on every call (checked outside the timer)."""
+        before = found_cases()
+        answer = report()
+        assert found_cases() == before + 1
+        return answer
+
+    def replay() -> Any:
+        """The last report again - its detail and turn unchanged, under a fresh outbox sequence (#2335, Review 2 of
+        #2310 finding 12) -, whose case the last measured report stored: it binds the same transition and stores
+        nothing (checked outside the timer)."""
+        before = found_cases()
+        answer = push(dict(last[0]))
+        assert found_cases() == before
+        return answer
 
     def nothing() -> None:
         return None
@@ -185,7 +226,8 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
             "GET notices": (lambda: ok(client.get("/v1/device/notices")), nothing),
             "POST notice delivered": (deliver, fresh),
             "POST notice held": (hold, fresh),
-            "POST outbox stopped_early": (report, nothing),
+            "POST outbox stopped_early": (report_fresh, fresh_turn),
+            "POST outbox stopped_early replay": (replay, nothing),
             "GET early-stop-rule": (lambda: ok(client.get("/v1/device/early-stop-rule")), nothing),
         },
     )

@@ -85,6 +85,7 @@ CATALOGUE = {
     "actions.runs": {"metadata": "read", "actions": "write"},
     "pull.lifecycle": {"metadata": "read", "contents": "write", "pull_requests": "write"},
     "pull.comment": {"metadata": "read", "pull_requests": "write"},
+    "pull.text": {"metadata": "read", "pull_requests": "write"},
     "approval.check": {
         "metadata": "read",
         "contents": "read",

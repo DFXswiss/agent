@@ -116,7 +116,10 @@ grows in a window, also when an App installation's limit changes, so an older wo
 replaces a newer one; of equally used words the one GitHub gave later, since a 304 counts nothing and the first word
 after a raise shows the used of the last one before it; while the limit stays this is the lower remaining, and the new
 limit is never paired with the old limit's remaining), and a word of an earlier window changes no figure.
-`received_at` always moves: the device is alive."""
+`received_at` always moves: the device is alive. GitHub keeps two overlapping windows of one budget (observed, not
+documented by GitHub), both count the same calls, and the one that binds is the one with the most used: the row keeps
+the later window, and the hour takes a word of the earlier window while it is live and shows more used from the kept
+report (`_merged_word`)."""
 
 
 _PEAK = (
@@ -511,8 +514,12 @@ def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> It
     breakdown: within the window of the device's word the limit and remaining of one word, the one that shows the most
     used, of equally used ones the one GitHub gave later (`view.limit_and_remaining`; the item's `seen` as
     `WORD_UPSERT` takes it, not after `now`), never the item's limit with the device's remaining; for an item of an
-    older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps against that
-    item; for a newer window the item's own word, which replaces the device's. One device can carry two reporters of
+    older window that has ended, or that shows no more used than the device's word, the device's word itself (its
+    limit, remaining and reset), which `WORD_UPSERT` keeps against that item; for an item of an older window that is
+    still live and shows more used, the item's own word: GitHub keeps two overlapping windows of one budget (observed,
+    not documented by GitHub), both count the same calls, and the one that binds is the one with the most used, so the
+    hour takes it although the device's row keeps the later window; for a newer window the item's own word, which
+    replaces the device's. One device can carry two reporters of
     one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for the fold,
     then names the newest window and the most used word GitHub named to the device in it, also when the reporter that
     saw it reports only later and is not kept (Review 1 of 3e3dd5c), and also when the first reporter is an idle one
@@ -521,11 +528,12 @@ def _merged_word(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> It
         return item
     limit, remaining, reset_at, _received, seen_at = prior
     reset = int(reset_at.timestamp())
+    used, before = item.limit - item.remaining, int(limit) - int(remaining)
     if item.reset < reset:
-        return replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
+        binding = item.reset > now.timestamp() and (used > before or (used == before and item.limit > int(limit)))
+        return item if binding else replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
     if item.reset > reset:
         return item
-    used, before = item.limit - item.remaining, int(limit) - int(remaining)
     if used > before or (used == before and min(item.seen, now.timestamp()) >= seen_at.timestamp()):
         return item
     return replace(item, limit=int(limit), remaining=int(remaining))
@@ -709,9 +717,40 @@ def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: date
     return [row for row in rows if wanted is None or (row[0], row[1]) in wanted]
 
 
-def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | None = None) -> list[view.View]:
+VIEW_COUNTS = (
+    "SELECT c.identity, c.resource, c.minute, c.counted_write, c.counted_read, c.counted_background, c.held_write,"
+    " c.held_read, c.held_background, c.longest_write, c.longest_read, c.longest_background"
+    " FROM unnest(%s::text[], %s::text[]) AS n(identity, resource)"
+    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = n.resource AND c.minute >= %s"
+    " ORDER BY c.identity, c.resource, c.minute"
+)
+"""The minutes since a time of every budget of `views`, one statement for all of them: per budget a range of the
+primary key `(identity, resource, minute)`, each budget's minutes in their order."""
+VIEW_SESSIONS = (
+    "SELECT n.position, cardinality(w.sessions)"
+    " FROM unnest(%s::text[], %s::text[], %s::timestamptz[]) WITH ORDINALITY"
+    " AS n(identity, resource, reset_at, position)"
+    " JOIN hub.github_budget_window w"
+    " ON w.identity = n.identity AND w.resource = n.resource AND w.reset_at = n.reset_at"
+)
+"""The sessions of the window of every view of `views` that has one, one statement for all of them: per window one
+probe of the primary key `(identity, resource, reset_at)`, answered by its position in the arrays (a window without a
+row has no sessions)."""
+
+
+def views(
+    connection: Any,
+    now: datetime,
+    names: Iterable[tuple[str, str]] | None = None,
+    own: Mapping[tuple[str, str], view.Word] | None = None,
+) -> list[view.View]:
     """The merged views (module docstring) of the identities and resources `names` (every one with a fresh word when
-    None), ordered by identity and resource."""
+    None), ordered by identity and resource. `own`: the words of the daemon the views are answered to, by identity and
+    resource - each view is then the one of the window that daemon's scheduler goes by (`view.window_for`), with that
+    window's sessions; the same statements either way. At most three statements whatever the number of budgets
+    (ADR-1191): the fresh words (`_words`), the minutes of every budget (`VIEW_COUNTS`) and the sessions of every
+    window (`VIEW_SESSIONS`), the windows computed from the words first; none of the latter two without a budget or a
+    window."""
     fresh = now - timedelta(seconds=view.FRESH_S)
     words: dict[tuple[str, str], list[view.Word]] = {}
     for identity, resource, device, received, limit, remaining, reset, seen in _words(connection, names, fresh):
@@ -720,36 +759,46 @@ def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | Non
                 str(device), received.timestamp(), int(limit), int(remaining), reset.timestamp(), seen.timestamp()
             )
         )
-    found: list[view.View] = []
+    names_in_order = sorted(words)
+    if not names_in_order:
+        return []
     since = now - timedelta(seconds=max(view.RATE_S, view.HELD_S))
     wall = now.timestamp()
-    for (identity, resource), listed in sorted(words.items()):
-        rows = connection.execute(
-            "SELECT minute, counted_write, counted_read, counted_background, held_write, held_read, held_background,"
-            " longest_write, longest_read, longest_background FROM hub.github_budget_count"
-            " WHERE identity = %s AND resource = %s AND minute >= %s ORDER BY minute",
-            (identity, resource, since),
-        ).fetchall()
-        counts = [
+    counts: dict[tuple[str, str], list[view.Count]] = {}
+    for row in connection.execute(
+        VIEW_COUNTS, ([name[0] for name in names_in_order], [name[1] for name in names_in_order], since)
+    ).fetchall():
+        counts.setdefault((row[0], row[1]), []).append(
             view.Count(
-                row[0].timestamp(),
-                dict(zip(LANES, (int(value) for value in row[1:4]), strict=True)),
-                dict(zip(LANES, (int(value) for value in row[4:7]), strict=True)),
-                dict(zip(LANES, (float(value) for value in row[7:10]), strict=True)),
+                row[2].timestamp(),
+                dict(zip(LANES, (int(value) for value in row[3:6]), strict=True)),
+                dict(zip(LANES, (int(value) for value in row[6:9]), strict=True)),
+                dict(zip(LANES, (float(value) for value in row[9:12]), strict=True)),
             )
-            for row in rows
-        ]
-        live = [item for item in listed if item.reset > wall]
-        reset = view.window_of(live) if live else None  # the window the view goes by, its sessions
-        sessions = 0
-        if reset is not None:
-            row = connection.execute(
-                "SELECT cardinality(sessions) FROM hub.github_budget_window"
-                " WHERE identity = %s AND resource = %s AND reset_at = %s",
-                (identity, resource, _time(reset)),
-            ).fetchone()
-            sessions = 0 if row is None else int(row[0])
-        merged = view.merge(identity, resource, listed, counts, sessions=sessions, now=wall)
+        )
+    mine = {name: None if own is None else own.get(name) for name in names_in_order}
+    # the window of each view and of its sessions: the one `view.merge` takes, of the same fresh words, computed from
+    # the words alone before the one read of the sessions of every window
+    resets = {name: view.window_for(words[name], wall, mine[name]) for name in names_in_order}
+    windows = [(name, reset) for name, reset in resets.items() if reset is not None]
+    sessions: dict[tuple[str, str], int] = {}
+    if windows:
+        rows = connection.execute(
+            VIEW_SESSIONS,
+            (
+                [name[0] for name, _reset in windows],
+                [name[1] for name, _reset in windows],
+                [_time(reset) for _name, reset in windows],
+            ),
+        ).fetchall()
+        sessions = {windows[int(position) - 1][0]: int(count) for position, count in rows}
+    found: list[view.View] = []
+    for name in names_in_order:
+        identity, resource = name
+        found_counts, found_sessions = counts.get(name, []), sessions.get(name, 0)
+        merged = view.merge(
+            identity, resource, words[name], found_counts, sessions=found_sessions, now=wall, own=mine[name]
+        )
         if merged is not None:
             found.append(merged)
     return found

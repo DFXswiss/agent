@@ -1,0 +1,215 @@
+"""U-RUN-login (ADR-538 section 2, ADR-106 section 2): the image of the login containers (`agent_runner/login/image`).
+
+Its browser runs with a window on the container's own virtual display, as the login VM's browser does: a headless
+Chromium names itself `HeadlessChrome`, and the provider showed its check for humans again after every answer of the
+owner (2026-12-24, the central executor's host). The options and the display start of `server.js` run with Node; the
+browser itself runs with the Playwright of the web client where Xvfb is installed, as in the image. Without Node,
+Playwright or Xvfb those tests are skipped, unless `LOGIN_IMAGE_TEST_REQUIRED=1` says the machine must run them."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import struct
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
+
+from agent_runner.login import container, pages
+from agent_runner.login.sandbox import Picture, ProcessSandbox
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+IMAGE_DIR = REPO_ROOT / "src" / "agent_runner" / "login" / "image"
+SERVER = IMAGE_DIR / "server.js"
+NODE_MODULES = REPO_ROOT / "web" / "node_modules"
+REQUIRED_ENV = "LOGIN_IMAGE_TEST_REQUIRED"
+TOKEN = "0123456789abcdef0123456789abcdef"
+TEST_DISPLAY = ":98"
+LONG_PAGE = (
+    "<!doctype html><html><body style='margin:0'><div style='height:3000px;width:100%'>"
+    "<input type='email' name='email'><button type='submit'>Continue with email</button></div></body></html>"
+)
+"""A sign-in page that scrolls: a browser with a window draws its scrollbar."""
+
+
+def _unavailable(reason: str) -> NoReturn:
+    if os.environ.get(REQUIRED_ENV) == "1":
+        pytest.fail(f"{REQUIRED_ENV}=1 but {reason}")
+    pytest.skip(reason)
+
+
+def node(script: str, env: dict[str, str] | None = None, timeout: float = 60) -> str:
+    """The standard output of `script` run by Node with `server.js` as `server` (its `main` does not run)."""
+    program = shutil.which("node")
+    if program is None:
+        _unavailable("Node is not installed")
+    prelude = f"const server = require({json.dumps(str(SERVER))});\n"
+    done = subprocess.run(
+        [program, "-e", prelude + script],
+        env=env if env is not None else dict(os.environ),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_image_installs_its_display_and_says_so() -> None:
+    """The image installs Xvfb and carries the label the runner requires of an image whose browser has a window."""
+    text = (IMAGE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert "socat tini xvfb" in text
+    assert f'LABEL {container.LABEL_SCREEN}="{container.SCREEN_WINDOW}"' in text
+    assert f'LABEL {container.LABEL_PLAYWRIGHT}="${{PLAYWRIGHT_VERSION}}"' in text
+
+
+def test_the_browser_server_runs_with_a_window_of_the_viewport_on_its_display() -> None:
+    found = json.loads(
+        node(
+            "process.stdout.write(JSON.stringify(server.launchOptions("
+            f"{json.dumps(TOKEN)}, ':99', {{LOGIN_TOKEN: 'x', PATH: '/usr/bin'}})))"
+        )
+    )
+    assert found["headless"] is False
+    assert found["env"] == {"PATH": "/usr/bin", "DISPLAY": ":99"}  # the token is never the browser's
+    assert found["args"] == ["--window-position=0,0", "--window-size=1280,800"]
+    assert (found["host"], found["port"], found["wsPath"]) == ("127.0.0.1", 3000, f"/{TOKEN}")
+    assert found["proxy"] == {"server": container.PROXY_IN_CONTAINER}
+    sizes = json.loads(
+        node("process.stdout.write(JSON.stringify([server.VIEWPORT, server.SCREEN, server.DISPLAY_NAME]))")
+    )
+    assert sizes == [container.VIEWPORT, {"width": 1360, "height": 1024}, ":99"]
+
+
+def test_without_its_display_the_server_has_none_and_never_a_headless_browser(tmp_path: Path) -> None:
+    """No Xvfb, or one that ends before it draws: `startDisplay` answers null (the server then ends, the login goes on
+    as after any sandbox that could not start); an Xvfb whose socket appears is the display."""
+    ends = tmp_path / "ends"
+    ends.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    ends.chmod(0o755)
+    draws = tmp_path / "draws"
+    sockets = tmp_path / "sockets"
+    sockets.mkdir()
+    draws.write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/argv\ntouch {sockets}/X99\nexec sleep 30\n', encoding="utf-8")
+    draws.chmod(0o755)
+    where = json.dumps(str(sockets))
+    script = (
+        "(async () => {"
+        f" const missing = await server.startDisplay({json.dumps(str(tmp_path / 'none'))}, {where});"
+        f" const ended = await server.startDisplay({json.dumps(str(ends))}, {where}, 3000);"
+        f" const shown = await server.startDisplay({json.dumps(str(draws))}, {where}, 3000);"
+        " process.stdout.write(JSON.stringify([missing, ended, shown !== null]));"
+        " if (shown) shown.kill();"
+        "})()"
+    )
+    assert json.loads(node(script)) == [None, None, True]
+    argv = (tmp_path / "argv").read_text(encoding="utf-8").split()
+    assert argv == [":99", "-screen", "0", "1360x1024x24", "-nolisten", "tcp"]
+
+
+@pytest.fixture(scope="module")
+def display() -> Iterator[str]:
+    """A real Xvfb on `TEST_DISPLAY` with the image's screen, beside any display of the image's own number."""
+    if not Path("/usr/bin/Xvfb").is_file():
+        _unavailable("Xvfb is not installed (apt-get install xvfb)")
+    started = subprocess.Popen(
+        ["/usr/bin/Xvfb", TEST_DISPLAY, "-screen", "0", "1360x1024x24", "-nolisten", "tcp"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        socket = Path(f"/tmp/.X11-unix/X{TEST_DISPLAY[1:]}")
+        for _ in range(50):
+            if socket.exists():
+                break
+            time.sleep(0.1)
+        yield TEST_DISPLAY
+    finally:
+        started.terminate()
+        started.wait(10)
+
+
+def test_on_the_display_the_browser_is_no_headless_one_and_has_a_window(display: str) -> None:
+    """The browser `server.js` launches, on a real Xvfb: its user agent does not name `HeadlessChrome` (2026-12-24: the
+    image's headless browser did), it draws a window with its bars, and its page has the viewport the pictures are
+    scaled to. Runs where Xvfb is installed, as in the image."""
+    if shutil.which("node") is None:
+        _unavailable("Node is not installed")
+    if not (NODE_MODULES / "playwright" / "package.json").is_file():
+        _unavailable("web/node_modules has no Playwright (npm ci in web/)")
+    env = dict(os.environ, NODE_PATH=str(NODE_MODULES))
+    script = (
+        "const { chromium } = require('playwright');"
+        "(async () => {"
+        # the server's own options on the test's display and a free port: the test runs beside other displays
+        f" const own = server.launchOptions({json.dumps(TOKEN)}, {json.dumps(display)}, process.env);"
+        " const options = { ...own, port: 0 };"
+        " delete options.proxy;"
+        " const launched = await chromium.launchServer(options);"
+        " const browser = await chromium.connect(launched.wsEndpoint());"
+        f" const context = await browser.newContext({{ viewport: {json.dumps(container.VIEWPORT)} }});"
+        " const page = await context.newPage();"
+        " const seen = await page.evaluate(() => [navigator.userAgent, outerWidth, outerHeight, innerWidth,"
+        "   innerHeight]);"
+        " process.stdout.write(JSON.stringify(seen));"
+        " await browser.close(); await launched.close();"
+        "})().catch((e) => { console.error(e); process.exit(1); });"
+    )
+    agent, outer_w, outer_h, inner_w, inner_h = json.loads(node(script, env, timeout=120))
+    assert "HeadlessChrome" not in agent
+    assert "Chrome/" in agent
+    assert (inner_w, inner_h) == (1280, 800)
+    assert outer_h > inner_h  # a real window with its bars
+    assert outer_w <= 1360  # on its screen
+    assert outer_h <= 1024
+
+
+def jpeg_size(data: bytes) -> tuple[int, int]:
+    """Width and height of a JPEG from its frame header."""
+    at = 2
+    while at < len(data):
+        marker, length = data[at + 1], struct.unpack(">H", data[at + 2 : at + 4])[0]
+        if marker in (0xC0, 0xC1, 0xC2):
+            height, width = struct.unpack(">HH", data[at + 5 : at + 9])
+            return width, height
+        at += 2 + length
+    raise AssertionError("no frame header")
+
+
+def test_in_a_window_the_picture_is_the_area_a_click_is_scaled_to(display: str) -> None:
+    """Review 1 of 6bdf85f2: with a window the browser draws a scrollbar on a page that scrolls; the picture is the
+    visual viewport `CLASSIFY` names as `view`, never the viewport with the scrollbar, so the owner's click lands where
+    it was given."""
+    playwright = pytest.importorskip("playwright.async_api")
+
+    async def main() -> tuple[pages.Page, Picture | None]:
+        manager = playwright.async_playwright()
+        driver = await manager.__aenter__()
+        try:
+            browser = await driver.chromium.launch(headless=False, env={**os.environ, "DISPLAY": display})
+            context = await browser.new_context(viewport=container.VIEWPORT)
+            page = await context.new_page()
+            await page.set_content(LONG_PAGE)
+            box = ProcessSandbox(manager, context, page, 10.0)
+            seen = pages.parse(json.dumps(await page.evaluate(pages.CLASSIFY)))
+            return seen, await box.picture()
+        finally:
+            await manager.__aexit__(None, None, None)
+
+    try:
+        seen, picture = asyncio.run(main())
+    except Exception as error:  # no Chromium of the login extra here
+        if "Executable doesn't exist" in str(error):
+            _unavailable("the Chromium of the login extra is not installed (python -m playwright install chromium)")
+        raise
+    assert picture is not None
+    assert seen.width < 1280  # the window's scrollbar takes its part of the viewport
+    assert (picture.width, picture.height) == (seen.width, seen.height)
+    assert jpeg_size(picture.jpeg) == (picture.width, picture.height)

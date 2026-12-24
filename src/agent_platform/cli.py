@@ -36,6 +36,7 @@ from agent_platform import (
     modelaccess,
     monitors,
     names,
+    ordertodos,
     orgname,
     orgs,
     registry,
@@ -532,12 +533,14 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
     answer (`tasks.existing_task`). `--monitor [INTERVAL]` is `--mode monitor`, and its interval, checked before
     anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1). `--handling`
     (ADR-1012) is checked, and the hub's switch asked, before anything is written (`handling.chosen`); without it no
-    handling is sent, and the hub applies the organization's preselection."""
+    handling is sent, and the hub applies the organization's preselection. `--todo` (repeatable) names the task's first
+    to-dos, checked and with the hub's switch `task_todos` asked before anything is written (`ordertodos.chosen`)."""
     modes = args.mode
     interval = None
     if args.monitor is not None:
         modes = monitors.with_monitor(args.mode)
         interval = monitors.interval_seconds(args.monitor) if args.monitor else None
+    listed = ordertodos.chosen(account, args.todo)  # checked, then the switch asked, before anything is written
     chosen = handling.chosen(account, args.handling, handling.STARTED)
     given = automerge.with_auto_merge(modes, args.auto_merge)
     try:
@@ -557,6 +560,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             handling=chosen,
             # the coordinator default never fails a creation that succeeds without it (`coordinatordefault`)
             optional_mode=coordinatordefault.optional(given, named.modes),
+            todos=listed,
         )
         created = coordinatordefault.warned(created, named)
     except PlatformError as error:
@@ -594,10 +598,11 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`. `--handling` takes
     only `todo` (ADR-1012), checked with the hub's switch before anything is written; without it nothing is sent (the
-    hub stores a captured task as `todo`)."""
+    hub stores a captured task as `todo`). `--todo` as with `task create` (`ordertodos.chosen`)."""
+    listed = ordertodos.chosen(account, args.todo)
     chosen = handling.chosen(account, args.handling, handling.CAPTURED)
     try:
-        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen)
+        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen, todos=listed)
     except PlatformError as error:
         return _created_before(account, args, handling.refusal(error))
 
@@ -942,10 +947,7 @@ def _task_commands(tree: Tree) -> None:
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
-    sub.add_argument(
-        "--id",
-        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
-    )
+    _creation_arguments(sub)
     _attach_argument(sub)
     sub = tree.add(
         group,
@@ -1053,6 +1055,16 @@ def _task_ci_command(tree: Tree) -> None:
     sub.add_argument("--before", type=int, help="next_before of the previous call: older checks")
 
 
+def _creation_arguments(sub: Parser) -> None:
+    """`--id` and `--todo` of `task create` and `task capture`: the ID a repetition takes, and the first to-dos of the
+    new task (`agent_platform.ordertodos`)."""
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
+    sub.add_argument("--todo", action="append", metavar="TEXT", help=ordertodos.TODO_HELP)
+
+
 def _filter_arguments(sub: Parser) -> None:
     """The filters, order and search of `task list` and `task overview` (ADR-107, ADR-108)."""
     sub.add_argument("--status", choices=tickets.STATUSES, help="only tasks with this status")
@@ -1113,14 +1125,11 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument(
-        "--id",
-        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
-    )
-    sub.add_argument(
         "--handling",
         choices=handling.VALUES,
         help="todo: a captured task is only the task, nothing starts (the only one)",
     )
+    _creation_arguments(sub)
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,

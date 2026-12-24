@@ -501,6 +501,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "environment by the platform, not by a setting of yours: run the command without `--handling` (every task is "
         "then handled by one session), and again once it is switched on."
     ),
+    ("hub_refused", "task_todos_off"): (
+        "The to-do list of a task is switched off on this hub, or the hub does not have it yet; nothing was sent. "
+        "It is switched per environment by the platform, not by a setting of yours: run `task create` or `task "
+        "capture` without `--todo` meanwhile, and run the command again once it is switched on."
+    ),
+    ("invalid_argument", "todos_limit"): (
+        "A new task takes at most 20 to-dos (`--todo`, `limit`; `given` names how many were given); nothing was sent. "
+        "Give at most 20 with the task and add the others afterwards with `agent-platform todo add --task <task_id>`."
+    ),
+    ("invalid_argument", "todo_text"): (
+        "The text of a to-do holds 1 to 300 characters (`position` names the `--todo` from 1); nothing was sent. "
+        "Shorten it, or split it into several to-dos."
+    ),
     ("invalid_argument", "handling_invalid"): (
         "A task's handling is todo, session or orchestrator (`allowed` names the ones this command takes): "
         "`task capture` takes only todo, `task create` and `task start` take session or orchestrator, and the hub "
@@ -607,6 +620,20 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "request still merges as before (`agent-platform pr show <pull>` shows its auto-merge), and run the command "
         "again once they are switched on."
     ),
+    ("hub_refused", "ci_start_action_off"): (
+        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
+        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "run the command again once it is switched on."
+    ),
+    ("hub_refused", "ci_start_not_kept"): (
+        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
+        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
+    ),
+    ("hub_refused", "ci_start_no_task"): (
+        "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "
+        "workgroup with `--wg`."
+    ),
     ("hub_refused", "auto_fix_conflicts_off"): (
         "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "
         "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "
@@ -665,8 +692,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "moves_pending"): (
         "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
-        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
-        "(up to a minute for many thousands): run the command again shortly."
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them in steps of 5 "
+        "tasks: measured on one core, 5,000 tasks took 26 to 47 seconds and 100,000 took 9 to 18 minutes. "
+        "`agent-platform topic move --org <org_id> --topic <topic_id> --wait 600` shows when the move is done; then "
+        "run the command again."
     ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
@@ -699,6 +728,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "follow_wait"): (
         "`task subtasks-follow --wait` and `task subtasks-follow-retry --wait` take 0 to 600 seconds; nothing was "
         "asked. Run it again with a wait in that range."
+    ),
+    ("invalid_argument", "move_wait"): (
+        "`topic move --wait` and `topic move-retry --wait` take 0 to 600 seconds; nothing was asked. Run it again with "
+        "a wait in that range."
+    ),
+    ("hub_refused", "move_not_failed"): (
+        "The move of the topic's tasks did not end failed: a running one is being worked by the hub, a done one needs "
+        "nothing; nothing was changed. See its state with `agent-platform topic move --org <org_id> --topic "
+        "<topic_id>`."
     ),
     ("hub_refused", "follow_not_failed"): (
         "The follow of the task's sub-tasks did not end failed: a running one is being worked by the hub, a done one "

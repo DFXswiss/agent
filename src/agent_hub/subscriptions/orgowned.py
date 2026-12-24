@@ -118,8 +118,8 @@ SEALED = (
 
 def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
     """The organization's subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions` with
-    `records=sealed`, ADR-1892 amendment of 2026-12-23): an admin's client opens them with the organization's key in one
-    request to seal their addresses for the members."""
+    `records=sealed`, ADR-1892 section 6c): an admin's client opens them with the organization's key in one request
+    to seal their addresses for the members."""
     rows = connection.execute(SEALED, (org, KIND)).fetchall()
     return [
         {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}
@@ -155,14 +155,16 @@ class Item:
 _MOVED_BY = (
     "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT i.transfer_id, i.from_owner, i.to_owner"
     " FROM hub.subscription_transfer_item i WHERE i.credential_id = r.id AND i.state = 'done'"
-    " ORDER BY i.updated_at DESC LIMIT 1) AS last"
+    " ORDER BY i.done_seq DESC LIMIT 1) AS last"
     " WHERE last.from_owner = %s AND last.to_owner = %s"
     " AND (SELECT t.direction FROM hub.subscription_transfer t WHERE t.id = last.transfer_id) = 'to_org'"
 )
 """The records among some whose last done move brought them from the user to the organization (the rollback's
-condition): per record its newest done item alone, by the partial index `subscription_transfer_item_credential_done`
-(the migration `20261223155634_subscription_transfer_item_last_done`), and that item's job by its primary key - so a
-long finished history of a record is never read."""
+condition): per record its last done item by the completion order `done_seq` - numbered per record under both owners'
+locks when the item became done, never the wall clock of `updated_at`, which two moves may share - read as one entry of
+the unique partial index `subscription_transfer_item_credential_last` (the migration
+`20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
+record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
@@ -222,11 +224,15 @@ def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, 
 
 
 _PENDING_FURTHER = (
-    "SELECT count(*) FROM hub.subscription_transfer_item i JOIN hub.credential c ON c.id = i.credential_id"
-    " AND c.kind = %s WHERE i.to_owner = %s AND i.state = 'pending'"
+    "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending' AND further"
 )
-"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound): a pending item of a record of
-`PROGRAM_KINDS` is no further subscription and takes no place of the bound."""
+"""The pending items of further subscriptions towards an owner (`start_transfer`'s bound), by the partial index
+`subscription_transfer_item_further_pending` (the migration `20261223172212_subscription_transfer_item_further`), no
+join: an item is marked `further` when it is inserted, and a deleted record ends its pending items (the trigger
+`credential_ends_transfer_items`), so every row read counts, and a start keeps their number within `MAX_ITEMS`. A
+pending item of a primary record of `PROGRAM_KINDS` is no further subscription and is not read; the store would mark one
+of an organization's further record of the kind (`20261224093007_org_program_subscriptions`), which no job moves
+(`movable`)."""
 
 
 def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
@@ -267,7 +273,10 @@ RELEASED = "released"
 
 
 def _reserve_program(connection: Connection, *, org: UUID, user: UUID, logins: Sequence[UUID], now: datetime) -> None:
-    """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller holds both owners' locks
+    """At most one outstanding item per record (`logins`: every record of the start - a program login of
+    `PROGRAM_KINDS` and, since the second review of #2311, a further subscription as well, so a record's deletion ends
+    at most one item, the unique index `subscription_transfer_item_one_pending` of the migration
+    `20261223194021_subscription_transfer_item_one_pending`): the caller holds both owners' locks
     (`_lock_owners`; the person's lock, which every start, item and renewal of the login takes, so concurrent starts of
     the same login run one after the other). A pending item of another job
     that can still finish is `409 conflict` with the reason `duplicate` and the job's `transfer_id`, which the person
@@ -362,15 +371,17 @@ def start_transfer(
     if (answer := _repeat(connection, org, transfer_id, asked)) is not None:
         return answer
     owners = _item_owners(connection, org, user, direction, wanted)
-    logins = [item.record_id for item in owners if item.kind in PROGRAM_KINDS]
-    _reserve_program(connection, org=org, user=user, logins=logins, now=now)
+    # at most one outstanding item per record, a program login's and a further subscription's alike (the unique index
+    # `subscription_transfer_item_one_pending`): a deletion of a record then ends at most one item and one job (the
+    # trigger `credential_ends_transfer_items`), whatever jobs and targets named it
+    _reserve_program(connection, org=org, user=user, logins=[item.record_id for item in owners], now=now)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
     # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
     # as an item of this job nor as a pending item of another one
     target = owners[0].target
     further = sum(1 for item in owners if item.kind == KIND)
     if further:
-        pending = connection.execute(_PENDING_FURTHER, (KIND, target)).fetchone()
+        pending = connection.execute(_PENDING_FURTHER, (target,)).fetchone()
         if _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
             raise HubError("size_exceeded")
     inserted = connection.execute(
@@ -484,6 +495,29 @@ def _move_mirrors(connection: Connection, record_id: UUID, owner: UUID) -> None:
         connection.execute(f"UPDATE {table} SET owner_id = %s WHERE credential_id = %s", (owner, record_id))
 
 
+LOGIN_OPEN = "subscription_transfer_item_login_open"
+"""The constraint name with which the trigger of that name refuses an item of a second-program login while its former
+owner has an active `program.login`, bound or not (the migration `20261223233051_transfer_login_open_any`): that
+request may still write - through the previous hub code also without its binding -, so its owner's login does not move
+until it ended, and no write of a request started before a move lands after it."""
+
+
+def _mark_done(connection: Connection, transfer_id: UUID, record_id: UUID, now: datetime) -> None:
+    """The item becomes done, numbered by the trigger `subscription_transfer_item_done_seq`. A refusal of the trigger
+    `LOGIN_OPEN` is `409 conflict` with the reason `in_use`, and the caller's transaction with the record's write rolls
+    back; the person repeats the move once that request ended (`--job`). Any other violation is raised as it is."""
+    try:
+        connection.execute(
+            "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
+            " WHERE transfer_id = %s AND credential_id = %s",
+            (now, transfer_id, record_id),
+        )
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.constraint_name != LOGIN_OPEN:
+            raise
+        raise HubError("conflict", detail={"reason": "in_use"}) from None
+
+
 def put_item(
     connection: Connection,
     *,
@@ -542,11 +576,7 @@ def put_item(
         (target, target_kind, header["version"], header["epoch"], *content, now, record_id),
     )
     _move_mirrors(connection, record_id, target)
-    connection.execute(
-        "UPDATE hub.subscription_transfer_item SET state = 'done', updated_at = %s"
-        " WHERE transfer_id = %s AND credential_id = %s",
-        (now, transfer_id, record_id),
-    )
+    _mark_done(connection, transfer_id, record_id, now)
     connection.execute(
         "UPDATE hub.subscription_transfer SET done = done + 1, updated_at = %s WHERE id = %s", (now, transfer_id)
     )

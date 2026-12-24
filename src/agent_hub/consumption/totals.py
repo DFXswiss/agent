@@ -14,6 +14,7 @@ of the whole consumption imports the subscriptions, whose outbox reaches the usa
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -43,17 +44,40 @@ def context_share(used: int | None, window: int | None) -> float | None:
     return int(used) / int(window)
 
 
+_USAGE_OF = (
+    f"SELECT s.task_id, s.depth, {', '.join(f'u.{name}' for name in STRIP_TOKENS)}, u.cost_micro_usd, u.cost_basis,"
+    " u.context_used_tokens, u.context_window_tokens, u.updated_at"
+    " FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id WHERE s.task_id = ANY(%s::uuid[])"
+    " ORDER BY s.task_id, s.created_at DESC, s.id DESC"
+)
+"""`_USAGE` of several tasks at once, by task."""
+
+
 def usage_totals(connection: Connection, task: UUID | str) -> dict[str, Any]:
     """The figures of the chat's usage strip (module docstring), the one computation of them.
     `updated_at` is the newest counter of the task (null before its first one), so a client keeps the newer figures
     when an answer and a frame cross."""
+    return _totals(connection.execute(_USAGE, (task,)).fetchall())
+
+
+def usage_totals_of(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """`usage_totals` of several tasks in one query (the `session` frames of an outbox push,
+    `agent_hub.usage.outbox.publish_frames`), by task."""
+    found: dict[UUID, list[Any]] = {UUID(str(task)): [] for task in tasks}
+    for task, *row in connection.execute(_USAGE_OF, ([str(task) for task in tasks],)).fetchall():
+        found[UUID(str(task))].append(row)
+    return {task: _totals(task_rows) for task, task_rows in found.items()}
+
+
+def _totals(found: Sequence[Sequence[Any]]) -> dict[str, Any]:
+    """The figures of `usage_totals` from the rows of `_USAGE` (the sessions of one task, the newest first)."""
     tokens = dict.fromkeys(STRIP_TOKENS, 0)
     value = 0
     bases: set[str] = set()
     context: float | None = None
     main_seen = False
     newest: datetime | None = None
-    for depth, *counts, cost, basis, used, window, updated in connection.execute(_USAGE, (task,)).fetchall():
+    for depth, *counts, cost, basis, used, window, updated in found:
         if depth == 0 and not main_seen:
             # the newest session of depth 0 is the current main session (`main_session_id` of the task row)
             main_seen = True

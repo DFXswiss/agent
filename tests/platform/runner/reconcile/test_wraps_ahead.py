@@ -198,12 +198,14 @@ def test_logs_unavailable_for_the_refresh_lead_to_a_later_try_not_to_an_audit(ri
             world.offered[spec.org] = world.head(spec.log.entries)  # step 2 has nothing to fetch
             assign_with_wrap(env, spec, one)
             down = logs_unavailable(env)
-            await once(env)
+            run = await once(env)
             assert await held(env, one) == []
             assert await rejections(env) == []
+            assert run.wraps_unsure == {("wg", one, 1)}  # named on the run: the inbox keeps the slot open (#2462)
             down.clear()
-            await once(env)
+            run = await once(env)
             assert await held(env, one) == [1]
+            assert run.wraps_unsure == set()
             assert await rejections(env) == []
 
     asyncio.run(body())

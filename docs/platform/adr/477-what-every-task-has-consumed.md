@@ -303,6 +303,7 @@ clients (the web and the agent tool) into the hub:
   open chat would repeat the whole computation for every reader.
   Nothing of these figures is stored: they are
   computed at every read and once per usage item, so no stored value keeps an older formula.
+  Amendment of 2026-12-24 (#2517, ADR-1191): the `session` frames that carry `task_usage` after `usage` items are built once per session and push, after the push's commit and with its final figures, no longer after each item (`agent_hub.usage.outbox.publish_frames`).
 
 ## Alternatives
 

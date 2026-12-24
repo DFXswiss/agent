@@ -269,6 +269,8 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
 - Name: `k_target` **(new, ADR-849 section 4)**
   - Definition: `HKDF(ikm=WK_e, salt=header.salt (32 B), info=P‖"deploy-target")`: the key of one deploy target record (§4.4b)
+- Name: `k_sa` **(new, ADR-1892 §6c)**
+  - Definition: `HKDF(ikm=OK_e, info=P‖"subscription-address")`: the AES-256-GCM key of a subscription's address sealed for the members of an organization (§4.4d)
 - Name: `k_placement` **(new, ML-20)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"ci-placement")`: the AES-256-GCM key of the order and the result of a CI check placed on another device (§4.11e)
 - Name: `k_monitor` **(new, ADR-940 P2)**
@@ -307,6 +309,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
+`subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
 With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
@@ -420,12 +423,6 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
-- Kind: `subscription.address` (`ref` = the subscription's record ID; `wg`, `task` empty; the e-mail address `{email}` of a subscription the organization's sessions may use, for its members, ADR-1892 amendment of 2026-12-23;
-  the hub takes it only from an author who may open the record - an active admin for one the organization owns, the owner or the owner's agent for a person's -, at most 10 per record and scope;
-  a reader checks it once more: an active admin for one the organization owns, the owner for a person's, a holder of the platform role `operator` for one of the pool)
-  - Scope: org
-  - Author: user
-  - Right required at `lh` and at receipt: org member
 - Kind: `milestone.profile` / `milestone.item` (`ref` = the milestone or item ID, a UUIDv7; `wg`, `task` empty; the title and goal of a milestone of the organization and the texts of its checklist items, ADR-1049 §2; taken by the hub only through the milestone routes, which check the manager's or contributor's right, and only while the feature `milestones` is on)
   - Scope: org
   - Author: user
@@ -623,6 +620,36 @@ browser that decides nothing, the gate alone decides).
 Authors: a writer of the workgroup or that writer's own-identity agent; the hub checks the form and the author's
 signature and opens nothing; readers check the author against the verified log.
 A target's body never changes: a change is a new target and the retirement of the old one (ADR-849 section 4).
+
+### 4.4d Subscription address sealed for the members of an organization **(new, ADR-1892 §6c)**
+
+```json
+{"org_id":"<organization>","epoch":4,"sealed":"<b64u(nonce ‖ AES-GCM(k_sa, pad(canonical({email})), AAD))>"}
+```
+
+The e-mail address of a subscription record (`claude_subscription`, or a login of the second program), which only the
+record's owner and, for an organization's record, its admins can open, sealed for every member of one organization
+(`agent_hub.crypto.subaddress`, copied to the runner; `web/src/core/crypto/subaddress.ts`):
+`k_sa = HKDF(ikm=OK_e, info=P‖"subscription-address")` with `OK_e` the organization's scope key of `epoch`,
+`AAD = P‖"subscription-address\0"‖org_id‖"\0"‖ascii(epoch)‖"\0"‖record_id`, so an address opens only for the
+organization, epoch and record it was sealed for.
+The plaintext is `canonical({"email":<address>})` padded with zero bytes to 344 bytes, the address in the pattern of the
+record's `email` (at most 254 characters); the sealed text is 12 bytes of nonce, 344 bytes of ciphertext and 16 bytes of
+tag, 496 b64u characters, so its length tells nothing of the address.
+A reader refuses another length (`header_invalid`), a text that does not open (`decrypt_failed`) and a padding or
+plaintext that is not exactly this form (`header_invalid`).
+Writers: the client that opened the record - its owner for a person's record, an active admin for an organization's -
+under the organization's current epoch; the hub checks the length, the target organizations and the epoch and opens
+nothing (03-api.md, `PUT /v1/subscriptions/{id}/addresses`).
+Each write names the record version the writer opened and that record's signature; the hub refuses another version or
+signature, so an address sealed from a record a login replaced meanwhile, or from a record deleted and created again
+under the same ID and version, is never stored.
+A writer whose verified record names no address sends `sealed` null for the organization, which ends its stored address;
+nothing is sealed then, and a record that does not verify or open is never written.
+Readers: every member of the organization with `OK_e`; a member of another organization holds no key of it.
+Vector: one fixed sealed address (zero nonce) that the reference, its runner copy and the web client each reproduce
+byte for byte (`tests/platform/hub/crypto/test_subaddress.py`, `tests/platform/runner/crypto/test_subaddress.py`,
+`web/tests/core/crypto/subaddress.test.ts`).
 
 ### 4.4c Deploy mailbox entry, device request and approval signature **(new, ADR-849 sections 1 and 3)**
 
@@ -1591,7 +1618,9 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
-  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+  - any other field out of form, a `timeout_seconds` outside 60 to 5280 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+    5280 is the work time of the build's VM (13-work-vm.md §12.2b, ADR-1849); the operator CLI names that limit in its refusal before it signs (`--timeout-seconds may be at most 5280: ...`).
+    A version stored before this bound with a larger value stays listed; the central executor refuses to build it (`build_rule_invalid`) until the operator stores a new version.
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
   The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
@@ -2291,6 +2320,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: lifecycle, identity choice, naming the kind and slug of a company account
 - Data: The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754)
+- Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
+  - Purpose: returning each row's address with the row and telling the writers where one is due
 - Data: Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text;
   the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's
   - Purpose: one record per user and workgroup, the device read of a workgroup's record
@@ -2407,7 +2438,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
   - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
 - Data: Issue types, the hierarchy and keys (ADR-906 §2): the own issue types of an organization (`hub.issue_type`: IDs, level, icon code, colour name, times), the types a topic offers (`hub.topic_type`), a task's type, own type, parent and an epic's colour, the start of a topic's keys and every key number a task was given in a topic (`hub.topic_key_counter`, `hub.task_key`:
-  IDs, numbers, times), and the audit rows of each change.
+  IDs, numbers, times), the version of a topic's list of types (`hub.topic_type_list`: IDs and a number), and the audit rows of each change.
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
@@ -2416,8 +2447,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
-- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
-  - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
+- Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail); or the ID of the release request the platform closed it for, and the release commit each device's runner names (addendum 12)
+  - Purpose: scheduling, the platform overview, the production rollout, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).
   While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key
   - Purpose: the hub runs the query with its own read login at the log store; release, bounds, audit

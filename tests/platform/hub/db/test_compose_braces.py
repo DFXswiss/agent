@@ -67,14 +67,43 @@ OTHER_BRACES = {
     "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
     # the same check widened again for the routes of a placed CI check (ML-20), keeping the launcher's routes
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
+    # the same check widened again for the routes of placed work VMs (ML-18), keeping the launcher's routes
+    "20261222222426_work_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the quantifiers of the mirror's checks (ADR-2032 S3a)
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty list of statuses of a topic's move (V-PR2190-b, #2190)
+    "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
+    # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
+    # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
+    "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
     # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
     "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
     # the quantifiers of the commits of the mirror's check runs, statuses, workflow runs and reasons (ADR-2032 S4)
     "20261223164829_github_mirror_checks": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the quantifier of the owner a row of the mirror is bound to and of the owner mapping (ADR-2032 S3b)
+    "20261223224127_github_mirror_owner": "'^[a-z0-9][a-z0-9-]{0,38}$'",
+    # the closed form of a work VM's ID and the check of the waiting audit rows widened again for the guest's link
+    # (ML-06, first part), keeping the launcher's routes
+    "20261223113814_guest_link": "'/v1/device/launcher/orders/{id}/result'",
+    # the closed forms of an image's commit and digest and the routes of the images in the check of the waiting audit
+    # rows (ADR-2020 D-2020-8, ML-05)
+    "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
+    # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
+    # (ADR-1316 P9b), the quantifiers of the hook ledger and of the redelivery identity (ADR-2032 S1, S1c), routes named
+    # in comments, and the JSON of a queue entry named in a comment (#2046)
+    "20261221212136_moved_target_event": "`session.target_moved {rule, at}`",
+    "20261222182000_github_delivery_ledger": "'^(app|owner):[a-z0-9][a-z0-9/-]{0,79}$'",
+    "20261223180000_ci_start": "`POST /v1/device/ci-starts/{start}`",
+    "20261223190000_pull_record_agreement": "`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`",
+    "20261223202833_github_delivery_redelivery": "'^app:[1-9][0-9]{0,19}$'",
+    "20261223230756_session_waiting_ordinary": "`PUT /v1/tasks/{task}/placement`",
+    "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
+    "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
+    "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
+    # the quantifiers of the release request a device is closed for and of its runner's release commit (#2498)
+    "20261224111851_device_release_pause": "'^[0-9a-f]{40}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

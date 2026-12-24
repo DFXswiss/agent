@@ -381,6 +381,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   a walk that is no sweep counts nothing, since its floor lies only 60 seconds back); kept in the hub process since its start (hub textfile, ADR-2032 S1a)
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked`, `gone`, `refused`, the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer`, `unrecorded`, and without a request `not_sent` and `error`; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
+  kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
+  - Type: counter
+  - Labels: `hook`, `outcome`
+- Metric: `agent_hub_github_redelivery_seconds_sum` / `_count` (counters) / `_max` (gauge): the seconds from the hub's listing of a missing delivery it asked for to its stored redelivery, summed, counted and the longest - the measurement of the plan's section 8, S1 (ADR-2032 S1c); kept in the hub process since its start, from 0 on for a compared hook
+  - Labels: `hook`
 - Metric: `agent_hub_github_echo_writes_total` (the hub's own writes at GitHub by the outcome of the webhook delivery that echoes them: `echoed` within 60 s, `late` within 300 s, `missing`, `unhooked` when the owner sent no delivery in a day, `unseen` when another hub process relayed deliveries this one did not see, `none` for a write that expects no echo) /
   `agent_hub_github_echo_seconds` (seconds from a write to its echo) / `agent_hub_github_echo_overdue` (open writes whose echo is overdue by more than 60 s at the relay's last pass, signal 4 of ADR-2032) / `agent_hub_github_echo_open` /
   `agent_hub_github_echo_dropped_total` (writes not matched beyond 10 000 open ones) / `agent_hub_github_echo_failures_total` (failures of the echo, none of which reached a request or the relay);
@@ -407,6 +413,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause, `tie` among them)
   - Type: gauge
   - Labels: `kind`, `cause` / `subject`, `cause`
+  - Since ADR-2032 S3b the open reasons also take the cause `moved`: another owner's hook named the repository with a newer fact, or more owners hold the repository ID than one step decides.
 - Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences: each change of a row's cause to a difference, counted on the UTC day of the change in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
   - Type: counter
   - Labels: `subject`, `cause`
@@ -919,6 +926,13 @@ The rules:
 - Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
   - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
   - For: 0m
+- Rule: `agent-hub-github-redelivery-refused` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h])) > 0` - GitHub refused a redelivery of the hub; a refused gap is asked again only after its wait and at most 5 times, the other four hold the webhook's asks (runbook `hub-operation.md` section 2.5)
+  - For: 0m
+- Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, nothing was sent, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
+  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
+  - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
@@ -1213,7 +1227,13 @@ read in the audit, `read.platform.fleet`):
 
 The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.
 
-Operational data only: no name, no task, no title, no text.
+Assignments (contracts/changes/FLEET-ASSIGNMENT.md): per work, CI and test VM the ID of its session's task and what it carries and does now (role, work image, `starting`, `executing`, `idle` or `unknown`, the check of a CI VM, the core cap where it holds).
+Its runner reports that in its work VM samples while the device state carries `report_vm_assignment` (`hub.workvm_assignment`).
+Per device the overview names the starts waiting on it for a VM with their reasons (its VM start queue, §4.2), and over the listed rows the queued, waiting and executing work, a test VM never counted as work.
+A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
+The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
+
+Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the

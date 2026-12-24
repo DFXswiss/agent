@@ -17,6 +17,7 @@ from agent_platform import (
     billing,
     boards,
     browser,
+    cistart,
     community,
     connector,
     consumption,
@@ -81,6 +82,7 @@ from agent_platform import (
     telegramprompt,
     testruns,
     todos,
+    topicmove,
     vault,
     vmswitch,
     vnc,
@@ -132,6 +134,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     automerge.register,
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
     prsame.register,
@@ -162,6 +165,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     workflows.register,
     issuetypes.register,
     follow.register,
+    topicmove.register,  # after `workflows`: `topic move` joins the group `topic`
     boards.register,
     tasksearch.register,
     taskimport.register,

@@ -13,9 +13,9 @@ every reader still shows them (`OLD_SIZES`: standard 4 cores, large 8, xlarge 12
 `cpus`, `memory_mib` and `disk_gib` without a size name.
 
 `SIZES` is the offer of the session VM of a workgroup only, the one VM the tool sizes. The tool offers no work VM
-size: a work VM, the test VM of `test.run` included, has exactly 1 core and no larger one is offered (`work_vm` of the
-catalogue, owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); the records of work VMs keep the size they really had
-(`STORED_SIZES`).
+size: a work VM has exactly 1 core and no larger one is offered (`work_vm` of the
+catalogue, owner decision of 2026-12-22, KONZEPT E-97, ADR-2054), and a session names the cores of a test VM itself; the
+records of both keep the size they really had (`STORED_SIZES`).
 """
 
 from __future__ import annotations

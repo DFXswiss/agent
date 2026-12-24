@@ -1,0 +1,165 @@
+{
+ "comment": "texts of device.json and keys/device.key with the verdict of agent_runner.identity parse_device and parse_keys (valid); every device is a platform device of hub_url (tests/platform/launcher/test_order_vectors.py)",
+ "device": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+ "devices": [
+  {
+   "name": "valid",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": true
+  },
+  {
+   "name": "no enrolled_at",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "no hub_key",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "a field more",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\",\"name\":\"x\"}",
+   "valid": false
+  },
+  {
+   "name": "enrolled_at without milliseconds",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "enrolled_at with a space",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23 12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "enrolled_at with a line end",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\\n\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "enrolled_at null",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":null,\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "enrolled_at a number",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":1,\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "device_id a number",
+   "text": "{\"device_id\":1,\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key of 31 bytes",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key padded",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII=\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key not canonical",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key with a line end inside",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIII\\r\\nIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "hub_key with a line end after it",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\\r\\n\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"}",
+   "valid": false
+  },
+  {
+   "name": "no object",
+   "text": "[]",
+   "valid": false
+  },
+  {
+   "name": "a second value",
+   "text": "{\"device_id\":\"0193002d-0000-7000-8000-000000000001\",\"enrolled_at\":\"2026-12-23T12:00:00.123Z\",\"hub_key\":\"IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\",\"hub_url\":\"https://hub.example\",\"kind\":\"platform\"} {}",
+   "valid": false
+  }
+ ],
+ "hub_url": "https://hub.example",
+ "key": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+ "keys": [
+  {
+   "name": "valid",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": true
+  },
+  {
+   "name": "version 1.0",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1.0}",
+   "valid": true
+  },
+  {
+   "name": "no kem",
+   "text": "{\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem of 31 bytes",
+   "text": "{\"kem\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem not canonical",
+   "text": "{\"kem\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem with a line end inside",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEE\\r\\nEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "kem with a line end after it",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\\r\\n\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "sig with a line end inside",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAA\\r\\nAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "sig with a line end after it",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\\r\\n\",\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "sig null",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":null,\"v\":1}",
+   "valid": false
+  },
+  {
+   "name": "version true",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":true}",
+   "valid": false
+  },
+  {
+   "name": "version 2",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":2}",
+   "valid": false
+  },
+  {
+   "name": "version as text",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":\"1\"}",
+   "valid": false
+  },
+  {
+   "name": "a field more",
+   "text": "{\"kem\":\"EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE\",\"sig\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"v\":1,\"x\":1}",
+   "valid": false
+  }
+ ]
+}

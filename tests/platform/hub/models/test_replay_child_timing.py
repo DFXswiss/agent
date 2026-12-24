@@ -1,15 +1,15 @@
 """U-HUB-operations (timing, ADR-1191 sections 2 and 6): the repetition of a registration answers within 100 ms each
-at a volume like production's (DFXswiss/intern#787).
+at a volume like production's (#2220, #2307).
 
 A repeated registration answers its original decision (`agent_hub.operations.register._replay`); for an accepted
 `subagent.request` it names the child the registration created (`agent_hub.operations.children.child_of`, `SELECT id
 FROM hub.session WHERE origin_operation_id = %s AND retry_of IS NULL`). Without an index on that column every
 repetition read every row of `hub.session` (119.7 ms beside 300 000 sessions). Now a refused repetition asks for no
-child at all, and an accepted one reads the partial index `session_origin_operation` (hub migration
-`20261223114939_session_origin_operation`). The volume is `test_review_child_timing`'s (`estate`: 300 000 sessions
-among others), an estimate of production's: no production row was read. Each single call is timed (`_timed`),
-`statement_budget` fails the test for any statement beyond its budget, and the plan of the child's lookup is printed
-(`EXPLAIN ANALYZE`)."""
+child at all, and an accepted one reads the partial index `session_origin_first` of first children (hub migration
+`20261223174512_session_origin_first`, which replaced `20261223114939_session_origin_operation`). The volume is
+`test_review_child_timing`'s (`estate`: 300 000 sessions among others), an estimate of production's: no production row
+was read. Each single call is timed (`_timed`), `statement_budget` fails the test for any statement beyond its budget,
+and the plan of the child's lookup is printed (`EXPLAIN ANALYZE`)."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ def test_the_repetition_of_a_registration_answers_within_100_ms_at_production_vo
         )
     )
     print(f"\nADR-1191 plan children.child_of:\n{plan}")
-    assert "session_origin_operation" in plan
+    assert "session_origin_first" in plan
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 

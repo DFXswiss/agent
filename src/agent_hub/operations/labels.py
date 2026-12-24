@@ -27,6 +27,11 @@ Facts are what a device reports (`agent_runner.github.label_ci`, which reads the
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
 that names none is refused. The facts are read in the runner's pre-check, before the registration: a head pushed
 between that read and the executor's write is not seen.
+
+While the switch `records_decide` is on, the device takes `review1` for a listed coordinated core repository from the
+hub's own count of the head's Review 1 record (`GET /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews`)
+instead of the comments, and names it unknown when that read fails; this check stays as it is
+(docs/platform/pull-request-records.md, "What ends when the comments end").
 """
 
 from __future__ import annotations

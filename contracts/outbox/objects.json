@@ -1118,6 +1118,10 @@
         "vm_queue": {
           "$ref": "#/$defs/vm_queue",
           "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"
+        },
+        "assignment": {
+          "$ref": "#/$defs/vm_assignment",
+          "description": "FLEET-ASSIGNMENT, entity_kind workvm only (the hub refuses it on any other sample, and a check on a VM whose role is not ci), optional: what the work VM is assigned to now; named only while the device state carries report_vm_assignment, so an older hub never gets it"
         }
       },
       "required": [
@@ -4607,7 +4611,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.stopped_early (pull request #2194, contracts/changes/EARLY-STOP.md): the final text of a main session's turn matched the hub's early-stop rule in its guest while the last instruction of a person asked for more than an answer, a plan or a stop - the session ended its turn with a question in plain text (question), an announced next step (announced) or work it names as still open (open); rule = the version of the rule the guest applied, cause = that kind, at = the device time of the idle transition of that very turn end, which the runner enqueued before the report: the hub binds the case to exactly that transition and stores one case per turn end (agent_hub.earlystop.store.record). The hub decides from its own state whether the session is continued (agent_hub.earlystop.store). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.stopped_early (pull request #2194, contracts/changes/EARLY-STOP.md): the final text of a main session's turn matched the hub's early-stop rule in its guest while the last instruction of a person asked for more than an answer, a plan or a stop - the session ended its turn with a question in plain text (question), an announced next step (announced) or work it names as still open (open); rule = the version of the rule the guest applied, cause = that kind, at = the device time of the idle transition of that very turn end, which the runner enqueued before the report: the hub binds the case to exactly that transition and stores one case per turn end (agent_hub.earlystop.store.record), and none when two idle transitions of the session have that time (fail closed, #2310); turn = the runner's number of the turn (the prompts the session's guest accepted, runner.session_turn), which the hub stores with the case and lists with its continuation so the runner hands it only at exactly that turn (contracts/changes/EARLY-STOP-TURN.md), absent from an older runner. The hub decides from its own state whether the session is continued (agent_hub.earlystop.store). Metadata only (02-data-model.md section 2.9): never the text; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "rule": {
@@ -4625,6 +4629,11 @@
                 },
                 "at": {
                   "$ref": "../common.json#/$defs/time"
+                },
+                "turn": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
                 }
               },
               "required": [
@@ -6022,6 +6031,61 @@
       "required": [
         "url",
         "at"
+      ],
+      "additionalProperties": false
+    },
+    "vm_assignment_check": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT: the check a CI VM carries now - the runner's opaque check ID, the name of the check in .agent/ci.json and the head commit when the CI controller named it; never a repository, number, command or output",
+      "properties": {
+        "check_id": {
+          "type": "string",
+          "pattern": "^ck-[0-9a-f]{12}$"
+        },
+        "check": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "sha": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        }
+      },
+      "required": [
+        "check_id",
+        "check"
+      ],
+      "additionalProperties": false
+    },
+    "vm_assignment": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT: what a work VM is assigned to now - role: the scope the runner's own code set (task, session, run: the test VM of one test.run, ci: the VM of one CI check, browser, login), never a caller's word; image: its work image; executing: a job runs in it now; ci: the check of a CI VM only",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "run",
+            "ci",
+            "browser",
+            "login"
+          ]
+        },
+        "executing": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$"
+        },
+        "ci": {
+          "$ref": "#/$defs/vm_assignment_check"
+        }
+      },
+      "required": [
+        "role",
+        "executing"
       ],
       "additionalProperties": false
     }

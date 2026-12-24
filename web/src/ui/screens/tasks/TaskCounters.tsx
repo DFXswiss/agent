@@ -9,6 +9,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import {
+  type Counting,
+  COUNTING_RETRY_MS,
+  countingOfError,
   countsPending,
   loadCounts,
   NO_COUNTS,
@@ -27,10 +30,12 @@ import type { StoreState } from '../../../core/store/store';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-/** The counters as read from the hub: null until the first answer and after a failed read (`failed`). */
+/** The counters as read from the hub: null until the first answer, after a failed read (`failed`) and while the hub is
+ *  counting them (`counting`, KEPT-COUNTS: no figure, read again after `COUNTING_RETRY_MS`). */
 export interface Loaded {
   readonly counts: TaskCounts | null;
   readonly failed: boolean;
+  readonly counting?: Counting;
 }
 
 /** A chosen workgroup of an organization. */
@@ -83,17 +88,28 @@ export function useTaskCounts(
     // too long a list for one address: no request (`countsPending`)
     if (countsPending(orgs, left, chosen)) return;
     const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, chosen, left);
+    let retry: ReturnType<typeof setTimeout> | undefined;
     load.then(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });
       },
       // a failed read shows its failure, never the figures of an earlier read as if they were current
-      () => {
-        if (current) setLoaded({ counts: null, failed: true });
+      (error: unknown) => {
+        if (!current) return;
+        const counting = countingOfError(error);
+        if (counting === null) {
+          setLoaded({ counts: null, failed: true });
+          return;
+        }
+        // the hub is counting them (KEPT-COUNTS): no figure and no failure, asked again shortly, as nothing else may
+        // read them again meanwhile
+        setLoaded({ counts: null, failed: false, counting });
+        retry = setTimeout(() => setRound((value) => value + 1), COUNTING_RETRY_MS);
       },
     );
     return () => {
       current = false;
+      if (retry !== undefined) clearTimeout(retry);
     };
   }, [app, key, excludedKey, pickedKey, filter, signature, attention, round, refresh, shown]);
   return countsPending(
@@ -129,6 +145,32 @@ export function CountsFailed({ loaded }: { readonly loaded: Loaded }) {
   return (
     <p role="alert" className="text-sm text-red-800" data-testid="tasks.summary.error">
       {t('tasks.dashboard.counts-failed')}
+    </p>
+  );
+}
+
+/**
+ * Says that the hub is counting the tasks (KEPT-COUNTS: it answers `counting` and no figure) – the one note of every
+ * place whose figures wait for it: the counters, the summary of a workgroup's tasks, Home's cards and the
+ * organization's tiles. Their figures show no number meanwhile (a dash, or none in a card's head), never an earlier one,
+ * and no failure (owner: no figure "as long as the page says so and no old figure is shown as current"). Calm (rule
+ * E-70): it stays while the hub answers `counting` again on each retry, so it neither flickers nor moves the page, and
+ * gives way to the figures once they come; nothing while the read failed, which `CountsFailed` says.
+ */
+export function CountingNote({
+  loaded,
+  testId,
+  className = '',
+}: {
+  readonly loaded: Loaded;
+  readonly testId: string;
+  readonly className?: string;
+}) {
+  const { t } = useI18n();
+  if (loaded.counting === undefined || loaded.failed) return null;
+  return (
+    <p role="status" className={`text-sm text-gray-700 ${className}`.trim()} data-testid={testId}>
+      {t('tasks.dashboard.counting')}
     </p>
   );
 }
@@ -206,6 +248,7 @@ export function TaskCounters({
       {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
       {group('status', STATUSES, status, counts?.byStatus, onStatus)}
       {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
+      <CountingNote loaded={loaded} testId="dashboard.counts.counting" />
       {failed && (
         <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}

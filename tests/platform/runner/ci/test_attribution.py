@@ -10,10 +10,19 @@ from typing import Any
 
 import pytest
 
+from agent_hub.sessions import run_lifetime
 from agent_runner import vm_size
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
-from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError, deprecated
+from agent_runner.ci.definition import (
+    MAX_BYTES,
+    MAX_CHECKS,
+    TIMEOUT_MAX,
+    Check,
+    DefinitionError,
+    deprecated,
+    stamped,
+)
 from agent_runner.ci.definition import parse as parse_checks
 from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
 
@@ -186,14 +195,35 @@ def test_the_checks_are_read_with_their_defaults() -> None:
     found = parse_checks(
         _document(
             {"name": "lint", "command": "make lint", "cpus": 2},
-            {"name": "unit", "command": "pytest", "cpus": 8, "timeout_seconds": 7200, "cwd": "service/api"},
+            {"name": "unit", "command": "pytest", "cpus": 8, "timeout_seconds": 5280, "cwd": "service/api"},
         )
     )
     assert found == (
         Check("lint", "make lint", 2, 3600, "."),
-        Check("unit", "pytest", 8, 7200, "service/api"),
+        Check("unit", "pytest", 8, 5280, "service/api"),
     )
     assert found[0].context == "agent/lint"
+
+
+@pytest.mark.parametrize("timeout", [5281, 7200, 21600])
+def test_a_check_that_asks_for_more_than_its_vm_lives_is_refused_with_the_limit(timeout: int) -> None:
+    """ADR-1849: a CI VM lives 90 minutes from its allocation, the last 2 minutes kept for the output and the deletion,
+    so a check may ask for at most 5280 s; more makes the definition invalid with a status that names the limit, never a
+    check cut short."""
+    with pytest.raises(DefinitionError) as refused:
+        parse_checks(_document({**A, "timeout_seconds": timeout}))
+    assert refused.value.pointer == "/checks/0/timeout_seconds"
+    assert (refused.value.code, refused.value.message) == (None, None)
+    assert str(refused.value) == (
+        ".agent/ci.json invalid at /checks/0/timeout_seconds: timeout_seconds above 5280, the work time of a CI VM"
+        " (ADR-1849)"
+    )
+    assert len(stamped("0123456789ab", str(refused.value))) <= 140  # the status of the definition keeps 140
+
+
+def test_the_most_a_check_asks_for_is_the_hub_s_work_time_of_a_vm() -> None:
+    """The literal of the definition is the hub's value (`run_lifetime.TIMEOUT_MAX_SECONDS`), not one of its own."""
+    assert TIMEOUT_MAX == run_lifetime.TIMEOUT_MAX_SECONDS == 5280
 
 
 @pytest.mark.parametrize("cpus", SIZES)

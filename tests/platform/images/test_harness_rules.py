@@ -5,6 +5,7 @@ request GitHub operations even without a connection; KOR-46: only the platform's
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -14,6 +15,8 @@ import jsonschema
 import pytest
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
+
+from agent_guest import harness
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
@@ -47,7 +50,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # VM packages (owner rules of 2026-12-14): the only size input is `cpus`, a size of the catalogue
     "workvm.request": (set(), {"cpus", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
-    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault"}),
+    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault", "files", "files_from"}),
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
@@ -63,7 +66,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-094 (KOR-51)
     "github.list_reviews": ({"repo", "number"}, set()),
     "github.get_checks": ({"repo", "ref"}, {"wait_seconds"}),
-    "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence"}),
+    "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence", "record"}),
     "security.report": ({"repo", "ref", "tool", "passed", "findings"}, {"run_id"}),
     "github.merge": ({"repo", "number", "head_sha"}, {"method"}),
     "mail.find": (
@@ -184,16 +187,15 @@ MANDATORY = [
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
     # ADR-2054 (owner decision of 2026-12-22, which replaced the sizes of ADR-390 and ADR-1085 for work VMs): a work VM
-    # has exactly 1 core and no larger one is offered, the test VM of test.run included
+    # has exactly 1 core and no larger one is offered; the test VM of test.run is none (corrected on 2026-12-24)
     "4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered",
     "grössere arbeits vm dürfen gar nicht angeboten werden",
-    "browser and the test VM of `test.run`.",
-    "Name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
+    "The test VM of `test.run` is no work VM and may have more cores",
+    "For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name",
     "is refused at once with `vm_size_invalid`.",
     "`agent-resources: cpus=1`; while the platform caps work VMs, one above 1 core is refused with its file and line",
     "One above the limit of the device is refused first, by that limit, also where the platform caps work VMs",
     "The context of your session names the cap in a line `Work VM size: ...`, and which requests it holds.",
-    "A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -212,7 +214,9 @@ MANDATORY = [
     "Every test of a public or a private repository runs there, a single targeted test as well",
     "may be refused with `params_invalid` naming `test.run`",
     "The run tests your workspace as it is, uncommitted edits included.",
-    "Its test VM has exactly 1 core like every work VM",
+    # the owner's rule of 2026-12-24: 1 core by default, more only by an explicit number, never rounded
+    "Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16",
+    "the platform never chooses more on its own and never rounds",
     "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
@@ -463,7 +467,7 @@ FORBIDDEN = [
     "lint and formatting while you work",
     "Every script you write that runs in a work VM or a test run",
     '"cpus": 4, "command": "bash scripts/ci.sh"',
-    # ADR-2054: no example sizes a test VM of test.run above the one core every work VM may have
+    # no example sizes a test VM above the default of 1 core (sessions copy the examples)
     '"kind": "unit", "cpus": 4',
     # ADR-2054 (owner decision of 2026-12-22): no larger work VM is offered anywhere
     "1, 2, 4, 8 or 12",
@@ -476,7 +480,9 @@ FORBIDDEN = [
 
 @pytest.fixture(scope="module")
 def text() -> str:
-    return RULES.read_text(encoding="utf-8")
+    """The rules as a session reads them while every switch of the review records is off (`harness.switched`): the
+    rules of today; the section "The switches of the review records" below checks each switch on."""
+    return harness.switched(RULES.read_text(encoding="utf-8"))
 
 
 def examples(text: str) -> list[dict[str, Any]]:
@@ -521,8 +527,24 @@ def test_merge_base_description_names_no_precondition(text: str) -> None:
     assert f"- {described}: merges the base into the pull request's branch" in flat
 
 
+TODO_TYPES = frozenset({"task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"})
+"""The operation types the rules offer only while the switch `task_todos` is on: the hub answers them `unknown_type`
+while it is off (`agent_hub.operations.types.FEATURE_TYPES`; audit of #2291)."""
+
+
+def offered(switches: frozenset[str]) -> list[str]:
+    """The operation types with their example in the rules while exactly `switches` are on, in contract order."""
+    return [name for name in SPEC_OPERATIONS if name not in TODO_TYPES or "task_todos" in switches]
+
+
+def every_rule() -> str:
+    """The rules with every switch on: every operation type has its example there."""
+    return harness.switched(raw(), harness.RULE_SWITCHES)
+
+
 def test_every_operation_type_has_exactly_one_example(text: str) -> None:
-    assert [example["type"] for example in examples(text)] == list(SPEC_OPERATIONS)
+    assert [example["type"] for example in examples(text)] == offered(frozenset())
+    assert [example["type"] for example in examples(every_rule())] == list(SPEC_OPERATIONS)
 
 
 def test_every_mode_of_the_catalogue_has_its_brief(text: str) -> None:
@@ -539,8 +561,8 @@ def test_the_operation_list_is_the_contract_index() -> None:
 
 
 @pytest.mark.parametrize("operation", list(SPEC_OPERATIONS))
-def test_example_parameters_follow_the_operation_rules(text: str, operation: str) -> None:
-    (example,) = [example for example in examples(text) if example["type"] == operation]
+def test_example_parameters_follow_the_operation_rules(operation: str) -> None:
+    (example,) = [example for example in examples(every_rule()) if example["type"] == operation]
     assert set(example) == {"type", "params"}
     required, optional = SPEC_OPERATIONS[operation]
     assert required <= set(example["params"]) <= required | optional
@@ -557,7 +579,7 @@ def test_examples_validate_against_the_operation_contracts(text: str) -> None:
         (path.as_uri(), Resource.from_contents(json.loads(path.read_text(encoding="utf-8")), DRAFT202012))
         for path in (REPO_ROOT / "contracts").rglob("*.json")
     )
-    for example in examples(text):
+    for example in [*examples(text), *(item for item in examples(every_rule()) if item["type"] in TODO_TYPES)]:
         schema = {"$ref": (ops / f"{example['type']}.params.json").as_uri()}
         jsonschema.Draft202012Validator(schema, registry=registry).validate(example["params"])
 
@@ -779,7 +801,8 @@ WORK_THROUGH = [
     " the same list for all three.",
     "the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no"
     " operation is requested.",
-    "Elsewhere a `reason` is accepted and ignored; never use `AskUserQuestion` in either case.",
+    "Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request;"
+    " name it in either case, and never use `AskUserQuestion` in either case.",
     "for a question to the reader in the last two sentences, a next step it announces itself",
     'or work it names as still open ("still open", "not yet done", "TODO") in the last four.',
     "A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out"
@@ -872,7 +895,9 @@ def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
     flat = " ".join(text.split())
     assert listed not in flat
     assert "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk" in flat
-    assert flat.count("exactly 1 core") >= 3
+    assert "exactly 1 core" in flat
+    sizes = sorted({size["cpus"] for found in catalogue["classes"].values() for size in found["sizes"]})
+    assert f"name `cpus` ({', '.join(map(str, sizes[:-1]))} or {sizes[-1]}," in flat  # the test VM of test.run
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:
@@ -906,3 +931,390 @@ def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
         " subagent reports the refusal to its main agent, and a main session asks the person with `human.question` and"
         " the reason `missing_access` \N{EN DASH} never look for another way."
     ) in flat
+
+
+# ------------------------------------------------------------------------------- the switches of the review records
+# docs/platform/pull-request-records.md, "The one activation" point 2: the rules state the record of a review, the
+# classes of finding, the to-do list and the end of the review comments by the hub's switches; while a switch is off a
+# session reads exactly the rules before it (`harness.switched`, the fixture `text`), while it is on the new rules and
+# none of the old sentences they replace.
+
+DEFECTS_OF_A_COMMENT = (
+    "Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block"
+    " names that count as `merge_blockers` in place of `blocks_merge`."
+)
+"""The reading of a review comment while `finding_classes` is on: comments stay in cases (b) and (c) of
+`records_decide`, so it holds whatever `records_decide` says (Review 1 of #2364, D1)."""
+OUTSIDE_RECORDS = (
+    "Only the task whose session created, pushed to or rebased the pull request last gives its records:",
+    "it keeps no row of that pull request, or your session's task is not the task of its row - and that review stays a"
+    " comment, posted as these rules say for review comments.",
+    "wait a few minutes, check that your review is of the pull request's current head, and give it once more; give it"
+    " at most twice in all, and after the second refusal, as for a head pushed outside the platform, that review stays"
+    " a comment.",
+    "Its merge is a person's as well: `github.merge` is refused there, so request none",
+)
+"""The decisions of #2434 outside the core repositories: a verdict without a row or of another task than the row's is
+`not_core` and its review stays a comment (D1, D2), `stale_head` is given once more and at most twice in all (D3), and
+the merge is a person's."""
+SWITCHED = {
+    "pull_records": [
+        "## Review records",
+        "A review run also gives its record in the optional parameter `record`",
+        "`automerge_class` only when the pull request's text declares an auto-merge class and the review confirms it at"
+        " this head, else leave it out.",
+        "Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`",
+        "a second verdict of the same session at the same head is the `duplicate` of its first, also with other facts",
+        "`review_recorded` (a record of the same run at the same head exists)",
+        "the result's `review_record` names `not_core`",
+        "has not read yet), and the review of that pull request stays a comment.",
+        "Until records decide, the review comment stays the review that counts",
+    ],
+    "finding_classes": [
+        "## Three classes of finding",
+        "`merge_blocker`: the target branch is worse after this merge than before it",
+        "`task_todo`: the task is not finished with this pull request, although the merge is a step forward",
+        "the harms `security`, `data` and `money` decide for the merge blocker and every other case for the to-do",
+        "A missing test is a to-do, never a merge blocker of its own",
+        "Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker;"
+        " the count of to-dos is no condition",
+        "Where these rules name a defect of a review, they mean a merge blocker",
+        DEFECTS_OF_A_COMMENT,
+    ],
+    "task_todos": [
+        "## The to-do list of your task",
+        "The platform writes the to-dos of a review itself, from the findings of the class `task_todo` of its record",
+        "A review reads the list first: what stands open there is known and is not reported again.",
+        "Only a person drops a to-do",
+        "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
+        # the four operation types answer `unknown_type` while the switch is off, so the list offers them only while
+        # it is on (audit of #2291)
+        "- `task.todo_list` \N{EN DASH} the to-do list of your own task, 50 by position",
+        "- `task.todo_add` \N{EN DASH} add a to-do to your own task, for example a missing test",
+        "- `task.todo_done` \N{EN DASH} mark an open to-do of your task done by a pull request",
+        "- `task.todo_drop` \N{EN DASH} only a person drops a to-do; a session's request is denied",
+    ],
+    "records_decide": [
+        "## Where records decide",
+        "Records decide the reviews of a pull request of a listed, coordinated core repository; every other pull"
+        " request keeps its review comments.",
+        "A merge blocker is a finding of the class `merge_blocker`",
+        "a review is no comment but the record of `review.verdict`, and no review comment is asked for, posted or"
+        " needed; every other pull request keeps its A38 review comments.",
+        "the Review 1 record and a Review 2 record without an open merge blocker at exactly the current head take the"
+        " place of the two comments in the next sentence.",
+        "Review 1 and Review 2 name the current head by their records",
+        "the Review 1 record of a head stored without a merge blocker takes the place of its Review 1 comment in this"
+        " section",
+        "the label `ci` starts nothing: never set it to start a check.",
+        "There a later head gets its own Review 1 and Review 2 records in place of a reduced review.",
+        "give no review record either, in no job;",
+        "the review subagents give `review.verdict` with their records, and no review comment is posted.",
+        "the reviews are records in place of the review comments.",
+        "it names in `models` of its record the model number each lane really ran with, the `model_id` its review"
+        " subagent was started with.",
+        "The platform takes the model of a Review 2 from these numbers of its record.",
+        "Auto-merge takes the confirmed class only from the counted Review 1 and Review 2 record of exactly the head",
+        'each confirm the class with `automerge_class` in their record in section "Where records decide", case (a);',
+    ],
+    "pull_records_all_repositories": [
+        "its reviews are records only, and no review comment is asked for, posted or needed for it;",
+        "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
+        "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
+        "A repository its organization lists for the overview only keeps its review comments",
+        *OUTSIDE_RECORDS,
+    ],
+}
+"""Sentences each switch adds (line breaks of the Markdown source are spaces)."""
+TOGETHER = dict.fromkeys(SWITCHED["pull_records_all_repositories"], ("pull_records", "pull_records_all_repositories"))
+"""Sentences that hold only while every one of their switches is on: the records outside the core repositories
+(`agent_hub.records.outside.on`) need `pull_records` as well."""
+CASES = {
+    "a": "Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no"
+    " review comment is asked for, posted or needed.",
+    "b": "Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these"
+    ' rules on them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may'
+    " name the model, the comment that starts the light checks and the order of the label `ci` and the comment on a"
+    " draft.",
+    "c": "Case (c), a review whose verdict the platform answers with `review_record` `not_core`: the platform stored"
+    " no record, and that review stays a comment as in case (b).",
+    "not_kept": "A verdict the platform answers with `review_record` `not_kept` in case (a) (a pull request it has not"
+    " read yet) stored no record, and no review comment counts there either: once the platform has read the pull"
+    " request, a new review subagent gives the verdict with its record again, since a second verdict of the same"
+    " session at the same head is the `duplicate` of its first.",
+    "pull_records": "Records decide only together with the switch `pull_records`, which the activation turns on with or"
+    " before `records_decide`: a review in case (a) needs its record.",
+}
+"""The three cases of `records_decide` (Review 1 of #2364, D1), `not_kept` in case (a) and the tie to `pull_records`
+(E1): the switch acts only on listed, coordinated core repositories (`agent_hub.features.RECORDS_DECIDE`); every other
+repository keeps its comments until the switch `pull_records_all_repositories` of DFXswiss/agent#2360, whose sentence
+a later pull request adds."""
+COMMENT_RULES = [
+    'For an A38 review comment add `"a38_review": true`',
+    "clean Review 2 comment of exactly the current head",
+    "Review 1 and a clean Review 2 name the current head",
+    "the repository re-runs it itself once the Review 1 comment of its head exists",
+    "posting that comment starts its light checks",
+    "The one exception is an A38 review comment",
+    "The titles read `First review with <model>` / `Erster Review mit <model>`",
+    "every pass lane records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>`",
+    "you post that text unchanged with `github.comment`",
+    "runs only after the Review 1 comment of the same head is posted",
+    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
+    "So an agent sets `ci` on a draft only after that comment",
+    "and post its defect-free result as the Review 1 comment of the head",
+    "without a review comment, Ready or `github.merge`",
+    "post the review comments and get the checks green",
+    "`Auto-merge class confirmed: <class>` in their comment",
+    "Post review comments and give `review.verdict`",
+]
+"""Sentences of the rules of today on the review comments: they hold for cases (b) and (c) of `records_decide`, so a
+session reads them in every state of the switches (Review 1 of #2364, D1); the sentence on the auto-merge class stays
+for the comments of cases (b) and (c), while `records_decide` takes the class of case (a) from the record's
+`automerge_class` (DFXswiss/agent#2425)."""
+REPLACED = {
+    "records_decide": [
+        "Until records decide, the review comment stays the review that counts",
+    ],
+}
+"""Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
+BOTH = {
+    "has not read yet), and the review of that pull request stays a comment.": ("pull_records", "records_decide"),
+    "Until records decide, the review comment stays the review that counts": ("pull_records", "records_decide"),
+}
+"""Sentences that hold only while their first switch is on and their second is off."""
+
+
+def raw() -> str:
+    return RULES.read_text(encoding="utf-8")
+
+
+def flat_of(switches: frozenset[str]) -> str:
+    return " ".join(harness.switched(raw(), switches).split())
+
+
+def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
+    """Every switch of the rules is one of the four of the concept or `pull_records_all_repositories`, the guest takes
+    them in `harness.rule_switches`, and every one of them states something."""
+    names = {"pull_records", "finding_classes", "task_todos", "records_decide", "pull_records_all_repositories"}
+    assert names == harness.RULE_SWITCHES == set(SWITCHED)
+    schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
+    field = schema["properties"]["harness"]["properties"]["rule_switches"]
+    assert set(field["items"]["enum"]) == harness.RULE_SWITCHES
+
+
+def blocks_of(text: str) -> list[tuple[str, str]]:
+    """The blocks of the rules file: the condition of each and its lines."""
+    found: list[tuple[str, str]] = []
+    condition: str | None = None
+    lines: list[str] = []
+    for line in text.split("\n"):
+        opened = harness.SWITCH_LINE.fullmatch(line)
+        if opened is not None:
+            condition, lines = opened.group(1), []
+        elif line == harness.SWITCH_END and condition is not None:
+            found.append((condition, "\n".join(lines)))
+            condition = None
+        elif condition is not None:
+            lines.append(line)
+    return found
+
+
+def test_with_every_switch_off_a_session_reads_the_rules_of_today(text: str) -> None:
+    """No marker reaches a session, no block of a switch that must be on, and every block of a switch that must be off
+    stands there whole; the rules without the markers and the blocks of a switch that must be on are this text, byte for
+    byte."""
+    assert "<!-- switch" not in text
+    blocks = blocks_of(raw())
+    assert {term.lstrip("!") for condition, _ in blocks for term in condition.split(" ")} == harness.RULE_SWITCHES
+    today = raw()
+    for condition, body in blocks:
+        marked = f"<!-- switch: {condition} -->\n{body}\n{harness.SWITCH_END}\n"
+        assert marked in today, condition
+        if all(term.startswith("!") for term in condition.split(" ")):
+            assert body in text, condition
+            today = today.replace(marked, body + "\n", 1)
+        else:
+            assert body not in text, condition
+            today = today.replace(marked, "", 1)
+    assert today == text
+
+
+@pytest.mark.parametrize("switch", sorted(SWITCHED))
+def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None:
+    """With one switch on, a session reads that switch's sentences and none of the sentences it replaces; a sentence
+    that holds only while another switch is off is read while that one is off; the rest stays as today."""
+    flat = flat_of(frozenset({switch}))
+    today = " ".join(text.split())
+    for sentence in SWITCHED[switch]:
+        assert sentence not in today, sentence
+        if sentence in TOGETHER:
+            assert sentence not in flat, sentence
+            continue
+        held = BOTH.get(sentence, (switch,))
+        assert (sentence in flat) == (held[0] == switch), sentence
+    for sentence in REPLACED.get(switch, []):
+        assert sentence not in flat, sentence
+
+
+def test_every_switch_on_states_every_new_rule() -> None:
+    """The one activation turns all four on, and the step outside the core repositories the fifth: a session reads
+    every new rule and none that a switch replaces."""
+    flat = flat_of(harness.RULE_SWITCHES)
+    for switch, sentences in SWITCHED.items():
+        for sentence in sentences:
+            assert (sentence in flat) == (sentence not in BOTH), (switch, sentence)
+    for sentence in REPLACED["records_decide"]:
+        assert sentence not in flat, sentence
+
+
+STATES = [frozenset(), *(frozenset({name}) for name in sorted(harness.RULE_SWITCHES)), harness.RULE_SWITCHES]
+STATE_IDS = ["off", *sorted(harness.RULE_SWITCHES), "all"]
+
+
+@pytest.mark.parametrize(
+    "switches", [frozenset({"records_decide"}), harness.RULE_SWITCHES], ids=["records_decide", "all"]
+)
+def test_the_comment_rules_stay_readable_while_records_decide(text: str, switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1: `records_decide` acts only on listed, coordinated core repositories, so the rules of the
+    review comments stay for every other repository and for a review the platform keeps no record of - the
+    `a38_review` call, the titles and lane lines that may name the model, the comment that starts the light checks and
+    the order of the label `ci` and the comment; each is read exactly as today."""
+    flat = flat_of(switches)
+    today = " ".join(text.split())
+    for sentence in COMMENT_RULES:
+        assert sentence in today, sentence
+        assert sentence in flat, sentence
+
+
+@pytest.mark.parametrize("switches", [*STATES, frozenset({"pull_records", "records_decide"})], ids=[*STATE_IDS, "both"])
+def test_a_review_without_a_record_stays_a_comment_only_until_records_decide(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, E1: with `records_decide` on the hub counts no review comment in a listed, coordinated core
+    repository, where `not_kept` happens, so the bullet of `pull_records` that says such a review stays a comment is
+    read only while `records_decide` is off, and with both on it points to the section "Where records decide"; no
+    state says that a `not_kept` review stays a comment in a core repository."""
+    flat = flat_of(switches)
+    comment = "has not read yet), and the review of that pull request stays a comment."
+    pointer = 'has not read yet); section "Where records decide" says what follows.'
+    assert (comment in flat) is ("pull_records" in switches and "records_decide" not in switches)
+    assert (pointer in flat) is ({"pull_records", "records_decide"} <= switches)
+    assert "stays a comment as in case (b), also in a core repository" not in flat
+
+
+@pytest.mark.parametrize("switches", STATES, ids=STATE_IDS)
+def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1 and E1: with `records_decide` on, the rules state (a) records only for a pull request of
+    a listed, coordinated core repository, (b) the comments of every other repository, (c) the comment of a review the
+    platform answers `not_core`, a new record after `not_kept` in case (a) and that records decide only with
+    `pull_records`; off, none of them."""
+    flat = flat_of(switches)
+    for case, sentence in CASES.items():
+        assert (sentence in flat) is ("records_decide" in switches), case
+    if "records_decide" in switches:  # every sentence of the switch outside its section points to case (a)
+        blocks = [body for condition, body in blocks_of(raw()) if condition == "records_decide"]
+        assert len(blocks) >= 9
+        outside = [body for body in blocks if "## Where records decide" not in body]
+        for body in outside:
+            assert 'section "Where records decide", case (a)' in " ".join(body.split()), body
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_the_reading_of_a_comment_follows_finding_classes_alone(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1: the comments that stay (cases (b) and (c) of `records_decide`) are read by the classes
+    while `finding_classes` is on, whatever `records_decide` says; the sentence is in no block of another switch."""
+    assert (DEFECTS_OF_A_COMMENT in flat_of(switches)) is ("finding_classes" in switches)
+    assert DEFECTS_OF_A_COMMENT not in BOTH
+    assert all(DEFECTS_OF_A_COMMENT not in sentences for sentences in REPLACED.values())
+
+
+@pytest.mark.parametrize("switches", STATES, ids=STATE_IDS)
+def test_no_state_claims_a_check_of_the_record_s_models(switches: frozenset[str]) -> None:
+    """Review 2 of #2364, D2: the hub checks the form of the model numbers of a record, never compares them with the
+    model of the reviewer's session, so no state of the rules claims such a check for a record."""
+    flat = flat_of(switches)
+    assert "checks them against the model it recorded for the review subagent's session" not in flat
+
+
+def test_records_decide_alone_defines_the_terms_it_uses() -> None:
+    """Review 1 of #2364, D3: with only `records_decide` on, the rules name no section and no term of another switch -
+    the record and its parameter `record`, and the merge blocker, are defined in its own section."""
+    flat = flat_of(frozenset({"records_decide"}))
+    assert "## Review records" not in flat
+    assert "## Three classes of finding" not in flat
+    assert "A review record is the verdict a review subagent gives itself with `review.verdict`" in flat
+    assert "and its parameter `record` at exactly the head it reviewed" in flat
+    assert "A merge blocker is a finding of the class `merge_blocker`" in flat
+
+
+def _headings(rules: str) -> set[str]:
+    return {line.lstrip("#").strip() for line in rules.split("\n") if line.startswith("#")}
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [
+        frozenset(on)
+        for count in range(len(harness.RULE_SWITCHES) + 1)
+        for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
+    ],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D3: every `section "..."` the rules name is a heading of the rules a session reads in the same
+    state of the switches (every combination); only the placeholder of the working modes names none."""
+    rules = harness.switched(raw(), switches)
+    headings = _headings(rules)
+    named = set(re.findall(r'section "([^"]+)"', " ".join(rules.split())))
+    assert named
+    assert {name for name in named if "<" not in name} - headings == set()
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset({name}) for name in sorted(harness.RULE_SWITCHES)] + [harness.RULE_SWITCHES],
+    ids=[*sorted(harness.RULE_SWITCHES), "all"],
+)
+def test_the_rules_of_a_switch_keep_the_form_of_the_rules(switches: frozenset[str]) -> None:
+    """Every state of the switches keeps one example per operation type it offers (the to-do types only while
+    `task_todos` is on), the headings of the modes once and no sentence that tells a session to give up."""
+    on = harness.switched(raw(), switches)
+    assert [example["type"] for example in examples(on)] == offered(switches)
+    assert on.count("\n## Orchestrator session\n") == 1
+    assert on.count("\n## Work your task through to the end\n") == 1
+    assert [statement for statement in FORBIDDEN if statement in on] == []
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset({"pull_records"}), frozenset({"pull_records_all_repositories"}), harness.RULE_SWITCHES],
+    ids=["pull_records", "pull_records_all_repositories", "all"],
+)
+def test_the_records_outside_the_core_repositories_need_both_switches(switches: frozenset[str]) -> None:
+    """The rules outside the core repositories are read only with `pull_records` and `pull_records_all_repositories`
+    on; there the question for Ready names its reason of the closed list, and the repository's workflows keep their own
+    triggers."""
+    flat = flat_of(switches)
+    on = {"pull_records", "pull_records_all_repositories"} <= switches
+    for sentence in TOGETHER:
+        assert (sentence in flat) is on, sentence
+    asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
+    assert (asked in flat) is on
+    assert "reserved_approval" in REASONS
+
+
+def test_outside_the_core_repositories_no_verdict_waits_for_a_row() -> None:
+    """#2434, D1 and D2: outside the core repositories the platform answers `not_core` for a pull request without a row
+    and for a session of another task, so the block names no `not_kept` and no `not_reviewer` there."""
+    block = next(
+        body for condition, body in blocks_of(raw()) if condition == "pull_records pull_records_all_repositories"
+    )
+    assert "not_kept" not in block
+    assert "not_reviewer" not in block

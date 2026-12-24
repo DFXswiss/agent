@@ -226,7 +226,7 @@ The concept [pull request records](../pull-request-records.md), section "The lin
    The device's rule (`agent_runner.github.text_rules`) and the hub's copy (`agent_hub.automerge.rules.text`) skip the same line, and their parity test covers texts with and without it.
 4. **Who writes it.**
    The platform writes the line: the runner when it creates a pull request or changes its text, on the hub's answer at the registration (`agent_hub.operations.pullpage`).
-   A text opened or edited on GitHub itself gets the line from a job of the hub that follows as its own pull request.
+   A text opened or edited on GitHub itself gets the line from the hub's job `pulls.page_link` (pull request #2319), which reads the current text right before it writes it with the line first; an edit of a person between that read and that write is overwritten, an accepted gap, and GitHub keeps the earlier text in the edit history of the description.
    A session never writes it; a text without it keeps the rule as before, and with the switch off a text with it is judged as before.
 5. **No new refusal code.**
    The codes of `text_rules.CODES` stay as they are.

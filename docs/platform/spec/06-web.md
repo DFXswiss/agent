@@ -356,6 +356,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/all`
   - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
   - Right: user (every link: wg:read; actions: wg:write)
+- Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
+  - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub with "Load more", with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
+  - Right: user (the starts: wg:read)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -959,7 +962,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   by") and the facts of the third level.
   It stands in the shell of every full list (`FullListPage` with a body of
   its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
-  (`#q=`): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
+  (`localSearch`, see C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
@@ -1463,7 +1466,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
-  The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
+    The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
 
@@ -1584,6 +1587,13 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   failed send repeats the same request only while the model is unchanged.
   While the list is not read (or a hub of an
   older release has none) the field is not shown and the task takes the default.
+- **To-dos** (`ui/composer/OrderTodos.tsx`, `core/tasks/orderTodos.ts`, [pull request records](../pull-request-records.md) "How the to-do list is built"; only while `features.task_todos` of `GET /v1/config` is true, off the composer shows nothing of it and sends no `todos`): the field "To-dos" below the prompt, for "To-do only" (§8.6) and for a start alike.
+  A text is added with "Add" or with Enter in its field (Enter there never sends the task) and removed with "Remove"; an empty text is not added, and a text has at most 300 characters ("A to-do has at most 300 characters.").
+  At 20 to-dos the field gives way to the sentence "A new task takes at most 20 to-dos.
+  Add more on the task's page once it is created." / "Ein neuer Task nimmt höchstens 20 To-dos mit.
+  Weitere fügst du auf der Seite des Tasks hinzu, sobald er angelegt ist.".
+  On send each text is sealed in the browser as the event `task.todo` of the new task under a new UUIDv7 `ref`, the to-do's ID, and the events go as `todos` in the same `POST /v1/tasks`; the answer's `todos` give their positions, with which they enter the event reader.
+  A request repeated after a lost answer keeps its list; another list makes a new request.
 
 While the feature `start_net_free` is on, the start page has no composer (§4.0, ADR-1189 §5): the composer of each workgroup page (§5.1, "New task") shows the suggestion chips, and the empty state of "Tasks" (§5.1a) and `/o/:org?new=1` lead to "New task" of a workgroup page (`/o/:org/w/<wg>?new=1`, §4.0 "Start page of net free").
 
@@ -1973,6 +1983,11 @@ counter sets that filter, a second click clears it (the tiles are also a filter 
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
+The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
+It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), in the head of Home's cards "Waiting for you" and "My tasks" (`home.card.waiting.counting`, `home.card.mine.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
+The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
+The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
@@ -2596,6 +2611,61 @@ The task list links here
 - **Task menu** (the head's three dots, writers only): "Edit fields" and "Add label" open the form of the card "About this
   task" and the dialog "Labels" on this tab (`?open=fields`, `?open=labels`, which the tab forgets once it opened them),
   "Link a pull request" opens the tab "Pull requests" with its form, and "Close task" while the hub offers it.
+- **To-dos** (`task.details.todos`, [pull request records](../pull-request-records.md) "The to-do list of a task"; only
+  while the hub has the switch `task_todos` on, off nothing is rendered or read): the card "To-dos" in the side column
+  with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
+  each to-do with its text, its origin (a pull request the hub names without its repository by its number, without a
+  link), its state in words, for a done one the pull request that did it, and when it changed.
+  The answer is `{todos, next_after, open_todos}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
+  hub's `open_todos`, from the list and from every write's answer, never a count of the loaded rows.
+  The text is read from the workgroup's events (`kinds=task.todo,operation.params&task=…`) into the event reader and
+  opened there, only from the writer that created the to-do: a person's to-do the event `task.todo` whose `ref` is the
+  to-do and whose author is its `created_by`, a to-do of a session the `operation.params` of the `task.todo_add` of its
+  `session_id`, whose operation is the to-do; of that writer's events the earliest counts, and when they carry
+  different words the to-do has none; one that is not found or does not open reads "This to-do cannot be opened
+  here.".
+  A to-do of origin `order` is read only from the event its creation stored, the `text_event_id` of its row (added to the answer by DFXswiss/agent#2412): a `task.todo` whose `ref` is the to-do and whose author is its `created_by` (the person, or the person's agent with its own identity).
+  When that event does not open, or the row names no `text_event_id`, the to-do has no text; a later event of the same author never takes its place.
+  A session's to-do is named by its operation and an order's by its event, so the event found is its text; a person's
+  to-do names no event, so its text opens only after the walk over the task's events reached their start (bounded; at
+  the bound or on a failure it stays unopened).
+  The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
+  {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
+  (`todos.overview.remainder`) - to the task's full list.
+  The full list is the sub-page `/o/:org/t/:task/todos` (`ui/screens/task/todos/TodosScreen.tsx`, calm pages C4), a route
+  of the switch `task_todos` (`TODOS_ROUTE`; off, the address is the not-found page): the shared sub-page shell with the
+  list `task.todos`, the way back to the task, the search over the opened texts, origins and states (`#q=`), the orders
+  "In the order of the list", "Open first" and "Newest change first" (`?sort=`), the windowed list and "Load more", which
+  hands the answer's `next_after` back as `after`.
+  Above its list stand the hub's count of open to-dos, the add form of a writer and a further page whose read failed,
+  with "Read again"; a failed first read is said instead of the list.
+  Each row says the to-do with the cells of the card and the same actions.
+  The task's list is the canonical view of the to-dos; the page of a pull request presents the same compact list of each
+  task that links it with the to-dos that pull request left marked (§5.6b), and both lead to the one full list.
+  The pages and the writes are held together (`ui/records/useTodoPages.ts`): every write counts up a generation, and a
+  page read that a write ended during is read again before it is applied, so neither the count nor a to-do the write
+  added is lost, whichever ends first.
+  The volume gate measures the route and the list on the small task (`e2e/volume/task-watchers.spec.ts`), whose data set
+  holds 120 to-dos with their sealed texts (`todos` of `scripts/hub_test_volume.py`), on the test hub, which runs with
+  every feature on (`scripts/hub_test_server.py`).
+  A writer of the task's workgroup adds a to-do: its text sealed here under the workgroup's key as the event
+  `task.todo` with `ref` = a new ID and stored through the event route (`POST /v1/events`) first, then `POST
+  /v1/tasks/{task}/todos {todo_id}` with that ID.
+  It marks an open one done with a pull request it names, whose head is read from the hub (`POST
+  …/todos/{todo}/done {repo, number, head_sha}`), and drops an open one behind the confirmation of destructive changes
+  (`POST …/todos/{todo}/drop {}`), and opens a done or dropped one again with "Reopen" after a confirmation (`POST
+  …/todos/{todo}/reopen {}`, #2411; the only action of such a row); every write answers `{todo, open_todos}`; a reader
+  sees the list without controls, and the hub decides every right again.
+  A refusal names its reason in words (`409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with
+  `open_todos_limit`).
+  Test IDs: `task.details.todos` (`.info`), `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
+  `todos.summary` (`data-open`), `todos.list`, `todos.row` (`data-todo`, `data-state`, `data-left`), `todos.text`,
+  `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.origin.number`, `todos.state`,
+  `todos.done_by`, `todos.at`, `todos.actions`,
+  `todos.done`, `todos.drop`, `todos.overview` (`.show-all`, `.remainder`), `todos.add` (`.text`, `.submit`, `.error`),
+  `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.note`, `todos.drop.dialog`,
+  `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
+  `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
   created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
   per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
@@ -3085,7 +3155,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
   (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
   hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
-  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  after a reconnect) and `task_usage` of the `session` frame after a push with usage items (one per session and push) and of the frame that creates a new
   main session (the context share then becomes unknown until that session's first request).
   The strip reads nothing itself and
   never the consumption answer; the newer totals win when an answer and a frame cross.
@@ -3374,8 +3444,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
-  `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  `enums/auto-merge-reasons.json` in the user's language (for example "pull request from a fork, a person merges it",
+  "protected path, a person merges it – or the hub could not read every changed file at GitHub", "the checks are not green, or the hub could not read them at GitHub") and the refused attempts of the head.
   Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
@@ -3579,6 +3649,41 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
+- For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
+- Below it the newest five starts of the workgroup with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub with "Load more" (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
+- Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
+- The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
+  With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
+  First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
+  The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
+  A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
+  The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
+  The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
+  `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
+  The first ten blockers stand on the page, the others folded ("The other {n} reasons").
+  Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
+  Then the tasks, then the other records of the head.
+  Last "Earlier heads", folded, which reads `…/records` newest first, a page of 50 at a time ("Load more" hands the answer's `next` back as `before`) up to 200 records, and shows the records of every head but the current one by their clear facts.
+  With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
+  At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
+  With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
+  While the hub has `pull_records_all_repositories` on as well (`features` of `GET /v1/config`), a pull request of which `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers `404` is read as one outside the core repositories (`core/records/api.ts` `readOutside`).
+  The first page of `…/records` then names the hub's row of it in `pull`, whose head and counts the card shows, and the records of that head in `head_records`, whatever page of the history holds them; the card shows them as the reviews and other records of the head, "Earlier heads" reads as above, and there is no stored decision.
+  A first page without `pull` reads as a pull request the hub keeps no row of; its reviews (`records.reviews`) carry `data-outside="true"`.
+  With that switch off such a pull request reads as before.
+  An answer without records says "The hub sends no records for this pull request.", a pull request the hub keeps no row of says "The platform keeps no records of this pull request."; the page says nothing an answer does not hold.
+  No answer carries a text: the summary of a review is the sealed parameters of its `review.verdict` (`operation.params` of the reviewing session, found by session, task, repository, number, head and run), read from the workgroup's events into the event reader and opened there; one that is not found or does not open is said in words.
+  The record carries no `operation_id` of the verdict it records, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store holds, and opens the summary only when they hold exactly one candidate; more than one, or a walk that hit its bound or failed, leaves it unopened ("cannot be opened here").
+  A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
+  The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
+  The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
+- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
+- Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
+- Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
@@ -3991,6 +4096,12 @@ all still shown, in these places:
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
+  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
+  Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
+  While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
+  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
+  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  A line the hub does not send (an older hub) is absent, never zero.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
@@ -4053,6 +4164,9 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
+  A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
+  Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
   An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
   Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
@@ -5569,8 +5683,10 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
-  The change of the workflow and the start of the numbers are not offered: the hub answers both over 100 ms
-  (hub-call inventory `V-PR2182`, `V-PR2182-b`), so they stay the agent tool's until its repair.
+  The change of the workflow and the start of the numbers are not offered and stay the agent tool's: the change of the
+  workflow moves no task in its request since #2190 (hub-call inventory `V-PR2190-b`, which replaced `V-PR2182`, until
+  a run of CI measures it within 100 ms) and is offered by the later work package WM-19c; the start of the numbers is
+  over 100 ms (`V-PR2182-b`) until its repair.
   A member reads the view and is told that only an admin changes a topic's settings.
 - **The writes.**
   The prefix is the sealed `topic.key` of the topic (`{key, former_keys}`) through the reader's client: the topic's newest
@@ -5592,6 +5708,231 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
   nothing of them is read; a reader whose verified log gives no right on the organization's scope is told that the
   configuration is open to members only, and nothing is read.
+
+### 12.1f The boards of a topic in its settings (WM-19d; [ADR-906](../adr/906-work-management.md) §§3, 4, 10)
+
+The section "Boards" of the view "Settings" of a topic (§12.1e), below its types, with no address of its own.
+Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads and writes `web/src/core/work/boards.ts`, which also holds the form of a board and of its sealed profile for every part of the web client that reads a board.
+
+- **What it shows.**
+  The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
+  A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
+  The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
+- **What an admin does.**
+  "Add a board" (while the topic has fewer than ten live boards) opens a dialog with the name, the mode (Scrum or Kanban), the swimlanes (none, by assignee, by epic, by urgency) and the unit (points, time, tasks).
+  The new board starts with one column per status the topic's boards show, the first ten, and takes an ID the client chose once, so a save repeated after a lost answer is the same board.
+  A board's row menu offers "Name and mode", "Columns" and "Quick filters".
+  "Columns" edits the live columns in their order - name, limit (empty or 1 to 9999), up, down, remove - adds a column (at most ten live) and sets the column each live status stands in, or none.
+  A removed column is archived and stays named in the body, as the hub requires; it is never restored.
+  "Quick filters" edits at most ten filters, each a name, a query of the query language and "Pinned"; a query the client's parser cannot read is said with its place, and one with an order is refused, because the board takes none.
+  Column names and quick filters are kept with the board's name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, column names and filters unchanged.
+  Not offered, and said in the section: the archive and restore of a board and the change of a Scrum board to Kanban, which settles its planned sprints inside the request (hub-call inventory `V31`, `V40`); they stay the agent tool's (`board archive`, `board unarchive`, `board save --mode`).
+  The change of a Kanban board to Scrum is offered.
+- **The writes.**
+  A new board is named first: its sealed `board.profile` (`{name, columns, quick_filters}`) goes before its row (`PUT /v1/orgs/{org}/boards/{board}` with `expected_version` 0), so no reader ever sees the stored board without its name; a reader sees nothing of the board until its row is stored, and a name whose row never comes names no board anyone is shown.
+  A repeat after a lost answer sends the same board under the same ID; the hub's `409 version_conflict` then means the first `PUT` arrived (no other writer knows the ID), and the name is not sealed twice.
+  When the settings of that repeat differ from those of an unanswered `PUT`, the hub may hold the board with the earlier ones, which version 0 cannot change: the dialog says that the board is stored and may not hold the settings chosen now, with "Reload", never that it is added.
+  Every other write is the hub's row first (the whole configuration with every stored column), then the sealed profile over the newest profile read first, as the agent tool's `board save` writes them.
+  A change sends the version the section read (`expected_version`); the hub raises a board's version with every change of its row, its columns, their limits and its map (also by another writer, by a status that goes and by the board's archive).
+  The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
+  The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
+  A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
+  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
+- **The reads.**
+  The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
+- **The switch** (invariants 10 and 11).
+  The section is part of the view of §12.1e: with `work_management` off (`src/agent_hub/features.json`) it is not offered and nothing of it is read; a reader without the organization's scope reads nothing (invariant 16).
+
+### 12.1g The automation rules (WM-15a; [ADR-906](../adr/906-work-management.md) §§8, 10)
+
+The organization's page "Automation" `/o/:org/settings/automation` of the category "Organization" (after the issue
+types and the resolutions) with its full list `/o/:org/settings/automation/all`, the page of one rule
+`/o/:org/settings/automation/rules/:rule` with the full list of its runs `/o/:org/settings/automation/rules/:rule/runs`,
+and a topic's view "Automation" `/o/:org/topics/:topic/automation` (`order` 80, before the settings) with its full list
+`/o/:org/topics/:topic/automation/all`, routes of the feature `work_management`.
+The parts are `web/src/ui/screens/automation/`, their reads and writes `web/src/core/work/automation.ts`, and the text of
+a condition `web/src/core/work/rule-text.ts`.
+
+- **What the lists show.**
+  The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
+  switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
+  of the whole organization, which act on its tasks too.
+  The two figures are those of the live state; the archived rules are reached through the full list.
+  The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
+  the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where
+  the hub names none, no figure and no bound is shown, and the page counts nothing itself.
+  An admin of a full organization is offered no "New rule" and is told in one sentence why: at the bound of the rules
+  that are not archived, to archive one to add another; at the bound of all stored rules, the archived ones included,
+  that no new rule can be added; from a hub of before the reason, that no new rule can be added now; an empty list then
+  names no "New rule".
+  "New rule" waits while the list is read again (after a save the list shown is the one before it, which may have had
+  room for the rule just saved); a catalog that answers once a new rule is no longer permitted - the organization is
+  full, the reader lost the right - opens nothing, and a dialog not submitted yet closes then, while a submitted one
+  stays, so a creation that may be stored is recovered as below.
+  A catalog that could not be read is said by the calm read state with its reason and "Reload", which reads it again,
+  and a catalog without a ready rule in one line; both go with the next read of the catalog, so no failure stays once a
+  read opened the dialog.
+  A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
+  rule's page, with what it applies to and its state.
+  The way to the full list, which also lists the archived rules, page by page ("Load more"), with a search over the
+  names, is the shared overview's "Show all {n}" (§12.3c) with the hub's number of the scope's live rules
+  (`figures.live`) when it is more than ten; with ten or fewer it is "All rules, the archived ones too".
+  A hub of before that number gets "Show all rules, the archived ones too" without a number when the list holds more
+  than ten; the page counts no total of its own and never adds the hub's figures up.
+- **What the rule's page shows.**
+  The rule's name and description: a description of one line of at most 160 characters as it is, a longer one or one of
+  several lines as its first 160 characters on one line with "…" and "Show the whole description" below it, closed until
+  it is asked for (C2: up to 2,000 characters in as many lines keep the page short); what it applies to (the whole organization or a topic by its name), its state, its
+  trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
+  a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID; a
+  number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is), and an
+  estimate in its hours, minutes and seconds that are not zero ("1 h 1 min 1 s", "0 min" for none).
+  The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
+  must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
+  is shown, never sent.
+  Each sentence of the condition of at most 160 characters is shown as it is, a longer one as its first 160 characters
+  with "…" and "Show the whole condition" below, closed until it is asked for (C2: a query of up to 50 clauses of up to
+  100 values each, a topic by its name, can pass 10,000 characters).
+  Who saved the rule last, with the version and the time: the rule acts with that person's rights.
+  The runs on the tasks of one workgroup the reader reads (a choice when there are several, kept in the address as
+  `workgroup`): the first ten, newest first, each with its task (its key and title where the store holds them, else
+  "Task", as the link to the task), its outcome in words, its step in a chain of rules and its time, and the way to the
+  full list, read page by page: the shared overview's "Show all {n}" (§12.3c) with the hub's total of the rule's runs in
+  that workgroup (`total`, #2407) when it is more than ten, "Show all, more than 10,000" when the hub counted past its
+  bound, and from a hub of before that total "Show all runs on the tasks of this workgroup" without a number when there
+  are more than ten; the page counts no total of its own, and a total out of the contract's range is a failed read.
+- **What an admin does.**
+  "New rule" reads the catalog's ready rules and opens the one dialog (`Sheet`): a choice of the ready rules, each with
+  its name and a sentence of what it does, the rule's name (the ready rule's name until the person types one), an
+  optional description and "Switch the rule on at once"; on the organization's page the rule is the whole
+  organization's, on a topic's view the topic's.
+  The rule is stored first under an ID the client chose once, then its name (the sealed `rule.profile`,
+  `{name, description?}`): the dialog reads that ID first (`GET /v1/orgs/{org}/rules/{rule}`) and stores the rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`) only when the organization holds none of it, so a save repeated after a lost answer
+  never replaces the rule its first save stored; a rule stored whose name failed stays stored, the dialog says so and
+  "Save rule" sends the name again, and closing it reads the page again.
+  A creation without an answer (anything but a refusal of the hub) holds the submission: the ready rule, the switch, the
+  name and the description are locked, the dialog says that it is not known whether the rule was stored, and offers
+  "Try again" and "Cancel" only.
+  "Try again" recovers exactly that submission: the rule found under the ID is named and announced only when it is
+  exactly the rule submitted (scope, trigger, condition, actions and switched as submitted); one another admin changed
+  or archived since is said as such with "Open the rule", nothing more is written (no name), and "Close" reads the page
+  again.
+  A name sent again after it failed reads the stored rule again first (`GET /v1/orgs/{org}/rules/{rule}`, never a
+  `PUT`) and is written only while that rule is exactly the one its creation stored; one changed or archived since is
+  said the same way and gets no name.
+  A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
+  On the rule's page the actions are the shared action group (C13): its menu "More actions of the rule" with "Name and
+  description", and "Archive" in its destructive group; no action stands beside the menu.
+  "Name and description" changes the sealed profile (a newest event this browser cannot open is refused in words, never
+  replaced); "Archive" asks first and archives (`POST …/archive`); an archived rule is read only.
+  An archive the hub confirmed - its answer to the archive - holds also when the read after it fails: the page shows the
+  rule archived and offers no action, and the focus goes to the notice of the archive, since the menu it came from is
+  gone.
+  The page offers no switch and writes no stored rule whole: the hub's `PUT` replaces a rule whole without a version, so
+  a switch could undo a save another admin or the agent tool made since the page read the rule.
+  Switching a rule off and on comes with the version of a rule (#2277, `POST …/rules/{rule}/switch` with the version) in a pull request of its
+  own; until then the agent tool switches a rule, and the page says so.
+  What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15c, and until
+  then the agent tool changes it.
+  A member reads every page and is told that only an admin adds, changes and archives rules.
+- **The reads.**
+  The rules (`GET /v1/orgs/{org}/rules`, with `topic` on a topic's view, with `archived=true` page by page on a full
+  list), one rule (`GET /v1/orgs/{org}/rules/{rule}`), the catalog when "New rule" is chosen
+  (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
+  read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
+  a failed re-read and a failed further page above what the earlier read showed (`ReadState`, `StaleFailure`), and the
+  focus goes to the page's heading when "Reload" makes a failure go.
+  Every read of a page starts at once, side by side (§12.2a): the rule's page starts the rule, the names it shows and the
+  runs of the chosen workgroup together, never the runs after the rule.
+  A rename and an archive are writes of the rule's page: the rule, its names and the runs of the chosen workgroup are read
+  again; the runs read before stay shown meanwhile and above a failed re-read, never for another workgroup.
+  Every name a page shows is read beside the page's read, at every visit and after every write (§12.2a): the topics' on
+  the lists (`readTopics`); on the rule's page the topics', the key prefixes, the workflows' statuses and own types', the
+  resolutions' (`readWorkNames`, `readResolutionNames`) and the members' and workgroups' (`PROFILE_KINDS`); the members'
+  and workgroups' and the key prefixes of the runs' tasks on the full list of runs (`readTopicKeys`); never once per
+  sign-in, and only for a reader of the organization's scope.
+  A failed name read is said above the page with "Reload", which keeps what it shows with the words for a name not known
+  here; the full list of runs says a failed read of the rule the same way, keeping the runs it read on their own.
+  Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
+  read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
+  A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
+  archived one where both name a rule archived between them, and when the hub's figures of the two answers differ - a
+  rule changed its state between them, so neither may name it - it reads both once more, never more than once.
+  When the figures of that second pair differ again, the list is not shown as complete: the calm read state says that
+  the rules changed while they were read, so the list could not be read in one consistent state, with "Reload" (above
+  an earlier list, which stays, that the rules changed while they were read again and the list shows the last
+  consistent state); against a hub that names no figures such a change cannot be seen.
+- **Focus and announcements.**
+  As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
+  focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits
+  from a write until that read, and an open dialog closes when the rule is held or no longer editable.
+  The notice of a new rule takes the focus the same way, since the read after the save removes "New rule" when the
+  organization is full then; a control that goes while it has the focus - "New rule", the rule's actions, the choice
+  of the workgroup - hands it on to the page's heading, after a notice that takes it for its action.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
+  them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration
+  is open to members only, and nothing is read - also not the runs of a workgroup such a reader reads through a support
+  release, and no workgroup is offered.
+  A reader who loses the scope after a read is told the same and keeps nothing of it: no row, no further page, no run
+  and no sealed name in a heading; a submitted "New rule" dialog stays as it was submitted, nothing in it can be
+  changed, and it sends no further request - no creation, no read of the stored rule, no name - while the reader lacks
+  the scope or the admin right.
+  The access is checked as each request of a save is sent, an event after its sealing, also in the dialog of a rule's
+  name: a request already on its way cannot be recalled, and the hub refuses what the reader may no longer do.
+
+### 12.1h The status board of a topic (WM-20; [ADR-906](../adr/906-work-management.md) §§3, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on (`src/agent_hub/features.json`); off, and on a hub from before it, its routes are the not-found page, the view is not in the topic's navigation, the overview's third mode keeps its label "Board", and nothing of it is read.
+The board is the hub's (`core/work/board.ts`): the client counts nothing of its own, and every figure the page shows is an answer of the hub.
+
+- **The board.**
+  `/o/:org/topics/:topic/board` is the view `board` of a topic's shell (§12.1a, the first view after the summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/boards` and the view of the chosen board, `GET /v1/orgs/{org}/boards/{board}/view`, at every visit with the reader's zone in `tz` (read again for the UTC day once the hub refused the zone).
+  With several boards a choice names them (`?board=`, else the hub's first); the name of a board and of its columns is its sealed `board.profile`, else "Board" for the computed default board, "Unnamed board" for another one, and a column without a name is named by its statuses (invariant 16).
+  The summary shows the hub's figures: the tasks, by category, and the estimate in the board's unit (story points or remaining time; a board that counts tasks shows no second figure).
+  A Scrum board says whether it has an active sprint; the sprint itself is the backlog's (WM-21).
+- **The columns.**
+  Each column shows its name, the hub's count for the reader, its WIP limit ("Limit {n}") and, when the hub marks it, "Over its limit of {n}"; the hub's count of all tasks of the column is never shown, so no reader learns of tasks they cannot read.
+  A column shows its first ten cards by rank, each with its key and title as the link to the task and the ticket parts of §5.1a; with more, "Show all {n}" leads to the column's full list.
+  From `md` the columns stand side by side, as wide as each other, without scrolling sideways; on a phone one column at a time, chosen with the column switch.
+- **Swimlanes.**
+  A board with a swimlane (person, epic or urgency) shows the heads of its columns and its first ten lanes, each with its name and the hub's count, closed by default (C6) and opened on request with its own columns, read with `lane=`.
+  The lane of the cards without a value is named "Nobody", "No epic" or "No urgency".
+  A lane of a person is named by the person's name, of an urgency by its name, and of an epic by the epic's key and title.
+  Where the store does not hold the epic's row, it is read with `GET /v1/tasks/{task}` once per sign-in and epic, shared with the epic badge of a card (`ui/work/useEpic.ts`), and a failed read is not repeated: the lane then reads "An epic you cannot open" and names nothing of it (invariant 2).
+  A lane's count reads "1 card" or "{n} cards".
+  "Show all {n} lanes" leads to the list of the lanes; `?lane=` shows one lane as the board, with "Show every lane".
+- **Quick filters.**
+  The board's pinned quick filters stand as switches, the others behind "More filters ({n})"; the ones switched on are kept in `?qf=`.
+  They are one query - each in parentheses, joined by `AND` -, resolved and split by the query module of §5.1a (WM-11), and only its hub part goes with every read of the board as `query`.
+  A filter whose query has a part only the browser could evaluate, an order or a problem is not applied, because the board's figures are the hub's: the board and both of its lists say so, and read without it.
+  A switch that is on stays pressed while its query is not applied, since it is the choice of the address and a press switches it off; it is drawn with a dashed line and described by that notice.
+  An address with `?qf=` reads nothing of the board or of its lists until the board's profile is read, so no part is read without the filters first; a list whose query changes starts again from its first page.
+  The quick filters are edited on the configuration of a board (WM-19); this page links no configuration while that page does not exist.
+- **Moving a card** (a writer of the task's workgroup).
+  The shared drag and drop of §12.3a with the columns as its places: the handle, by pointer, touch and keyboard, or "Move to …" moves a card to another column, the arrows "Move up" and "Move down" move it in its column.
+  A move to another column is one `PUT /v1/tasks/{task}/fields`: the column's first status in its order that a move of the task leads to (`GET /v1/tasks/{task}/transitions`), else the column's first status, which the hub judges, with the card's place before the column's first card (`rank`).
+  A move in its column is `POST /v1/tasks/rank` before or after its neighbour.
+  "Move down" of the last card shown in a column with more cards stays off and says why ("the cards below it are on the full list of the column"): the hub places a card only before or after a task the request names, and the board knows only the cards it shows.
+  The card waits at its drop place with the pending mark, and the counts stay the hub's, until the hub answered; then every part of the board shown is read again, or the card stands at its old place with the refusal in words.
+  Each open lane moves its cards on its own, so two moves in two lanes may run side by side; a part of the board takes only its newest read, so the figures at the end are those of a read after the last answer.
+  The focus stays on the control the move came from: on a phone the column switch follows the card to the column it waits in and stays there, and after a refusal it shows the card's old column.
+  A card holds its handle, its link, the arrows and "Move to …" (three dots, named by the shared menu) in one line where the column is wide enough, else the controls stand below the link, so ten cards of a column keep the desktop page within the height of a calm page (C2).
+- **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+  The page reads `GET /v1/orgs/{org}/topics/{topic}/boards` (not measured), `GET …/boards/{board}/view` (violation V21), `GET …/columns/{column}/cards` and `GET …/lanes` (violation V32) and `GET /v1/tasks/{task}/transitions` (not measured).
+  It reads the sealed names through `GET /v1/scopes/{scope}/events` with `kinds=board.profile` (not measured: the route is open in the hub-call inventory, and its measurement M-PR2241 holds only the reads of `rule.profile`) and an epic of a lane through `GET /v1/tasks/{task}` (violation V60).
+  A quick filter that names a task by its key has the key resolved by the query module through `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (not measured), on the board and on both of its lists.
+  It writes with `PUT /v1/tasks/{task}/fields` (violation V39) and `POST /v1/tasks/rank` (not measured).
+  It never reads one board alone (`GET /v1/orgs/{org}/boards/{board}`).
+- **The full list of a column** `/o/:org/topics/:topic/board/columns/:column` (list id `topic.board.cards`, the sub-page shell): every card of the column in the hub's order, of the board, the lane and the quick filters of the address, read in pages of 50 (`GET …/columns/{column}/cards`, "Load more"), with a search over key and title.
+- **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
+- **The situation board.**
+  While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
 
 ### 12.2 Performance budget
 
@@ -6148,6 +6489,8 @@ A **sub-page** is a route below it that a person opens on purpose.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
+    Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
+    It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.

@@ -64,6 +64,7 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.central_secrets",
         "build_rule.put",
         "read.platform.build_rules",
+        "read.platform.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.central_secrets",
         "renewal_handover.put",
         "renewal_handover.confirm",
@@ -91,6 +92,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_open_all",  # ADR-1516 section 10
         "read.org.pull_overview",  # ADR-1516
+        "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
+        "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
@@ -151,6 +154,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
@@ -196,6 +200,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.topic.key",
         "read.task.follow",
         "task.follow_retry",
+        "read.org.topic.move",
+        "topic.move_retry",
         "board.put",
         "board.archive",
         "board.unarchive",
@@ -217,6 +223,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.sprint.health",
         "rule.put",
         "rule.archive",
+        "rule.switch",
         "task.offer",
         "task.offer_answer",
         "read.org.rule_catalog",
@@ -240,6 +247,7 @@ AUDIT_ACTIONS = frozenset(
         "task.todo_add",
         "task.todo_done",
         "task.todo_drop",
+        "task.todo_reopen",
         "read.task.todos",
         "read.org.pull_todos",
         "task.due",
@@ -267,6 +275,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.models",
         "github.primary",
         "ghmirror.rebuild",
+        "github_owner.request",
+        "github_owner.confirm",
+        "github_owner.end",
         "github.default",
         "github.enablement",
         "github.installation",
@@ -419,13 +430,18 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
+        "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
+        "read.device.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.notices",  # ADR-1316 P4
         "read.device.moved_target_rule",  # ADR-1316 P9b
         "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
+        "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
@@ -551,6 +567,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
+        "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
         "read.workgroup.release_approvals",  # ADR-1821
         "read.org.merge_freeze",  # ADR-1660
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18

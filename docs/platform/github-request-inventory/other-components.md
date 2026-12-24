@@ -126,7 +126,7 @@ Files of `deploy/` and `e2e/`:
 Workflows:
 
 - `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-release-suites.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-231 and X-239 to X-241).
-- `platform-guest-linux.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
+- `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
 
@@ -157,7 +157,7 @@ Hits that reach a GitHub host, each with its row:
 Hits that reach no GitHub host and have no row:
 
 - `pip install` in workflows, `Dockerfile`, `Makefile`, `deploy/runner/Dockerfile`, `scripts/agent_ci_check.py` and `runner_update.py`: the Python package index; `pyproject.toml` has no `git+https` dependency.
-- `runner_update.py`, the `npm install -g` of the first agent program: the package registry of Node.
+- `runner_update.py`, the `npm install -g` of the first agent program: the package registry of Node; on the hub host its pinned native package from the same registry, without npm.
 - `curl` in `scripts/guest-ci.sh`, `scripts/agent_ci_check.py` and `images/workvm/provision.sh`: the download sites of Node and of the Rust installer.
 - `images/provision/install.sh`, its other `fetch` calls: the Node download site, the Node and Python package registries, a model file host and a cloud storage host.
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
@@ -404,9 +404,9 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-227 | `.github/workflows/platform-release-suites.yml` | report-platform-web / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
 | X-228 | `.github/workflows/platform-release-suites.yml` | report-platform-web-e2e / Let the release gate judge the suite | gh CLI | `gh api repos/{repo}/contents/.github/workflows/platform-release-gate.yml?ref=main` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the gate on main can be dispatched | current at the judgment |
 | X-229 | `.github/workflows/platform-release-suites.yml` | report-platform-web-e2e / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
-| X-230 | `.github/workflows/platform-pr-check.yml` | check / The release build checks of the web client | git | `git fetch --no-tags --depth=1 origin refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
+| X-230 | `.github/workflows/platform-pr-check.yml` | check / The consistency tests, the web checks and the release build checks, at the same time | git | `git fetch --no-tags --depth=1 origin refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
 | X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
-| X-232 | .github/workflows/ (ten workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit (19 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
+| X-232 | .github/workflows/ (eleven workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit (21 steps, note 11); in `platform-hub-volume.yml` of the commit its input `ref` names | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
 | X-233 | `scripts/release/runner_update.py` | program_login | HTTPS download | release archive of the second agent program on `github.com`, pinned in the lock file | the release update of a device | once per device when the pinned version differs | unauthenticated, no API bucket; not counted | the program binary, checked against its digest | immutable |
 | X-234 | `images/provision/install.sh` | fetch | HTTPS download | release archive of the second agent program on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the program binary of the guest image | immutable |
 | X-235 | `images/provision/install.sh` | fetch | HTTPS download | source archive of the speech-to-text library by tag on `github.com`, pinned in `images/versions.json` | the guest image build | once per build, kept in the cache by digest | unauthenticated, no API bucket; not counted | the source the image build compiles | immutable |
@@ -485,7 +485,7 @@ Polling loops in workflow steps:
 
 - `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 30 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
-- `platform-web-e2e.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
+- `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
 
 Timers and loops outside workflows:

@@ -45,6 +45,16 @@ def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _merge_signal(comment: dict[str, Any]) -> str:
+    """The merge signal of a review comment in the report: the counted `merge_blockers` of a Review 2 block written
+    while the hub's switch finding_classes is on (ADR-2294), else its boolean `blocks_merge`."""
+    count = _integer(comment.get("merge_blockers"))
+    if count is not None:
+        return f"merge-blockers {count}"
+    flag = comment.get("blocks_merge")
+    return f"blocks-merge {str(flag).lower() if isinstance(flag, bool) else '-'}"
+
+
 def visible_text(body: str) -> str:
     if not isinstance(body, str):
         return ""
@@ -239,7 +249,7 @@ def review_comments(store: Store, task: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         body = payload["body"]
         kind = None
-        head = passes = defects = blocks_merge = None
+        head = passes = defects = blocks_merge = merge_blockers = None
         if row.get("type") == "comment.post" and looks_like_review(body):
             try:
                 block = parse_review_block(body)
@@ -262,6 +272,9 @@ def review_comments(store: Store, task: dict[str, Any]) -> list[dict[str, Any]]:
                 if isinstance(block.get("blocks_merge"), bool)
                 else None
             )
+            # While the hub's switch finding_classes is on, a Review 2 block counts `merge_blockers` in place of
+            # `blocks_merge` (ADR-2294).
+            merge_blockers = _integer(block.get("merge_blockers"))
         elif (
             row.get("type") == "review.post"
             and payload.get("event") == "COMMENT"
@@ -285,6 +298,7 @@ def review_comments(store: Store, task: dict[str, Any]) -> list[dict[str, Any]]:
                 "passes": passes,
                 "defects": defects,
                 "blocks_merge": blocks_merge,
+                "merge_blockers": merge_blockers,
                 "visible": visible_text(body),
             }
         )
@@ -509,7 +523,7 @@ def render_order_report(report: dict[str, Any]) -> list[str]:
     for comment in reversed(report.get("comments") or []):
         details.append(
             f"comment {comment.get('kind')} head {h(comment.get('head'))} passes {v(comment.get('passes'))} "
-            f"defects {v(comment.get('defects'))} blocks-merge {v(comment.get('blocks_merge'))} {v(comment.get('url'))}"
+            f"defects {v(comment.get('defects'))} {_merge_signal(comment)} {v(comment.get('url'))}"
         )
         details.extend(f"| {line}" for line in str(comment.get("visible") or "").splitlines())
     if a38 is not None:

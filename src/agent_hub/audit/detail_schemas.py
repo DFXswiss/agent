@@ -702,7 +702,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["order_id", "kind", "event", "fault"],
     },
-    "device.pause": {"properties": {}, "required": []},
+    "device.pause": {
+        "properties": {
+            "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+        },
+        "required": [],
+    },
     "device.resume": {
         "properties": {
             "since": [
@@ -713,7 +719,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
-            ]
+            ],
+            "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
         },
         "required": ["since"],
     },
@@ -914,7 +922,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "board.profile",
                         "sprint.profile",
                         "rule.profile",
-                        "subscription.address",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -1043,6 +1050,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "github_hook.retire": {
         "properties": {"owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}]},
         "required": ["owner"],
+    },
+    "github_owner.confirm": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.end": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
+    },
+    "github_owner.request": {
+        "properties": {
+            "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
+            "confirmed": [{"type": "boolean"}],
+        },
+        "required": ["owner", "confirmed"],
     },
     "hook.denied": {
         "properties": {
@@ -1935,6 +1963,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "review_record": [{"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept"]}],
+            "local_ci_record": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "accepted",
+                        "recorded",
+                        "not_core",
+                        "ci_facts",
+                        "not_kept",
+                        "stale_head",
+                        "not_linked",
+                        "local_ci_recorded",
+                    ],
+                }
+            ],
+            "notice_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
+            "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "task_todo_refused": [{"type": "boolean"}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -2439,6 +2487,41 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "review_record": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_facts",
+                        "findings_limit",
+                        "harm_missing",
+                        "finding",
+                        "visual_facts",
+                        "stale_head",
+                        "not_reviewer",
+                        "review_recorded",
+                        "open_todos_limit",
+                        "visual_recorded",
+                    ],
+                }
+            ],
+            "local_ci_record": [
+                {"type": "string", "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"]}
+            ],
+            "notice_record": [{"type": "string", "enum": ["notice_facts", "not_worker"]}],
+            "release_record": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "release_facts",
+                        "not_synced",
+                        "not_release",
+                        "stale_head",
+                        "not_preparer",
+                        "release_recorded",
+                    ],
+                }
+            ],
+            "review_ended": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
@@ -3007,6 +3090,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "setting", "github_approvals", "checks", "quiet_minutes"],
     },
+    "pr.ci_start": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["requested", "refused", "taken"]}],
+            "state": [{"type": "string", "enum": ["open", "taken", "refused"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "unknown_check"],
+                },
+                {"type": "null"},
+            ],
+            "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
+        },
+        "required": ["event", "state", "reason", "checks"],
+    },
     "pr.conflict": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3157,17 +3255,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.deploy_target": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
+    "read.device.ci_starts": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.core_local_ci": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
+    "read.device.core_reviews": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
+    "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
+    "read.device.images": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
@@ -3278,6 +3381,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
+    "read.org.pull_record_findings": {"properties": {}, "required": []},
+    "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
@@ -3302,6 +3407,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
+    "read.org.topic.move": {"properties": {}, "required": []},
     "read.org.topic.timeline": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
@@ -3311,6 +3417,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
+    "read.platform.images": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
@@ -3575,6 +3682,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
     "read.workgroup.auto_merge": {"properties": {}, "required": []},
     "read.workgroup.charges": {"properties": {}, "required": []},
+    "read.workgroup.ci_starts": {"properties": {}, "required": []},
     "read.workgroup.deploy_targets": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
@@ -3678,6 +3786,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "created": [{"type": "boolean"}],
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
+    },
+    "rule.switch": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
+            "version": [{"type": "integer", "minimum": 2, "maximum": 1000000}],
+        },
+        "required": ["state", "version"],
     },
     "run_stream.close": {
         "properties": {
@@ -4175,6 +4290,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "turn": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
         },
         "required": ["rule", "cause", "at"],
     },
@@ -4406,7 +4522,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "board.profile",
                         "sprint.profile",
                         "rule.profile",
-                        "subscription.address",
                         "milestone.profile",
                         "milestone.item",
                         "task.worklog",
@@ -4503,6 +4618,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
             "handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+            "todos": [{"type": "integer", "minimum": 1, "maximum": 20}],
         },
         "required": ["origin"],
     },
@@ -4679,6 +4795,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "turn_open",
                         "no_change_yet",
                         "merge_unknown",
+                        "review_running",
                     ],
                 }
             ],
@@ -4883,6 +5000,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["todo_id", "position", "state"],
     },
+    "task.todo_reopen": {
+        "properties": {
+            "todo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "state": [{"type": "string", "enum": ["open", "done", "dropped"]}],
+        },
+        "required": ["todo_id", "position", "state"],
+    },
     "task.unlink": {
         "properties": {
             "link_id": [
@@ -5046,6 +5173,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "numbered": [{"type": "integer", "minimum": 0, "maximum": 999999999}],
         },
         "required": ["adopted", "numbered"],
+    },
+    "topic.move_retry": {
+        "properties": {
+            "reason": [{"type": "string", "enum": ["attempts_exhausted"]}],
+            "generation": [{"type": "integer", "minimum": 2}],
+        },
+        "required": ["reason", "generation"],
     },
     "topic.types": {
         "properties": {

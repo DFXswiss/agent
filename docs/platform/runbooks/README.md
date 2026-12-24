@@ -50,6 +50,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Billing: rollout without stopping anyone, setting credit (command and database), the daily USD/CHF rate, the export for the books, operations check (ADR-062)
 - Runbook: [own-device-release.md](own-device-release.md)
   - Covers: Release key, build, signing and notarisation, publishing the runner package of own devices, update behaviour on the devices (ADR-074)
+- Runbook: [launcher.md](launcher.md)
+  - Covers: The launcher of a runner device: build and signature by the release, its checks, the installation of package ML-08 with the way back, and the stall rehearsal of L10 (ADR-2020)
 - Runbook: [dedicated-mac.md](dedicated-mac.md)
   - Covers: Dedicated Macs: cabling to the controller, the runner's key, the bootstrap package, adding a box, the erase commands (MDM or DFU restore), set-up after a restore, retiring (ADR-325)
 - Runbook: [guest-services-restart.md](guest-services-restart.md)

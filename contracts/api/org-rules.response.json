@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-rules.response.json",
   "title": "GET /v1/orgs/{org}/rules response",
-  "description": "The rules of the organization, newest ID first.",
+  "description": "The rules of the organization, newest ID first, with the figures of the list's scope and the organization's bound on every page.",
   "type": "object",
   "properties": {
     "rules": {
@@ -14,11 +14,66 @@
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
+    },
+    "figures": {
+      "description": "the rules of the list's scope by state - the organization's, or with topic the topic's and those of the whole organization - counted in the same statement as the rows, the same on every page of the scope, archived or not",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2001
+        },
+        "disabled": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2001
+        },
+        "archived": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2001
+        },
+        "live": {
+          "description": "the rules of the scope that are not archived, the total of its list of live rules, counted by the hub in the same statement; a reader never adds enabled and disabled up",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2001
+        }
+      },
+      "required": [
+        "enabled",
+        "disabled",
+        "archived",
+        "live"
+      ],
+      "additionalProperties": false
+    },
+    "full": {
+      "description": "true: the organization holds as many rules as it may - 200 not archived or 2000 in all, counted over the whole organization also for a topic -, so a new rule is refused 413 quota_exceeded",
+      "type": "boolean"
+    },
+    "full_reason": {
+      "description": "which bound refuses a new rule, counted over the whole organization also for a topic: live - 200 rules not archived, archiving one frees a place; stored - 2000 rules in all, archived ones included, which archiving cannot free (also when both are reached); null while full is false",
+      "anyOf": [
+        {
+          "enum": [
+            "live",
+            "stored"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "rules",
-    "next_before"
+    "next_before",
+    "figures",
+    "full",
+    "full_reason"
   ],
   "additionalProperties": false
 }
