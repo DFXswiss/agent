@@ -2,6 +2,7 @@
 
     python3 scripts/due_tests.py list                       what a release needs: runs and endpoints
     python3 scripts/due_tests.py list --base origin/develop what the change since that commit touches
+    python3 scripts/due_tests.py check                      the same, and whether each of them was renewed and passed
     python3 scripts/due_tests.py run "<run>"...             start these runs, one after the other, and enter them
     python3 scripts/due_tests.py enter < <output>           enter the lines a run printed on another machine
 
@@ -11,13 +12,18 @@ in `images/harness/RULES.md`, "What a pull request tests and measures".
 `list` starts nothing. Without `--base` it names every run whose row holds back a release (`reason_of` of
 `scripts/heavy_results_check.py`) and every endpoint whose measurement does (`scripts/response_times_check.py`). With
 `--base` it compares the checkout, also what is not committed yet, with the commit it left that branch at, and names
-each touched run with the files that touch it: `not renewed` while its row is the one of that commit, else its result. A
-central file touches no run; it is named as a hint.
+each touched run with the files that touch it: `not renewed` until the branch entered a row of it, else the result of
+the row. When develop entered a newer row of the same run meanwhile, that one stays and the run still counts as renewed.
+A central file touches no run; it is named as a hint.
+
+`check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
+request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
+starts nothing and does not see whether the branch changed its files again after the run.
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has
-to be there (`suites`); a run whose `needs` are not in the environment is refused before it starts. Two runs of a kind
-with `alone` wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
+to be there (`suites`); a run whose `needs` are not here is refused before it starts. Two runs with the same `alone`
+wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
 although every test passed has failed. A run without a result (a program that is missing, a file that did not load, a
 test that was left out) is named and leaves its row as it is.
 
@@ -26,7 +32,8 @@ everything else goes to standard error. A test VM keeps no file, so the checkout
 with `enter`. The line holds a hash of the run's commands and test files, and `enter` refuses one that is not of the
 files of this checkout.
 
-Exit code: 0 done, 1 a run failed or a line was refused, 2 a run has no result or nothing could be read.
+Exit code: 0 done, 1 a run failed, is not renewed or its line was refused, 2 a run has no result or nothing could be
+read.
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +58,7 @@ from types import ModuleType
 from typing import Any, NamedTuple, TextIO
 
 ROOT = Path(__file__).resolve().parents[1]
+BASE = "origin/develop"
 SCHEMA = "heavy-run/v1"
 FIELDS = ("schema", "test", "last_run", "duration_seconds", "cpu_cores", "result", "sources")
 NO_TESTS = 5
@@ -109,39 +118,58 @@ def changed(root: Path, base: str) -> tuple[str, list[str]]:
 
 
 def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
-    """The rows of the result file at `commit`; none when it did not have the file in this form."""
+    """The rows of the result file at `commit`; none when it did not have the file in this form. A file that is there
+    and cannot be read is an error: without it every row would look renewed."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
+    if not git(root, "ls-tree", "--name-only", commit, "--", name):
+        return {}
+    text = git(root, "show", f"{commit}:{name}")
     try:
-        rows: Mapping[str, Any] = results.table(git(root, "show", f"{commit}:{name}"))
-    except (subprocess.CalledProcessError, ValueError):
+        rows: Mapping[str, Any] = results.table(text)
+    except ValueError:
         return {}
     return rows
 
 
-def states(names: Iterable[str], rows: Mapping[str, Any], old: Mapping[str, Any]) -> dict[str, str]:
-    """Of each touched run: whether its row was renewed since `old`, and with which result."""
-    found = {}
-    for name in names:
-        row = rows.get(name, results.EMPTY)
-        found[name] = "not renewed" if row == old.get(name, results.EMPTY) else row.result or "no result"
-    return found
+def renewed(root: Path, start: str) -> set[str]:
+    """The runs whose row a commit of the branch itself changed since `start`, or that differs in the checkout from the
+    last commit. A merge is no such commit, so a newer row that came with develop takes nothing away."""
+    name = results.RESULTS.relative_to(results.ROOT).as_posix()
+    commits = git(root, "rev-list", "--full-history", "--no-merges", f"{start}..HEAD", "--", name).split()
+    pairs = [(rows_at(root, commit), rows_at(root, f"{commit}^")) for commit in commits]
+    pairs.append((results.held(root / name), rows_at(root, "HEAD")))
+    return {run for rows, old in pairs for run in rows if rows[run] != old.get(run, results.EMPTY)}
 
 
-def touched_text(root: Path, base: str) -> str:
+def touched_text(root: Path, base: str) -> tuple[str, list[str]]:
+    """What the change since `base` touches, and the touched runs that are not renewed or did not pass."""
     definition = heavy.load(root)
     start, files = changed(root, base)
     touched = heavy.touched(definition, files)
     held = results.held(root / results.RESULTS.relative_to(results.ROOT))
-    found = states(sorted(touched.runs), held, rows_at(root, start))
-    lines = [f"{len(found)} heavy test runs touched since {start[:12]}"]
-    for name, state in found.items():
+    own = renewed(root, start)
+    states = {
+        name: (held.get(name, results.EMPTY).result or "no result") if name in own else "not renewed"
+        for name in sorted(touched.runs)
+    }
+    lines = [f"{len(states)} heavy test runs touched since {start[:12]}"]
+    for name, state in states.items():
         by = touched.runs[name]
         more = f" and {len(by) - 1} more" if len(by) > 1 else ""
         lines.append(f"- {name}: {state} ({by[0]}{more})")
     if touched.central:
         lines += ["", f"{len(touched.central)} central files touch no run by themselves"]
         lines += [f"- {file}" for file in touched.central]
-    return "\n".join(lines)
+    return "\n".join(lines), [name for name, state in states.items() if state != "pass"]
+
+
+def touched_check(root: Path, base: str) -> int:
+    text, lacking = touched_text(root, base)
+    print(text)
+    if lacking:
+        print("\nStart each one alone, enter the line it prints, commit the row (a red run needs its repair first):")
+        print("\n".join(f"  python3 scripts/due_tests.py run {shlex.quote(name)}" for name in lacking))
+    return int(bool(lacking))
 
 
 def due_text(root: Path, now: datetime) -> str:
@@ -190,8 +218,8 @@ def listing(discovery: str, command: str, out: Path) -> tuple[str, Path]:
 def shell(command: str, root: Path) -> int:
     """The exit code of a command of the definition, its output on standard error."""
     print(f"+ {command}", file=sys.stderr, flush=True)
-    # a cache in the checkout would be shared with the other runs
-    env = {**os.environ, "PYTEST_ADDOPTS": f"{os.environ.get('PYTEST_ADDOPTS', '')} -p no:cacheprovider".strip()}
+    # a cache in the checkout would be shared with the other runs, and options of the caller could leave tests out
+    env = {**os.environ, "PYTEST_ADDOPTS": "-p no:cacheprovider"}
     code = subprocess.run(["bash", "-c", command], cwd=root, env=env, check=False, stdout=sys.stderr).returncode
     if code in NOT_STARTED:
         raise NoResult(f"a program is missing here (exit code {code}): {command}")
@@ -200,11 +228,11 @@ def shell(command: str, root: Path) -> int:
 
 @contextlib.contextmanager
 def alone(kind: Any) -> Iterator[None]:
-    """Wait for the other runs of the kind on this machine, when the definition says that they share something."""
+    """Wait for the runs on this machine that share the same thing by the definition."""
     if not kind.alone:
         yield
         return
-    name = re.sub(r"\W+", "-", kind.suite)
+    name = hashlib.sha256(kind.alone.encode()).hexdigest()[:16]
     with open(Path(tempfile.gettempdir(), f"heavy-run-{name}.lock"), "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -254,14 +282,28 @@ def commands_in(checkout: Checkout, name: str, out: Path) -> list[str]:
     return commands
 
 
+def missing(kind: Any, root: Path) -> str | None:
+    """Why a run of this kind cannot start here: the first of its `needs` that is not there."""
+    for need in kind.needs:
+        if "/" in need:
+            if not (root / need).exists():
+                return f"{need} is not installed"
+        elif need.isupper():
+            if not os.environ.get(need):
+                return f"{need} is not set"
+        elif shutil.which(need) is None:
+            return f"the program {need} is missing"
+    return None
+
+
 def started(checkout: Checkout, name: str) -> Any:
     """Start the run and give its row."""
     kinds = {run.name: checkout.definition.kinds[run.kind] for run in checkout.definition.runs}
     if name not in kinds:
         raise NoResult(f"no such run in {heavy.DEFINITION}")
     kind = kinds[name]
-    if missing := [need for need in kind.needs if not os.environ.get(need)]:
-        raise NoResult(f"{missing[0]} is not set; .github/workflows/ has the preparation of the suite {kind.suite}")
+    if why := missing(kind, checkout.root):
+        raise NoResult(f"{why}; .github/workflows/ has the preparation of the suite {kind.suite}")
     cores = str(len(os.sched_getaffinity(0)))
     with alone(kind):
         return of_job(checkout, name, cores) if kind.job else of_tests(checkout, name, kind.discovery, cores)
@@ -299,13 +341,17 @@ def main(
     parts = parser.add_subparsers(dest="part", required=True)
     named = parts.add_parser("list", help="name what is due; nothing is started")
     named.add_argument("--base", help="name what the change since this commit touches, for example origin/develop")
+    judged = parts.add_parser("check", help="fail while a touched run is not renewed or did not pass")
+    judged.add_argument("--base", default=BASE, help=f"the commit to compare with, {BASE} by default")
     parts.add_parser("run", help="start runs and enter them").add_argument("runs", nargs="+", metavar="run")
     parts.add_parser("enter", help="enter the lines of runs, read from standard input")
     args = parser.parse_args(argv)
     try:
         if args.part == "list":
-            print(touched_text(root, args.base) if args.base else due_text(root, now or datetime.now(UTC)))
+            print(touched_text(root, args.base)[0] if args.base else due_text(root, now or datetime.now(UTC)))
             return 0
+        if args.part == "check":
+            return touched_check(root, args.base)
         checkout = opened(root)
         if args.part == "run":
             return run_all(checkout, args.runs, now)
@@ -323,7 +369,7 @@ def main(
 
 
 def entered(checkout: Checkout, found: Iterable[tuple[str, Any]], now: datetime | None) -> int:
-    """Enter these runs; 1 when one of them failed or cannot be entered."""
+    """Enter these runs; 1 when one of them failed, cannot be entered or is older than the row that is there."""
     code = 0
     for name, run in found:
         try:
@@ -331,8 +377,10 @@ def entered(checkout: Checkout, found: Iterable[tuple[str, Any]], now: datetime 
         except (OSError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
-        print(f"{name}: {run.result}", file=sys.stderr)
-        code = max(code, int(run.result != "pass"))
+        row = results.held(checkout.file)[name]
+        kept = "" if row == run else f", not entered: the row of {row.last_run} ({row.result}) stays"
+        print(f"{name}: {run.result}{kept}", file=sys.stderr)
+        code = max(code, int(bool(kept) or run.result != "pass"))
     return code
 
 

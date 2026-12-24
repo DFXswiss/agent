@@ -17,11 +17,11 @@ of the source the directories its tests lie in: a source file belongs to the run
 and name there (`src/agent_hub/tasks/query.py` to the one of `tests/platform/hub/tasks/test_query.py`). What only the
 directory itself would hold, or no entry of `code` names, is a central file and touches no run.
 
-The commands write their reports to `{out}`. `needs` of a kind are variables of the environment without which its tests
-cannot run, and `alone` says what two of its runs would share, so that they never run at once on one machine
-(`due_tests.py` beside this file). A kind with a `job` has no tests but a check without a report
-(the build and the lint, a coverage gate): the result of its run is the one of that job of the workflow, by the name
-GitHub shows.
+The commands write their reports to `{out}`. `needs` of a kind is what its runs cannot start without: a variable of the
+environment (upper case), a path of the checkout (with a `/`) or a program. `alone` says what a run would share with the
+others of the same text, so that they never run at once on one machine (`due_tests.py` beside this file). A kind with a
+`job` has no tests but a check without a report (the build and the lint, a coverage gate): the result of its run is the
+one of that job of the workflow, by the name GitHub shows.
 
 The light tests (`light`: path prefixes, and the tests of `tests/platform/light-consistency.json`) belong to no run. The
 tests below the paths of `outside` neither, because no heavy suite runs them (`make platform-e2e` runs those of the

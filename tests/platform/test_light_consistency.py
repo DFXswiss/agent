@@ -1323,7 +1323,7 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     guard = (
         [
             ([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False),
-            ([sys.executable, TOOL.TOUCHED_GUARD], ROOT, False),
+            *(([sys.executable, *check], ROOT, False) for check in TOOL.TOUCHED_GUARDS.values()),
         ]
         if suite == "platform"
         else []
@@ -1354,7 +1354,7 @@ def test_the_platform_run_takes_the_raise_guard(
         if TOOL.RAISE_GUARD[0] in command:
             guards.append(command)
             return subprocess.CompletedProcess(command, guard)
-        return subprocess.CompletedProcess(command, 0 if TOOL.TOUCHED_GUARD in command else tests)
+        return subprocess.CompletedProcess(command, tests if "pytest" in command else 0)
 
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
@@ -1368,7 +1368,7 @@ def test_the_platform_run_takes_the_raise_guard(
 @pytest.mark.parametrize(
     "case",
     [
-        ("true", 1, 0, 1),  # a touched endpoint that is not measured again fails the run, also when the tests pass
+        ("true", 1, 0, 1),  # what is touched and not renewed fails the run, also when the tests pass
         ("true", -9, 0, -9),  # so does a guard a signal ended
         ("", 1, 0, 1),
         ("true", 2, 0, 2),  # not judged in the job is a failure
@@ -1377,21 +1377,22 @@ def test_the_platform_run_takes_the_raise_guard(
         ("true", 1, 4, 4),
     ],
 )
-def test_the_platform_run_takes_the_guard_of_the_touched_endpoints(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: tuple[str, int, int, int]
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
 ) -> None:
     actions, guard, tests, code = case
 
     def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
         if "pytest" in command:
             return subprocess.CompletedProcess(command, tests)
-        return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARD in command else 0)
+        return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARDS[what][0] in command else 0)
 
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     assert TOOL.main(["platform"]) == code
-    assert ("touched endpoints not checked" in capsys.readouterr().err) == (not actions and guard == 2)
+    assert (f"touched {what} not checked" in capsys.readouterr().err) == (not actions and guard == 2)
 
 
 @pytest.mark.parametrize(

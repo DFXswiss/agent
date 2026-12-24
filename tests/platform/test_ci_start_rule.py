@@ -147,7 +147,7 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "2555b83475f96a520792fe423afc1a531d7c35ace78d12fec69deb145f19e933",
-    "scripts/heavy_tests.py": "4cd231fd36ef2cfe9030c67a3afe7cdf451b4d78729c2e41304d13a0b499737d",
+    "scripts/heavy_tests.py": "3d4ca7715268adb7d06bf59e84586a5b4f1a2a03c53dc1790f717b99884296c7",
     "scripts/last_test_results.py": "f9c6f199530f4fd06404ec8670f35dced5f64f7973eaf9645f77fd5ff50f79a8",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
