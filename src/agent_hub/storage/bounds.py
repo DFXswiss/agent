@@ -1058,11 +1058,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "guest_link": (
             "record",
-            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
-            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
-            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
-            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
-            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), never deleted (E-66):"
+            " made for each code a device asks for a running VM it started, at its start and again while the hub"
+            " names no enrolled link of the VM, at most LINKS_MAX per device within RECENT (the hub's bound) and, as"
+            " the device asks, one per VM within the code's lifetime (ENROLL_TTL); grows with those codes while the"
+            " switch guest_hub_link is on; its newest health report is kept in the row and replaced by the next;"
+            " readers load one link by its ID, one code by its hash, the recent links of one device, the links it made"
+            " lately or the live links of one VM (indexes guest_link_enroll, guest_link_seen, guest_link_made,"
+            " guest_link_vm_enrolled, guest_link_vm_pending)",
         ),
         "ci_handover": (
             "record",

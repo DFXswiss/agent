@@ -4512,7 +4512,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
     each change a row of `hub.core_pull_change` with cause `delivery`;
-    the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet only the stored `merge_ready` stays where the waiver alone would decide it, the class derived without the waiver (`waiting` as `merge_ready` when the kept flag is true), each class change a row;
+    `merge_ready` takes the review rule of every merge (Review 1 and Review 2 of the head, no author waived, ADR-1153, since #2451), each class change a row;
     after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`):
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
@@ -4766,8 +4766,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `pulls` is one page of at most 50 of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
   - `total` counts every pull request of the list with the same filters, from the same statement as the page; `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
   - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review`, `waiting` (`agent_hub.pulls.every`); `sort=state` orders by `draft`, `conflict`, `red`, `review`, `waiting`, `ready`, then newest first.
-  - `waiting` needs Review 1 and Review 2 on the head without defects, or Review 1 alone under the one-review waiver (the author is listed in the repository's `one_review_authors`, without case).
-  - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`; under the one-review waiver never `review2_missing` or `review2_defects`.
+  - `waiting` needs Review 1 and Review 2 on the head without defects, for every author, as every merge does (ADR-1153).
+  - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup; `next` is `person`, `author`, `ci`, `merge` or `release`.
   - `next` is `ci` only for a `waiting` pull request whose checks still run, or whose checks passed while GitHub computes its merge state; a `waiting` one without any check names `person` or `author`.
   - `person` keeps the pull requests of that responsible person (the filter of `open-counts`), `none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
@@ -5398,7 +5398,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
   - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
-    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
+    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
     Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
     A runner calls this route and the next one only while its device state names `guest_links` (section `guest_links` of `GET /v1/device/state`: true to a platform device while `guest_hub_link` is on, else absent).
 - Endpoint: `GET /v1/device/guest-links` **(ML-06)**
@@ -5409,21 +5409,26 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `own_ask_max_s` is the hub's 600 (`store.OWN_ASK_MAX_S`, 1 to 3600 in the contract); a device that reads no such value, or one outside the contract, asks every VM itself.
     `enrolled` says that the VM's guest signed in with the link: the device then asks for no new link of the VM, also after a restart.
     Ended links are left out, and the one link per VM is chosen in the statement before the limit.
+    A runner counts an answer with two entries of one VM as a failed read, so it never chooses between two decisions of the hub.
+    An entry `live` with `enrolled` false is no answer of the hub, which reads `live` only from the reports of a signed-in guest, and a runner counts it as a failed read as well.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay); `ended` is how many, 0 on a repeat.
+  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
     A runner calls it when it deletes a work VM, only while its device state names `guest_links`.
     While a sign-in of the VM holds the VM's link lock, the end is `429 rate_limited` with `Retry-After: 1`; the runner sends it again after the wait the hub names while its device state still names `guest_links`, and a refusal without one is logged, with the age bound of 7 days as the backstop.
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
   - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
   - Request → Response: body `{schema, code, public_key, proof}` (`guest-enroll/v1`; `proof` the guest's Ed25519 signature over `agent-guest-enroll/v1`, the code and the public key, each on a line of its own) → `{link, report_s}`.
     The code signs in once and only before it ends; a wrong, used or ended code is `404 not_found`, a wrong proof `401 signature_invalid`.
+    A guest that keeps a link the hub names no more signs in with a new code as well, and the sign-in ends the VM's other live links (`superseded`).
     Two sign-ins of one VM, and a sign-in and the VM's end, change the VM's rows one after the other under the VM's link lock, which is never waited for: the one that finds it held is `429 rate_limited` with `Retry-After: 1`, and the guest asks again after it within its sign-in's deadline.
+    Each of them reads the hub's time only once it holds that lock, so a sign-in that takes the lock after its code ended is `404 not_found`, also when the VM's end or a newer link's sign-in came between.
 - Endpoint: `POST /v1/guest/health` **(ML-06)**
   - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
     An unknown or not enrolled link is `401 key_unknown`, a wrong signature `401 signature_invalid`, a `sent_at` more than 120 s from the hub's time `401 time_skew`, a `seq` not above the last one `401 nonce_replayed`.
     A link that ended - its VM deleted, superseded by a newer link of the VM that signed in, or older than 7 days (`store.LINK_AGE_MAX`) - is `401 key_revoked` and its report refreshes nothing; a `sent_at` of the contract's form that is no date (February 31) is `400 request_invalid`.
+    The report writes under the VM's link lock, which the VM's sign-ins and its end hold as well and which is never waited for: while another request holds it, the report is `429 rate_limited` with `Retry-After: 1`, and a link that ended after the report first read it is `401 key_revoked`, never `nonce_replayed`.
     The report replaces the one before in `hub.guest_link` (no audit row of its own: the generic `request.write`); no content of the VM is sent or stored.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)

@@ -282,7 +282,9 @@ Not built:
 - The installation scope from deliveries (#2251): deferred with the comparison drafts; of its rows, H-03, H-09 and R-025 count against the installation's `core`.
 - A round of the conflict watch that reads only the repositories its events named (`keeper_event_scope`): a covered link is read nowhere already, and which uncovered links a round reads the hub cannot prescribe while they stay sealed to it.
 - `github.update_pull_request` without its first read R-062: it saves at most one request per update, and the meter cannot show how many.
-- `github.push` without the comparison R-090 and `github.commit` without the parent's tree listing R-085: neither saves a request, and the comparison is one per push and also gives the verification of every pushed commit.
+- `github.push` without the comparison R-090: it saves no request, and the comparison is one per push and also gives the verification of every pushed commit.
+
+`github.commit` keeps the tree listing of its own commit up to GitHub's bound of 100 000 entries, so the next commit on it reads no parent listing R-085 (#2452): `core`, at most about 116, 465 tree reads in four hours.
 
 Proposal, not built: the hub's answer names the merged head, the base and the rule decision of a merged pull request (B-033, B-034, which stay with the records), at most about 170.
 
