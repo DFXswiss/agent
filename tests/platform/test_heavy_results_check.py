@@ -572,6 +572,12 @@ def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None
     listed = re.search(r"heavy suites on GitHub Actions \(([^)]*)\)", protocol)
     assert listed is not None
     assert sorted(re.findall(r"`([^`]+)`", listed.group(1))) == sorted(names)
+    spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
+    released = [suite.name for suite in committed.suites if suite.workflow not in NOT_ON_THE_RELEASE_HEAD]
+    for text, form in ((protocol, r"mandatory in stage 3\): ([^;]*);"), (spec, r"heavy\s+suites \(([^)]*)\) run only")):
+        found = re.search(form, text)
+        assert found is not None, form
+        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(released)
 
 
 def test_the_check_runs_without_the_dependencies_of_the_project() -> None:
