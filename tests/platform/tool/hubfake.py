@@ -1141,18 +1141,27 @@ class HubFake:
             return None
         return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
 
+    def order_refused(self, wg: str, task: str, ordered: list[Json] | None) -> tuple[int, Json] | None:
+        """The hub's checks of the to-dos of an order (DFXswiss/agent#2402): while the switch `task_todos` is off the
+        hub's form has no `todos` and refuses it as every unknown field; on, each is the sealed `task.todo` of the new
+        task; None (no `todos`, or `todos` that pass) goes on."""
+        if ordered is None:
+            return None
+        if (self.features or {}).get("task_todos") is not True:
+            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        if not self._task_events(wg, task, ordered, ["task.todo"] * len(ordered)):
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/todos"]}}
+        return None
+
     def r_task_create(self, request: Request, body: Json) -> tuple[int, Any]:
         wg, task = body["wg_id"], body["task_id"]
         org = self.org_of_wg(wg)
         if org is None or self._member(request, org) is None:
             return 404, {"error": "not_found"}
-        # the to-dos of an order (DFXswiss/agent#2402): while the switch `task_todos` is off the hub's form has no
-        # `todos` and refuses it as every unknown field; on, each is the sealed `task.todo` of the new task
         ordered = body.get("todos")
-        if ordered is not None and (self.features or {}).get("task_todos") is not True:
-            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
-        if ordered is not None and not self._task_events(wg, task, ordered, ["task.todo"] * len(ordered)):
-            return 400, {"error": "request_invalid", "detail": {"pointers": ["/todos"]}}
+        refused = self.order_refused(wg, task, ordered)
+        if refused is not None:
+            return refused
         if task in self.tasks:
             # idempotency over `task_id` as the hub has it (`agent_hub.tasks.service`): the same request again is
             # answered as before, a new sealing under the known ID is `409 id_conflict`
@@ -1165,12 +1174,10 @@ class HubFake:
         kinds = ["task.meta"] if body.get("start") is True or captured else ["task.meta", "prompt"]
         if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
-        if wg in self.no_device:
-            return 409, {"error": "no_device"}
-        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`
-        # (`agent_hub.tasks.service.create`)
+        # no device of the workgroup, then ADR-641 section 1: a model of the catalog the platform can run, else
+        # `params_invalid` at `/model_id` (`agent_hub.tasks.service.create`)
         model = body.get("model_id")
-        refused = self.model_refused(model)
+        refused = (409, {"error": "no_device"}) if wg in self.no_device else self.model_refused(model)
         if refused is not None:
             return refused
         for event in [*body["events"], *(ordered or [])]:

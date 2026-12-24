@@ -947,11 +947,7 @@ def _task_commands(tree: Tree) -> None:
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
-    sub.add_argument(
-        "--id",
-        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
-    )
-    sub.add_argument("--todo", action="append", metavar="TEXT", help=ordertodos.TODO_HELP)
+    _creation_arguments(sub)
     _attach_argument(sub)
     sub = tree.add(
         group,
@@ -1059,6 +1055,16 @@ def _task_ci_command(tree: Tree) -> None:
     sub.add_argument("--before", type=int, help="next_before of the previous call: older checks")
 
 
+def _creation_arguments(sub: Parser) -> None:
+    """`--id` and `--todo` of `task create` and `task capture`: the ID a repetition takes, and the first to-dos of the
+    new task (`agent_platform.ordertodos`)."""
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
+    sub.add_argument("--todo", action="append", metavar="TEXT", help=ordertodos.TODO_HELP)
+
+
 def _filter_arguments(sub: Parser) -> None:
     """The filters, order and search of `task list` and `task overview` (ADR-107, ADR-108)."""
     sub.add_argument("--status", choices=tickets.STATUSES, help="only tasks with this status")
@@ -1119,15 +1125,11 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument(
-        "--id",
-        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
-    )
-    sub.add_argument(
         "--handling",
         choices=handling.VALUES,
         help="todo: a captured task is only the task, nothing starts (the only one)",
     )
-    sub.add_argument("--todo", action="append", metavar="TEXT", help=ordertodos.TODO_HELP)
+    _creation_arguments(sub)
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,

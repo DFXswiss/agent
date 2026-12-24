@@ -196,7 +196,7 @@ def test_the_hub_refuses_todos_while_its_switch_is_off(tool: Tool, on: HubFake, 
 )
 @pytest.mark.parametrize("command", ["create", "capture"])
 def test_the_list_is_checked_before_any_request(
-    tool: Tool, on: HubFake, account: User, texts: list[str], fields: dict[str, Any], command: str
+    tool: Tool, on: HubFake, account: User, *, texts: list[str], fields: dict[str, Any], command: str
 ) -> None:
     wg = default_wg(on, account)
     rest = ("--text", "Fix it") if command == "create" else ("--title", "Later")
@@ -280,17 +280,19 @@ def test_the_second_send_without_a_default_mode_keeps_the_events(tool: Tool, on:
 
 
 def test_list_reads_a_todo_of_an_order_by_its_creator_and_the_earliest_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Origin `order`: only a `task.todo` of its `created_by` counts, and of those the earliest, also when it is locked
-    or holds no text; a person's to-do keeps the newest."""
+    """Origin `order`: only a `task.todo` of its `created_by` counts, and of those the earliest, also when it is locked,
+    holds no text or does not open; a person's to-do keeps the newest."""
     org, wg, task = uuid7(), uuid7(), uuid7()
     creator, other = uuid7(), uuid7()
-    first, foreign, locked, empty, person = (uuid7() for _ in range(5))
+    first, foreign, locked, empty, unread, person = (uuid7() for _ in range(6))
 
-    def stored(ref: str, author: str, **opened: Any) -> dict[str, Any]:
-        event = {"ref": ref, "task": task, "kind": todos.KIND, "author": author, **opened}
-        return {"event": {"header": {"ref": ref}}, "opened": event}
+    def stored(ref: str, author: str, *, opens: bool = True, **opened: Any) -> dict[str, Any]:
+        header = {"id": uuid7(), "ref": ref, "task": task, "kind": todos.KIND, "author": author}
+        return {"event": {"header": header}, "opened": {**header, **opened} if opens else None}
 
     items = [
+        stored(unread, creator, opens=False),  # the creation's text event, which does not verify here
+        stored(unread, creator, body={"text": "a later event of the same author and to-do"}),
         stored(foreign, other, body={"text": "not the creator's"}),
         stored(first, creator, body={"text": "the creation's"}),
         stored(first, creator, body={"text": "later, same author"}),
@@ -315,7 +317,9 @@ def test_list_reads_a_todo_of_an_order_by_its_creator_and_the_earliest_event(mon
             return "ring"
 
     row = {"org_id": org, "wg_id": wg, "task_id": task}
-    order = [{"id": ref, "origin": todos.ORDER, "created_by": creator} for ref in (first, foreign, locked, empty)]
+    order = [
+        {"id": ref, "origin": todos.ORDER, "created_by": creator} for ref in (first, foreign, locked, empty, unread)
+    ]
     listed = [*order, {"id": person, "origin": "person", "created_by": other}]
     found = todos._texts(Account(), row, listed)  # type: ignore[arg-type]
     assert found == {
@@ -323,6 +327,7 @@ def test_list_reads_a_todo_of_an_order_by_its_creator_and_the_earliest_event(mon
         foreign: {"text": "the creator's", "text_state": "available"},
         locked: {"text": None, "text_state": "locked"},
         empty: {"text": None, "text_state": "none"},
+        unread: {"text": None, "text_state": "none"},
         person: {"text": "newer", "text_state": "available"},
     }
     # a to-do of an order without its creator reads no text
