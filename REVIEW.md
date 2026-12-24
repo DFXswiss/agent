@@ -144,8 +144,10 @@ The finding names the part and the fix; the release pull requests of the release
 A pull request may declare the auto-merge class `bugfix`, `feature_off` or `tests` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production").
 The hub judges no kind of change: it merges a declared class only when both review runs of the head confirm it.
 Both review runs check the declaration against the diff.
-A review run without a merge blocker that agrees with the declared class confirms it in the field `automerge_class` of its record (`bugfix`, `feature_off` or `tests`); a run that does not agree leaves the field out and names the wrong class in its summary.
+A review run without a merge blocker that agrees with the declared class confirms it in the field `automerge_class` of its record (`bugfix`, `feature_off` or `tests`), only when the pull request's text declares a class and the run confirms it at this head.
+A run that does not agree leaves the field out and names the wrong class in its summary.
 Where the review stays a comment (section "How a review is given"), the run writes one line `Auto-merge class confirmed: <class>` into its comment instead, outside the machine block.
+While records decide (`docs/platform/pull-request-records.md`), the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head, never from a comment.
 A missing confirmation never counts as confirmed, and a class added or changed after the reviews of the head is never merged on.
 A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
 A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.

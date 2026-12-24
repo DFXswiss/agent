@@ -942,10 +942,24 @@ DEFECTS_OF_A_COMMENT = (
 )
 """The reading of a review comment while `finding_classes` is on: comments stay in cases (b) and (c) of
 `records_decide`, so it holds whatever `records_decide` says (Review 1 of #2364, D1)."""
+OUTSIDE_RECORDS = (
+    "Only the task whose session created, pushed to or rebased the pull request last gives its records:",
+    "it keeps no row of that pull request, or your session's task is not the task of its row - and that review stays a"
+    " comment, posted as these rules say for review comments.",
+    "wait a few minutes, check that your review is of the pull request's current head, and give it once more; give it"
+    " at most twice in all, and after the second refusal, as for a head pushed outside the platform, that review stays"
+    " a comment.",
+    "Its merge is a person's as well: `github.merge` is refused there, so request none",
+)
+"""The decisions of #2434 outside the core repositories: a verdict without a row or of another task than the row's is
+`not_core` and its review stays a comment (D1, D2), `stale_head` is given once more and at most twice in all (D3), and
+the merge is a person's."""
 SWITCHED = {
     "pull_records": [
         "## Review records",
         "A review run also gives its record in the optional parameter `record`",
+        "`automerge_class` only when the pull request's text declares an auto-merge class and the review confirms it at"
+        " this head, else leave it out.",
         "Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`",
         "a second verdict of the same session at the same head is the `duplicate` of its first, also with other facts",
         "`review_recorded` (a record of the same run at the same head exists)",
@@ -997,12 +1011,15 @@ SWITCHED = {
         "it names in `models` of its record the model number each lane really ran with, the `model_id` its review"
         " subagent was started with.",
         "The platform takes the model of a Review 2 from these numbers of its record.",
+        "Auto-merge takes the confirmed class only from the counted Review 1 and Review 2 record of exactly the head",
+        'each confirm the class with `automerge_class` in their record in section "Where records decide", case (a);',
     ],
     "pull_records_all_repositories": [
         "its reviews are records only, and no review comment is asked for, posted or needed for it;",
         "The repository's workflows run on their own triggers, as before: no review comment and no record starts them.",
         "Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`",
         "A repository its organization lists for the overview only keeps its review comments",
+        *OUTSIDE_RECORDS,
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1050,7 +1067,8 @@ COMMENT_RULES = [
 ]
 """Sentences of the rules of today on the review comments: they hold for cases (b) and (c) of `records_decide`, so a
 session reads them in every state of the switches (Review 1 of #2364, D1); the sentence on the auto-merge class stays
-today's in every state until a record field carries the class."""
+for the comments of cases (b) and (c), while `records_decide` takes the class of case (a) from the record's
+`automerge_class` (DFXswiss/agent#2425)."""
 REPLACED = {
     "records_decide": [
         "Until records decide, the review comment stays the review that counts",
@@ -1287,3 +1305,13 @@ def test_the_records_outside_the_core_repositories_need_both_switches(switches: 
     asked = "ask a person with `human.question` and the reason `reserved_approval` once both records of the head exist"
     assert (asked in flat) is on
     assert "reserved_approval" in REASONS
+
+
+def test_outside_the_core_repositories_no_verdict_waits_for_a_row() -> None:
+    """#2434, D1 and D2: outside the core repositories the platform answers `not_core` for a pull request without a row
+    and for a session of another task, so the block names no `not_kept` and no `not_reviewer` there."""
+    block = next(
+        body for condition, body in blocks_of(raw()) if condition == "pull_records pull_records_all_repositories"
+    )
+    assert "not_kept" not in block
+    assert "not_reviewer" not in block

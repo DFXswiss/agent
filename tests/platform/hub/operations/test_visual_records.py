@@ -360,9 +360,9 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     refusal = parse_decision(ops.register(body).json())
     assert (refusal.state, refusal.record_refused) == ("rejected", "visual_recorded")
     assert runner_record.message("visual_recorded").startswith("review_record=visual_recorded: ")
-    assert runner_record.HUB_VISUAL == API
-    assert runner_record.hub_takes_visual({"limits": {"api": API}})
-    assert not runner_record.hub_takes_visual({"limits": {"api": API - 1}})
+    assert runner_record.HUB_VISUAL <= API
+    assert runner_record.hub_takes_visual({"limits": {"api": runner_record.HUB_VISUAL}})
+    assert not runner_record.hub_takes_visual({"limits": {"api": runner_record.HUB_VISUAL - 1}})
 
 
 @pytest.mark.parametrize(

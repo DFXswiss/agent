@@ -192,6 +192,22 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
     assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
 
 
+def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
+    """The activation within `OFF_S` of a `404`: the plain read still rests and relays `action` false, a read with
+    `fresh` (the controller's, before it accepts a comment command) asks the hub and relays `action` true."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    hub.answers = [HubRefusal(404, "not_found")]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    clock[0] = 1.0  # the activation: the hub offers the starts from now on
+    hub.answers = [{"starts": [], "cut": False}]
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "action": False}
+    assert len(hub.calls) == 1  # the plain read rests
+    assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "action": True}
+    assert len(hub.calls) == 2
+
+
 def test_an_area_without_the_hub_starts_answers_unknown_op() -> None:
     area = Area(workvms=None, enqueue_audit=None, log=[].append)  # type: ignore[arg-type]
     for op, body in (("starts", {}), ("start_end", {"start_id": START, "outcome": "taken", "reason": None})):

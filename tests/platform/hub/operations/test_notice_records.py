@@ -186,7 +186,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     refused = parse_decision(ops.register(body).json())
     assert (refused.state, refused.notice_refused) == ("rejected", "notice_facts")
     assert set(runner_notice.REFUSED_SENTENCES) == set(notice_records.REASONS)
-    assert runner_notice.HUB_API == API
+    assert runner_notice.HUB_API <= API  # 13; the hub's 14 adds the auto-merge class of a review record
 
 
 @stored

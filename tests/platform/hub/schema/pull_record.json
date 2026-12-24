@@ -38,7 +38,8 @@
     ["visual_defects", "smallint"],
     ["visual_files", "smallint"],
     ["visual_digest", "text"],
-    ["pull_id", "uuid"]
+    ["pull_id", "uuid"],
+    ["automerge_class", "text"]
   ],
   "unique": [
     "repo_id, number, head_sha, run",
@@ -62,10 +63,12 @@
     ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]],
     ["release_type", ["release_review", "security_review"]],
     ["release_outcome", ["pass", "fail"]],
-    ["visual_result", ["approved", "rejected"]]
+    ["visual_result", ["approved", "rejected"]],
+    ["automerge_class", ["bugfix", "feature_off", "tests"]]
   ],
   "plaintext_allowed": [
-    "repo_id"
+    "repo_id",
+    "visual_result"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -108,7 +111,8 @@
     "visual_defects": null,
     "visual_files": null,
     "visual_digest": null,
-    "pull_id": null
+    "pull_id": null,
+    "automerge_class": null
   },
   "notes": {
     "columns": [
@@ -125,7 +129,9 @@
       "20261223201500_pull_record_release); the clear facts of a visual review (the reviewed head, approved or rejected,",
       "its defects, the number and digest of its baselines) only on a visual_review record (20261223202000_pull_record_visual);",
       "a record of a pull request outside the core repositories names its row of",
-      "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
+      "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)",
+      "the auto-merge class a review record confirms (bugfix, feature_off, tests), null for none and on every other kind",
+      "(migration 20261224090002_pull_record_automerge_class)"
     ],
     "unique": [
       "one closing record with codes per pull request and head (pull_record_closing_once, the hub's duplicate rule)",
@@ -133,10 +139,12 @@
     ],
     "closed": [
       "a CHECK that ties facts to the kind names only the kind's values: the closed columns of a release and a visual",
-      "record are tied to a count instead (pull_record_release_pair, pull_record_visual_pair), so each list is exact"
+      "record are tied to a count instead (pull_record_release_pair, pull_record_visual_pair), so each list is exact;",
+      "the auto-merge class is tied to a review by its run (pull_record_automerge_class_review)"
     ],
     "plaintext_allowed": [
-      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137; `visual_result` is a code of",
+      "the closed list approved or rejected (20261223202000_pull_record_visual), no text of a review"
     ],
     "append_only_sample": [
       "`repo_id` is set by `_insert` (foreign key); a newer record stands beside the older one"
