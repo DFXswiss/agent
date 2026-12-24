@@ -196,6 +196,9 @@ export interface PreparedCapture {
     readonly topic_id?: string;
     /** `todo` while the hub has the task handling on (ADR-1012); absent otherwise. */
     readonly handling?: 'todo';
+    /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
+     *  has `task_todos` on); absent without a list. */
+    readonly todos?: readonly unknown[];
   };
 }
 
@@ -268,6 +271,9 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
   if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
   await readOwn(context, prepared.org, prepared.wg, prepared.body.events, answer.events);
+  // the texts of the order's to-dos, with the positions the answer's `todos` gave them (`orderTodos.ts`)
+  const todos = prepared.body.todos ?? [];
+  if (todos.length > 0) await readOwn(context, prepared.org, prepared.wg, todos, answer.todos);
   return answer.task;
 }
 

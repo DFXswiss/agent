@@ -48,6 +48,7 @@ import {
   OTHER_PERSON,
   OTHER_SESSION,
   otherRecord,
+  PERSON,
   pullAnswer,
   putTodoAddText,
   putTodoText,
@@ -628,6 +629,56 @@ describe('the to-dos of a task', () => {
     );
     const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
     expect(page.rows.map((row) => row.text)).toEqual(['The creator wrote this', 'Its session wrote this', null]);
+  });
+
+  it("reads a to-do of an order like a person's: the task.todo of its created_by, also an agent's (#2402)", async () => {
+    const t = await taskWorld();
+    // the agent of a person with its own identity signed the creation: its ID is the to-do's `created_by`
+    const AGENT = '0190f000-0000-7000-8000-0000000000d1';
+    putTodoText(t, TODO1, 'The order says this');
+    putTodoText(t, TODO1, 'Someone else wrote this', TASK, OTHER_PERSON);
+    putTodoText(t, TODO2, 'Its agent sealed this', TASK, AGENT);
+    putTodoText(t, TODO2, 'Its person wrote this');
+    // a session's task.todo_add under the to-do's ID is no text of an order's to-do
+    putTodoAddText(t, TODO3, 'A session claims this');
+    // the same writer with other words later: which one the creation stored is not certain, so no text
+    putTodoText(t, TODO3, 'First words');
+    putTodoText(t, TODO3, 'Other words');
+    const reads = pages(t, [() => undefined]);
+    const order = { origin: 'order', created_by: PERSON };
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer(
+        [todoRow(TODO1, 1, order), todoRow(TODO2, 2, { origin: 'order', created_by: AGENT }), todoRow(TODO3, 3, order)],
+        3,
+      ),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual(['The order says this', 'Its agent sealed this', null]);
+    // its text names no event in the list answer: the walk read the task's events to their start
+    expect(reads()).toBe(1);
+    // without its creator an order's to-do has no writer to trust
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer([todoRow(TODO1, 1, { origin: 'order', created_by: null })], 1),
+    );
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+  });
+
+  it("opens no text of an order's to-do before the walk reached the start, nor beside an unopened event of its creator", async () => {
+    const order = { origin: 'order', created_by: PERSON };
+    // a walk that hit its bound: an unread page may hold an earlier event of its creator
+    const t = await taskWorld();
+    putTodoText(t, TODO1, 'Stored words');
+    const reads = pages(t, [], { bounded: true });
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1, order)], 1));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null)).rows[0]!.text).toBeNull();
+    expect(reads()).toBe(TEXT_PAGES);
+    // an event of its creator that did not open may carry other words
+    const other = await taskWorld();
+    putTodoText(other, TODO1, 'Creator words');
+    unopened(other, putTodoText(other, TODO1, 'Hidden words'), 'locked');
+    other.client.on(eventsRoute(other.wg), () => NO_EVENTS);
+    other.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([todoRow(TODO1, 1, order)], 1));
+    expect((await readTaskTodos(other.context, other.org, other.wg, TASK, null)).rows[0]!.text).toBeNull();
   });
 
   it("opens no person's to-do text while an unopened event of its creator may carry other words", async () => {

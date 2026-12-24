@@ -23,7 +23,8 @@
 //   `task.todo_add` of the to-do's session, whose operation ID is the to-do's ID. An event of another writer is never
 //   its text; of the creator's events the earliest counts, and when they carry different words the to-do has none.
 //   The operation ID is an authoritative reference: a session's to-do opens with the event found. A person's to-do
-//   names no event, so its text opens only after a complete walk.
+//   names no event, so its text opens only after a complete walk. A to-do of origin `order` (the list of the new-task
+//   form, switch `task_todos`, hub pull request #2402) is read like a person's (`byCreator`).
 // - An event the reader could not open (`locked`: the key of its epoch is not held yet; `unverifiable`) may be a
 //   competing candidate whose body cannot be read. When its clear header matches the candidates - for a review record
 //   an `operation.params` of the record's session and task, for a person's to-do a `task.todo` of its task, ref and
@@ -301,21 +302,26 @@ function missingOf(context: TextContext): Set<string> {
 }
 
 /**
- * The words of `todo` in an opened event, only from the writer that created it: a person's to-do the `task.todo` whose
- * author is the to-do's `created_by`; every other origin the `operation.params` of the `task.todo_add` of the to-do's
- * session (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). An event of any other writer is no
- * text of the to-do.
- * A to-do of origin `order` (switch `task_todos`, hub pull request #2402) is read like a person's, which this reader
- * takes over with the web part of those to-dos: the `task.todo` of the task whose `ref` is the to-do and whose author
- * is its `created_by`, the author who signed the task's creation (the person, or the person's agent with its own
- * identity), the earliest of them, which is the event the hub binds as the to-do's `text_event_id`; `unopenedTodo` and
- * `referenced` treat it as a person's as well. Until then such a to-do shows no text.
+ * Whether the text of `todo` is the `task.todo` of its creator: a person's to-do, and a to-do of origin `order` (switch
+ * `task_todos`, hub pull request #2402). An order's to-do is the `task.todo` of the task whose `ref` is the to-do and
+ * whose author is its `created_by`, the author who signed the task's creation (the person, or the person's agent with
+ * its own identity), the earliest of them: that is the event the hub keeps as the to-do's `text_event_id`, because no
+ * event of a task is stored before the task. The list answer does not name `text_event_id`, so the reader finds that
+ * event by the same rule as a person's text, after a complete walk (`referenced`, `unopenedTodo`).
+ */
+const byCreator = (todo: Todo): boolean => todo.origin === 'person' || todo.origin === 'order';
+
+/**
+ * The words of `todo` in an opened event, only from the writer that created it: a person's or an order's to-do the
+ * `task.todo` whose author is the to-do's `created_by` (`byCreator`); every other origin the `operation.params` of the
+ * `task.todo_add` of the to-do's session (`{operation_id, type, params: {text}}`, the to-do's ID the operation's). An
+ * event of any other writer is no text of the to-do.
  */
 function todoWords(entry: EventEntry, todo: Todo): string | null {
   const header = entry.header!;
   const body = entry.body;
   if (!isRecord(body)) return null;
-  if (todo.origin === 'person')
+  if (byCreator(todo))
     return header.kind === TASK_TODO && todo.created_by !== null && header.author === todo.created_by
       ? text(body.text, TODO_MAX)
       : null;
@@ -326,10 +332,10 @@ function todoWords(entry: EventEntry, todo: Todo): string | null {
 
 /**
  * Whether the text of `todo` has an authoritative reference: a session's to-do is the ID of its `task.todo_add`, which
- * names exactly one operation, so the event found is its text; a person's to-do names no event, so only the complete
- * set of its creator's events tells its text.
+ * names exactly one operation, so the event found is its text; a person's or an order's to-do names no event in the
+ * list answer, so only the complete set of its creator's events tells its text (`byCreator`).
  */
-const referenced = (todo: Todo): boolean => todo.origin !== 'person';
+const referenced = (todo: Todo): boolean => !byCreator(todo);
 
 /**
  * The text of each to-do of `todos` of the task `task` among `entries`: the words of the earliest event of its writer
@@ -373,14 +379,14 @@ function todoTexts(
 }
 
 /**
- * The person's to-do of `todos` whose clear candidate fields the clear `header` of an unopened event matches - a
- * `task.todo` of the task `task` whose `ref` is the to-do and whose author is its creator - or null. A session's to-do
- * is never one: the operation its ID names is its text (`referenced`).
+ * The person's or order's to-do of `todos` (`byCreator`) whose clear candidate fields the clear `header` of an unopened
+ * event matches - a `task.todo` of the task `task` whose `ref` is the to-do and whose author is its creator - or null.
+ * A session's to-do is never one: the operation its ID names is its text (`referenced`).
  */
 function unopenedTodo(header: Fields, task: string, todos: ReadonlyMap<string, Todo>): string | null {
   const todo = todos.get(header.ref as string);
   return todo !== undefined &&
-    todo.origin === 'person' &&
+    byCreator(todo) &&
     header.kind === TASK_TODO &&
     header.task === task &&
     todo.created_by !== null &&

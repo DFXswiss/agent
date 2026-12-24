@@ -22,7 +22,9 @@
 // 3. `sendTask`: `POST /v1/tasks` without a `placement`: the platform chooses the device (rules E-78 and E-79; only
 //    a platform operator names one, with the agent tool). The answer's rows enter the
 //    `tasks` slice, the sealed events the reader
-//    (title and prompt are readable at once), and the launch is recorded for the countdown.
+//    (title and prompt are readable at once), and the launch is recorded for the countdown. The sealed texts of the
+//    order's to-dos (`todos`, `orderTodos.ts`, only while the hub has `task_todos` on) enter the reader with the
+//    positions of the answer's `todos`.
 //
 // `sendFollowUp` seals another `prompt` of a task (`POST /v1/tasks/{task}/prompts`, section 4.6.3); `retryPrompt` is
 // the countdown's "Retry" after `failed`: the task's newest prompt again as a follow-up. A prompt names the files
@@ -248,6 +250,9 @@ export interface PreparedTask {
     readonly agent_program?: string;
     readonly provider_family?: string;
     readonly access_kind?: string;
+    /** The sealed `task.todo` events of the task's first to-dos, origin `order` (`orderTodos.ts`, only while the hub
+     *  has `task_todos` on); absent without a list. */
+    readonly todos?: readonly unknown[];
   };
 }
 
@@ -561,6 +566,9 @@ export async function sendTask(
     assignedMs,
   });
   await readOwn(context, prepared.org, prepared.body.events, Array.isArray(answer.events) ? answer.events : []);
+  // the texts of the order's to-dos, with the positions the answer's `todos` gave them (`orderTodos.ts`)
+  const todos = prepared.body.todos ?? [];
+  if (todos.length > 0) await readOwn(context, prepared.org, todos, Array.isArray(answer.todos) ? answer.todos : []);
   return sent;
 }
 
