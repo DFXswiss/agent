@@ -110,7 +110,8 @@ def test_samples_in_any_order_leave_the_figure_of_the_newest_sample_before_every
     clock = meter.hub.clock()
     # 30 samples over the last ten hours, at most one per 5-minute bucket, stored in a random order
     now = bucket_start(clock)
-    times = [now - timedelta(minutes=5 * index, seconds=-rng.randint(0, 299)) for index in rng.sample(range(1, 120), 30)]
+    buckets = rng.sample(range(1, 120), 30)
+    times = [now - timedelta(minutes=5 * index, seconds=-rng.randint(0, 299)) for index in buckets]
     for moment in times:
         assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
         assert _table(meter, record, writer.id) == _reference(meter, record, writer.id)

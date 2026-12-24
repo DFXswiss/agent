@@ -30,9 +30,9 @@ def prune_history(context: Any) -> int:
 
 
 class StepSweep:
-    """The job `subscriptions.prune_steps`: one pass of `steps.prune` from where the last pass ended (the last record and
-    device of its batch; from the first again once a batch reached the end). The place lives in the hub's process: after
-    a start the sweep begins at the first record again, which removes nothing twice."""
+    """The job `subscriptions.prune_steps`: one pass of `steps.prune` from where the last pass ended (the last record
+    and device of its batch; from the first again once a batch reached the end). The place lives in the hub's process:
+    after a start the sweep begins at the first record again, which removes nothing twice."""
 
     def __init__(self) -> None:
         self.credential: UUID | None = None
