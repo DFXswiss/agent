@@ -1618,7 +1618,9 @@ A build rule of the image builds of branch heads, signed by the platform root an
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
-  - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+  - any other field out of form, a `timeout_seconds` outside 60 to 5280 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
+    5280 is the work time of the build's VM (13-work-vm.md §12.2b, ADR-1849); the operator CLI names that limit in its refusal before it signs (`--timeout-seconds may be at most 5280: ...`).
+    A version stored before this bound with a larger value stays listed; the central executor refuses to build it (`build_rule_invalid`) until the operator stores a new version.
 - **Across the rules.**
   The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
   The hub also refuses a label a version of another ID ever carried (`label_taken`: a label belongs to one ID for good, so a removed rule comes back under its own ID), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
@@ -2436,7 +2438,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
   - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
 - Data: Issue types, the hierarchy and keys (ADR-906 §2): the own issue types of an organization (`hub.issue_type`: IDs, level, icon code, colour name, times), the types a topic offers (`hub.topic_type`), a task's type, own type, parent and an epic's colour, the start of a topic's keys and every key number a task was given in a topic (`hub.topic_key_counter`, `hub.task_key`:
-  IDs, numbers, times), and the audit rows of each change.
+  IDs, numbers, times), the version of a topic's list of types (`hub.topic_type_list`: IDs and a number), and the audit rows of each change.
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters

@@ -63,7 +63,14 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
-from agent_hub.features import RELEASE_CANARY, TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
+from agent_hub.features import (
+    PR_OUTCOMES_BOOK,
+    RELEASE_CANARY,
+    TASK_TODOS,
+    URGENCY_QUOTA_PAUSE,
+    WORK_MANAGEMENT,
+    Switches,
+)
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
@@ -862,7 +869,14 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
     with context.pool.connection() as connection, connection.transaction():
         view = device_view(connection, device, context.config.platform_root_key)
         body = completion.report(
-            connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key
+            connection,
+            view,
+            device,
+            items,
+            now=now,
+            effects=effects,
+            root_key=context.config.platform_root_key,
+            booking=context.config.features.enabled(PR_OUTCOMES_BOOK),
         )
     effects.flush()
     return body

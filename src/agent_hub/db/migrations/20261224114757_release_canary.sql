@@ -1,6 +1,6 @@
--- 20261224105200_release_canary: the canary task of a release request on one named runner device (ADR-1821 section 11)
+-- 20261224114757_release_canary: the canary task of a release request on one named runner device (ADR-1821 section 11)
 -- requires: 20261219170459_release_approvals
--- requires: 20261224093006_device_release_pause
+-- requires: 20261224111851_device_release_pause
 --
 -- `release_canary` binds one ordinary task to one release request: the task the approving person created with it
 -- (`person_id`). It waits without a device (`waiting`) until the operator command `agent-hub release canary` names the

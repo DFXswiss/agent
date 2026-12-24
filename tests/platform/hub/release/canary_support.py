@@ -55,7 +55,12 @@ class Release:
     def approved(cls, checkpoints: Checkpoints, *, approvals: int = 2) -> Release:
         """A release request with `approvals` approvals of the scene's writer; two of them order the merge."""
         scene_release(checkpoints)
-        writer = checkpoints.scene.writer
+        scene = checkpoints.scene
+        for item in (scene.device.id, scene.other_device.id):  # a rollout touches the platform's own devices only
+            checkpoints.outbox.desk.execute(
+                "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", item
+            )
+        writer = scene.writer
         assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
         _mailbox, device = configure_mailbox(checkpoints)
         release = release_text(checkpoints.outbox.hub.clock())

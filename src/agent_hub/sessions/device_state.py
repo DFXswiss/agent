@@ -34,6 +34,8 @@
   metric samples.
 - `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
   and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
+- `test_run_files` (ADR-2488): the limits of the result files of a test run and how long they are kept
+  (`agent_hub.sessions.run_files.policy`); null while the switch `test_run_files` is off.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -187,7 +189,17 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, pull_repos, question_rule, review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import (
+    controls,
+    prompts,
+    pull_repos,
+    question_rule,
+    review2,
+    run_files,
+    run_lifetime,
+    test_rule,
+    work_cap,
+)
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -508,6 +520,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
+        # ADR-2488: the result files of a test run (null while `test_run_files` is off)
+        "test_run_files": run_files.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
         review2.FALLBACKS: fell_back,
@@ -535,6 +549,7 @@ SECTION = Section(
         "work_cap_scopes",
         "report_vm_purpose",
         "run_vm_lifetime",
+        "test_run_files",
         review2.FIELD,
         review2.FALLBACKS,
         review2.TASK_MODELS,

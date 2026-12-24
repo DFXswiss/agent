@@ -670,8 +670,9 @@ class GitHubClient:
         await self.sleep(wait)
 
     def _note_limit(self, headers: httpx.Headers, resource: str = "core") -> float | None:
-        """Update the budget of the answer's resource; close its gate on `x-ratelimit-remaining: 0`. The seconds
-        until the reset (None when not exhausted)."""
+        """Update the budget of the answer's resource by GitHub's word, as far as it keeps it (`quota.Budget.note`: a
+        word of another live window only when it shows more used); close its gate on `x-ratelimit-remaining: 0`,
+        whichever window says it. The seconds until the reset (None when not exhausted)."""
         named = headers.get("x-ratelimit-resource", "")
         budget = self.gate.budget(named if named in quota.RESOURCES else resource)
         limit, remaining = (
@@ -680,9 +681,7 @@ class GitHubClient:
         )
         reset = _header_number(headers, "x-ratelimit-reset")
         if limit is not None and remaining is not None:
-            budget.limit, budget.remaining = limit, remaining
-            budget.reset = None if reset is None else float(reset)
-            budget.seen = self.wall()
+            budget.note(limit, remaining, None if reset is None else float(reset), self.wall())
         if remaining != 0:
             return None
         until = float(reset) if reset is not None else self.wall() + DEFAULT_RETRY_AFTER_S

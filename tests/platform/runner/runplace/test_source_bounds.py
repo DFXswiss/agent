@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import hashlib
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -19,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import sealfile
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, source, stream
 from agent_runner.runplace.source import Keys, Order, Source
@@ -463,3 +466,62 @@ def test_a_wait_without_an_attempt_counts_from_the_end_of_the_last_attempt(tmp_p
     made, _logs = make(hub, queue_seconds=10.0)
     ended = go(made, Path("unused"))
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
+
+
+# -- the result files of a run (ADR-2488) ------------------------------------------------------------------------------
+
+ASKED: dict[str, object] = {"paths": ["out"], "max_files": 5, "max_bytes": 100}
+
+
+def transfer_of(data: bytes) -> tuple[dict[str, Any], bytes, bytes]:
+    """A transfer with one part: its key and descriptor, the sealed part and the key."""
+    key = seal.new_key()
+    described: dict[str, object] = {
+        "bytes": len(data),
+        "parts": 1,
+        "sha256": b64u_encode(hashlib.sha256(data).digest()),
+    }
+    made = seal.placement_fields(
+        placement_id=PLACEMENT, operation_id=OPERATION, session_id=SESSION, source=OWN, target=TARGET
+    )
+    return {"key": b64u_encode(key), "archive": described}, seal.seal_part(key, made, described, 0, data), key
+
+
+@pytest.mark.parametrize("case", ["whole", "no-transfer", "bad-transfer", "bad-part", "part-missing"])
+def test_the_files_of_a_run_come_after_its_result_and_a_broken_archive_never_costs_the_result(
+    tmp_path: Path, case: str
+) -> None:
+    transfer, sealed, _key = transfer_of(b"archive")
+    if case == "bad-transfer":
+        transfer = {"key": "short"}
+    parts = {"bad-part": [b"x" * len(sealed)], "part-missing": []}.get(case, [sealed])
+    if case == "bad-part":
+        parts.append(sealed)  # read to the end all the same
+    made, logs = make(Hub([placed("ended")]))
+    given = {"state": "passed"} if case == "no-transfer" else {"state": "passed", "files_transfer": transfer}
+    records = [stream.part_record(index, part) for index, part in enumerate(parts)]
+    end = End([result_record(made, given), *([] if case == "no-transfer" else [*records, stream.DONE])])
+    made.connect = streams(end)
+    out = tmp_path / "files.tar"
+    wanted = dataclasses.replace(ORDER, files=ASKED, files_to=out)
+    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
+    assert end.sent == [stream.TAKEN]
+    if case == "whole":
+        assert sealfile.read_bytes(out) == b"archive"
+    else:
+        assert not out.exists()
+    broken = case not in ("whole", "no-transfer")
+    assert logs == ([f"runner.runplace files_refused placement_id={PLACEMENT}"] if broken else [])
+
+
+def test_a_stream_that_breaks_during_the_files_is_asked_again(tmp_path: Path) -> None:
+    transfer, sealed, _key = transfer_of(b"archive")
+    made, logs = make(Hub([placed("ended")]))
+    given = {"state": "passed", "files_transfer": transfer}
+    broken = End([result_record(made, given), stream.STORED])
+    whole = End([result_record(made, given), stream.part_record(0, sealed), stream.DONE])
+    made.connect = streams(broken, whole)
+    wanted = dataclasses.replace(ORDER, files=ASKED, files_to=tmp_path / "files.tar")
+    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+    assert (broken.sent, whole.sent) == ([], [stream.TAKEN])
+    assert logs == [f"runner.runplace result_broken placement_id={PLACEMENT} cause=record_invalid"]

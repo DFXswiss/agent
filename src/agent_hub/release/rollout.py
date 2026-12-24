@@ -4,10 +4,16 @@ closing and reopening a device for one release request, and the release each dev
 **The pause of a release.** `pause` closes an open device for new sessions as the pause of a platform operator does
 (`agent_hub.platform.pause`: the scheduler counts it as offline, what runs goes on), but names the release request
 (`placement_paused_release`) in place of a person (`placement_paused_by` NULL). `reopen` opens a device only while its
-row names exactly this request. So a rollout never opens a device a person had closed, nor one another request closed,
+row names exactly this request. So a rollout never opens a device a person had closed, nor one another request holds,
 and a person who closes a device during a rollout takes it over (`agent_hub.platform.pause.set_pause`). The state is
 the device row alone: a restart of the hub between the two changes nothing, and a repeated or parallel call finds the
 row locked, then done, and writes nothing.
+
+**Two release requests.** A newer request takes the pause of an older one over (the time stays, the request and the
+reason become its own), never that of a person. From then on the older one's `reopen` leaves the device closed and the
+newer one's opens it, so a rollout that ended early leaves no device closed behind the next one. Which request is newer
+is the time its text was issued (`hub.release_request.issued`), where the hub holds both; else the one that calls
+`pause` last. So a late repeat of the older request does not take the pause back.
 
 **Audit.** Each change writes `device.pause` or `device.resume` with the actor `hub` (the platform, never a person) and
 the release request and commit in its detail.
@@ -16,7 +22,10 @@ the release request and commit in its detail.
 (`agent_hub.device.runner_version`); `runs` proves it only for a device that is online now, whose stored commit is
 therefore that of the runner connected now.
 
-Runner devices only: a central executor's host (`agent_hub.platform.fleet.central_hosts`) is no device here.
+**The platform's own runner devices only.** A device of the kind `org` belongs to an organization and installs its
+releases by itself: `pause`, `reopen` and `runs` refuse it (`FOREIGN`) and `devices` leaves it out, so a rollout of the
+platform never closes a customer's device. A central executor's host (`agent_hub.platform.fleet.central_hosts`) is no
+device here either.
 """
 
 from __future__ import annotations
@@ -48,10 +57,16 @@ class Outcome:
 
 
 UNKNOWN = Outcome(False, "The hub knows no such runner device.")
+FOREIGN = Outcome(False, "The device belongs to an organization, so no rollout of the platform touches it.")
+PLATFORM = "platform"
+"""The kind of the platform's own devices, the only ones a rollout touches (module docstring)."""
 
 
-def _known(connection: Connection, device: UUID) -> bool:
-    return str(device) not in central_hosts(connection)
+def _refused(connection: Connection, device: UUID, kind: str | None) -> Outcome | None:
+    """Why the device of the stored `kind` (None: no row) is none of a rollout; None for one of its devices."""
+    if kind is None or str(device) in central_hosts(connection):
+        return UNKNOWN
+    return None if kind == PLATFORM else FOREIGN
 
 
 def _audit(connection: Connection, action: str, device: UUID, now: datetime, **detail: str) -> None:
@@ -70,43 +85,60 @@ def _audit(connection: Connection, action: str, device: UUID, now: datetime, **d
     )
 
 
-def _locked(connection: Connection, device: UUID) -> tuple[datetime | None, str | None] | None:
-    """The pause of the device (since when, for which release request) with its row locked; None for a device that is
-    unknown, removed or a central executor's host."""
+def _locked(connection: Connection, device: UUID) -> tuple[datetime | None, str | None] | Outcome:
+    """The pause of the device (since when, for which release request) with its row locked; the refusal for a device
+    that is unknown, removed, an organization's or a central executor's host."""
     row = connection.execute(
-        "SELECT placement_paused_at, placement_paused_release FROM hub.device"
+        "SELECT placement_paused_at, placement_paused_release, kind FROM hub.device"
         " WHERE id = %s AND state <> 'removed' FOR UPDATE",
         (device,),
     ).fetchone()
-    return None if row is None or not _known(connection, device) else (row[0], row[1])
+    refused = _refused(connection, device, None if row is None else row[2])
+    if refused is not None or row is None:
+        return refused or UNKNOWN
+    return row[0], row[1]
+
+
+def _older(connection: Connection, request: str, holder: str) -> bool:
+    """The hub holds both release requests and `request` was issued before `holder` (module docstring, "Two release
+    requests"). A release request is one row per release, so the table is small."""
+    rows = connection.execute(
+        "SELECT request_id, max(issued) FROM hub.release_request WHERE request_id = ANY(%s) GROUP BY request_id",
+        ([request, holder],),
+    ).fetchall()
+    issued = {str(row[0]): row[1] for row in rows}
+    return request in issued and holder in issued and bool(issued[request] < issued[holder])
 
 
 def pause(connection: Connection, device: UUID, commit: str, request: str, now: datetime) -> Outcome:
-    """Close the device for `request` (module docstring). Done whenever the device is closed afterwards; one that a
-    person or another request had closed is left as it is."""
+    """Close the device for `request` (module docstring). Done whenever the device is closed afterwards; the pause of an
+    older request is taken over, one of a person or of a newer request is left as it is."""
     found = _locked(connection, device)
-    if found is None:
-        return UNKNOWN
+    if isinstance(found, Outcome):
+        return found
     since, release = found
     if since is not None:
         if release == request:
             return Outcome(True, "The device is closed for this release already.")
-        by = "a platform operator" if release is None else "another release request"
-        return Outcome(True, f"The device was closed by {by} before and stays so after this release.")
+        if release is None or _older(connection, request, release):
+            by = "a platform operator" if release is None else "a newer release request"
+            return Outcome(True, f"The device was closed by {by} before and stays so after this release.")
     connection.execute(
         "UPDATE hub.device SET placement_paused_at = %s, placement_paused_release = %s, placement_pause_reason = %s"
         " WHERE id = %s",
-        (now, request, f"Production release {commit[:12]}", device),
+        (since or now, request, f"Production release {commit[:12]}", device),
     )
     _audit(connection, PAUSE, device, now, release=request, commit=commit)
+    if since is not None:
+        return Outcome(True, "The device was closed by an older release request and is closed for this release now.")
     return Outcome(True, "The device is closed for new sessions.")
 
 
 def reopen(connection: Connection, device: UUID, commit: str, request: str, now: datetime) -> Outcome:
-    """Open the device again if `request` closed it (module docstring); every other device is left as it is."""
+    """Open the device again if it is closed for `request` (module docstring); every other device is left as it is."""
     found = _locked(connection, device)
-    if found is None:
-        return UNKNOWN
+    if isinstance(found, Outcome):
+        return found
     since, release = found
     if since is None:
         return Outcome(True, "The device is open already.")
@@ -128,13 +160,14 @@ ONLINE = "coalesce(p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, false
 def runs(connection: Connection, device: UUID, commit: str, now: datetime, online_seconds: int) -> Outcome:
     """Whether the runner connected now runs exactly `commit` (module docstring)."""
     row = connection.execute(
-        f"SELECT {ONLINE}, d.runner_commit FROM hub.device d"
+        f"SELECT {ONLINE}, d.runner_commit, d.kind FROM hub.device d"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id = %s AND d.state <> 'removed'",
         (online_after(now, online_seconds), device),
     ).fetchone()
-    if row is None or not _known(connection, device):
-        return UNKNOWN
-    online, running = row
+    refused = _refused(connection, device, None if row is None else row[2])
+    if refused is not None or row is None:
+        return refused or UNKNOWN
+    online, running, _kind = row
     if not online:
         return Outcome(False, "The device is not connected to the hub.")
     if running is None:
@@ -145,16 +178,17 @@ def runs(connection: Connection, device: UUID, commit: str, now: datetime, onlin
 
 
 def devices(connection: Connection, now: datetime, online_seconds: int) -> list[dict[str, Any]]:
-    """Every runner device that is not removed, newest enrolment first (at most `DEVICES_MAX`): its ID, kind and state,
+    """Every runner device of the platform (never an organization's) that is not removed, newest enrolment first (at
+    most `DEVICES_MAX`): its ID, kind and state,
     whether it is online, the release commit its runner named (null: none) and its `pause` as the platform overview
     shows it."""
     rows = connection.execute(
         f"SELECT d.id::text, d.kind, d.state, {ONLINE}, d.runner_commit, d.placement_paused_at,"
         " d.placement_paused_by, d.placement_pause_reason, d.placement_paused_release"
         " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
+        " WHERE d.state <> 'removed' AND d.kind = %s AND NOT (d.id = ANY(%s::uuid[]))"
         " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-        (online_after(now, online_seconds), central_hosts(connection), DEVICES_MAX),
+        (online_after(now, online_seconds), PLATFORM, central_hosts(connection), DEVICES_MAX),
     ).fetchall()
     return [
         {

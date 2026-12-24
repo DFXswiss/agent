@@ -1434,7 +1434,9 @@ def _red(
     running, since = (None, None) if left is None else left
     kept = {} if running is None else {"tries": state.tries}
     # The budget applies also to retry candidates from an earlier build of the facts (ADR-1467).
-    if facts.rerun and not state.reran and not light.manual_retry(facts.repo):
+    # Nor where the platform runs the light checks itself: its GitHub runs are no light checks (`light.PLATFORM`).
+    retry = not light.manual_retry(facts.repo) and not light.platform_runs(facts.repo)
+    if facts.rerun and not state.reran and retry:
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)

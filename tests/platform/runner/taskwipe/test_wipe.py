@@ -206,6 +206,7 @@ COVERED = [
     "session_question_rule",  # ADR-2194: what a main session's start handed its guest of the question rule
     "session_turn",  # #2310: the number of prompts a main session's guest accepted
     "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
+    "test_run_files",  # ADR-2488: the size and times of a run's kept result files
     "placed_result",  # ADR-1776: the sealed result of a run placed on this device, kept until its source took it
 ]
 """Every table the artefacts of `store_task` fill."""
@@ -396,6 +397,12 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " cwd, size, timeout_seconds, state, started_at) VALUES (%s, %s, %s, %s, %s, %s, 'unit', 'pytest', '.',"
             " 'standard', 60, 'passed', %s)",
             (f"tr-00000000{s}01", ids.op_child, ids.child, ids.task, ids.org, ids.wg, AT),
+        ),
+        # the kept result files of that run (ADR-2488)
+        (
+            "INSERT INTO runner.test_run_files (run_id, task_id, bytes, kept_at, kept_until)"
+            " VALUES (%s, %s, 10, %s, %s::timestamptz + interval '1 day')",
+            (f"tr-00000000{s}01", ids.task, AT, AT),
         ),
         (
             "INSERT INTO runner.browser_session (browser_id, operation_id, session_id, task_id, org_id, wg_id, state,"

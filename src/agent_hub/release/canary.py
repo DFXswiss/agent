@@ -8,9 +8,10 @@ counts now, one canary per request. The hub never reads its instruction. It wait
 `agent_hub.scheduler.canary` keeps it off every device.
 
 **Bound by the rollout.** `agent-hub release canary <device> <commit> <request>` (`run`) names the device and the
-release commit, once the request's merge made exactly this commit and exactly this request closed the device. The
-scheduler then places the task there, with the session, the commit path and the model access of every task. A repeated
-call answers the same canary; another device or commit is refused.
+release commit, once the request's merge made exactly this commit and exactly this request closed the device, one of
+the platform's own (`rollout.FOREIGN`). A newer request that took the pause over holds it: the canary starts no more.
+The scheduler then places the task there, with the session, the commit path and the model access of every task. A
+repeated call answers the same canary; another device or commit is refused.
 
 **The result** comes from the hub's own records and one background read of GitHub (`settle`, the job `release.facts`):
 the task's session succeeded with `github.commit` and `github.push` on exactly the bound device, and afterwards the head
@@ -91,7 +92,7 @@ _MADE = (
     " count(*) FILTER (WHERE o.state IN ('received', 'accepted', 'executing'))"
     " FROM hub.operation o WHERE o.session_id = %s AND o.device_id = %s"
 )
-_CLOSED_BY = "SELECT placement_paused_release, runner_commit FROM hub.device WHERE id = %s AND state <> 'removed'"
+_CLOSED_BY = "SELECT placement_paused_release, runner_commit, kind FROM hub.device WHERE id = %s AND state <> 'removed'"
 _STOP = (
     "UPDATE hub.release_canary c SET stopped_at = %(now)s, updated_at = %(now)s FROM hub.release_request r"
     " WHERE r.id = c.release_id AND r.request_id = %(request)s AND c.state = 'waiting' AND c.stopped_at IS NULL"
@@ -247,6 +248,8 @@ def _refusal(
     row = connection.execute(_CLOSED_BY, (device,)).fetchone()
     if row is None:
         return rollout.UNKNOWN
+    if row[2] != rollout.PLATFORM:
+        return rollout.FOREIGN
     if row[0] != found.request:
         return Outcome(False, "This release request did not close the device.")
     if row[1] != commit:

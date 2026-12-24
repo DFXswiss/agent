@@ -138,7 +138,7 @@ def test_the_database_stores_a_pause_whole_or_not_at_all(watch: Watch) -> None:
 
 
 def test_the_database_names_an_operator_or_a_release_request(watch: Watch) -> None:
-    """Migration `20261224093006_device_release_pause`: a closed device names exactly one of the two."""
+    """Migration `20261224111851_device_release_pause`: a closed device names exactly one of the two."""
     desk = watch.desk
     device = desk.scene.device.id
     at = desk.hub.clock()

@@ -22,7 +22,7 @@ from agent_hub.billing import credit
 from agent_hub.features import FEATURES, LOCAL, RELEASE_CANARY, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
-from agent_hub.release import approvals, canary, cli, facts
+from agent_hub.release import approvals, canary, cli, facts, rollout
 from agent_hub.scheduler import load
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -259,6 +259,34 @@ def test_a_device_a_person_or_another_request_closed_takes_no_canary(checkpoints
             False,
             "This release request did not close the device.",
         )
+
+
+def test_a_device_of_an_organization_takes_no_canary(checkpoints: Checkpoints, shell: Shell) -> None:
+    release = Release.approved(checkpoints).create()
+    release.merge()
+    release.settle()
+    release.close()
+    release.desk.execute(
+        "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", release.desk.org, release.device.id
+    )
+    found = shell("canary", release.device.id, COMMIT, release.request)
+    assert found == (cli.EXIT_NOT_DONE, rollout.FOREIGN.text + "\n")
+    assert _events(release) == [("canary_created", None)]
+
+
+def test_a_newer_request_that_takes_the_pause_over_keeps_a_bound_canary_from_starting(
+    checkpoints: Checkpoints, shell: Shell
+) -> None:
+    release = Release.approved(checkpoints).create()
+    release.merge()
+    release.settle()
+    release.close()
+    assert release.bind().running
+    assert shell("pause", release.device.id, "d" * 40, "ab" * 32)[0] == 0
+    assert release.place() is None
+    assert shell("reopen", release.device.id, COMMIT, release.request)[0] == 0  # it stays closed for the newer one
+    release.settle()
+    assert release.stored() == ("ended", "rollout_stopped")
 
 
 def test_the_canary_starts_only_on_the_closed_device_and_nothing_else_does(checkpoints: Checkpoints) -> None:

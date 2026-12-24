@@ -488,13 +488,22 @@ counts as "no limit" (the behaviour before this ADR).
 >   There is no route for it, so no session, agent or browser can close a device in the platform's name.
 > - **State at the hub.**
 >   `hub.device.placement_paused_release` holds the ID of the release request the platform closed the device for.
->   A closed device names either an operator (`placement_paused_by`) or a release request, never both (migration `20261224093006_device_release_pause`); everything addendum 11 says about the effect of a closed device holds unchanged.
+>   A closed device names either an operator (`placement_paused_by`) or a release request, never both (migration `20261224111851_device_release_pause`); everything addendum 11 says about the effect of a closed device holds unchanged.
 >   The device row is the only state, so a restart of the hub between closing and reopening changes nothing.
+>   The history keeps every request and every release commit a change overwrites (rule E-66; the two history triggers of `hub.device`).
+> - **Only the platform's own devices.**
+>   A rollout of the platform never closes a device that belongs to an organization (kind `org`): such a device installs its releases by itself, and its owner decides about it.
+>   `pause`, `reopen` and `runs` refuse it with exit code 1 and a sentence of its own, and `devices` does not list it.
+>   The host of a central executor is no device of a rollout either.
 > - **Only its own pause.**
->   `pause` leaves a device that is closed already as it is, whoever closed it, and is done.
->   `reopen` opens a device only while its row names exactly this request; a device a person or another request closed stays closed, and the command is done as well.
+>   `pause` leaves a device a person closed as it is and is done.
+>   `reopen` opens a device only while its row names exactly this request; a device a person closed or another request holds stays closed, and the command is done as well.
 >   An operator who closes a device during a rollout takes the pause over: the time stays, the operator and the reason replace the request, and the rollout does not open the device any more.
 >   An operator may open a device a release closed, as every closed device.
+> - **A newer request takes over an older one.**
+>   `pause` of a newer release request takes the pause of an older one over, never that of a person: the time stays, the request and the reason become its own.
+>   From then on the older request's `reopen` leaves the device closed and the newer one's opens it, so a rollout that ended early leaves no device closed behind the next one, and it cannot open a device in the middle of the next one.
+>   Newer is the request whose text was issued later, where the hub holds both (`hub.release_request`); else the one that calls `pause` last.
 > - **Audit.**
 >   Each change writes `device.pause {release, commit}` or `device.resume {since, release, commit}` with the actor `hub`, never a person.
 > - **The release a device runs.**

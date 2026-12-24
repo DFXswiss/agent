@@ -281,6 +281,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "subscription_step_fill": (
+            "latest",
+            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
@@ -498,6 +502,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "topic_type_list": ("latest", "one row per organization and topic with a stored list: the list's version"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
@@ -658,6 +663,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_outcome_compare_day": (
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
+        ),
+        "pr_link_outcome_booking": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_report_day": (
+            "record",
+            "the device's items for links the hub booked per UTC day and kind, at most two rows a day (ADR-1316 P8)",
         ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),

@@ -1,9 +1,11 @@
 """U-HUB-release-rollout: what a production rollout does to the runner devices (`agent-hub release`, ADR-075
 addendum 12; `agent_hub.release.rollout`, `agent_hub.release.cli`).
 
-A release request closes a device and opens only what it closed itself; a person's close wins, before and during the
-rollout; every repeat writes nothing; the audit names the platform and the request, never a person; `runs` proves only
-the commit of a runner that is connected now; the central executor's host is no device of a rollout."""
+A release request closes a device and opens only what is closed for itself; a person's close wins, before and during the
+rollout; a newer request takes over the pause of an older one, never the other way round; every repeat writes nothing;
+the audit names the platform and the request, never a person; what a change overwrites is kept (rule E-66); `runs`
+proves only the commit of a runner that is connected now; an organization's device and the central executor's host are
+no devices of a rollout."""
 
 from __future__ import annotations
 
@@ -26,13 +28,17 @@ from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close, open_again
 from tests.platform.hub.monitoring.test_fleet import admin, read
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.tasks.support import Desk, audit_rows
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
 REQUEST = "4b7a1c0de2f39586a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0"
 OTHER_REQUEST = "ab" * 32
 UNKNOWN = "The hub knows no such runner device.\n"
+FOREIGN = "The device belongs to an organization, so no rollout of the platform touches it.\n"
+TAKEN = "The device was closed by an older release request and is closed for this release now.\n"
+OTHERS = "The device stays closed because another release request closed it.\n"
+OPENED = "The device is open for new sessions again.\n"
 
 
 def _set_env(monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]) -> None:
@@ -58,6 +64,10 @@ class Operator:
 def operator(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> Operator:
+    # the scene's devices are the platform's here: a rollout touches no other
+    scene = watch.desk.scene
+    for device in (scene.device.id, scene.other_device.id):
+        watch.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device)
     _set_env(monkeypatch, hub_environ(migrated_db))
     monkeypatch.setattr(cli, "CLOCK", [watch.now])
     return Operator(capsys)
@@ -66,6 +76,20 @@ def operator(
 def shown(watch: Watch, device: str) -> dict[str, Any]:
     found = {item["device_id"]: item for item in read(admin(watch))["devices"]}
     return dict(found[device])
+
+
+def issued(desk: Desk, request: str, *, minutes: int) -> None:
+    """The hub holds the release request, its text issued `minutes` after now."""
+    desk.execute(
+        "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+        " proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at)"
+        " SELECT v.id, %s, v.id, v.id, 1, v.sha, v.sha, v.sha, v.id, 1, 'x', 'y', v.at, v.at, 'void', 'expired', v.id,"
+        " v.at, v.at FROM (SELECT %s::uuid AS id, %s::text AS sha, %s::timestamptz AS at) v",
+        request,
+        new_id(),
+        COMMIT,
+        desk.hub.clock() + timedelta(minutes=minutes),
+    )
 
 
 def test_a_release_closes_a_device_and_opens_it_again(watch: Watch, operator: Operator) -> None:
@@ -122,14 +146,89 @@ def test_a_person_opens_a_device_a_release_closed(watch: Watch, operator: Operat
     assert operator("reopen", device, COMMIT, REQUEST) == (0, "The device is open already.\n")
 
 
-def test_a_release_leaves_the_pause_of_another_request(watch: Watch, operator: Operator) -> None:
+@pytest.mark.parametrize("older_first", [True, False])
+def test_a_newer_request_takes_the_pause_over(watch: Watch, operator: Operator, older_first: bool) -> None:
+    """Whichever of the two reopens first: the older one never opens the device again, the newer one does."""
+    device = watch.desk.scene.device.id
+    at = format_time(watch.now())
+    operator("pause", device, COMMIT, REQUEST)
+    watch.hub.clock.advance(seconds=5)
+    assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST) == (0, TAKEN)
+    pause = {"at": at, "by": None, "reason": "Production release fedcba987654", "release": OTHER_REQUEST}
+    assert shown(watch, device)["pause"] == pause
+    newer = {"release": OTHER_REQUEST, "commit": OTHER_COMMIT}
+    assert audit_rows(watch.desk, "device.pause")[1:] == [("hub", None, device, newer)]
+    if older_first:
+        assert operator("reopen", device, COMMIT, REQUEST) == (0, OTHERS)
+        assert shown(watch, device)["pause"] == pause
+    assert operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST) == (0, OPENED)
+    if not older_first:
+        assert operator("reopen", device, COMMIT, REQUEST) == (0, "The device is open already.\n")
+    assert shown(watch, device)["pause"] is None
+    assert audit_rows(watch.desk, "device.resume") == [("hub", None, device, {"since": at, **newer})]
+
+
+def test_an_older_request_never_takes_the_pause_back(watch: Watch, operator: Operator) -> None:
+    """Where the hub holds both requests, the time their texts were issued decides, not the order of the calls."""
+    device = watch.desk.scene.device.id
+    issued(watch.desk, REQUEST, minutes=-10)
+    issued(watch.desk, OTHER_REQUEST, minutes=-5)
+    operator("pause", device, COMMIT, REQUEST)
+    assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST) == (0, TAKEN)
+    newer = "The device was closed by a newer release request before and stays so after this release.\n"
+    assert operator("pause", device, COMMIT, REQUEST) == (0, newer)
+    assert operator("reopen", device, COMMIT, REQUEST) == (0, OTHERS)
+    assert shown(watch, device)["pause"]["release"] == OTHER_REQUEST
+    assert len(audit_rows(watch.desk, "device.pause")) == 2
+    assert operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST) == (0, OPENED)
+
+
+def test_no_request_takes_over_the_pause_of_a_person(watch: Watch, operator: Operator) -> None:
     device = watch.desk.scene.device.id
     operator("pause", device, COMMIT, REQUEST)
-    before = "The device was closed by another release request before and stays so after this release.\n"
+    pause = close(admin(watch), device, "Broken fan")["pause"]
+    before = "The device was closed by a platform operator before and stays so after this release.\n"
     assert operator("pause", device, OTHER_COMMIT, OTHER_REQUEST) == (0, before)
-    stays = "The device stays closed because another release request closed it.\n"
-    assert operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST) == (0, stays)
-    assert shown(watch, device)["pause"]["release"] == REQUEST
+    for commit, request in ((COMMIT, REQUEST), (OTHER_COMMIT, OTHER_REQUEST)):
+        assert operator("reopen", device, commit, request)[0] == 0
+    assert shown(watch, device)["pause"] == pause
+
+
+def test_the_history_keeps_every_request_a_change_overwrites(watch: Watch, operator: Operator) -> None:
+    """Rule E-66: the request a newer one, a person or a reopening replaces, and the commit of the runner before, for a
+    device of the platform and for an organization's (each has its own trigger)."""
+    desk = watch.desk
+    device, own = desk.scene.device.id, watch.own.id
+    operator("pause", device, COMMIT, REQUEST)
+    operator("pause", device, OTHER_COMMIT, OTHER_REQUEST)
+    operator("reopen", device, OTHER_COMMIT, OTHER_REQUEST)
+    operator("pause", device, COMMIT, REQUEST)
+    close(admin(watch), device)
+    kept = (
+        "SELECT old_values ->> %s FROM hub.row_history WHERE table_name = 'device' AND row_key ->> 'id' = %s"
+        " AND old_values ->> %s IS NOT NULL ORDER BY changed_at, id"
+    )
+    released = desk.rows(kept, "placement_paused_release", device, "placement_paused_release")
+    assert released == [(REQUEST,), (OTHER_REQUEST,), (REQUEST,)]
+    for changed in (device, own):
+        for commit in (COMMIT, OTHER_COMMIT):
+            desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", commit, changed)
+        assert desk.rows(kept, "runner_commit", changed, "runner_commit") == [(COMMIT,)]
+
+
+def test_a_rollout_never_touches_the_device_of_an_organization(watch: Watch, operator: Operator) -> None:
+    """Exit 1 with its own sentence for each command, also for one that is closed and runs the release; not listed."""
+    device = watch.own.id
+    watch.desk.execute("UPDATE hub.device SET runner_commit = %s WHERE id = %s", COMMIT, device)
+    assert operator("pause", device, COMMIT, REQUEST) == (cli.EXIT_NOT_DONE, FOREIGN)
+    assert shown(watch, device)["pause"] is None
+    pause = close(admin(watch), device)["pause"]
+    assert operator("reopen", device, COMMIT, REQUEST) == (cli.EXIT_NOT_DONE, FOREIGN)
+    assert operator("runs", device, COMMIT) == (cli.EXIT_NOT_DONE, FOREIGN)
+    assert shown(watch, device)["pause"] == pause
+    listed = json.loads(operator("devices")[1])["devices"]
+    assert {item["kind"] for item in listed} == {"platform"}
+    assert device not in {item["device_id"] for item in listed}
 
 
 def test_only_a_known_runner_device_is_closed(watch: Watch, operator: Operator) -> None:
@@ -166,7 +265,7 @@ def test_runs_proves_the_release_of_a_connected_runner(watch: Watch, operator: O
     desk.online(device)
     desk.offline(device)
     assert operator("runs", device.id, COMMIT) == away
-    never = watch.world.device().id
+    never = watch.world.device("platform").id
     assert operator("runs", never, COMMIT) == away
 
 
@@ -225,6 +324,22 @@ def test_an_unreachable_database(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     monkeypatch.setattr(cli, "CONNECT_TIMEOUT_SECONDS", 0.5)
     assert hub_cli.main(["release", "devices"]) == cli.EXIT_UNAVAILABLE
     assert capsys.readouterr().err == "agent-hub: the hub database is not reachable\n"
+
+
+def test_an_unexpected_error_is_never_an_answer(
+    operator: Operator, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A defect has an exit code of its own: Python's own exit 1 would say that the device is not ready."""
+
+    def broken(*_arguments: Any) -> rollout.Outcome:
+        raise RuntimeError("secret address")
+
+    monkeypatch.setattr(rollout, "runs", broken)
+    capsys.readouterr()
+    assert hub_cli.main(["release", "runs", new_id(), COMMIT]) == cli.EXIT_DEFECT
+    assert cli.EXIT_DEFECT not in {0, cli.EXIT_NOT_DONE, cli.EXIT_USAGE, cli.EXIT_UNAVAILABLE}
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err) == ("", "agent-hub: unexpected error (RuntimeError)\n")
 
 
 def test_a_refused_statement_changes_nothing(

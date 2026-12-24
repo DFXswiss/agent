@@ -51,7 +51,7 @@
       "migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)",
       "migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)",
       "migration 20261222145000_device_free_figure: the copy of the newest free figure (ADR-2020 D-2020-15)",
-      "migration 20261224093006_device_release_pause: the release request the device is closed for, its runner's commit"
+      "migration 20261224111851_device_release_pause: the release request the device is closed for, its runner's commit"
     ],
     "triggers": [
       "and the retirement of a device that stays final before every update, enabled always (ADR-1006, migration",
