@@ -469,7 +469,7 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     expect(fixtures).toMatch(/startNetFreeNow\.on = startNetFree;\n\s+await use\(\);\n\s+startNetFreeNow\.on = false;/);
     // a file that takes a browser or a `test` from Playwright itself (not from the suites' fixtures, whose browser is
     // switched) sets the switch itself; the time to interactive reads its own server's configuration, which has no
-    // features (`testConfig`)
+    // features (`testConfig`), and a run against a running system shows that system as it is
     expect(testConfig(ORIGIN, 'K')).not.toHaveProperty('features');
     const own = /import \{[^}]*\b(test|chromium|firefox|webkit)\b[^}]*\} from '@playwright\/test'/;
     const roots = [join(WEB_DIR, 'e2e'), join(WEB_DIR, '..', 'e2e', 'platform')];
@@ -485,13 +485,14 @@ describe('the switch of the start page of net free in the Playwright suites', ()
       return own.test(source) && opens.test(source);
     });
     expect(direct.map((file) => file.slice(join(WEB_DIR, '..').length + 1)).sort()).toEqual([
+      'web/e2e/fixtures/environment-guard.ts',
       'web/e2e/fixtures/test.ts',
       'web/e2e/helpers/community.ts',
       'web/e2e/performance.spec.ts',
       'web/e2e/stay-signed-in.spec.ts',
       'web/e2e/volume/fixtures.ts',
     ]);
-    for (const file of direct.filter((name) => !name.endsWith('performance.spec.ts')))
+    for (const file of direct.filter((name) => !/(performance\.spec|environment-guard)\.ts$/.test(name)))
       expect(readFileSync(file, 'utf8'), file).toMatch(/\b(startNetFreeSwitch|switchedBrowser)\(/);
     // the platform suite takes its `test` from its fixtures, which extend the web fixtures
     expect(readFileSync(join(roots[1]!, 'fixtures', 'test.ts'), 'utf8')).toContain(
