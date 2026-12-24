@@ -80,8 +80,9 @@ import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
+import { DeployApprovalList } from '../home/DeployApprovals';
 import { CaptureForm } from './CaptureForm';
-import { FirstTask } from './FirstTask';
+import { FirstTask, workgroupLabel } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { useRangeMode } from './useRangeMode';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
@@ -268,6 +269,8 @@ export function OverviewScreen() {
   const directories = useDirectories(all);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
+  // the open deploy requests that lead "Waiting for me" (ADR-849 section 7), as `DeployApprovalList` read them
+  const [deploys, setDeploys] = useState(0);
   // the state of the list in its address (module comment)
   const { values: keyed, write } = useUrlFilters(KEYS);
   const columnParams = useColumnParams();
@@ -941,6 +944,20 @@ export function OverviewScreen() {
           directory={directory}
           now={now}
           query={search}
+          // "Waiting for me" starts with the open deploy requests that wait for the reader (ADR-849 section 7), which
+          // the hub counts in it
+          // and stands for them, so once they were read the list says nothing waits only while neither waits
+          {...(situation === MINE && {
+            lead: (
+              <DeployApprovalList
+                org={org}
+                wgName={(id) => workgroupLabel(t, directory, state, id)}
+                onCount={setDeploys}
+                testId="tasks.situation.deploys"
+              />
+            ),
+            leading: deploys,
+          })}
         />
       ) : (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>

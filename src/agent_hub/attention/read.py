@@ -23,7 +23,9 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
   `open_decision`, `open_stuck`, `open_paused`, `open_result`, `open_todo` and `open_working` (every open task in
   exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
-  computes it, its clients show it).
+  computes it, its clients show it). `needs_decision` and `needs_decision_mine` also count the caller's own records of
+  open deploy requests (`deploy_approvals`, ADR-849 section 7), which wait for the caller like a
+  task's decision; the open tasks' counters count tasks only.
 - `summary_across` (`GET /v1/me/attention/summary`): the counters of `summary` for every org the caller is an active
   member of (`orgs`: each with its `org_id`, in the order of `GET /v1/me`, newest org first) and their sums (`total`) -
   the start page's tiles over every organization of the user.
@@ -224,7 +226,26 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
         },
     ).fetchone()
     counters = dict(zip(COUNTERS, (int(value) for value in cast(tuple[int, ...], row)), strict=True))
+    # the caller's records of open deploy requests wait for the caller like a task's decision (ADR-849 section 7)
+    deploys = deploy_approvals(connection, org, user, wgs, now)
+    counters["needs_decision"] += deploys
+    counters["needs_decision_mine"] += deploys
     return {**counters, **overview_counts(connection, org, wgs)}
+
+
+DEPLOY_MINE = (
+    "SELECT target_id, request, wg_id, since, not_after FROM hub.deploy_attention"
+    " WHERE user_id = %s AND org_id = %s AND wg_id = ANY(%s::uuid[]) AND not_after > %s"
+)
+"""The caller's records of open deploy requests in the workgroups the caller reads (ADR-849 section 7): the statement
+of `deploy_approvals` and of the list `agent_hub.deploy.attention.list_mine`, one range of `deploy_attention_user`. A
+record whose request expired before the job `deploy.attention` ended it is left out."""
+
+
+def deploy_approvals(connection: Connection, org: UUID, user: UUID, wgs: list[UUID], now: datetime) -> int:
+    """How many records of open deploy requests wait for the caller in the org (module docstring)."""
+    found = connection.execute(f"SELECT count(*) FROM ({DEPLOY_MINE}) mine", (user, org, wgs, now)).fetchone()
+    return int(cast(tuple[int], found)[0])
 
 
 COUNTERS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")

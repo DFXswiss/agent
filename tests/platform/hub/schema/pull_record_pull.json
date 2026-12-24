@@ -36,13 +36,15 @@
   ],
   "indexes": [
     "(org_id, repo, head_sha)",
-    "(org_id, read_due_at NULLS FIRST, id) WHERE ((state IS NULL) OR (state = 'open'::text))",
+    "(org_id, read_due_at NULLS FIRST, id) WHERE (state IS DISTINCT FROM 'merged'::text)",
     "(org_id, read_at, id) WHERE ((updated_at > read_at) OR (head_at > read_at))",
     "(ready_at, id) WHERE ((ready_head IS NOT NULL) AND (ready_outcome IS NULL))",
     "(ready_at, id) WHERE (ready_outcome = 'compare'::text)",
     "(light_at, id) WHERE ((light_head IS NOT NULL) AND (light_outcome IS NULL))",
-    "(org_id, updated_at, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'success'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
-    "(merge_built_at, id) WHERE ((merge_head IS NOT NULL) AND (merge_failure IS NULL) AND (state = 'open'::text))"
+    "(org_id, merge_built_at NULLS FIRST, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'success'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
+    "(merge_built_at, id) WHERE ((merge_head IS NOT NULL) AND (merge_failure IS NULL) AND (state = 'open'::text))",
+    "(updated_at, id) WHERE (ready_outcome = ANY (ARRAY['claimed'::text, 'reverting'::text]))",
+    "(updated_at, id) WHERE (light_outcome = 'claimed'::text)"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -67,14 +69,18 @@
       "merge_facts, merge_failure, merge_built_at, merge_asked), migration 20261224121328_pull_record_pull_merge"
     ],
     "indexes": [
-      "the rows the reader pass reads, of one organization: open or unread whose time named by the last read has come",
-      "(pull_record_pull_due, made anew on read_due_at by 20261224111500_pull_record_pull_light) and those changed after",
+      "the rows the reader pass reads, of one organization: not merged whose time named by the last read has come",
+      "(pull_record_pull_due, made anew on read_due_at by 20261224111500_pull_record_pull_light and on every row not",
+      "merged by 20261224133446_pull_record_pull_recheck) and those changed after",
       "their last read (pull_record_pull_changed); the accepted Readies that wait for the job records.outside_write",
       "(pull_record_pull_ready_due) and those GitHub answered without their head, waiting for its comparison with a later",
       "read (pull_record_pull_compare); the starts of the light checks that wait for the job records.outside_light",
       "(pull_record_pull_light_due); the open, ready, green and mergeable rows of one organization the reader may build",
-      "the facts of auto-merge of (pull_record_pull_merge_due) and the rows with a build the job records.outside_merge",
-      "may ask the merge executor for (pull_record_pull_merge_ready), both 20261224121328_pull_record_pull_merge"
+      "the facts of auto-merge of, the oldest build first (pull_record_pull_merge_due, made anew on merge_built_at by",
+      "20261224160514_pull_record_pull_merge_built) and the rows with a build the job records.outside_merge",
+      "may ask the merge executor for (pull_record_pull_merge_ready), both 20261224121328_pull_record_pull_merge;",
+      "the Readies and the starts a stopped hub left claimed, which the jobs settle",
+      "(pull_record_pull_ready_claimed, pull_record_pull_light_claimed, 20261224133446_pull_record_pull_recheck)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",

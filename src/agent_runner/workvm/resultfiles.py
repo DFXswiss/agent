@@ -247,14 +247,16 @@ def read(archive: Path) -> dict[str, Any]:
         run = json.loads(sync.read_files(archive, [RUN_FILE], entry.size)[RUN_FILE])
         listed = {FILES + str(item["path"]): (item["bytes"], item["sha256"]) for item in run["files"]}
         whole = isinstance(run["missing"], list) and run["reason"] in (None, *REASONS)
+        kept = {key: run[key] for key in ("state", "exit_code", "reason", "asked", "missing")}
     except (ValueError, KeyError, TypeError):
         raise RunnerError(sync.INVALID, "manifest_invalid") from None
     held = {path: (item.size, item.sha256) for path, item in export.manifest.items() if path != RUN_FILE}
     if listed != held or not whole:
         raise RunnerError(sync.INVALID, "manifest_invalid")
-    # the list anew from the checked members: a repeated entry or a further key of another device goes no further
+    # only the keys `build` writes, the list anew from the checked members: a repeated entry or a further key of another
+    # device goes no further
     files = [{"path": path.removeprefix(FILES), "bytes": size, "sha256": sha} for path, (size, sha) in held.items()]
-    return {**run, "files": files}
+    return {**kept, "files": files}
 
 
 def archive_bytes(ask: Ask) -> int:

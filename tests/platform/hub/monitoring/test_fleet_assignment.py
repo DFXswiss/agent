@@ -163,7 +163,7 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     # a platform admin who is a member of the org reads them for its own org's checks only
     grant(watch, watch.admin, "operator")
     own = read(watch.admin, extensions={"contract": True})["ci_pulls"]
-    assert own == [{"vm_id": CI_VM, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
+    assert own == [{"vm_id": CI_VM, "session_id": session, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
     assert (vms[RUN_VM]["kind"], vms[RUN_VM]["assignment"]["activity"], vms[RUN_VM]["task_id"]) == (
         "test_run",
         "executing",
@@ -206,8 +206,8 @@ def test_a_check_is_named_with_a_pull_request_of_its_own_organization_only(watch
     pull(watch, watch.other.id, 7, SHA, "other/secret")
     own = read(watch.admin, extensions={"contract": True})["ci_pulls"]
     assert sorted(own, key=lambda item: item["vm_id"]) == [
-        {"vm_id": CI_VM, "sha": SHA, "repo": None, "number": None},
-        {"vm_id": RUN_VM, "sha": OTHER_SHA, "repo": None, "number": None},
+        {"vm_id": CI_VM, "session_id": session, "sha": SHA, "repo": None, "number": None},
+        {"vm_id": RUN_VM, "session_id": session, "sha": OTHER_SHA, "repo": None, "number": None},
     ]
     grant(watch, watch.other.founder, "operator")
     foreign = read(watch.other.founder)
@@ -216,23 +216,22 @@ def test_a_check_is_named_with_a_pull_request_of_its_own_organization_only(watch
     assert "other/secret" not in json.dumps(foreign) + json.dumps(own)
 
 
-def ci_check(watch: Watch) -> None:
-    """A CI VM of `watch.mine` with a fresh check whose head is an open pull request of that org."""
+def ci_check(watch: Watch) -> list[dict[str, Any]]:
+    """A CI VM of `watch.mine` with a fresh check whose head is an open pull request of that org; the `ci_pulls` a
+    member of the org reads for it."""
     _task, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", CI_VM, watch.own, session=session)
     assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
     pull(watch, watch.mine.id, 1888, SHA)
-
-
-OWN_PULL = [{"vm_id": CI_VM, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
+    return [{"vm_id": CI_VM, "session_id": session, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
 
 
 def test_a_removed_membership_or_a_device_membership_names_no_pull_request(watch: Watch) -> None:
     """Review 1 of #1888: only an active user membership counts (`reader_orgs`): a platform admin whose membership of
     the org was removed, and a membership row of the kind `device` under the reader's ID, give no head and no name."""
-    ci_check(watch)
+    own_pull = ci_check(watch)
     grant(watch, watch.admin, "operator")
-    assert read(watch.admin)["ci_pulls"] == OWN_PULL  # a member while the membership holds
+    assert read(watch.admin)["ci_pulls"] == own_pull  # a member while the membership holds
     watch.desk.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
         watch.mine.id,
@@ -258,7 +257,7 @@ def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
 ) -> None:
     """Review 1 of #1888: a member and a non-member who join the same computation of the fleet get the same shared
     answer, each with its own `ci_pulls` - the member its org's check, the non-member none - both by the contract."""
-    ci_check(watch)
+    own_pull = ci_check(watch)
     grant(watch, watch.admin, "operator")
     stranger = admin(watch, "inviter")
     held = HeldOverview()
@@ -272,7 +271,7 @@ def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
         thread.join(30)
     assert held.calls == 1
     mine, theirs = member[0].json(), other[0].json()
-    assert (mine["ci_pulls"], theirs["ci_pulls"]) == (OWN_PULL, [])
+    assert (mine["ci_pulls"], theirs["ci_pulls"]) == (own_pull, [])
     assert SHA not in json.dumps(theirs)
     assert {key: value for key, value in mine.items() if key != "ci_pulls"} == {
         key: value for key, value in theirs.items() if key != "ci_pulls"
@@ -291,6 +290,27 @@ def test_an_assignment_of_another_session_with_the_same_vm_id_is_not_shown(watch
     vms = {item["vm_id"]: item for item in found["vms"]}
     assert (vms[WORK_VM]["assignment"]["role"], vms[WORK_VM]["assignment"]["ci"]) == (None, None)
     assert found["ci_pulls"] == []
+
+
+def test_a_pull_request_entry_names_its_vm_by_id_and_session() -> None:
+    """Review 2 of #1888: `ci_pulls` names each CI VM by its ID and session, as its assignment is keyed, so two CI VMs
+    that drew the same random ID give two entries a reader tells apart by the session, never one VM's pull request on
+    the other's row; only the entries of the reader's own organizations leave, without the organization."""
+    first, second = str(uuid7()), str(uuid7())
+    pulls = [
+        {**fleet.pull_of(ORG_A, CI_VM, first, [None] * 6 + [SHA]), "repo": "dfxswiss/agent", "number": 1888},
+        fleet.pull_of(ORG_A, CI_VM, second, [None] * 6 + [OTHER_SHA]),
+        fleet.pull_of(ORG_B, RUN_VM, second, [None] * 6 + [SHA]),
+    ]
+    assert fleet.ci_pulls_for(pulls, [ORG_A]) == [
+        {"vm_id": CI_VM, "session_id": first, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888},
+        {"vm_id": CI_VM, "session_id": second, "sha": OTHER_SHA, "repo": None, "number": None},
+    ]
+    assert fleet.ci_pulls_for(pulls, []) == []
+
+
+ORG_A = "01930001-0000-7000-8000-00000000000a"
+ORG_B = "01930001-0000-7000-8000-00000000000b"
 
 
 def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
