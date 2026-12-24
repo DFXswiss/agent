@@ -942,6 +942,15 @@ rule yet, it holds all the same.
   Each run is complete in itself: it names its tests by file or test ID and needs no other run.
   A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
   manifest and a CI script that runs them, under any file name, are a whole suite.
+- **At most one heavy run at a time per pull request.**
+  A heavy run is every test run of the list, every suite and every other test that is no light check.
+  A pull request has at most one going at any moment, on at most one GitHub runner or in one test VM, whoever starts it
+  and however: a person, a session, its subagents, one start of several suites, the shards of one suite.
+  The next one starts when the one before it has ended.
+  Different pull requests are independent of each other: each may have its own heavy run at the same time.
+  A heavy start without a pull request, for example on `develop`, takes at most one runner or test VM as well.
+  Never spread work over several pull requests, branches or tasks to get around this.
+  Not counted are the light checks and the measurement of a single endpoint or page.
 - **The release `staging` -> `main`.**
   It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
   It starts nothing itself: rows no pull request renewed are run and measured one by one.

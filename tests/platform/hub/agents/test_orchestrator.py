@@ -753,10 +753,10 @@ def test_the_device_state_lists_the_orchestrator_work(scene: Scene, published: M
     revoked = [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
     assert state_work(scene) == revoked
     assert state_work(scene) == revoked  # repeated while the session runs; the runner ends it once
-    # a new request asks for keys first
+    # a new request asks for keys, and the revoked pairing stays listed: the device may not have read it before
     scene.hub.clock.advance(1)
     assert scene.request().status_code == 200
-    assert state_work(scene) == [{"session_id": scene.session, "step": "keys", "pairing_id": None}]
+    assert state_work(scene) == [*revoked, {"session_id": scene.session, "step": "keys", "pairing_id": None}]
 
 
 # --- the end of the session -------------------------------------------------------------------------------------------
