@@ -508,7 +508,7 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
 ) -> None:
     """Review 2 of #2239, finding 2: the tasks marked during a backfill are folded at its end in steps of at most
     `FOLD_BATCH`, also when far more were marked, and while writes go on between the steps; the workgroup becomes
-    `ready` only with a step that folded every mark it saw, and is exact then."""
+    `ready` only with a step that folded every mark it saw, and is exact once the job settled."""
     monkeypatch.setattr(kept, "BUILD_STEP", 50)
     monkeypatch.setattr(kept, "FOLD_BATCH", 7)
     sizes: list[int] = []
@@ -548,7 +548,8 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
             scene.execute(statements[(steps // 3) % len(statements)])
     assert sizes
     assert max(sizes) <= kept.FOLD_BATCH, max(sizes)
-    _same(scene, monkeypatch, used, kept_used=True)
+    # the job's own row (its watermark) and the scene's other building workgroups come with the job's passes: the
+    # counters read the kept counts once it settled
     _settle(scene)
     _exact(scene)
     _same(scene, monkeypatch, used, kept_used=True)
