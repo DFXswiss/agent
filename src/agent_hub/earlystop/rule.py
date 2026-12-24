@@ -260,6 +260,15 @@ _ANSWER = (
 )
 """A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
 "recommend")."""
+_DE_JOIN = r"\b(?:und|sowie|oder|aber)\b"
+"""A German conjunction that joins another part to a request: "und", "sowie", "oder", "aber" (#2335: "kannst du den
+Fehler beheben oder mir erklären, warum ...?" and "kannst du den Test reparieren, aber mir zuerst erklären, warum
+...?" join a part of work as "und" does)."""
+_DE_UNJOINED = rf"(?:(?!{_DE_JOIN})[^.;!?])"
+"""One character of a German request before its verb that asks for an answer, where no conjunction of `_DE_JOIN`
+starts: a part joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den
+Fehler und erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it
+either (#2310, Review 2 of #2194 finding 4). The gap inside a German answer verb is made of it as well (`_DE_GAP`)."""
 _DE_ENDINGS = r"(?:e|st|t|en)?"
 """The endings of a German verb form that asks for an answer in a request form: none (the imperative "sag", "nenn"),
 "-e", "-st", "-t" and "-en" (the infinitive): "sage", "sagst", "sagt", "sagen". A noun, an adjective or a
@@ -274,9 +283,11 @@ _DE_JOINED = r"(?:e|t|en)"
 _DE_UMLAUT = r"(?:st|t)"
 """The endings of a stem whose vowel changes in the second and third person ("vorschlägst", "schlägt"): never "-e",
 because "Vorschläge" is the noun."""
-_DE_GAP = r"[^.;!?]{0,40}?"
-"""Between a German answer verb and the word it needs later in its sentence: at most 40 characters ("prüfe, ob ...",
-"fasst du mir die Änderungen zusammen?")."""
+_DE_GAP = rf"{_DE_UNJOINED}{{0,40}}?"
+"""Between a German answer verb and the word it needs later in its sentence: at most 40 characters of `_DE_UNJOINED`
+("prüfe, ob ...", "fasst du mir die Änderungen zusammen?"), so no "und", "sowie", "oder" or "aber" starts in it: "fasst
+du die Datei an und führst beide zusammen?" joins a part of work and is no answer verb (Review 1 of #2454 at
+4d73237, finding 1)."""
 _DE_PARTICLE_END = r"(?=[.;:!?,]|$)"
 """After the particle of a separable German verb ("zusammen", "vor"): a punctuation mark or the end, where the particle
 of a main clause stands ("schlägst du mir eine Lösung vor?"), so the preposition "vor" inside a clause ("vor dem
@@ -334,19 +345,10 @@ _DE_AUXILIARY = (
 """German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
 or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
 ...?")."""
-_DE_JOIN = r"\b(?:und|sowie|oder|aber)\b"
-"""A German conjunction that joins another part to a request: "und", "sowie", "oder", "aber" (#2335: "kannst du den
-Fehler beheben oder mir erklären, warum ...?" and "kannst du den Test reparieren, aber mir zuerst erklären, warum
-...?" join a part of work as "und" does)."""
 _DE_ALONE = rf"(?![^.;!?]{{0,200}}?{_DE_JOIN})"
 """After a German verb that asks for an answer: no conjunction of `_DE_JOIN` follows it in its sentence. German puts
 the verb last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a
 request counts as work, also when the coordinated part asks for an answer too (the cheap direction)."""
-_DE_UNJOINED = rf"(?:(?!{_DE_JOIN})[^.;!?])"
-"""One character of a German request before its verb that asks for an answer, where no conjunction of `_DE_JOIN`
-starts: a part joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den
-Fehler und erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it
-either (#2310, Review 2 of #2194 finding 4)."""
 _DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw(?:[iu]rf|erf)|ausarbeit|skizzier)\w*"
 """A plan as the object of a German request whose verb comes last, also in the infinitive ("kannst du einen Plan
 machen?", "kannst du einen Plan entwerfen?", "könnt ihr einen Plan ausarbeiten?"): no work."""

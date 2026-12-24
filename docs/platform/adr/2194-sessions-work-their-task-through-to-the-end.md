@@ -199,10 +199,13 @@ the rule's version and the kind, the hub decides from its own state and continue
      Zusammenfassen and vorschlagen count with the particle before the verb, as "zusammenfass" or "vorschlag" with "-e", "-t" or "-en", or as "vorschlägst" or "vorschlägt".
      They count as well as "fass" or "schlag" with a verb ending, or "schlägst" or "schlägt", when within 40 characters of the same sentence the particle "zusammen" or "vor" follows directly before ".", ";", ":", "!", "?", "," or the end.
      Prüfen and schauen count as "prüf" or "schau" with a verb ending when a word that begins with "ob" follows within 40 characters of the same sentence.
-     A verb form ends at a word boundary that no hyphen follows, and it counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
+     A verb form ends at a word boundary that no hyphen follows.
+     It counts only while no "und", "sowie", "oder" or "aber" starts between the request words and the verb, inside those 40 characters, or within 200 characters after the verb form (after its particle or "ob") in its sentence.
      It leans to answer-only for a word that has the letters of such a verb form, which the casefolded text cannot tell apart: for example a nominalised infinitive ("das Sagen"), the noun "Sage" and the undeclined participles "bevorzugt" and "erklärt" are read as answer verbs.
-     It leans to answer-only as well where such a verb form stands in a clause of its own, because it counts anywhere in the request's sentence: "Kannst du den Test so reparieren, wie ich es beschreibe?" is read as answer-only.
-     It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective, participle-adjective or compound that begins with a German answer verb stem, also inside a request form.
+     A verb form counts wherever it starts within 200 characters after the request words in their sentence: after "kannst/könntest/würdest/magst du" or "könnt ihr", or after the verb in the second person, which may be the answer verb itself ("Beschreibst du mir den Fehler?").
+     So it leans to answer-only as well where such a verb form stands in a clause of its own: "Kannst du den Test so reparieren, wie ich es beschreibe?" is read as answer-only.
+     A verb form before the request words does not count: "Wie ich es beschreibe, kannst du den Test reparieren?" is work.
+     It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective, participle-adjective or compound that begins with a German answer verb stem, also inside a German request form.
      So "Kannst du den Vorschlag umsetzen?", "Kannst du den Denkfehler beheben?" and "Kannst du die bevorzugte Variante umsetzen?" are work.
      It leans to work as well for "fassen" without "zusammen" and "schlagen" without "vor", for a particle further away or not directly before one of those marks or the end, and for a zu-infinitive ("vorzuschlagen") or a verb with another prefix ("nachschauen").
      A compound in which a German answer verb stem is not first is work inside a request form as well: "Kannst du die Fehlerbeschreibung ergänzen?" and "Kannst du die Zusammenfassung im README aktualisieren?".
@@ -376,6 +379,10 @@ Pull request #2454 carries out the owner's order of 2026-12-24 behind the same s
    #2335 is merged, so a hub built from it may have sent version 3, and a runner fetches the rule only for a version it does not hold (`agent_runner.rules.early_stop.take`).
    The version rises to 4, and the hub keeps accepting versions 1, 2 and 3 (`rule.VERSIONS`).
    The form of the rule is unchanged, so the rule needs no guest change and no raise file of its own.
+3. **Review 1 of #2454 at 4d73237.**
+   The 40 characters between a verb and its particle or "ob" (`rule._DE_GAP`) could hold "und", "sowie", "oder" or "aber", so "Fasst du die Datei an und führst beide zusammen?" was answer-only; the gap is now made of `rule._DE_UNJOINED`, and the request is work.
+   This also closes the same gap of "prüf" and "schau" before "ob" that version 3 had (`contracts/changes/EARLY-STOP-RULE-4.md`).
+   Decision 7 now says that a verb form counts within 200 characters after the request words, not anywhere in the sentence.
 
 ## Alternatives
 

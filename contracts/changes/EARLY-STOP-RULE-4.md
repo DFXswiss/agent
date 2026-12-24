@@ -13,10 +13,14 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md` and `EARLY-STOP-RULE-3.md`; eve
   So "Kannst du den Vorschlag umsetzen?", "Kannst du den Denkfehler beheben?", "Kannst du die bevorzugte Variante umsetzen?", "Kannst du im Schaubild vermerken, ob der Build grün ist?" and "Übernimmst du den Vorschlag?" are work.
   A form of "fass" without the particle "zusammen" is no answer verb any more: "Fasst du die alte Datei an?" is work, and so is a past form such as "sagte" in a request.
   At the opening of a part joined in an English request form the same holds, except that a word that begins with "prüf" asks for no work there in any case (`rule._NOT_WORK_WORD`, unchanged).
+  The 40 characters between a verb and the word it needs later (`rule._DE_GAP`) are made of `rule._DE_UNJOINED`, so no "und", "sowie", "oder" or "aber" starts in them (Review 1 of #2454 at 4d73237, finding 1).
+  In version 3 the gap of "prüf" or "schau" before "ob" could hold one, so "Kannst du den Build prüfen und schauen, ob er grün ist?" and "Prüfst du den Build und schaust, ob er grün ist?" were answer-only; they are work now.
 - Differences in the direction of answer-only: "zusammenfassen" and the split forms of "vorschlagen" are answer verbs now.
   So "Kannst du mir die Änderungen zusammenfassen?" and "Schlägst du mir eine Lösung vor?" are answer-only; they were work before.
 - Unchanged: "erklären" has the same forms in a request form as in version 3, and nothing outside the places above changes, so class (2) still opens only with "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word.
-- Limits, leaning to answer-only: a word with the letters of a verb form (a nominalised infinitive, the noun "Sage", the undeclined participles "bevorzugt" and "erklärt") reads as an answer verb, and a verb form counts anywhere in the request's sentence, also in a clause of its own.
+- Limits, leaning to answer-only: a word with the letters of a verb form (a nominalised infinitive, the noun "Sage", the undeclined participles "bevorzugt" and "erklärt") reads as an answer verb.
+  A verb form counts wherever it starts within 200 characters after the request words in their sentence, also in a clause of its own: "Kannst du den Test so reparieren, wie ich es beschreibe?" is answer-only.
+  A verb form before the request words does not count: "Wie ich es beschreibe, kannst du den Test reparieren?" is work.
 - Limits, leaning to work: a particle further than 40 characters away or not directly before a punctuation mark of ".;:!?," or the end, a zu-infinitive ("vorzuschlagen") and a verb with another prefix ("nachschauen") are not recognised.
 - The answer of `GET /v1/device/early-stop-rule` and the `early_stop_rule` of `POST /v1/sessions` carry the new patterns (`fixtures/api/device-early-stop-rule.response/valid/rule.json`, `fixtures/guest/sessions-create.request/valid/early-stop-rule.json`).
 - The form of the rule (`device-early-stop-rule.response.json`, `guest/objects.json#/$defs/early_stop_rule`) is unchanged.

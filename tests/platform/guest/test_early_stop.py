@@ -693,10 +693,31 @@ def test_outside_a_request_a_german_answer_verb_stem_reads_as_before(prompt: str
 def test_a_german_verb_form_the_rule_states_as_a_limit_reads_as_an_answer(prompt: str) -> None:
     """The stated limits of #2454 (`agent_hub.earlystop.rule._DE_ANSWER`, ADR-2194 "Early stop" decision 7): a
     nominalised infinitive and the undeclined participle "bevorzugt" have the letters of a verb form, and a verb form
-    counts anywhere in the request's sentence, also in a clause of its own, so the request reads as answer-only -
-    pinned here, so a change of either is a decision."""
+    counts wherever it starts within 200 characters after the request words, also in a clause of its own, so the
+    request reads as answer-only - pinned here, so a change of either is a decision."""
     assert COMPILED is not None
     assert early_stop.asks_only(COMPILED, prompt) is True
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Fasst du die Datei an und führst beide zusammen?", False),
+        ("Schlägst du den Termin nach und trägst ihn vor?", False),
+        ("Kannst du den Build prüfen und schauen, ob er grün ist?", False),  # answer-only in version 3
+        ("Prüfst du den Build und schaust, ob er grün ist?", False),  # answer-only in version 3
+        ("Wie ich es beschreibe, kannst du den Test reparieren?", False),
+        ("Fasst du mir bitte die Änderungen zusammen?", True),
+        ("Schlagt ihr mir eine Lösung vor?", True),
+        ("Prüfst du, ob der Build grün ist?", True),
+    ],
+)
+def test_a_join_inside_or_before_a_german_answer_verb_makes_the_request_work(prompt: str, only: bool) -> None:
+    """Review 1 of #2454 at 4d73237: the gap between a verb and its particle or "ob" (`rule._DE_GAP`) holds no "und",
+    "sowie", "oder" or "aber", so a part joined inside it asks for work; a verb form before the request words does not
+    count (finding 2). The unjoined split forms stay answer-only."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
 
 
 def test_the_platforms_sender_line_is_no_persons() -> None:
