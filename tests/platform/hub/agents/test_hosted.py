@@ -463,6 +463,13 @@ def _takeovers(scene: Scene) -> list[tuple[str, dict[str, Any]]]:
     return [(str(row[2]), row[5]) for row in audits(scene, "agent.takeover")]
 
 
+def _withdrawn(scene: Scene) -> list[str]:
+    """The pairings of the scene's ended session its device is told to delete (`pending`, step `revoked`)."""
+    with scene.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), scene.hub.clock())
+    return [item["pairing_id"] for item in work if (item["session_id"], item["step"]) == (scene.session, "revoked")]
+
+
 def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world: World, fleet: Fleet) -> None:
     """ADR-320 section 4 and the owner's decision of 2026-12-22 (ADR-940 section 7): a suspend keeps the hosted
     orchestrator; an end by itself (`stopped`, `failed`) parks it - still `active`, its claim `missing`, so no session
@@ -567,8 +574,10 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     if case in ("person_stop", "closed_task"):
         assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
         assert _takeovers(scene) == []
+        assert _withdrawn(scene) == [str(agent.agent_id)]
         return
     assert row["state"] == "active"
+    assert _withdrawn(scene) == []  # parked: the device keeps its state
     nxt = _next_main(scene, state="working" if case == "re_paired" else "vm_ready")
     if case == "re_paired":
         register(nxt)  # the owner opened the page and paired the new session: new keys are registered
@@ -600,6 +609,10 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     steps = [detail["step"] for _agent, detail in _takeovers(scene)]
     dropped = ("re_paired", "closed_after_park")
     assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
+    # the device is told to delete the state it keeps, for as long as it could still keep it
+    assert _withdrawn(scene) == [str(agent.agent_id)]
+    world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
+    assert _withdrawn(scene) == []
 
 
 def test_the_platform_s_failed_starts_of_40_hours_do_not_end_the_connection(world: World, fleet: Fleet) -> None:

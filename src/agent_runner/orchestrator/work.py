@@ -30,8 +30,11 @@ verified log** over `orchestrator_handover_text(ct, pairing, session)`; anything
 reaches the guest. The handover goes into the VM unopened with the owner's public keys from the log; the row is
 `handed_over`.
 
-`revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing while the session goes on (replaced, or
-revoked by its user): the row ends (`ended`: no relay, still no checkpoint) and the guest ends its orchestrator.
+`revoked(env, session_id, pairing_id)` - the hub revoked this device's pairing. While the session goes on (replaced, or
+revoked by its user) the row ends (`ended`: no relay, still no checkpoint) and the guest ends its orchestrator. A
+parked one (its session ended: revoked by its user, a person's stop, a closed task, a new pairing) is forgotten at once
+with its kept state (`orchestrator_forgotten`), never kept until the end of `TAKEOVER_SECONDS`; it is found by the
+pairing, so also when the hub names a new session that never took it over here.
 
 `sweep(env)` - at every step: the rows of sessions that ended (or are unknown) are deleted with a checkpoint still due
 for them; the guest of a VM that still runs ends the orchestrator first. A parked row stays `TAKEOVER_SECONDS`: the
@@ -301,8 +304,14 @@ async def _end_in_guest(env: OrchestratorEnv, session: LocalSession | None, pair
 
 async def revoked(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
     async with env.sessions.transaction() as conn:
+        parked = await store.parked_of(conn, pairing_id)
+        if parked is not None:
+            session_id = parked.session_id
+            await store.forget(conn, session_id)  # the kept state goes with the row
         session = await records.get(conn, session_id)
-        changed = await store.ended(conn, session_id, pairing_id)
+        changed = parked is not None or await store.ended(conn, session_id, pairing_id)
+    if parked is not None:
+        env.line(f"orchestrator_forgotten session_id={session_id}")
     if not changed:
         return "not_ours"
     return _done(env, session_id, await _end_in_guest(env, session, pairing_id))

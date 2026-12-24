@@ -49,7 +49,9 @@ agents, none is replaced). The flow at the hub:
    another device (its state is not there: the orchestrator stays parked for a later main session on its device),
    never after its task was closed (`drop_parked_of_tasks_sent`); a parked one nobody takes over within
    `TAKEOVER_BOUND_SECONDS` is revoked (`expire_restores`). Every placement of the task's next main session prefers
-   the device that keeps the state (`parked_device`, `agent_hub.scheduler.load.preference`). Each step is audited
+   the device that keeps the state (`parked_device`, `agent_hub.scheduler.load.preference`). A pairing revoked in any
+   way (by the owner, a person's stop, the task's close, a new pairing) is listed to its device also after its session
+   ended (`pending`, step `revoked`), so the device deletes the kept state at once. Each step is audited
    `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
@@ -503,6 +505,18 @@ def store_handover(
     return answer, found.device
 
 
+_WORK = (
+    "SELECT id, withdrawn FROM (SELECT id, NULL::uuid AS withdrawn, created_at AS since FROM hub.session"
+    " WHERE device_id = %(device)s AND orchestrator_at IS NOT NULL AND depth = 0 AND state IN ('working', 'idle')"
+    " UNION ALL SELECT a.session_id, a.id, a.revoked_at FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE a.device_id = %(device)s AND a.state = 'revoked' AND a.session_id IS NOT NULL"
+    " AND a.revoked_at > %(after)s AND s.state IN ('stopped', 'failed')) w"
+    " ORDER BY withdrawn IS NOT NULL, since, id, withdrawn"
+)
+"""The sessions `pending` looks at, in one statement: the device's running main sessions with a request (`withdrawn`
+NULL), then the revoked pairings of its ended sessions (`withdrawn`, partial index `agent_revoked_device`)."""
+
+
 def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
     """The orchestrator work of the device's sessions for `GET /v1/device/state` (`orchestrators`, the reconcile of a
     missed hint): every running main session whose request waits for keys (`step` `keys`), whose confirmed pairing has
@@ -510,14 +524,16 @@ def pending(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     orchestrator and deletes its keys; repeated while the session runs, the runner treats it as done once done) or
     whose active orchestrator the device reported `missing` in the session's VM (`step` `restore`: the device puts the
     state it keeps into the VM; repeated until the device reports it `claimed` again, a repeat of a done restore
-    changes nothing in the guest), oldest session first."""
-    sessions = connection.execute(
-        "SELECT id FROM hub.session WHERE device_id = %s AND orchestrator_at IS NOT NULL AND depth = 0"
-        " AND state IN ('working', 'idle') ORDER BY created_at, id",
-        (device,),
-    ).fetchall()
+    changes nothing in the guest), oldest session first; then every pairing of an ended session that was revoked
+    within `TAKEOVER_BOUND_SECONDS` (`step` `revoked`: the device deletes the sealed state it keeps of it at once, not
+    at the end of the bound; a repeat changes nothing), oldest revocation first."""
+    after = now - timedelta(seconds=TAKEOVER_BOUND_SECONDS)
+    sessions = connection.execute(_WORK, {"device": device, "after": after}).fetchall()
     work: list[dict[str, Any]] = []
-    for (session_id,) in sessions:
+    for session_id, withdrawn in sessions:
+        if withdrawn is not None:
+            work.append({"session_id": str(session_id), "step": "revoked", "pairing_id": str(withdrawn)})
+            continue
         found = facts(connection, session_id)
         newest = _newest(connection, session_id)
         live = _live(newest, now)

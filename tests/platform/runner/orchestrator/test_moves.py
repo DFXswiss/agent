@@ -486,6 +486,35 @@ def test_a_parked_orchestrator_goes_to_no_other_owner_task_or_late_session(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("named", ["ended", "next"])
+def test_a_withdrawn_parked_orchestrator_loses_its_kept_state_at_once(store_dsn: str, named: str) -> None:
+    """Review 1 of #2583: the hub lists a parked pairing as revoked (its owner's revocation, a person's stop, a closed
+    task, a new pairing). The device deletes the row and the sealed state at that reconcile, not 30 days after the end
+    - also when the hub names the next session, whose restore never came. Another parked pairing stays."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        old = await _claimed(k)
+        pairing = k.guest.pairing_id
+        assert await moves.step(k.env) == ["saved"]
+        await _ended(k, old)
+        new = await k.add_session(2, state="working")
+        other = {"session_id": old, "step": "revoked", "pairing_id": "01a22cdd-9c7d-7aaa-b550-0000000000cc"}
+        await _reconcile(k, {"orchestrators": [other]})
+        assert await moves.saved_state(k.env, old) is not None
+        item = {"session_id": old if named == "ended" else new, "step": "revoked", "pairing_id": pairing}
+        await _reconcile(k, {"orchestrators": [item]})
+        assert await moves.saved_state(k.env, old) is None
+        assert await _forgotten(k) == []
+        assert k.guest.of("end") == [(old, pairing)]
+        assert any(f"orchestrator_forgotten session_id={old}" in line for line in k.lines)
+        await _reconcile(k, {"orchestrators": [item]})  # a repeat changes nothing
+        assert k.guest.of("end") == [(old, pairing)]
+
+    run(store_dsn, body)
+
+
 # -- the scenarios: a claimed orchestrator through a move of its VM -------------------------------------------------
 
 

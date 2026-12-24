@@ -446,7 +446,12 @@ run:
       - The device: nothing new while the orchestrator runs, because its VM holds the keys then.
         After the end it keeps the state it sealed itself for up to 30 days instead of one, and it can open it.
       - An attacker with the device's disk and its keys gets the agent's keys for that longer time.
-        The remedy is the one of a running or paused orchestrator: the owner revokes it on the page.
+        The remedy: the owner revokes it on the page.
+        The hub then refuses the agent at once, and the device deletes the kept state at its next reconcile.
+        The same holds after a person's stop, the close of the task and a new pairing: the device state lists every
+        withdrawn pairing of an ended session for the same 30 days (step `revoked`), so an offline device deletes it
+        when it comes back.
+        A device under an attacker's control may keep its copy, which the hub refuses since the revocation.
       - An attacker with the hub alone gets no key: the state never reaches the hub.
     - Not solved, and open for the owner: the device that keeps the state is gone for good or stays away.
       The state then has to reach another device.
