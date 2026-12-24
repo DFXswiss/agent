@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"os"
 	"syscall"
 
@@ -37,8 +38,11 @@ const (
 	exitKey      = 76
 )
 
+// main drops to the launcher account and runs launch. A failed drop exits exitIdentity at once with the failed step on
+// stderr (launchd sends it to /dev/null, the exit code is the device's signal; a person who starts it by hand reads it).
 func main() {
 	if err := identity.Drop(config.UID, config.GID); err != nil {
+		fmt.Fprintf(os.Stderr, "agent-launcher: %v\n", err)
 		os.Exit(exitIdentity)
 	}
 	os.Exit(launch(context.Background(), config.Path, limits.Apply))

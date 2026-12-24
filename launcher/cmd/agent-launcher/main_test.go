@@ -2,19 +2,22 @@ package main
 
 // The wiring after the drop (launch, run): the configuration, the limits and each exit code of a failed start, and a
 // launcher that runs until its context ends, reaping what its predecessor left first. main itself is the drop and the
-// call of launch with the fixed path and limits.Apply; the drop runs only as root (identity/drop_test.go), the kernel
-// limits are limits/rlimit_test.go.
+// call of launch with the fixed path and limits.Apply: its exit on a failed drop runs here in a child process; the drop
+// itself runs only as root (identity/drop_test.go), the kernel limits are limits/rlimit_test.go.
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -55,6 +58,36 @@ func home(t *testing.T) config.Config {
 		t.Fatal("the identity was not written")
 	}
 	return cfg
+}
+
+const mainChild = "LAUNCHER_MAIN_CHILD"
+
+// main's own path on a failed drop: as another user than root setgroups fails, and main ends at once with
+// exitIdentity and names the failed step, before it reads any configuration. The real main runs in a child process (the
+// test binary started again with a marker), so the test process keeps its identity and its exit.
+func TestMainExitsWithExitIdentityWhenTheDropFails(t *testing.T) {
+	if os.Getenv(mainChild) != "" {
+		main()
+		return
+	}
+	if os.Getuid() == 0 {
+		t.Skip("as root the drop succeeds and main would go on as the launcher account")
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestMainExitsWithExitIdentityWhenTheDropFails$")
+	command.Env = append(os.Environ(), mainChild+"=1")
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	err := command.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("main ended with %v, not an exit code\n%s", err, stderr.String())
+	}
+	if exit.ExitCode() != exitIdentity {
+		t.Fatalf("main exited %d, not %d\n%s", exit.ExitCode(), exitIdentity, stderr.String())
+	}
+	if !strings.HasPrefix(stderr.String(), "agent-launcher: identity: setgroups: ") {
+		t.Fatalf("main did not name the failed drop: %q", stderr.String())
+	}
 }
 
 func TestEveryFailedStartHasItsExitCode(t *testing.T) {

@@ -19,18 +19,29 @@ import (
 // ErrRegained is returned when setuid(0) succeeded after the drop: the saved ID was still root.
 var ErrRegained = errors.New("identity: setuid(0) succeeded after the drop")
 
+// setgroups, setgid, setuid and getgroups are the system calls of Drop and Verify: syscall.Setgroups, syscall.Setgid,
+// syscall.Setuid and syscall.Getgroups, and setuid is also Verify's probe whether root can be regained. Only the tests
+// of this package replace them, to reach a failed setgid or setuid after a successful setgroups, a failed getgroups
+// and a regained root; drop_test.go checks that these are the defaults and that no other file of the package sets them.
+var (
+	setgroups = syscall.Setgroups
+	setgid    = syscall.Setgid
+	setuid    = syscall.Setuid
+	getgroups = syscall.Getgroups
+)
+
 // Drop gives up root for good: setgroups with an empty list, setgid(gid), setuid(uid), then Verify.
 func Drop(uid, gid int) error {
 	if uid <= 0 || gid <= 0 {
 		return fmt.Errorf("identity: the launcher account needs a positive uid and gid, not %d:%d", uid, gid)
 	}
-	if err := syscall.Setgroups([]int{}); err != nil {
+	if err := setgroups([]int{}); err != nil {
 		return fmt.Errorf("identity: setgroups: %w", err)
 	}
-	if err := syscall.Setgid(gid); err != nil {
+	if err := setgid(gid); err != nil {
 		return fmt.Errorf("identity: setgid %d: %w", gid, err)
 	}
-	if err := syscall.Setuid(uid); err != nil {
+	if err := setuid(uid); err != nil {
 		return fmt.Errorf("identity: setuid %d: %w", uid, err)
 	}
 	return Verify(uid, gid)
@@ -42,7 +53,7 @@ func Verify(uid, gid int) error {
 	if got := [4]int{syscall.Getuid(), syscall.Geteuid(), syscall.Getgid(), syscall.Getegid()}; got != [4]int{uid, uid, gid, gid} {
 		return fmt.Errorf("identity: real/effective uid and gid are %v, not %d:%d", got, uid, gid)
 	}
-	groups, err := syscall.Getgroups()
+	groups, err := getgroups()
 	if err != nil {
 		return fmt.Errorf("identity: getgroups: %w", err)
 	}
@@ -52,7 +63,7 @@ func Verify(uid, gid int) error {
 			return fmt.Errorf("identity: supplementary group %d left after setgroups", group)
 		}
 	}
-	if err := syscall.Setuid(0); err == nil {
+	if err := setuid(0); err == nil {
 		return ErrRegained
 	}
 	return nil

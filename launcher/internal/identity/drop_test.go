@@ -7,6 +7,7 @@ package identity
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -81,28 +82,186 @@ func TestTheFirstActOfMainIsTheDropToTheConfiguredNumericIDs(t *testing.T) {
 	}
 }
 
+// called is the name of the function a call calls: `f` or `pkg.f`.
+func called(call *ast.CallExpr) string {
+	if ident, ok := call.Fun.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return selector(call.Fun)
+}
+
 func TestDropCallsSetgroupsEmptyThenSetgidThenSetuid(t *testing.T) {
 	drop := function(parse(t, "drop.go"), "Drop")
 	var order []string
 	var groups ast.Expr
 	ast.Inspect(drop.Body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
-			name := selector(call.Fun)
-			if strings.HasPrefix(name, "syscall.Set") {
+			name := called(call)
+			if strings.HasPrefix(name, "set") || strings.HasPrefix(name, "syscall.Set") {
 				order = append(order, name)
-				if name == "syscall.Setgroups" && len(call.Args) == 1 {
+				if name == "setgroups" && len(call.Args) == 1 {
 					groups = call.Args[0]
 				}
 			}
 		}
 		return true
 	})
-	if strings.Join(order, " ") != "syscall.Setgroups syscall.Setgid syscall.Setuid" {
+	if strings.Join(order, " ") != "setgroups setgid setuid" {
 		t.Fatalf("Drop changes the identity in the order %v", order)
 	}
 	literal, ok := groups.(*ast.CompositeLit)
 	if !ok || len(literal.Elts) != 0 {
 		t.Fatal("Drop calls setgroups with something else than an empty list")
+	}
+}
+
+// seams are the system calls of drop.go the tests replace, by the real call each one is.
+var seams = map[string]string{
+	"setgroups": "syscall.Setgroups",
+	"setgid":    "syscall.Setgid",
+	"setuid":    "syscall.Setuid",
+	"getgroups": "syscall.Getgroups",
+}
+
+// The system calls of the drop are the real ones unless a test replaces them: each is declared with its syscall
+// function, and no statement of drop.go assigns one, so nothing but a test of this package can set it.
+func TestTheSystemCallsOfTheDropAreTheRealOnes(t *testing.T) {
+	file := parse(t, "drop.go")
+	declared := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Names) != len(value.Values) {
+				continue
+			}
+			for i, name := range value.Names {
+				declared[name.Name] = selector(value.Values[i])
+			}
+		}
+	}
+	for name, want := range seams {
+		if declared[name] != want {
+			t.Errorf("%s is declared as %q, not %s", name, declared[name], want)
+		}
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if assign, ok := node.(*ast.AssignStmt); ok {
+			for _, target := range assign.Lhs {
+				if ident, ok := target.(*ast.Ident); ok && seams[ident.Name] != "" {
+					t.Errorf("drop.go assigns %s", ident.Name)
+				}
+			}
+		}
+		return true
+	})
+}
+
+// replace sets one system call of the drop for one test and restores it afterwards (as lima's tests replace theirs).
+func replace[T any](t *testing.T, variable *T, value T) {
+	t.Helper()
+	saved := *variable
+	*variable = value
+	t.Cleanup(func() { *variable = saved })
+}
+
+// errRefused is the refusal of a replaced system call.
+var errRefused = errors.New("refused by the test")
+
+// A setgid or setuid that fails after a successful setgroups ends the drop with that step's error, and no later step
+// runs: the steps are counted by replaced system calls, so the test needs no root and changes no identity.
+func TestADropThatFailsAfterSetgroupsEndsAtThatStep(t *testing.T) {
+	cases := []struct{ failing, want, calls string }{
+		{"setgid", "identity: setgid 470: refused by the test", "setgroups [] setgid 470"},
+		{"setuid", "identity: setuid 470: refused by the test", "setgroups [] setgid 470 setuid 470"},
+	}
+	for _, c := range cases {
+		var calls []string
+		answer := func(name string) error {
+			if name == c.failing {
+				return errRefused
+			}
+			return nil
+		}
+		replace(t, &setgroups, func(groups []int) error {
+			calls = append(calls, fmt.Sprintf("setgroups %v", groups))
+			return answer("setgroups")
+		})
+		replace(t, &setgid, func(gid int) error {
+			calls = append(calls, fmt.Sprintf("setgid %d", gid))
+			return answer("setgid")
+		})
+		replace(t, &setuid, func(uid int) error {
+			calls = append(calls, fmt.Sprintf("setuid %d", uid))
+			return answer("setuid")
+		})
+		replace(t, &getgroups, func() ([]int, error) {
+			calls = append(calls, "getgroups")
+			return nil, nil
+		})
+		err := Drop(470, 470)
+		if !errors.Is(err, errRefused) {
+			t.Fatalf("%s: %v", c.failing, err)
+		}
+		if err.Error() != c.want {
+			t.Fatalf("%s: %q, not %q", c.failing, err.Error(), c.want)
+		}
+		if got := strings.Join(calls, " "); got != c.calls {
+			t.Fatalf("%s: the calls were %q, not %q", c.failing, got, c.calls)
+		}
+	}
+}
+
+// ownIDs are the test process's IDs, which Verify's first check compares; a test whose effective IDs are not its real
+// ones (a set-ID binary) skips.
+func ownIDs(t *testing.T) (int, int) {
+	t.Helper()
+	if os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() {
+		t.Skip("the effective IDs of the test differ from its real ones")
+	}
+	return os.Getuid(), os.Getgid()
+}
+
+// A getgroups that fails ends Verify with its error before the probe of root; a supplementary group other than the
+// effective one is named; a probe that regains root ends it with ErrRegained, and a refused probe passes.
+func TestVerifyRefusesAFailedGetgroupsAGroupLeftAndARegainedRoot(t *testing.T) {
+	uid, gid := ownIDs(t)
+	var probed []int
+	replace(t, &setuid, func(id int) error {
+		probed = append(probed, id)
+		return errRefused
+	})
+	replace(t, &getgroups, func() ([]int, error) { return nil, errRefused })
+	err := Verify(uid, gid)
+	if !errors.Is(err, errRefused) {
+		t.Fatalf("a failed getgroups: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "identity: getgroups: ") {
+		t.Fatalf("a failed getgroups: %q", err.Error())
+	}
+	if len(probed) != 0 {
+		t.Fatalf("root was probed after a failed getgroups: %v", probed)
+	}
+	replace(t, &getgroups, func() ([]int, error) { return []int{gid, gid + 1}, nil })
+	if err := Verify(uid, gid); err == nil || !strings.Contains(err.Error(), "supplementary group") {
+		t.Fatalf("a group left: %v", err)
+	}
+	replace(t, &getgroups, func() ([]int, error) { return []int{gid}, nil })
+	if err := Verify(uid, gid); err != nil {
+		t.Fatalf("a refused probe: %v", err)
+	}
+	replace(t, &setuid, func(id int) error {
+		probed = append(probed, id)
+		return nil
+	})
+	if err := Verify(uid, gid); !errors.Is(err, ErrRegained) {
+		t.Fatalf("a regained root: %v", err)
+	}
+	if len(probed) != 2 || probed[0] != 0 || probed[1] != 0 {
+		t.Fatalf("the probes of root were %v, not setuid(0) twice", probed)
 	}
 }
 

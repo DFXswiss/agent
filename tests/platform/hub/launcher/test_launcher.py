@@ -102,6 +102,24 @@ def test_an_ended_start_is_the_same_order_when_queued_again(bench: Bench) -> Non
         bench.enqueue("start", start_params(vm="vm-0000000f"), order_id=order_id)
 
 
+def test_an_ended_start_names_its_spec_and_the_reserve_and_no_boot_data(bench: Bench) -> None:
+    """Review 2 at 1e34d695: `Order.params` of a start whose result cleared its boot data is the stored spec with the
+    hub's `RESERVE_GIB` and without `boot`, and it leaves the stored spec as it was."""
+    order_id = uuid7()
+    queued = bench.enqueue("start", start_params(), order_id=order_id)
+    assert bench.client.post(result_path(queued.id), json=done()).json() == {"state": "done"}
+    ended = bench.enqueue("start", start_params(), order_id=order_id)
+    assert (ended.state, ended.boot) == ("done", None)
+    stored = {key: value for key, value in start_params().items() if key != "boot"}
+    params = ended.params()
+    assert {key: value for key, value in params.items() if key != orders.RESERVED} == stored
+    assert params[orders.RESERVED] == orders.RESERVE_GIB
+    assert "boot" not in params
+    params["vm_id"] = "vm-0000000f"  # the answer is a copy: changing it changes no stored spec
+    assert dict(ended.spec) == stored
+    assert bench.rows("SELECT spec FROM hub.launcher_order WHERE id = %s", ended.id) == [(stored,)]
+
+
 def test_an_id_stored_by_another_producer_meanwhile_is_the_repeat_path(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
