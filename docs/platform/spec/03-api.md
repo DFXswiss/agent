@@ -5385,7 +5385,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
 - Endpoint: `GET /v1/device/tasks/{task}/ci` **(CI-LOGS)**
   - Right: device:wg
-  - Request → Response: `?before&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`
+  - Request → Response: `?before&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
+    a page holds at most 1 MiB of stored event bytes beyond its first event and ends once it has read for 30 ms, `more` true while older events are left (ADR-1191)
 - Endpoint: `GET /v1/device/workgroups/{wg}/usage` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?since&until&by=task|session&before&limit` → `{workgroup_id,since,until,by,total,rows,next_before}`: the sessions of the workgroup started in the period (or their tasks) with their whole usage counters, charged amount, runtime and operation counts; `total` on the first page only (ADR-097 §4)

@@ -12,6 +12,13 @@ Measured by the hub's own timer (`agent_hub.http.timing`, the line `hub.request 
 page by page as its reader does until `limit` events are held or the scope ends, `RUNS` times, so the connections of the
 pool also run the plans PostgreSQL keeps after some executions. No request may pass the bound; a request holds its
 statements (`db_ms`), so none of those does either.
+
+The newest events of production lie on pages no VACUUM has seen yet (`hub.event` is vacuumed after 10,000 inserts),
+and there a search that an index answers alone reads the table for every entry.
+`test_rows_no_vacuum_has_seen_hold_the_bound` seeds that (`FRESH_SEED`): no VACUUM at all, and the layout that costs a
+page most. Every `PERIOD` positions a stretch holds nothing a read serves (`ci.check`, `browser.action` and rows a
+cleanup removed, longer than a window of `agent_hub.events.read`), so the page searches by kind, and before and behind
+it lie at least 51 events of each of some 50 kinds, spread evenly, each on a page of its own.
 """
 
 from __future__ import annotations
@@ -19,12 +26,15 @@ from __future__ import annotations
 import logging
 import re
 import statistics
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.device.pull import WG_KINDS
+from agent_hub.events import read, watched
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -69,6 +79,38 @@ FROM hub.scope_head h
 WHERE h.scope_id = %(scope)s
 """
 HEAD = "UPDATE hub.scope_head SET seq = seq + %(rows)s WHERE scope_id = %(scope)s"
+FRESH_ROWS, PERIOD = 30_000, 5_000
+CHECKS, WATCHED, REMOVED, SERVED = 2_000, 2_300, 2_600, 2_900
+"""Where in each period `ci.check`, `browser.action` and the removed rows begin and the served events go on."""
+EVERY = sorted(read.KINDS - watched.KINDS)
+FRESH_SEED = """
+INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind,
+  kind, ref, epoch, ts, lh, header_text, ct, sig, size, origin_device_id, origin_seq, received_at)
+SELECT s.scope_id, h.seq + g, gen_random_uuid(), t.scope, t.org_id, s.scope_id,
+  CASE WHEN s.scope_id = h.scope_id THEN %(task)s::uuid ELSE s.scope_id END,
+  CASE WHEN s.scope_id = h.scope_id THEN %(session)s::uuid ELSE s.scope_id END, t.author_id, t.author_kind,
+  CASE WHEN g %% %(period)s >= %(checks)s AND g %% %(period)s < %(watched)s THEN 'ci.check'
+    WHEN g %% %(period)s >= %(watched)s AND g %% %(period)s < %(served)s THEN 'browser.action'
+    ELSE (%(kinds)s::text[])[1 + g %% cardinality(%(kinds)s::text[])] END,
+  '', t.epoch, t.ts, t.lh, t.header_text, c.ct, t.sig, octet_length(c.ct), NULL, NULL, t.received_at
+FROM hub.scope_head h
+  JOIN LATERAL (SELECT * FROM hub.event e WHERE e.scope_id = h.scope_id ORDER BY e.scope_seq DESC LIMIT 1) t ON true
+  CROSS JOIN generate_series(1, %(rows)s) AS g CROSS JOIN unnest(%(scope)s || %(foreign)s::uuid[]) AS s(scope_id)
+  CROSS JOIN LATERAL (SELECT decode(repeat(md5(g::text), 30 + g %% 60), 'hex') AS ct) c
+WHERE h.scope_id = %(scope)s ORDER BY g
+"""
+REMOVE = """
+DELETE FROM hub.event WHERE scope_id = %(scope)s AND kind = 'browser.action' AND scope_seq > %(base)s
+  AND (scope_seq - %(base)s) %% %(period)s >= %(removed)s
+"""
+TABLE = "SELECT relallvisible, reltuples FROM pg_catalog.pg_class WHERE oid = 'hub.event'::regclass"
+
+
+def _table(admin: psycopg.Connection[Any]) -> tuple[int, int]:
+    """The pages of `hub.event` a VACUUM marked all-visible, and its rows at the last ANALYZE."""
+    row = admin.execute(TABLE).fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1])
 
 
 @pytest.fixture
@@ -138,28 +180,104 @@ PULLS: dict[str, dict[str, Any]] = {
 }
 
 
+def _judged(
+    name: str, walk: Any, client: Any, scope: str, queries: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
+) -> list[float]:
+    """Reads each of `queries` with `walk` and prints the figures of its requests at the hub; those over the bound."""
+    caplog.clear()
+    asked = [walk(client, scope, query) for query in queries]
+    found = [
+        (float(m.group(2)), int(m.group(3)), float(m.group(4)))
+        for record in caplog.records
+        if (m := HUB_LINE.search(record.getMessage())) is not None
+    ]
+    assert len(found) == sum(requests for _held, requests in asked)
+    assert walk is _pull or min(held for held, _requests in asked) == queries[0]["limit"], name
+    ordered = sorted(item[0] for item in found)
+    print(
+        f"\n{name}: requests={len(found)} pages={max(item[1] for item in asked)}"
+        f" events={max(item[0] for item in asked)} statements_max={max(item[1] for item in found)}"
+        f" p50_ms={statistics.median(ordered):.2f} max_ms={ordered[-1]:.2f}"
+        f" db_ms_max={max(item[2] for item in found):.2f} over_100_ms={sum(ms > BOUND_MS for ms in ordered)}"
+    )
+    return [ms for ms in ordered if ms > BOUND_MS]
+
+
 def test_every_page_holds_the_bound_at_volume(scene: Scene, fleet: Fleet, caplog: pytest.LogCaptureFixture) -> None:
     assert set(CHAT.split(",")) <= WG_KINDS
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     browser, device = scene.reader.browser, fleet.client(scene.device)
     over: dict[str, list[float]] = {}
-    for read, client, cases in ((_walk, browser, READS), (_pull, device, PULLS)):
+    for walk, client, cases in ((_walk, browser, READS), (_pull, device, PULLS)):
         for name, query in cases.items():
-            caplog.clear()
-            asked = [read(client, scene.wg, query) for _ in range(RUNS)]
-            found = [
-                (float(m.group(2)), int(m.group(3)), float(m.group(4)))
-                for record in caplog.records
-                if (m := HUB_LINE.search(record.getMessage())) is not None
-            ]
-            assert len(found) == sum(requests for _held, requests in asked)
-            assert read is _pull or min(held for held, _requests in asked) == query["limit"], name
-            ordered = sorted(item[0] for item in found)
-            print(
-                f"\n{name}: rows={ROWS} requests={len(found)} pages={max(item[1] for item in asked)}"
-                f" events={max(item[0] for item in asked)} statements_max={max(item[1] for item in found)}"
-                f" p50_ms={statistics.median(ordered):.2f} max_ms={ordered[-1]:.2f}"
-                f" db_ms_max={max(item[2] for item in found):.2f} over_100_ms={sum(ms > BOUND_MS for ms in ordered)}"
-            )
-            over[name] = [ms for ms in ordered if ms > BOUND_MS]
+            over[name] = _judged(name, walk, client, scene.wg, [query] * RUNS, caplog)
+    assert not {name: found for name, found in over.items() if found}
+
+
+@pytest.fixture
+def fresh(world: World, migrated_db: HubDatabase) -> Iterator[tuple[Scene, int]]:
+    """The scene with `FRESH_SEED` and the position it begins behind. Never `quiet`, whose VACUUM would set the
+    visibility map this is about: autovacuum is off for the table instead, and `ANALYZE` and `CHECKPOINT` keep the
+    seed's own work out of the measurement."""
+    found = org_device_scene(world)
+    assert found.post(found.writer, found.wg_event(found.writer)).status_code == 200
+    given: dict[str, Any] = {"rows": FRESH_ROWS, "scope": UUID(found.wg), "foreign": [uuid4(), uuid4()], "kinds": EVERY}
+    given |= {"task": TASK, "session": SESSION, "period": PERIOD, "checks": CHECKS, "watched": WATCHED}
+    given |= {"removed": REMOVED, "served": SERVED}
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.event SET (autovacuum_enabled = false)")
+        row = admin.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %(scope)s", given).fetchone()
+        assert row is not None
+        base = int(row[0])
+        with admin.transaction():
+            admin.execute(FRESH_SEED, given)
+            admin.execute(HEAD, given)
+        with admin.transaction():
+            admin.execute("SET LOCAL hub.prune = 'browser.action'")
+            removed = admin.execute(REMOVE, {**given, "base": base}).rowcount
+        assert removed == (SERVED - REMOVED) * FRESH_ROWS // PERIOD
+        admin.execute("ANALYZE hub.event")
+        admin.execute("CHECKPOINT")
+        yield found, base
+        assert _table(admin)[0] == 0  # no VACUUM came between
+        admin.execute("ALTER TABLE hub.event RESET (autovacuum_enabled)")
+
+
+FRESH_READS: dict[str, dict[str, Any]] = {
+    "every kind, forwards": {"after": WATCHED - 1, "limit": 200},
+    "every kind, backwards": {"before": SERVED, "limit": 200},
+    "every kind but the mass ones": {
+        "kinds": ",".join(sorted(set(EVERY) - read.MASS_KINDS - {"ci.check"})),
+        "after": CHECKS - 1,
+        "limit": 1000,
+    },
+    "every kind of the task": {"task": TASK, "after": WATCHED - 1, "limit": 200},
+    "every kind of the session": {"session": SESSION, "before": SERVED, "limit": 200},
+}
+FRESH_PULLS: dict[str, dict[str, Any]] = {"the runner's pull": {"after": CHECKS - 1, "limit": 200}}
+"""Each begins at the edge of a stretch, as the position within a period."""
+
+
+def test_rows_no_vacuum_has_seen_hold_the_bound(
+    fresh: tuple[Scene, int], fleet: Fleet, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every request that meets a stretch without a match on rows no VACUUM has seen (module docstring), `RUNS` per
+    case, each beginning at another stretch than the one before."""
+    scene, base = fresh
+    assert len(EVERY) * (read.SEGMENT_EVENTS + 1) <= CHECKS + PERIOD - SERVED  # enough of each kind between stretches
+    assert min(WATCHED - CHECKS, SERVED - WATCHED) > read.WINDOW
+    with migrated_db.admin() as admin:
+        visible, rows = _table(admin)
+    assert visible == 0
+    assert rows > FRESH_ROWS
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    browser, device = scene.reader.browser, fleet.client(scene.device)
+    over: dict[str, list[float]] = {}
+    for walk, client, cases in ((_walk, browser, FRESH_READS), (_pull, device, FRESH_PULLS)):
+        for name, query in cases.items():
+            way = "before" if "before" in query else "after"
+            starts = [base + run % (FRESH_ROWS // PERIOD - 1) * PERIOD + query[way] for run in range(RUNS)]
+            if way == "before":
+                starts = [start + PERIOD for start in starts]  # a whole period lies below
+            over[name] = _judged(name, walk, client, scene.wg, [{**query, way: start} for start in starts], caplog)
     assert not {name: found for name, found in over.items() if found}

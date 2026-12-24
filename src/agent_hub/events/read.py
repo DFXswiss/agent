@@ -35,6 +35,10 @@ workgroup), and the rows of other kinds between them.
   entries alone and in order. That is what keeps the plan: a search that also needs the table is planned by how many
   events a scope, a task or a session has on average, and for a long one PostgreSQL then read and sorted all of them
   before the first (1,344 ms for one task of 97,000 events).
+  The searches of the kinds are merged in order and stop at the segment's last event, so they read one entry per kind
+  and one per event, about 100 for a read of every kind. That counts where no VACUUM has seen the newest rows yet:
+  there each entry reads its page of the table as well, and 51 entries of each of 50 kinds took up to 93 ms for one
+  statement on an idle server.
 - By window (`_window`), for a read of a scope that names no kinds or all of `MASS_KINDS` (the device pull): the at most
   `WINDOW_EVENTS` matching events among the next `WINDOW` positions of the scope, by its primary key; asking for each of
   some 60 kinds would read a page of the index for each. A position holds one event at most, so whatever the plan, no
@@ -193,7 +197,7 @@ def read_events(
     used, full = 0, False
     position = after if before is None else min(before, present + 1) if window else before
     # `more`: a matching event may lie beyond `position`; `certain`: that is known, and only then the page may end
-    more, certain = True, False
+    more, certain = bool(search.params()["kinds"]), False
     while more:
         room = not full and len(taken) < limit and used < max_bytes and clock() < until
         if certain and not room:
@@ -300,8 +304,9 @@ class _Search:
 
 @dataclass(frozen=True)
 class _Finder:
-    """How a segment finds the positions of its events: a statement that yields at most `SEGMENT_EVENTS + 1` of them in
-    the page's `order` behind the position `at`, and what the event of a found position must have as well (`joined`)."""
+    """How a segment finds the positions of its events: a statement that yields the next `count + 1` of them in the
+    page's `order` behind the position `at` (`count`: at most `SEGMENT_EVENTS`) and whether there were more than
+    `count` (`cut`), and what the event of a found position must have as well (`joined`)."""
 
     sql: str
     params: dict[str, Any]
@@ -310,7 +315,16 @@ class _Finder:
 
 
 def _by_kind(search: _Search) -> _Finder:
-    """The next positions of each kind, each through the index of its kind (module docstring, "Segments")."""
+    """The next positions of all kinds: one ordered search per kind through the index that holds the kind, merged
+    (module docstring, "Segments"). The kind of a search is a subselect, so its value never chooses the plan: a partial
+    index of one kind (`event_task_prompt_seq`) holds no epoch and would read the row of each older event it passes.
+
+    The limits count rows, and `DISTINCT` follows them. In a scope, and so for a task, a position is one row. A
+    session's positions come without their scope, and there the count relies on the rule that a session's events are
+    bound to its workgroup (`agent_hub.events.store.session_device`, `agent_hub.log.events`, `ROUTED_ONLY` of
+    `agent_hub.events.routes`): then a position is one row as well. Were a session stored in several scopes, a segment
+    would hold fewer positions and the page more segments, but none is lost: `cut` says that the merge stopped at its
+    limit, not at the end, and the page goes on behind the last position it holds."""
     joined: list[str] = []
     if search.ref is not None:
         # only the `ref` is a condition of the index (`IS NOT DISTINCT FROM` is none): no plan walks the events of a
@@ -332,13 +346,22 @@ def _by_kind(search: _Search) -> _Finder:
     else:
         clauses = ["scope_id = %(scope)s"]
     clauses += [*search.epochs(), "scope_seq < %(at)s" if search.backwards else "scope_seq > %(at)s"]
-    order = search.order()
+    order, params = search.order(), search.params()
+    where = " AND ".join(clauses)
+    branches = []
+    for number, kind in enumerate(params["kinds"]):
+        params[f"kind{number}"] = kind
+        branches.append(
+            f"(SELECT scope_seq FROM hub.event WHERE kind = (SELECT %(kind{number})s::text) AND {where}"
+            f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1})"
+        )
+    # the fixed limits tell the planner how few rows are wanted, whatever `count` is; `count` then stops the merge
     sql = (
-        "SELECT DISTINCT of_kind.scope_seq FROM unnest(%(kinds)s::text[]) AS wanted(kind) CROSS JOIN LATERAL ("
-        f"SELECT scope_seq FROM hub.event WHERE kind = wanted.kind AND {' AND '.join(clauses)}"
-        f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1}) AS of_kind ORDER BY of_kind.{order} LIMIT {SEGMENT_EVENTS + 1}"
+        "SELECT DISTINCT scope_seq, count(*) OVER () > %(count)s AS cut FROM (SELECT scope_seq FROM ("
+        f"SELECT scope_seq FROM ({' UNION ALL '.join(branches)}) AS of_kind"
+        f" ORDER BY {order} LIMIT {SEGMENT_EVENTS + 1}) AS merged ORDER BY {order} LIMIT %(count)s + 1) AS next"
     )
-    return _Finder(sql, search.params(), order, " AND ".join(joined) or "TRUE")
+    return _Finder(sql, params, order, " AND ".join(joined) or "TRUE")
 
 
 def _window(
@@ -387,7 +410,7 @@ def _segment(
         "SELECT scope_seq, received_at, header_text, ct, sig, bytes, followed FROM ("
         f"SELECT found.scope_seq, received_at, header_text, ct, sig, {_SIZE} AS bytes,"
         f" sum({_SIZE}) OVER (ORDER BY {order} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before,"
-        " row_number() OVER w AS n, lead(found.scope_seq) OVER w IS NOT NULL AS followed"
+        " row_number() OVER w AS n, lead(found.scope_seq) OVER w IS NOT NULL OR found.cut AS followed"
         f" FROM ({find.sql}) AS found LEFT JOIN LATERAL ("
         "SELECT kind, epoch, task_id, session_id, received_at, header_text, ct, sig, size FROM hub.event"
         f" WHERE scope_id = %(scope)s AND scope_seq = found.scope_seq OFFSET 0) AS e ON {find.joined}"

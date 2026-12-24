@@ -27,6 +27,7 @@ import pytest
 
 from agent_hub.device import pull
 from agent_hub.device.access import DeviceView, OrgView, device_view
+from agent_hub.events import read
 from agent_hub.events.read import EventPage, first_older_seq, first_seq, read_events
 from agent_hub.events.read import heads as read_heads
 from agent_hub.http import timing
@@ -275,7 +276,10 @@ def _heads(estate: Estate, device: Actor) -> tuple[DeviceView, dict[UUID, int]]:
 def test_the_answers_equal_the_reads_per_scope(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every combination of cursors, kinds, limit and `heads` for both devices, then the byte bound of one event, `task`
     and `ref`: the same answer and the same drained scopes as before; the variety covers full pages, `more: true`,
-    empty answers and drained and undrained scopes."""
+    empty answers and drained and undrained scopes. The clock of both stands still: where a page ends by its time
+    (`agent_hub.events.read.PAGE_SECONDS`) depends on the machine, not on the reads compared here."""
+    monkeypatch.setattr(read, "clock", lambda: 0.0)
+    monkeypatch.setattr(pull, "clock", lambda: 0.0)
     seen: set[str] = set()
     for device in (estate.device, estate.newcomer):
         view, heads = _heads(estate, device)

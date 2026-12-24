@@ -3013,7 +3013,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
   like the inbox and keeps it only in memory, `queries.refetch`; the title and agent name are asked for by the
   position the mark keeps, one request each, also for the title of a session start's harness context, and only
-  while the device keeps no such event of the task since (`sessions.profiles.kept`); a range the hub still has more of after 1000 pages refuses the read
+  while the device keeps no such event of the task since (`sessions.profiles.kept`); a range the hub still has more of after 4000 pages (at most 1 MiB each) refuses the read
   `unavailable`; only the events up to the mark are deleted, a later one stays for a later round; a digest of each prompt of the task the device withdrew,
   `runner.read_refetch_withdrawn`, keeps it out of the refetched chat) and after what the workgroup's merge gate reads
   of the task is kept (`runner.merge_gate_fact`, `reviews.gate_facts.keep`: per succeeded `review.verdict` the

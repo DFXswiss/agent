@@ -6,7 +6,7 @@
   whose rows a cleanup removed.
 - A page ends once its time is over, says so (`short`) and names where the next one goes on; it always holds an event.
 - No statement reads an event of another kind, with the plan for its values and with the generic plan, on a table where
-  the kind asked for is rare.
+  the kind asked for is rare; and the search of many kinds reads one entry per kind and one per event.
 """
 
 from __future__ import annotations
@@ -282,6 +282,9 @@ class Planned:
     def __init__(self, connection: Any) -> None:
         self.connection = connection
         self.nodes: list[dict[str, Any]] = []
+        self.entries: list[tuple[int, int]] = []
+        """Per search by kind, the entries it read of the index of its filter and the most it may read: the next one of
+        each kind, and one more for each position it found."""
 
     def _walk(self, node: dict[str, Any]) -> None:
         self.nodes.append(node)
@@ -300,7 +303,12 @@ class Planned:
             f"EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE segment ({', '.join(['%s'] * len(used))})",
             [params[name] for name in used],
         )
+        begun = len(self.nodes)
         self._walk(self.connection.execute(text, prepare=False).fetchone()[0][0]["Plan"])
+        if "kind0" in params:
+            scans = [node for node in self.nodes[begun:] if node.get("Index Name", "event_pkey") != "event_pkey"]
+            read_of_index = sum(int(node["Actual Rows"] * node["Actual Loops"]) for node in scans)
+            self.entries.append((read_of_index, len(params["kinds"]) + params["count"]))
         return self.connection.execute(query, params, prepare=False)
 
 
@@ -331,6 +339,9 @@ RARE: tuple[tuple[dict[str, Any], str], ...] = (
     ({"kinds": {"task.meta"}, "session": SESSIONS[0]}, "event_session_kind"),
     ({"kinds": {"task.meta"}, "ref": REFS[0], "task": TASKS[0]}, "event_kind_ref"),
     ({"ref": REFS[0]}, "event_kind_ref"),
+    ({"task": TASKS[0]}, "event_task_kind"),
+    ({"session": SESSIONS[0]}, "event_session_kind"),
+    ({"kinds": read.KINDS - {"session.tool"}}, "event_scope_kind"),
     ({}, "event_pkey"),
     ({"kinds": {*read.MASS_KINDS, "prompt"}, "min_epoch": 2}, "event_pkey"),
 )
@@ -342,7 +353,10 @@ def test_no_statement_reads_an_event_of_another_kind(
 ) -> None:
     """One `task.meta` in 500 events: the positions come from the index of the filter, which holds the kind before the
     position, so a statement reads at most the rows of its segment and the one behind it, per kind, and drops only rows
-    beyond the segment's end. A read of nearly every kind reads at most the rows of its window."""
+    beyond the segment's end. A search of many kinds is merged, so it reads one entry per kind and one per event, not
+    a segment of each kind (on rows no VACUUM has seen each entry reads the table as well,
+    `tests/platform/hub/device/test_event_pages_timing.py`). A read of nearly every kind reads at most the rows of its
+    window."""
     monkeypatch.setattr(read, "clock", lambda: 0.0)
     kinds = ["task.meta"] + ["session.tool"] * 499
     given: dict[str, Any] = {"tasks": [TASKS[0]] * 3, "sessions": [SESSIONS[0]] * 5, "refs": list(REFS), "kinds": kinds}
@@ -359,7 +373,15 @@ def test_no_statement_reads_an_event_of_another_kind(
                 read.read_events(cast(Any, planned), SCOPE, limit=60, **cast(Any, place), **query)
                 nodes = [node for node in planned.nodes if node.get("Relation Name") != "scope_head"]
                 used = {node["Index Name"] for node in nodes if "Index Name" in node}
-                assert index in used <= {index, "event_pkey"}, (query, used)  # the found rows by their position
+                if index == "event_pkey":  # a window: its positions bound the rows of either index
+                    assert used <= {"event_pkey", "event_scope_kind"}, (query, used)
+                else:
+                    assert index in used <= {index, "event_pkey"}, (query, used)  # the found rows by their position
+                assert index == "event_pkey" or planned.entries, query
+                assert index == "event_kind_ref" or all(count <= bound for count, bound in planned.entries), (
+                    query,
+                    planned.entries,
+                )
                 most = read.WINDOW if index == "event_pkey" else read.SEGMENT_EVENTS + 1
                 asked = len(query.get("kinds", read.KINDS))
                 for node in nodes:
