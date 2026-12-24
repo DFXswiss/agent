@@ -233,6 +233,24 @@ def test_a_new_window_starts_with_nothing_spent() -> None:
     assert found.spent == {4600.0: {"t": 1}}  # the ended window is dropped
 
 
+def test_reads_counted_without_a_reset_end_once_a_window_is_named() -> None:
+    """Review 2 of #2416 at ee6cea21, finding 2: what sessions read while GitHub named no reset outlived the windows
+    named after it and held a session again once a word without a reset came back. Red on that state: the busy
+    session was held at 2 499 of 5 000 for its 2 400 reads of before."""
+    now = 100.0
+    found = quota.Budget(limit=LIMIT, remaining=2600)  # GitHub named no reset
+    for _ in range(2400):
+        found.spend("github.get_checks", "busy")
+    for _ in range(10):
+        found.spend("github.get_checks", "quiet")
+    assert found.spent == {None: {"busy": 2400, "quiet": 10}}
+    found.reset, found.seen = 1000.0, now  # a word of a named window, as the client notes it
+    found.spend("github.comment", "busy", "write")  # one counted write in it, no read
+    assert found.spent == {}
+    found.remaining, found.reset = 2499, None  # a word without a reset again
+    assert found.hold("read", "busy", now) is None
+
+
 def test_a_held_background_read_fails_rate_limited_and_is_noted(github: GitHub) -> None:
     async def body() -> None:
         gate = RateGate()

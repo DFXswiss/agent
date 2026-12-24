@@ -465,6 +465,13 @@ def _more_used(found: tuple[int, int, float | None], other: tuple[int, int, floa
     return used > theirs or (used == theirs and found[0] > other[0])
 
 
+def _scaled(floors: Mapping[str, int], limit: int, named: int) -> dict[str, int]:
+    """The hub's `floors` for a view of limit `named`, scaled up to `limit` where that is higher and rounded up: the
+    hub's floors grow with the limit at most in proportion (`Budget.basis`)."""
+    scale = max(limit / named, 1.0)
+    return {lane: math.ceil(floor * scale) for lane, floor in floors.items()}
+
+
 @dataclass
 class Budget:
     """GitHub's last word on one resource of one account (module docstring), the counted reads of each session per
@@ -523,7 +530,8 @@ class Budget:
         most used (`_more_used`, as the hub's `view.limit_and_remaining`: an App installation's limit can change within
         a window, and a word before the change must not lend its remaining to the new limit); while the limits agree
         the lower remaining. The view comes with its reset, floors, end and sessions, and so does a word of its window
-        (the same reset, or none named). A word of another window - heard after the report, or after the view's reset
+        (the same reset, or none named), its floors scaled up to the word's limit where that is higher (`_scaled`). A
+        word of another window - heard after the report, or after the view's reset
         while the view has not run out - has no floors of the hub yet: it gets the view's floors of a window from its
         start (`Shared.following`, the highest the hub's read floors reach for the rates it measured), each scaled up
         to the word's own limit where that is higher than the view's (the hub's floors grow with the limit at most in
@@ -541,12 +549,11 @@ class Budget:
             if local is None or _more_used(viewed, local):
                 local = viewed
             if local[2] is None or local[2] == found.reset:  # the view's window: its floors, their end and its sessions
-                floors = self._kept(local[0], found.floors)
+                floors = self._kept(local[0], _scaled(found.floors, local[0], found.limit))
                 return Basis(local[0], local[1], found.reset, floors, found.until, found.sessions)
         if local is None or shared is None or not shared.following:  # the daemon's own floors
             return None if local is None else Basis(local[0], local[1], local[2], self._kept(local[0], None))
-        scale = max(local[0] / shared.limit, 1.0)  # a word of a higher limit: the following floors scaled to it
-        following = {lane: math.ceil(floor * scale) for lane, floor in shared.following.items()}
+        following = _scaled(shared.following, local[0], shared.limit)
         return Basis(local[0], local[1], local[2], self._kept(local[0], following), shared.until)
 
     def current(self, now: float) -> tuple[int, int, float | None] | None:
@@ -582,17 +589,19 @@ class Budget:
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
         """One counted request of `lane` and `session` in the window its own answer names (`reset`: the client notes
         the answer first): counted for the next report, taken from the hub's view of that window, and counted for the
-        session in that window, where a window that has ended by GitHub's last word (`seen`) is dropped. Background
-        work done for a session (`keeper`, `outcomes`) is not the session's own and is not counted for its fair share,
-        and neither is a write: the fair share (`fair`) splits the limit without the write reserve between the
-        sessions' reads, and a write never waits, so a session that commits, pushes or comments a lot does not lose
-        its reads to its writes (incident of 2026-12-22)."""
+        session in that window; a window that has ended by GitHub's last word (`seen`) is dropped, and so is what was
+        counted without a reset once GitHub names one. Background work done for a session (`keeper`, `outcomes`) is
+        not the session's own and is not counted for its fair share, and neither is a write: the fair share (`fair`)
+        splits the limit without the write reserve between the sessions' reads, and a write never waits, so a session
+        that commits, pushes or comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
         if self.shared is not None and self.reset in (None, self.shared.reset):
             self.shared.spent += 1
+        seen = self.seen or 0.0
+        self.spent = {
+            reset: found for reset, found in self.spent.items() if reset == self.reset or (reset or 0.0) > seen
+        }
         if session is not None and kind not in BACKGROUND_KINDS and lane != "write":
-            seen = self.seen or 0.0
-            self.spent = {reset: found for reset, found in self.spent.items() if reset is None or reset > seen}
             window = self.spent.setdefault(self.reset, {})
             window[session] = window.get(session, 0) + 1
 

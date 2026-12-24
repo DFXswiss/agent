@@ -372,6 +372,22 @@ def test_a_limit_raised_within_a_window_is_paired_with_its_own_remaining_by_the_
     assert agree.current(now) == (LIMIT, 3000, 3600.0)
 
 
+def test_a_word_of_the_view_s_window_with_a_higher_limit_meets_the_view_s_floors_scaled_to_it() -> None:
+    """Review 2 of #2416 at ee6cea21, finding 1: a counted write answered a raised limit in the view's own window, the
+    word won as the higher limit at equal use, and the view's read floor of the old limit admitted a read below the
+    write reserve of the new one. Red on that state: the read at 2 282 went against the floor of 2 280."""
+    now = 1800.0
+    budget = quota.Budget(limit=7800, remaining=2233, reset=3600.0, seen=now)
+    viewed = shared(2233, until=now + 60, floors={"read": 2280, "background": 5000})
+    budget.shared = dataclasses.replace(viewed, limit=7800)
+    budget.limit, budget.remaining = 7850, 2282  # GitHub's answer to the write, noted before it is counted
+    budget.spend("github.comment", "s", "write")  # taken from the view of the same window: 5 568 used on both
+    assert budget.current(now) == (7850, 2282, 3600.0)
+    assert floors_of(budget, now)["read"] == 2295  # 2 280 x 7 850 / 7 800, rounded up
+    assert budget.hold("read", None, now) == pytest.approx(60.0)  # until the view runs out
+    assert budget.hold("write", None, now) is None
+
+
 def test_holds_and_counts_are_kept_for_the_next_report() -> None:
     budget = local(4000)
     budget.spend("github.get_checks", "s", "read")
