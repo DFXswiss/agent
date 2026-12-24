@@ -304,14 +304,14 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
     """The definition places the rows of every report `read` knows, whatever suite they come from."""
     never: dict[str, object] = {"status": "skipped", "results": []}
     passed: dict[str, object] = {"status": "expected", "results": [attempt("passed")]}
-    finished = [{"Action": "run", "Test": "TestA", "Time": AT}, {"Action": "pass", "Test": "TestA", "Elapsed": 1}]
+    started: dict[str, object] = {"Action": "run", "Test": "TestA", "Time": AT}
     legacy, platform = (
         f'<testsuite timestamp="{AT}"><testcase classname="{file}" name="test_c" time="1"/></testsuite>'
         for file in ("tests.test_old", "hub.test_a")
     )
     given = {
         VITEST_ROW: [vitest(root, ("passed", 2))],
-        "launcher/internal/a::TestA": [events(*finished)],
+        "launcher/internal/a::TestA": [events(started, {"Action": "pass", "Test": "TestA", "Elapsed": 1})],
         "tests/test_old.py::test_c": [legacy],
         "tests/platform/hub/test_a.py::test_c": [platform],
     }
