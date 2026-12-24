@@ -18,7 +18,7 @@ import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { type Paged, RULE_DESCRIPTION_MAX, RULE_KIND } from '../../../src/core/work/automation';
 import { WORK_MANAGEMENT } from '../../../src/core/work/features';
-import { RESOLUTION_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
+import { RESOLUTION_KIND, TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import { TOPIC_KIND } from '../../../src/core/tasks/tickets';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { useLaterPages, useReadableWorkgroups, useRuns } from '../../../src/ui/screens/automation/hooks';
@@ -945,8 +945,15 @@ describe('the full lists of the rules', () => {
       throw new HubError('unavailable', 503);
     });
     fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-    expect(await screen.findByTestId('automation.org.all.more-failed')).toHaveTextContent('could not be read');
+    // the failed next page is said by the shared read state above the rows read before, with "Reload"
+    const failed = await screen.findByTestId('automation.org.all.more.failed');
+    expect(failed).toHaveTextContent('could not be read');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5);
+    hub(t, { live: [rule(t, id(1))], archived, page: 2 });
+    fireEvent.click(screen.getByTestId('automation.org.all.more.reload'));
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(6));
+    expect(screen.queryByTestId('automation.org.all.more.failed')).toBeNull();
   });
 
   it('says an empty full list, a failed read and a reader without the scope', async () => {
@@ -2113,6 +2120,150 @@ describe('every read of the pages side by side, at every visit and after every w
   });
 });
 
+describe('the prefixes, the read state and "New rule" after a write, a re-read or a lost right', () => {
+  const runsRoute = (t: World) => `GET /v1/orgs/${t.org}/rules/${RULE}/runs`;
+  const pages = [
+    ['the page of a rule', rulePage, 'automation.runs.list.item'],
+    ['the full list of its runs', (t: World) => `${rulePage(t)}/runs`, 'automation.runs.item'],
+  ] as const;
+
+  for (const [where, path, shown] of pages) {
+    it(`reads the key prefixes again at every visit of ${where}, so a stored task row shows a changed prefix`, async () => {
+      const t = await world({ member: true });
+      hub(t, { runs: [run(1)] });
+      putTasks(t.store, [
+        taskRow(t, { task_id: TASK, number: 7, key: { topic_id: TOPIC, number: 7 } }) as unknown as TaskRow,
+      ]);
+      const current = { prefix: 'OPS' };
+      let seq = 500;
+      t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+        if (decodeURIComponent(target).includes(TOPIC_KEY_KIND)) {
+          names(t, [[TOPIC_KEY_KIND, TOPIC, { key: current.prefix, former_keys: [] }]], (seq += 1));
+        }
+        return { events: [], next_before: null };
+      });
+      const key = () => within(screen.getAllByTestId('automation.run')[0]!).queryByTestId('work.key');
+      const router = mount(t, path(t));
+      await waitFor(() => expect(key()).toHaveTextContent('OPS-7'));
+      await act(async () => router.navigate('/elsewhere'));
+      // another admin changes the topic's prefix before the next visit, without a live event
+      current.prefix = 'SEC';
+      await act(async () => router.navigate(path(t)));
+      await waitFor(() => expect(key()).toHaveTextContent('SEC-7'));
+    });
+
+    it(`says a failed first read of the runs on ${where} with the shared read state, and its Reload hands the focus to the heading`, async () => {
+      const t = await world({ member: true });
+      hub(t, { runs: [run(1)] });
+      let fail = true;
+      t.client.on(runsRoute(t), () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return { runs: [run(1)], next_before: null };
+      });
+      mount(t, path(t));
+      expect(await screen.findByTestId('automation.runs.failed')).toHaveAttribute('data-code', 'unavailable');
+      const reload = screen.getByTestId('automation.runs.reload');
+      expect(reload).toHaveTextContent('Reload');
+      // the keyboard's Reload: the button has the focus when it is pressed
+      reload.focus();
+      fail = false;
+      fireEvent.click(reload);
+      expect(await screen.findAllByTestId(shown)).toHaveLength(1);
+      expect(screen.queryByTestId('automation.runs.failed')).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+    });
+  }
+
+  it('holds "New rule" while the list is read again after a save, and offers none when the organization is full then', async () => {
+    const t = await world();
+    hub(t);
+    const original = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) =>
+      method === 'PUT' ? { rule: rule(t, target.split('/').at(-1)!) } : original(method, target, init),
+    );
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    // the read after the save and a catalog asked meanwhile answer only when released: the saved rule was the last the
+    // organization may hold, so the read after it says the organization is full
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rules`, async () => {
+      await gate;
+      return { rules: [rule(t, RULE)], next_before: null, full: true, full_reason: 'live' };
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, async () => {
+      await gate;
+      return { catalog: { templates: TEMPLATES } };
+    });
+    const catalogs = t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`).length;
+    fireEvent.submit(within(dialog).getByTestId('automation.new.form'));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    // the save is answered, its re-read is not: "New rule" waits for it and asks for no catalog
+    expect(screen.getByTestId('automation.new.open')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    await act(async () => {});
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`)).toHaveLength(catalogs);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('automation.org.full')).toBeInTheDocument());
+    expect(screen.queryByTestId('automation.new.open')).toBeNull();
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
+  it('opens no dialog from a catalog that answers after the reader lost the right to add a rule', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, async () => {
+      await gate;
+      return { catalog: { templates: TEMPLATES } };
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    act(() => stranger(t));
+    await act(async () => release());
+    expect(await screen.findByTestId('automation.org.not-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
+  it('closes an unsubmitted dialog when the reader loses the right, and keeps a submitted one to recover it', async () => {
+    const t = await world();
+    hub(t);
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    await screen.findByTestId('automation.new');
+    act(() => stranger(t));
+    await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+    cleanup();
+    // a creation without an answer may be stored: its dialog stays, held, so "Try again" recovers exactly it
+    const u = await world();
+    hub(u);
+    const original = u.client.request.bind(u.client);
+    vi.spyOn(u.client, 'request').mockImplementation(async (method, target, init) => {
+      if (method === 'PUT') throw new HubError('unavailable', 503);
+      return original(method, target, init);
+    });
+    mount(u, org(u));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    const dialog = await screen.findByTestId('automation.new');
+    fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+    expect(await within(dialog).findByTestId('automation.new.held')).toBeInTheDocument();
+    act(() => stranger(u));
+    await act(async () => {});
+    expect(screen.getByTestId('automation.new')).toBeInTheDocument();
+    expect(within(screen.getByTestId('automation.new')).getByTestId('automation.new.held')).toBeInTheDocument();
+  });
+});
+
 describe('the runs of a rule', () => {
   it('shows the first ten runs of the reader workgroup with their task, outcome and depth, and links the rest', async () => {
     const t = await world({ member: true });
@@ -2204,7 +2355,7 @@ describe('the runs of a rule', () => {
     mount(u, rulePage(u));
     expect(await screen.findByTestId('automation.runs.failed')).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByTestId('automation.runs.retry'));
+    fireEvent.click(screen.getByTestId('automation.runs.reload'));
     expect(await screen.findAllByTestId('automation.runs.list.item')).toHaveLength(1);
   });
 
@@ -2239,7 +2390,13 @@ describe('the runs of a rule', () => {
       throw new HubError('unavailable', 503);
     });
     fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-    expect(await screen.findByTestId('automation.runs.more-failed')).toBeInTheDocument();
+    // the failed next page is said by the shared read state above the runs read before, with "Reload"
+    expect(await screen.findByTestId('automation.runs.more.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(4);
+    hub(t, { runs: Array.from({ length: 5 }, (_, index) => run(index)), runsPage: 2 });
+    fireEvent.click(screen.getByTestId('automation.runs.more.reload'));
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(5));
+    expect(screen.queryByTestId('automation.runs.more.failed')).toBeNull();
   });
 
   it('drops a next page of runs that answers after the workgroup changed', async () => {
@@ -2346,7 +2503,7 @@ describe('the runs of a rule', () => {
     mount(u, `${rulePage(u)}/runs`);
     expect(await screen.findByTestId('automation.runs.failed')).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByTestId('automation.runs.retry'));
+    fireEvent.click(screen.getByTestId('automation.runs.reload'));
     expect(await screen.findByTestId('automation.runs.empty')).toBeInTheDocument();
     cleanup();
     const v = await world({ member: true });
