@@ -40,8 +40,9 @@ amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with 
 history without file contents into the job's shallow checkout, so every pull request and release head is checked;
 elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
 
-After that guard `platform` runs `scripts/response_times_touched.py` (`touched_guard`) against the same history: an
-endpoint the change touches and did not measure again fails the run.
+After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
+against the same history: an endpoint the change touches and did not measure again fails the run, and so does a heavy
+test run it touches that is not renewed or did not pass. Neither starts a test or a hub.
 """
 
 from __future__ import annotations
@@ -69,8 +70,11 @@ UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 RAISE_GUARD = ("scripts/runner_raises.py",)
 """The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
 `--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
-TOUCHED_GUARD = "scripts/response_times_touched.py"
-"""The check of the touched endpoints that `platform` runs after it (`touched_guard`)."""
+TOUCHED_GUARDS = {
+    "endpoints": ("scripts/response_times_touched.py",),
+    "heavy test runs": ("scripts/due_tests.py", "check"),
+}
+"""The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
@@ -279,7 +283,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 2
-    guarded = (raise_guard(), touched_guard()) if suite == "platform" else ()
+    guarded = (raise_guard(), *map(touched_guard, TOUCHED_GUARDS)) if suite == "platform" else ()
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)
     return subprocess.run(run, cwd=base(suite), check=False).returncode or next((code for code in guarded if code), 0)
@@ -301,12 +305,12 @@ def raise_guard() -> int:
     return done.returncode
 
 
-def touched_guard() -> int:
-    """The endpoints this change touches, each measured again (`scripts/response_times_touched.py`). It reads the
-    history `raise_guard` fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there."""
-    done = subprocess.run([sys.executable, TOUCHED_GUARD], cwd=ROOT, check=False)
+def touched_guard(what: str) -> int:
+    """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
+    fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there."""
+    done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)
     if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
-        print("touched endpoints not checked: no git history of origin/develop here", file=sys.stderr)
+        print(f"touched {what} not checked: no git history of origin/develop here", file=sys.stderr)
         return 0
     return done.returncode
 

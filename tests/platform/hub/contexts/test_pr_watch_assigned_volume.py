@@ -394,6 +394,7 @@ class Assigned:
         return [("org", str(wg)) for wg in self.wgs]
 
 
+@pytest.mark.timing
 def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
     migrated_db: HubDatabase, fixed: tuple[list[UUID], UUID, UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:

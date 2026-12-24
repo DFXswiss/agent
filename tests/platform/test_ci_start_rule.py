@@ -151,15 +151,15 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "4c729858eac5e958c6811bc76138580b2d4f5b81f3b779fd6801fbf2c82c6759",
+    RELEASE_GATE_FILE: "67fb5d32d13a029e9ffa4f82421df73f2f93847decd45c25f2c753cc41c4f16f",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "2555b83475f96a520792fe423afc1a531d7c35ace78d12fec69deb145f19e933",
-    "scripts/heavy_tests.py": "b46d9f86de5eae9be6753b619e102c5fc720f0b4ee1f8665c0ab7bb3138a7038",
-    "scripts/last_test_results.py": "3c3060d1871519168d72b9b6e775d271acbd1adf5ce9e0bdb6526bae292e1912",
+    "scripts/heavy_tests.py": "3d4ca7715268adb7d06bf59e84586a5b4f1a2a03c53dc1790f717b99884296c7",
+    "scripts/last_test_results.py": "f9c6f199530f4fd06404ec8670f35dced5f64f7973eaf9645f77fd5ff50f79a8",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
@@ -183,7 +183,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "1eeb10cccceac9b6d06faaf87bb7b4dfa5c7f0f94a0eafb60e567f92cdb8b14d",
+    f"{WF}{RELEASE_GATE_FILE}": "a7a6a5d0cd2b82acdcad120b7cb65a9c042005c4ec7e890c258dfc55a861de4b",
     f"{WF}{HEAVY_CHECK_FILE}": "758904110fdfebeb0a4adbcfab6ff6396d928525dd982f18d6303f691422aac2",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",

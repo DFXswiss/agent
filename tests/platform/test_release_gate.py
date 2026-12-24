@@ -25,6 +25,7 @@ import re
 import signal
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -68,13 +69,16 @@ JOBS = {
 NOT_STARTED_TEXT = "not started - start the workflow by hand on staging"
 
 FAKE_GH = r"""
-import json, os, signal, sys
+import json, os, signal, sys, time
 state = json.load(open(os.environ["FAKE_STATE"]))
 args = sys.argv[1:]
 with open(os.environ["FAKE_CALLS"], "a") as calls:
     calls.write(json.dumps(args) + "\n")
 assert args[0] == "api", args
 def fail(path):
+    for part, times, seconds in state.get("hang", []):
+        if part in path and seen(part) <= times:
+            time.sleep(seconds)
     for part in state.get("fail", []):
         if part in path:
             sys.stderr.write("gh: Server Error (HTTP 500)\n")
@@ -482,6 +486,7 @@ def run_release_gate(
     existing: list[dict[str, str]] | None = None,
     fail: list[str] | None = None,
     flaky: list[tuple[str, int, str]] | None = None,
+    hang: list[tuple[str, int, float]] | None = None,
     unfiltered: bool = False,
     unfiltered_pulls: bool = False,
     event: str = "issue_comment",
@@ -500,6 +505,7 @@ def run_release_gate(
     runs of the gate itself (a run with `after: k` shows only from the (k+1)-th listing on), and their jobs come from
     `jobs` by run ID. `staging` are the open release pull requests develop -> staging, `heavy` is what the double of the
     heavy results check answers (default: passed), `scripts` runs the real one of that directory on `server`.
+    `hang` lets the first calls of a path wait so many seconds before they answer (path, calls, seconds).
     `summary_path` is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside
     GitHub)."""
     default_runs, default_jobs = green_runs()
@@ -524,6 +530,7 @@ def run_release_gate(
         "existing": existing or [],
         "fail": fail or [],
         "flaky": [list(entry) for entry in flaky or []],
+        "hang": [list(entry) for entry in hang or []],
         "unfiltered": unfiltered,
         "unfiltered_pulls": unfiltered_pulls,
         "gate_runs": gate_runs or [],
@@ -1133,15 +1140,63 @@ def test_a_green_gate_turns_red_once_the_results_are_too_old(tmp_path: Path) -> 
     assert later.description() == f"{HEAVY}: {text}"
 
 
+OUT_OF_TIME = "not judged: the time limit of 5 s ran out; it is judged again on the next event"
+"""The text of a run with `judge_seconds="5"` that was not done in time."""
+CHECK_ENDED = re.compile(r"TimeoutExpired: Command .*heavy_results_check\.py.* timed out")
+[CLOSING_SECONDS] = [int(found) for found in re.findall(r"(?m)^CLOSING_SECONDS = (\d+)$", committed_script())]
+
+
 def test_a_check_that_takes_too_long_ends_a_green_status(tmp_path: Path) -> None:
     """The run ends the check itself and posts `pending`: one that its job's limit kills would post nothing, and the
     older `success` would stand past the end of the 72 hours."""
     first = run_release_gate(tmp_path)
     assert first.final() == "success"
     slow = {**heavy_passed(), "sleep": 60}
-    later = run_release_gate(tmp_path / "later", heavy=slow, existing=_existing(first), judge_seconds="0", expect="red")
+    later = run_release_gate(tmp_path / "later", heavy=slow, existing=_existing(first), judge_seconds="5", expect="red")
     assert later.final() == "pending"
+    assert later.description() == OUT_OF_TIME
     assert "release gate: judge_all broke: TimeoutExpired" in later.output
+    assert CHECK_ENDED.search(later.output)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["pulls?state=open&base=main", "/actions/runs/1001/jobs", "/issues/7/comments", f"/statuses/{HEAD}"],
+    ids=["lookup", "before-the-check", "after-the-check", "the-verdict"],
+)
+def test_a_call_of_github_that_hangs_ends_a_green_status(tmp_path: Path, path: str) -> None:
+    """Review 2 of #2671: without a time limit of its own such a call lasts until the job's limit kills the run, which
+    then posts nothing. The run ends it, reads what it still needs and posts `pending`, which names the time limit."""
+    first = run_release_gate(tmp_path)
+    failed = heavy_failed("Heavy test runs: 5 too old: unit/one")
+    later = run_release_gate(
+        tmp_path / "later",
+        heavy=failed,
+        existing=_existing(first),
+        hang=[(path, 1, 60)],
+        judge_seconds="5",
+        expect="red",
+    )
+    assert [(status["context"], status["state"]) for status in later.statuses] == [(CONTEXT, "pending")]
+    assert later.description() == OUT_OF_TIME
+    assert "release gate: judge_all broke: TimeoutExpired" in later.output
+
+
+def test_a_run_whose_calls_all_hang_ends_red_in_time(tmp_path: Path) -> None:
+    """What remains: nothing can be posted, but the run ends itself, within the time and the closing time."""
+    began = time.monotonic()
+    run = run_release_gate(tmp_path, hang=[("repos/", 1000, 60)], judge_seconds="1", expect="red")
+    assert run.statuses == []
+    assert time.monotonic() - began < 1 + CLOSING_SECONDS + 15
+
+
+def test_a_retry_never_waits_past_the_time_limit(tmp_path: Path) -> None:
+    script = committed_script().replace('os.environ.get("RETRY_SECONDS", str(RETRY_SECONDS))', '"60"')
+    began = time.monotonic()
+    flaky = [(JOBS_OF_TEST, 1, "gh: HTTP 502")]
+    run = run_release_gate(tmp_path, script=script, flaky=flaky, judge_seconds="5", expect="red")
+    assert time.monotonic() - began < 30
+    assert run.description() == OUT_OF_TIME
 
 
 def limits(value: object) -> tuple[int, int]:
@@ -1152,13 +1207,14 @@ def limits(value: object) -> tuple[int, int]:
 
 
 def test_the_check_ends_before_the_limit_of_the_job() -> None:
-    """The check still has time after the longest wait for an older run, and the job has time for its setup and the
-    statuses."""
+    """The check still has time after the longest wait for an older run, and the job has time for its setup and, after a
+    judgement that broke, for the status `pending`."""
     job = workflows()["platform-release-gate.yml"]["jobs"]["gate"]
     env = step_env()
     names = (env["ORDER_WAIT_SECONDS"], env["JUDGE_SECONDS"], job["timeout-minutes"])
     for wait, judge, minutes in zip(*map(limits, names), strict=True):
         assert wait + 20 <= judge <= 60 * minutes - 20
+        assert judge + CLOSING_SECONDS <= 60 * minutes - 10
 
 
 def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
@@ -2472,7 +2528,18 @@ MUTATIONS = (
     ("unread-results-pass", '"pending" if verdict["verdict"] == "error"', '"success" if verdict["verdict"] == "error"'),
     ("time-of-the-results-ignored", ' and outdated(verdict["message"]) is False', ""),
     ("broken-check-judged", "if done.returncode not in (0, 1, 2) or", "if False and"),
-    ("slow-check-not-ended", ", timeout=max(left, 1),", ","),
+    (
+        "slow-check-not-ended",
+        "check=False, capture_output=True, text=True, timeout=left(command)",
+        "check=False, capture_output=True, text=True",
+    ),
+    (
+        "hanging-call-not-ended",
+        "check=True, capture_output=True, text=True, timeout=left(command)",
+        "check=True, capture_output=True, text=True",
+    ),
+    ("no-time-to-close", "ends_at = STARTED + JUDGE_SECONDS + CLOSING_SECONDS", "ends_at = STARTED + JUDGE_SECONDS"),
+    ("time-limit-not-named", "return OUT_OF_TIME if", "return NOT_JUDGED if"),
     ("results-of-another-commit", '"--commit", head,', '"--commit", "HEAD",'),
     ("end-ignored", ">= end\n", ">= end.replace(year=end.year + 1)\n"),
     ("reserve-before-the-end", "(timezone.utc) >= end\n", "(timezone.utc).timestamp() >= end.timestamp() - 43200\n"),
@@ -2654,8 +2721,16 @@ def broken_check_is_red(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def slow_check_is_ended(tmp_path: Path, script: str) -> bool:
-    slow = {**heavy_passed(), "sleep": 4}
-    return _gate(tmp_path, script, heavy=slow, judge_seconds="0", expect="red").final() == "pending"
+    slow = {**heavy_passed(), "sleep": 9}
+    run = _gate(tmp_path, script, heavy=slow, judge_seconds="5", expect="red")
+    return run.final() == "pending" and CHECK_ENDED.search(run.output) is not None
+
+
+@scenario
+def hanging_call_is_ended(tmp_path: Path, script: str) -> bool:
+    # after the check, and longer than the time limit: a call that is not ended would let the run end green
+    run = _gate(tmp_path, script, hang=[("/issues/7/comments", 1, 9)], judge_seconds="5", expect="red")
+    return run.final() == "pending" and run.description() == OUT_OF_TIME
 
 
 @scenario
@@ -3073,6 +3148,9 @@ MUTATION_SCENARIO = {
     "time-of-the-results-ignored": "results_past_their_time_fail",
     "broken-check-judged": "broken_check_is_red",
     "slow-check-not-ended": "slow_check_is_ended",
+    "hanging-call-not-ended": "hanging_call_is_ended",
+    "no-time-to-close": "hanging_call_is_ended",
+    "time-limit-not-named": "hanging_call_is_ended",
     "results-of-another-commit": "results_are_read_at_the_head",
     "end-ignored": "old_green_check_is_ended",
     "reserve-before-the-end": "fresh_green_check_stays",
