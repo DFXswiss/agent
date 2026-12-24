@@ -844,6 +844,7 @@ Ready for review requires all of:
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.
+   A merge into `develop` of this repository before Review 2 leaves draft as the [amendment of 2026-12-24 of ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) says.
    The hub may end the draft earlier: a draft with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run (point 6); a person's draft hold keeps it draft.
    Two review runs are required.
    The first review run is required, and so is the second.
