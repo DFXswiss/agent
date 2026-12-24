@@ -369,7 +369,6 @@
   "one.person.hint": "Die verantwortliche Person filtert alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests; „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.",
   "one.filters.hint": "Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests; „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.",
   "one.people.label": "Offene Pull Requests von {wg} nach verantwortlicher Person",
-  "one.people.all": "Alle",
   "one.people.open": "offen {count}",
   "one.people.stale": "älter als 24 h {count}",
   "one.people.goal": "sollte 0 sein",
