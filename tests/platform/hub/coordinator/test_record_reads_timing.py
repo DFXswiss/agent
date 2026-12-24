@@ -34,8 +34,8 @@ _RECORDS = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), t.org_id, t.wg_id, %s, %s + (n / 2) * %s,"
     " 'review', lpad(to_hex(n / 2), 40, '0'), gen_random_uuid(), t.id, %s - make_interval(secs => %s - n),"
-    " 1 + n %% 2, 1, ARRAY['model-a', 'model-a'], (n %% 2) * 2, 0, 0 FROM hub.task t, generate_series(%s, %s) n"
-    " WHERE t.id = %s"
+    " 1 + n %% 2, 1, ARRAY['model-a', 'model-a'], (n %% 2) * 2, 0, 0 FROM hub.task t,"
+    " generate_series(%s::int, %s::int) n WHERE t.id = %s"
 )
 """Review records of the pull request `number + (n / 2) * step` at the head `n / 2`, for `n` from `lo` to `hi`: run 1
 clean and run 2 with two merge blockers per head, the newest last."""
