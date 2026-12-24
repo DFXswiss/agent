@@ -1005,6 +1005,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "deploy_attention": (
+            "3c",
+            "derived from a deploy target, its mailbox and the workgroup's access (ADR-849 section 7, job"
+            " deploy.attention)",
+        ),
         "org_access_totals": (
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"

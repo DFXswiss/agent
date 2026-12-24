@@ -20,18 +20,21 @@ topic's row of `hub.topic_workflow` and the row of the workflow it uses, `FOR SH
 never the organization's lock of the configuration (`store.CONFIG_LOCK`): no configuration request of another topic or
 workflow waits for these rows, and a change of the moving topic or its workflow waits for the step's commit, with the
 organization's lock held (every audited request, a configuration request of any topic included, still waits for the
-step's audit lock from its append to its commit, below) -, the move's row, then at most `BATCH` tasks of the topic that
+step's audit lock until its commit, below) -, the move's row, the global audit lock (the one lock order of
+`agent_hub.sessions.taskstate`: the audit lock before the task rows), then at most `BATCH` tasks of the topic that
 hold the first of the move's statuses (`FOR NO KEY UPDATE SKIP LOCKED`, in the order of their IDs, through the index
 `task_topic_status`; a task another transaction holds is remembered in `skipped` and taken later), their update, the
 move's row written, and last one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause`
 `status_archived` or `workflow_change`, under the person who made the change: who archived the status, or who gave the
-topic its workflow - as before). From that append to its commit the step holds the global audit lock, as every audited
-write of the hub holds it from its append to its commit (`agent_hub.audit.chain`): meanwhile every other audited write,
-of any organization, waits for it - also for the commit's flush of the write-ahead log (module section "Durability").
-That wait is the chain's, shared by every audited write; the step holds the lock for one append of at most `BATCH` rows
-and its commit - about 1 ms in the median, up to 150.1 ms at 100,000 tasks, and 5,190.8 ms once when its commit waited
-for the disk during a checkpoint (inventory M-PR2190). Their frames are read after the commit (`announce`), so the read
-of the rows and the tables beside them holds no lock a request may wait for. The tasks of a status come in the order of
+topic its workflow - as before). From the lock of its task rows to its commit the step holds the global audit lock, as
+every writer of a task holds it before the task's row and every audited write until its commit
+(`agent_hub.audit.chain`): meanwhile every other audited write, of any organization, waits for it - also for the
+commit's flush of the write-ahead log (module section "Durability"). That wait is the chain's, shared by every audited
+write; the step holds the lock for the update of at most `BATCH` task rows and the move's row, one append of their
+audit rows and its commit - the append and the commit about 1 ms in the median, up to 150.1 ms at 100,000 tasks, and
+5,190.8 ms once when its commit waited for the disk during a checkpoint (inventory M-PR2190). Their frames are read
+after the commit (`announce`), so the read of the rows and the tables beside them holds no lock a request may wait
+for. The tasks of a status come in the order of
 their IDs above the move's cursor - the status it works on and the highest ID it moved of it -, so no step and no read
 walks the index entries of the tasks moved before (`step`). A status of which the topic holds no task leaves the move's
 list; at most `PROBES_MAX` such statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task
@@ -128,7 +131,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits, touch
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit, append_audits, touch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -493,6 +496,10 @@ def _move(
     if not taking:
         return Taken(0, after, [], advanced=False)
     wait = "NOWAIT" if candidates and len(skipped) + BATCH > SKIPPED_MAX else "SKIP LOCKED"
+    # the global audit lock before the task rows, the one order of `agent_hub.sessions.taskstate`: a writer that holds
+    # the audit lock and waits for one of these rows never waits for a step that waits for the audit lock (a cycle,
+    # and the writers queued behind the step's wait aborted with it); the wait is bounded by `ROW_LOCK_WAIT_MS` (`busy`)
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     moved = connection.execute(
         "WITH held AS (SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s"
         f" AND org_id = %s FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"
@@ -657,8 +664,9 @@ def step(
     status than the first of the list is not used, with its skipped tasks (a change may have put a status before it;
     that status is read from its start again when its turn comes).
 
-    The step's last statement is the append of its audit rows, after the move's row is written: the global audit lock
-    is held from there to the commit alone."""
+    The step's last statement is the append of its audit rows, after the move's row is written. The global audit lock
+    is held from the lock of the step's task rows (`_move`, at most `BATCH` of them) to the commit: the one lock order
+    of `agent_hub.sessions.taskstate`, the audit lock before the task rows."""
     _hold_configuration(connection, move.org_id, move.topic_id)
     # from here the step waits for no lock longer than ROW_LOCK_WAIT_MS (the move's row, the audit's) and for no task's
     # row at all: it holds its topic's configuration rows, which a change of that topic or its workflow waits for

@@ -52,8 +52,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The rows deploy-request-show and deploy-approve name the approval page of a deploy request (ADR-849 step 6) and the agent tool's `deploy pending` and `deploy sign` (step 7); the notification `deploy.attention` (step 8) is not built yet, so no row names it.
-The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+The rows deploy-request-show and deploy-approve name the approval page of a deploy request (ADR-849 step 6) and the agent tool's `deploy pending` and `deploy sign` (step 7).
+The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool, whose `deploy pending` reads the open requests from the mailboxes of the targets the person reads (row deploy-request-show).
 
 ## Actions
 
@@ -541,6 +541,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/wg-settings (retire a target: kept readable, it takes no entry any more, ADR-849 section 4)
   - Command: `deploy target-retire --wg --id`
   - State: done
+- Action: deploy-pending
+  - Screen: screens/home (the open deploy requests that wait for the person's approval, each with the link to its approval page, and their full list `/o/:org/deploys`, ADR-849 section 7)
+  - Command: (none in this step: the tool's `deploy pending` of ADR-849 step 7 lists the open requests of the targets the person reads)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1756,6 +1760,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: attention-view, attention-list, home-overview-list
 - Route: `GET /v1/orgs/{org}/attention/summary`
   - Actions: attention-view, home-overview
+- Route: `GET /v1/orgs/{org}/deploy-attention`
+  - Actions: deploy-pending
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`
