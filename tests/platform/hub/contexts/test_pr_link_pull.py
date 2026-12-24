@@ -710,7 +710,10 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     core_org(ops.scene.org)
     client = ops.fleet.client(ops.device)
     listed = "/v1/device/core-repos"
-    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": []})
+    # the test hub has every switch on: `all_repositories` of `pull_records_all_repositories` names itself to every
+    # device (as `test_core_pull_task.py` expects it)
+    nothing = {"org_id": ops.scene.org, "repositories": [], "all_repositories": True}
+    assert error(client.get(listed)) == (200, nothing)
     # the job keeps GitHub's answer; a failed ask keeps the list and records only its time
     answers: list[frozenset[str] | None] = [frozenset({NAME, "bad name"}), None]
     clock = [0.0]
@@ -720,7 +723,7 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "bad name"]), at(ops), None)]
     # the installation's repository is named in the list and again in `reached` (no core repository)
-    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": [NAME], "reached": [NAME]})
+    assert error(client.get(listed)) == (200, {**nothing, "repositories": [NAME], "reached": [NAME]})
     clock[0] = github_access.INSTALLED_SECONDS + 1
     ops.hub.clock.advance(60)
     job(ops, github, scope)
@@ -728,7 +731,7 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     assert error(client.get(listed))[1]["repositories"] == [NAME]
     # a list older than `INSTALLED_FRESH_S` names nothing beyond the core repositories
     ops.hub.clock.advance(tasks.INSTALLED_FRESH_S)
-    assert error(client.get(listed)) == (200, {"org_id": ops.scene.org, "repositories": []})
+    assert error(client.get(listed)) == (200, nothing)
     # the installation of another organization names nothing
     ops.desk.execute("UPDATE hub.installation_reach SET read_at = %s, org_id = %s", at(ops), new_id())
     assert error(client.get(listed))[1]["repositories"] == []

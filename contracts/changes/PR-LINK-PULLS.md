@@ -12,7 +12,9 @@ This change builds its smallest part, the end of a linked pull request of any re
 Nothing else of the coordination (merge, text rule, Ready, reviews) reaches the repositories outside the core list.
 
 Additive contract change (ADR-027 section 3).
-No runner change: the runner names a pull request for every repository of the hub's list already.
+The runner names a pull request for every repository of the hub's list already; its one change reads `reached`, so a
+repository the installation only reaches counts as outside the core repositories while the hub names
+`all_repositories` (API below).
 
 ## API
 
