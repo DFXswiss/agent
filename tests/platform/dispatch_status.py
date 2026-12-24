@@ -107,7 +107,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
 `pending` by its first jobs and set by the aggregator; each job before the aggregator posts `error` when the run is
 cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
 started (`CANCELLED_JOB`). `platform-web` has no aggregator, so each of its jobs has a context of its own. A `start`
-step is a job's first step and a `cancel` or `final` step its last."""
+step is a job's first step and a `cancel`, `final` or `not_run` step its last."""
 
 CALLERS = {
     ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",

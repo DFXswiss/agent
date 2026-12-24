@@ -35,7 +35,8 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
    A dispatch whose head moved fails in the head check, and the last step then posts `failure` on the head the gate named.
 2. The status is posted on the input `head` when it is exactly 40 lower-case hexadecimal characters, checked in bash, and else on the run's commit.
    Every value of the event reaches the script through `env`; the script holds no expression.
-   The description is a fixed word (`running`, `passed`, `failed`, `cancelled`, and `unknown result` for any other result), and the link is the run (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`).
+   The description is a fixed word (`running`, `passed`, `failed`, `cancelled`), and the link is the run (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`).
+   Any other result gets the description `unknown result`.
    A post is tried three times, two seconds apart.
    A `pending` that is not posted only warns; a result that is not posted fails the step, so no stuck `pending` hides a result.
 3. The gate posts `pending` with the light job's context on the head right before each `gh workflow run`, linking the gate's run, with the description `dispatched after Review 1; waiting for the run`.
