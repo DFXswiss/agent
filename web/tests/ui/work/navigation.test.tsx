@@ -99,6 +99,8 @@ describe('the views of a topic', () => {
   it('registers the summary as the index and keeps the order, the paths and the features of the views', () => {
     expect(topicViews().map((item) => [item.id, item.path, item.labelKey])).toEqual([
       ['summary', '', 'worknav.view.summary'],
+      // WM-20: the status board, the first view after the summary (ADR-906 section 10: Board, Backlog, Timeline, …)
+      ['board', 'board', 'worknav.view.board'],
       // WM-22: the timeline
       ['timeline', 'timeline', 'worknav.view.timeline'],
       // WM-15a: the automation of the topic
