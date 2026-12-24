@@ -123,9 +123,88 @@ var seams = map[string]string{
 	"getgroups": "syscall.Getgroups",
 }
 
-// The system calls of the drop are the real ones unless a test replaces them: each is declared with its syscall
-// function, and no statement of drop.go assigns one, so nothing but a test of this package can set it.
+// writes are the places of file that set one of the seams, each as "<operator> <name>": an assignment (=, := or an
+// op-assign), an increment or decrement, or the address taken with &.
+func writes(file *ast.File) []string {
+	var found []string
+	seam := func(expr ast.Expr) string {
+		if ident, ok := expr.(*ast.Ident); ok && seams[ident.Name] != "" {
+			return ident.Name
+		}
+		return ""
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.AssignStmt:
+			for _, target := range n.Lhs {
+				if name := seam(target); name != "" {
+					found = append(found, n.Tok.String()+" "+name)
+				}
+			}
+		case *ast.IncDecStmt:
+			if name := seam(n.X); name != "" {
+				found = append(found, n.Tok.String()+" "+name)
+			}
+		case *ast.UnaryExpr:
+			if name := seam(n.X); n.Op == token.AND && name != "" {
+				found = append(found, "& "+name)
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// writing sets each seam once in every form writes knows, beside statements that set or take nothing of them.
+const writing = `package identity
+
+func f() {
+	setgroups = nil
+	setgid := nil
+	setuid += 1
+	getgroups++
+	keep(&setuid)
+	other = 1
+	value.field = 2
+	keep(&other, -count)
+}
+`
+
+// writes finds every form of setting a seam, and nothing else.
+func TestWritesFindsEveryWayOfSettingASystemCallOfTheDrop(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "writing.go", writing, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "= setgroups|:= setgid|+= setuid|++ getgroups|& setuid"
+	if got := strings.Join(writes(file), "|"); got != want {
+		t.Fatalf("writes found %q, not %q", got, want)
+	}
+}
+
+// The system calls of the drop are the real ones unless a test replaces them: drop.go declares each with its syscall
+// function, and no Go source of the package but its tests sets one (writes: an assignment, an increment or decrement,
+// or its address taken); unexported, they cannot be set from outside the package, so only a test of it sets them.
 func TestTheSystemCallsOfTheDropAreTheRealOnes(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			sources = append(sources, name)
+		}
+	}
+	if len(sources) == 0 {
+		t.Fatal("the package directory holds no Go source")
+	}
+	for _, source := range sources {
+		if found := writes(parse(t, source)); len(found) != 0 {
+			t.Errorf("%s sets the system calls of the drop: %v", source, found)
+		}
+	}
 	file := parse(t, "drop.go")
 	declared := map[string]string{}
 	for _, decl := range file.Decls {
@@ -148,16 +227,6 @@ func TestTheSystemCallsOfTheDropAreTheRealOnes(t *testing.T) {
 			t.Errorf("%s is declared as %q, not %s", name, declared[name], want)
 		}
 	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		if assign, ok := node.(*ast.AssignStmt); ok {
-			for _, target := range assign.Lhs {
-				if ident, ok := target.(*ast.Ident); ok && seams[ident.Name] != "" {
-					t.Errorf("drop.go assigns %s", ident.Name)
-				}
-			}
-		}
-		return true
-	})
 }
 
 // replace sets one system call of the drop for one test and restores it afterwards (as lima's tests replace theirs).

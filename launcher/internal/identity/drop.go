@@ -22,7 +22,9 @@ var ErrRegained = errors.New("identity: setuid(0) succeeded after the drop")
 // setgroups, setgid, setuid and getgroups are the system calls of Drop and Verify: syscall.Setgroups, syscall.Setgid,
 // syscall.Setuid and syscall.Getgroups, and setuid is also Verify's probe whether root can be regained. Only the tests
 // of this package replace them, to reach a failed setgid or setuid after a successful setgroups, a failed getgroups
-// and a regained root; drop_test.go checks that these are the defaults and that no other file of the package sets them.
+// and a regained root. drop_test.go checks that this declaration names these defaults and that no Go source of the
+// package but its tests assigns, increments, decrements or takes the address of one; unexported, nothing outside the
+// package can set them.
 var (
 	setgroups = syscall.Setgroups
 	setgid    = syscall.Setgid
