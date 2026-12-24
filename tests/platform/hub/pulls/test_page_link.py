@@ -1052,11 +1052,13 @@ def test_each_relay_pass_takes_the_switch_of_the_page_line(pool: Pool, monkeypat
     context = SimpleNamespace(
         pool=pool, clock=lambda: NOW, config=SimpleNamespace(features=Switches("local", frozenset({PULL_PAGE_LINK})))
     )
+    on: list[bool] = []
     assert relay.drain(context) == 0
-    assert pending.on
+    on.append(pending.on)
     context.config.features = Switches("local")
     assert relay.drain(context) == 0
-    assert not pending.on
+    on.append(pending.on)
+    assert on == [True, False]
     assert counted == [False, False]  # `task_todos` is off in both sets of switches
 
 
