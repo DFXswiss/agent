@@ -7,8 +7,8 @@ head and the task as the session's device named them, and its review records nam
 the hub cannot read itself, the device of the session that asks for Ready reads at GitHub in its pre-check of
 `github.update_pull_request` and names in the clear beside the target (`ready_target.outside`, `ReadyOutside`): whether
 the pull request is open, the state of the checks of its head as `github.get_checks` reports it, whether GitHub can
-merge it (`mergeable`), its draft events newest first (at most `EVENTS`; null when the timeline did not read or holds
-more) and whether the trusted `.github/pr-guard.json` of the default branch lets the A38 guard set Ready
+merge it (`mergeable`), its draft events newest first (at most `EVENTS_MAX`; null when the timeline did not read or
+holds more) and whether the trusted `.github/pr-guard.json` of the default branch lets the A38 guard set Ready
 (`lifecycle.auto_ready`; null when it did not read). They are facts, never a decision: the hub reads the draft events by
 its own rule of ADR-1905 (`automerge.rules.draft_hold.ready_hold` with `hold_for`, the account the operation acts as
 holding nothing), so no second reader of the hold exists.
@@ -51,7 +51,7 @@ from agent_hub.records import outside
 
 DEVICE = "device"
 """The writer of an accepted Ready outside the core repositories: the device of the session that asked for it."""
-EVENTS = 30
+EVENTS_MAX = 30
 """The most draft events the device names; a timeline with more is named null (`facts_unavailable`)."""
 REASONS = (
     "guard_sets_ready",
@@ -96,7 +96,7 @@ class ReadyOutside(Strict):
     open: bool
     checks: Literal["success", "pending", "failure", "none"]
     mergeable: bool | None
-    draft_events: Annotated[list[DraftEvent], Field(max_length=EVENTS)] | None
+    draft_events: Annotated[list[DraftEvent], Field(max_length=EVENTS_MAX)] | None
     auto_ready: bool | None
 
 

@@ -712,8 +712,15 @@ def _replay(
     )
     body.update(dispatch.refused_field(refused))
     if decision[0] == "accepted":
-        device = readying.replayed_device(connection, request.ready_target, org=session.org_id, switches=switches)
-        body.update(readying.answer(request.type, request.ready_target, device=device))
+        body.update(
+            readying.answer(
+                request.type,
+                request.ready_target,
+                device=readying.replayed_device(
+                    connection, request.ready_target, org=session.org_id, switches=switches
+                ),
+            )
+        )
         # PR-2279: the page address as the facts give it now
         body.update(
             pullpage.answer(

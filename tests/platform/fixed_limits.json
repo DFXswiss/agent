@@ -22,6 +22,13 @@
   "src/agent_hub/tasks/hub_outcomes.py": {
    "MAX_PAGES": "page"
   },
+  "src/agent_hub/records/outside_ready.py": {
+   "EVENTS_MAX": "answer"
+  },
+  "src/agent_runner/github/ready_outside.py": {
+   "EVENTS_MAX": "answer",
+   "TIMELINE_PAGES_MAX": "page"
+  },
   "src/agent_guest/moved_target.py": {
    "SENTENCE_MAX": "size",
    "TEXT_MAX": "size"

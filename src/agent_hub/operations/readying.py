@@ -683,9 +683,11 @@ def decide(  # noqa: PLR0911 - one check, its answers in their order (the refusa
         # the hub ties pull requests to tasks only in coordinated repositories (`hub.core_pull_task`): a pull request
         # in a repository the hub does not keep is `not_coordinated`, one in a coordinated repository `not_own`
         coordinated = connection.execute(COORDINATED, (org, repo)).fetchone() is not None
-        if coordinated:
-            return Decision(code=CODE, reason="not_own")
-        return outside_decision(connection, facts, org=org, task_id=task_id, switches=switches)
+        return (
+            Decision(code=CODE, reason="not_own")
+            if coordinated
+            else outside_decision(connection, facts, org=org, task_id=task_id, switches=switches)
+        )
     pull = pull_store.read_pull(connection, owned[0], number)
     if pull is not None and not _same(pull, org, repo, number):
         # refused before any fact of the pull request is read (the assessor never runs for a target not the task's)

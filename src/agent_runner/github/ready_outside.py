@@ -18,8 +18,8 @@ reuses a reader the device already has:
 - `checks`: the state of the checks of the head as `github.get_checks` answers it (`merge.checks_of`); a list GitHub
   cuts (`truncated`) never counts as `success`, it is named `pending`;
 - `draft_events`: the `ready_for_review` and `convert_to_draft` events of the timeline, newest first, with the actor's
-  type, ID and login and the time - null when the timeline does not read or holds more than `EVENTS` of them (the hub
-  then refuses with `facts_unavailable`);
+  type, ID and login and the time - null when the timeline does not read or holds more than `EVENTS_MAX` of them (the
+  hub then refuses with `facts_unavailable`);
 - `auto_ready`: `lifecycle.auto_ready` of the trusted `.github/pr-guard.json` of the default branch's tip
   (`automerge.trusted_config`): false without the file or the key, null when it does not read.
 
@@ -41,9 +41,9 @@ from agent_runner.sync.runtime import runtime
 
 CORE_TARGET = "/v1/device/core-repos"
 """The hub's core organization and repositories (`contexts.involvement.CORE_TARGET`)."""
-EVENTS = 30
-"""The most draft events the device names (`agent_hub.records.outside_ready.EVENTS`); more are named null."""
-TIMELINE_PAGES = 10
+EVENTS_MAX = 30
+"""The most draft events the device names (`agent_hub.records.outside_ready.EVENTS_MAX`); more are named null."""
+TIMELINE_PAGES_MAX = 10
 """The most pages of the timeline read (a hundred events each); a longer timeline names its draft events null."""
 DRAFT_EVENTS = frozenset({"ready_for_review", "convert_to_draft"})
 CHECKS = frozenset({"success", "pending", "failure", "none"})
@@ -76,7 +76,7 @@ async def facts(context: Any, client: GitHubClient, repo: str, pull: Mapping[str
     mergeable = pull.get("mergeable")
     return {
         "open": pull.get("state") == "open",
-        "checks": await checks(client, repo, str(head)),
+        "checks": await checks(client, repo, head) if isinstance(head, str) else "pending",
         "mergeable": mergeable if isinstance(mergeable, bool) else None,
         "draft_events": await draft_events(client, repo, int(pull["number"])),
         "auto_ready": await auto_ready(client, repo, pull),
@@ -111,13 +111,13 @@ def _event(item: object) -> dict[str, Any] | None:
 
 async def draft_events(client: GitHubClient, repo: str, number: int) -> list[dict[str, Any]] | None:
     """The draft events of the timeline newest first (module docstring); None when it does not read or holds more
-    than `EVENTS`."""
+    than `EVENTS_MAX`."""
     try:
-        items = await client.items(f"/repos/{repo}/issues/{number}/timeline", max_pages=TIMELINE_PAGES)
+        items = await client.items(f"/repos/{repo}/issues/{number}/timeline", max_pages=TIMELINE_PAGES_MAX)
     except GitHubError:
         return None
     found = [event for event in (_event(item) for item in items) if event is not None]
-    return None if len(found) > EVENTS else list(reversed(found))
+    return None if len(found) > EVENTS_MAX else list(reversed(found))
 
 
 async def auto_ready(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> bool | None:

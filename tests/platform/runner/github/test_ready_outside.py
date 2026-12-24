@@ -262,7 +262,7 @@ class Timeline:
         self.items_found = items
 
     async def items(self, path: str, *, max_pages: int) -> object:
-        assert (path, max_pages) == ("/repos/o/other/issues/7/timeline", ready_outside.TIMELINE_PAGES)
+        assert (path, max_pages) == ("/repos/o/other/issues/7/timeline", ready_outside.TIMELINE_PAGES_MAX)
         if isinstance(self.items_found, Exception):
             raise self.items_found
         return self.items_found
@@ -270,7 +270,8 @@ class Timeline:
 
 def test_the_draft_events_fact() -> None:
     """`draft_events`: the two draft events of the timeline newest first in the contract's form, every other event
-    left out and an actor's unreadable field null; null when the timeline does not read or holds more than `EVENTS`."""
+    left out and an actor's unreadable field null; null when the timeline does not read or holds more than
+    `EVENTS_MAX`."""
     items = [
         timeline_event("convert_to_draft", 1),
         {"event": "labeled", "actor": {"type": "User", "id": 2}},
@@ -293,7 +294,7 @@ def test_the_draft_events_fact() -> None:
             "at": "2026-12-02T10:00:00Z",
         },
     ]
-    many = [timeline_event("convert_to_draft", 1)] * (ready_outside.EVENTS + 1)
+    many = [timeline_event("convert_to_draft", 1)] * (ready_outside.EVENTS_MAX + 1)
     assert asyncio.run(ready_outside.draft_events(Timeline(many), "o/other", 7)) is None  # type: ignore[arg-type]
     failed = Timeline(GitHubError("unreachable"))
     assert asyncio.run(ready_outside.draft_events(failed, "o/other", 7)) is None  # type: ignore[arg-type]
