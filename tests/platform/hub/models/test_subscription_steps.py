@@ -354,6 +354,72 @@ def test_a_sample_never_read_that_replaces_a_read_one_of_its_bucket_leaves_no_st
         _store_files(keys, rng, start, order)
 
 
+def _kept(found: Steps, newest: datetime) -> Steps:
+    return {key: value for key, value in found.items() if key[1] >= _kept_from(key[0], newest)}
+
+
+def _within_kept(found: Steps, newest: datetime) -> None:
+    """At most `KEPT` steps per length, none older than the length keeps from the newest sample."""
+    for length in steps.STEPS:
+        starts = [ts for step, ts in found if step == length]
+        assert len(starts) <= steps.KEPT[length], length
+        assert all(ts >= _kept_from(length, newest) for ts in starts), length
+
+
+def test_a_late_sample_writes_only_the_steps_kept_from_the_newest_sample(keys: Keys) -> None:
+    """Review 2 of #2448 at d4500a8b, set aside (1), the 100 ms rule: a sample 90 days older than the newest one of its
+    subscription wrote every step from its own up to the newest (31,680 rows of a token file in one statement, 164.7 ms
+    cold) and its replacement reset as many. The steps a length keeps count from the newest sample, so a late sample
+    writes at most `KEPT` per length, and its replacement resets no more."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(31)
+    clock = meter.hub.clock()
+    newest, late = clock - timedelta(minutes=10), bucket_start(clock) - timedelta(days=90) + timedelta(seconds=40)
+    device = new_id()
+    for moment, read in ((newest, False), (late, True), (late + timedelta(seconds=90), False)):
+        with transaction(keys.hub.pool) as connection:
+            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        found = _file_table(meter, device, "seat-a")
+        _within_kept(found, newest)
+        assert found == _kept(_file_reference(meter, device, "seat-a"), newest), (moment, read)
+    record = _further(meter, writer)
+    for moment in (newest, late):
+        assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+        found = _table(meter, record, writer.id)
+        _within_kept(found, newest)
+        assert found == _kept(_reference(meter, record, writer.id), newest), moment
+
+
+def test_a_replaced_read_sample_without_steps_and_an_older_measurement_write_none(keys: Keys) -> None:
+    """Review 2 of #2448 at d4500a8b, finding 1: a read sample without steps (stored before the steps were written,
+    the backfill of part 2 fills them) replaced by one never read leaves no step to reset; an older measurement of a
+    bucket is no sample, so it writes no step."""
+    meter = keys.bill.meter
+    rng = random.Random(37)
+    device = new_id()
+    moment = bucket_start(meter.hub.clock()) - timedelta(hours=2) + timedelta(seconds=30)
+    meter.execute(
+        "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, 'seat-a', %s, %s, %s)",
+        device,
+        bucket_start(moment),
+        moment,
+        Jsonb(_file_entry(rng, moment, True)),
+    )
+    assert _file_table(meter, device, "seat-a") == {}
+    replacing = moment + timedelta(seconds=60)
+    with transaction(keys.hub.pool) as connection:
+        entry = _file_entry(rng, replacing, False)
+        assert history.store_file_sample(connection, UUID(device), "seat-a", replacing, entry)
+    kept = _file_table(meter, device, "seat-a")
+    assert kept == _file_reference(meter, device, "seat-a")
+    assert {at for at, _general, _fable in kept.values()} == {summary.ms_of(replacing)}
+    older = moment + timedelta(seconds=10)
+    with transaction(keys.hub.pool) as connection:
+        assert not history.store_file_sample(connection, UUID(device), "seat-a", older, _file_entry(rng, older, True))
+    assert _file_table(meter, device, "seat-a") == kept
+
+
 def test_a_new_owners_sample_in_a_bucket_of_the_former_owner_writes_the_steps_of_the_stored_sample(keys: Keys) -> None:
     """Review 2 of #2448 at 812a5bfe, finding 5: `UPSERT_SAMPLE` replaces the measurement of a bucket and keeps the
     stored row's owner (as develop does), and the course reads a sample by the owner stored with it
