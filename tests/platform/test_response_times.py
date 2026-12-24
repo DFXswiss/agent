@@ -73,6 +73,12 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
     assert text == held
 
 
+def test_a_row_from_the_future_gives_way_to_a_measurement(tmp_path: Path) -> None:
+    held = HEADER + "GET /v1/config,18.0,2999-01-01T00:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+
+
 def test_times_compare_at_the_milliseconds_the_file_keeps(tmp_path: Path) -> None:
     """Review 1 of #2507 at 38862a2d: a line older than the row but in its millisecond never replaces it, and a
     second feed of such a line reports nothing replaced."""
