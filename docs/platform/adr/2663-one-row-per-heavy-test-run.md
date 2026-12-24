@@ -35,9 +35,29 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    It also fails for a run without a row, a row without a run, a heavy test in no run and a test file it cannot read.
 6. No row of the old file is converted, because none stands for a whole run of the new definition; every row starts as one that never ran.
 7. Three runs are a job of `platform-web`, because they hold checks without a test: the build with lint and types, the unit tests with their coverage thresholds, and the static checks of the end-to-end tests.
-   Their rows come from the list of jobs of a run of `heavy-results`.
+   Their rows come from their own commands, or from the list of jobs of a run of `heavy-results`.
 8. The jobs `pytest`, `combine` and `e2e merge` have no row any more.
    They judge the coverage and the inventory of a whole suite, which no single run has; they still run and fail with their suite.
+
+## What each job of a suite is now
+
+A release needs no run of a suite; it needs the rows below, so every test a job of a suite ran is in one of them.
+`tests/platform/test_heavy_results_check.py` fails when a job is missing here, when a job and its runs select other tests, or when a test file is in no run.
+
+- `test`: `shard` and `timing` are the 9 runs `legacy/...`.
+- `platform-runner`: `runner`, `realhub` and `timing` are the 186 runs `hub/...`, `runner/...`, `tool/...`, `realhub/...`, `repository/...`, `guest/...`, `doubles/...` and `hostchrome/...`.
+- `platform-guest-linux`: `guest-linux` and `linux-root` are the 3 runs `linux/...`.
+- `platform-hub-volume`: `volume` is the 3 runs `hub volume/...`.
+- `platform-web`: `web` is `web/build lint and types`, and `e2e static` is `web/static checks of the end-to-end tests`.
+  `vitest` is `web/unit test coverage`, and its tests are also the 21 runs `web build and scripts`, `web core/...` and `web ui/...`.
+- `platform-web-e2e`: the shards are the 33 runs `web e2e/...`, `web e2e devices/...` and `web e2e volume/...`.
+
+These jobs test nothing by themselves and have no row:
+
+- `plan`, `cancelled` and the call of `platform-guest-linux` prepare, report or start.
+- `pytest` and `combine` judge the coverage of the whole pytest suites, `e2e unit coverage` and `e2e merge` that of the browser suite, its volume and its inventory (point 8).
+  No release checks these any more: only a run of the suite a person orders does.
+- A test no hosted suite can run stands under `skipped` of the definition with its reason, as before.
 
 ## Consequences
 
