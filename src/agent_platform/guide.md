@@ -1201,7 +1201,7 @@ Sessions run lint, formatting and tests of public and private repositories as te
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
-In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record (`not_core`, `not_kept`), it is the defect-free Review 1 comment of the head.
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
